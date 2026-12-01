@@ -99,7 +99,7 @@ async function refreshApps() {
 }
 
 function drawNav() {
-  const cur = location.hash || '#/';
+  const cur = (location.hash || '#/').split('?')[0];
   const link = (href, ico, label, extra, color) => {
     const on = cur === href || (href !== '#/' && cur.startsWith(href + '/'));
     return h('a', { href, class: on ? 'active' : '', 'aria-current': on ? 'page' : null, 'aria-label': extra != null ? `${label}, ${extra} ${href === '#/avisos' ? 'pendiente' : 'registro'}${extra === 1 ? '' : 's'}` : null,
@@ -140,7 +140,7 @@ async function routeInner() {
     }
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
-    if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(query));
+    if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };
       const views = { companies: () => renderCompanies(content, refreshAll), centers: () => renderCenters(content), groups: () => renderWorkGroups(content), users: () => renderUsers(content), roles: () => renderRoles(content),

@@ -59,67 +59,89 @@ export function avisosHomeCard(notif, transfers, after) {
     unread.slice(0, 5).map((n) => notifRow(n, after)));
 }
 
-/** Página «Avisos». */
+/**
+ * Página «Avisos», en pestañas:
+ *  🔔 Avisos: los mensajes recibidos (multas, altas, vencimientos…), con sin leer / todos.
+ *  📅 Vencimientos: las fechas pendientes (ITV, seguros…) en lista o calendario, con «Hecho».
+ *  ⇄ Traspasos: por aceptar y enviados.
+ */
 let liveList = null; // listado visible (para actualizarlo cuando llegan avisos nuevos)
 export async function renderAvisos(root, after, params = new URLSearchParams()) {
-  flt.unread = false; flt.kind = ''; // al entrar se ven todos (el filtro dura mientras estás en la página)
-  const [notif, transfers] = await Promise.all([api('/notifications?limit=100'), api('/apps/_transfers/pending').catch(() => ({ incoming: [], outgoing: [] }))]);
-  const refresh = async () => { await renderAvisos(root, after); after && after(); }; // traspasos: cambian varias secciones
-  const head = h('div.btn-group');
+  flt.unread = false; // al entrar se ven todos (el filtro dura mientras estás en la página)
+  const today = new Date();
+  const [notif, transfers, due] = await Promise.all([api('/notifications?limit=100'), api('/apps/_transfers/pending').catch(() => ({ incoming: [], outgoing: [] })),
+    api(`/apps/_due?from=${iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 30))}&to=${iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90))}`).catch(() => ({ items: [] }))]);
+  const hasTransfers = (state.apps || []).some((a) => a.transfers) || transfers.incoming.length || transfers.outgoing.length;
+  const counts = { avisos: notif.unread, vencimientos: due.items.length, traspasos: transfers.incoming.length };
+  const TABS = [['avisos', '🔔 Avisos'], ['vencimientos', '📅 Vencimientos'], ...(hasTransfers ? [['traspasos', '⇄ Traspasos']] : [])];
+  let tab = params.get('tab') || (params.get('cal') === '1' ? 'vencimientos' : 'avisos');
+  if (!TABS.some(([k]) => k === tab)) tab = 'avisos';
+
+  const refresh = async () => { await renderAvisos(root, after, new URLSearchParams({ tab })); after && after(); }; // traspasos: cambian varias cosas
+  const btns = {};
+  const label = (k, l) => `${l}${counts[k] ? ` (${counts[k]})` : ''}`;
+  function setCount(k, n) { counts[k] = n; if (btns[k]) btns[k].textContent = label(k, Object.fromEntries(TABS)[k]); }
   let dueRedraw = null;
-  const list = listSection(notif, async (msg) => { after && after(); if (/hecho/i.test(msg || '') && dueRedraw) dueRedraw(); }, (data) => drawHead(data, transfers));
-  function drawHead(data) { // eslint-disable-line no-inner-declarations
-    clear(head,
-      data.unread ? h('button.btn', { onclick: async () => { await api('/notifications/read-all', { method: 'POST' }).catch(toastErr); list.reload('Todos marcados como leídos'); } }, '✓ Marcar todo como leído') : null,
-      data.has_read ? h('button.btn.ghost', { onclick: async () => {
-        try { const r = await api('/notifications/clear-read', { method: 'POST' }); list.reload(`${r.deleted} aviso${r.deleted === 1 ? '' : 's'} leído${r.deleted === 1 ? '' : 's'} borrado${r.deleted === 1 ? '' : 's'}`); } catch (e) { toastErr(e); }
-      } }, '🗑 Borrar los leídos') : null);
-  }
-  drawHead({ unread: notif.unread, has_read: Object.values(notif.kinds || {}).some((k) => k.total > k.unread) });
-  clear(root,
-    h('div.page-head', h('div.title', h('div', h('h1', '🔔 Avisos'), h('div.muted.small', 'Avisos automáticos de las aplicaciones y traspasos entre centros.'))), head),
-    transfers.incoming.length ? h('section.card.card-pad', { style: { marginBottom: '14px' }, 'aria-labelledby': 'av-tr' },
-      h('h2', { id: 'av-tr' }, `⇄ Traspasos por aceptar (${transfers.incoming.length})`),
+  const list = listSection(notif, async (msg) => { after && after(); if (/hecho/i.test(msg || '') && dueRedraw) dueRedraw(); }, (data) => setCount('avisos', data.unread));
+  const duePane = h('section.card.due-card', { 'aria-labelledby': 'av-due' });
+  const trPane = h('div',
+    h('section.card.card-pad', { 'aria-labelledby': 'av-tr' },
+      h('h2', { id: 'av-tr' }, `Por aceptar (${transfers.incoming.length})`),
       h('p.muted.small', 'Te los envían otros centros. Al aceptarlos pasan a tu centro.'),
-      transfers.incoming.map((t) => transferRow(t, 'in', refresh))) : null,
-    list.el,
-    transfers.outgoing.length ? h('section.card.card-pad', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-out' },
-      h('h2', { id: 'av-out' }, `⇄ Traspasos enviados, esperando respuesta (${transfers.outgoing.length})`),
-      transfers.outgoing.map((t) => transferRow(t, 'out', refresh))) : null);
+      transfers.incoming.length ? transfers.incoming.map((t) => transferRow(t, 'in', refresh)) : h('p.muted', 'No tienes traspasos por aceptar.')),
+    h('section.card.card-pad', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-out' },
+      h('h2', { id: 'av-out' }, `Enviados, esperando respuesta (${transfers.outgoing.length})`),
+      transfers.outgoing.length ? transfers.outgoing.map((t) => transferRow(t, 'out', refresh)) : h('p.muted', 'No hay traspasos enviados pendientes.')),
+    h('p.muted.small', { style: { marginTop: '10px' } }, 'El centro de origen lo pide desde la ficha (cambiando el centro y guardando) y el de destino lo acepta aquí.'));
+  const panes = { avisos: list.el, vencimientos: duePane, traspasos: trPane };
+  const tabsEl = h('div.tabs.page-tabs', { role: 'tablist', 'aria-label': 'Avisos' }, TABS.map(([k, l]) => (btns[k] = h('button', {
+    role: 'tab', id: `avt-${k}`, 'aria-controls': `avp-${k}`, onclick: () => show(k),
+    onkeydown: (e) => { // flechas para moverse entre pestañas
+      const i = TABS.findIndex(([x]) => x === k);
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0]; show(n); btns[n].focus(); }
+    } }, label(k, l)))));
+  Object.entries(panes).forEach(([k, el]) => { el.id = `avp-${k}`; el.setAttribute('role', 'tabpanel'); el.setAttribute('aria-labelledby', `avt-${k}`); });
+  function show(k) {
+    tab = k;
+    for (const [x] of TABS) { btns[x].classList.toggle('active', x === k); btns[x].setAttribute('aria-selected', String(x === k)); btns[x].tabIndex = x === k ? 0 : -1; panes[x].hidden = x !== k; }
+    try { history.replaceState(null, '', `#/avisos${k === 'avisos' ? '' : '?tab=' + k}`); } catch { /* nada */ }
+    if (k === 'vencimientos' && !dueRedraw) {
+      renderDue(duePane, params.get('cal') === '1' ? 'calendar' : null, () => list.reload(), (n) => setCount('vencimientos', n)).then((d) => { dueRedraw = d; });
+    }
+  }
+  clear(root,
+    h('div.page-head', h('div.title', h('div', h('h1', '🔔 Avisos'), h('div.muted.small', 'Mensajes recibidos, fechas que vencen y traspasos entre centros.')))),
+    tabsEl, list.el, duePane, ...(hasTransfers ? [trPane] : []));
   liveList = list;
-  // próximos vencimientos (ITV, seguros…): lista o calendario
-  const dueBox = h('section.card.due-card', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-due' });
-  list.el.after(dueBox); // primero los avisos; debajo, los vencimientos
-  dueRedraw = await renderDue(dueBox, params.get('cal') === '1' ? 'calendar' : null, () => list.reload());
-  if (params.get('cal') === '1') dueBox.scrollIntoView({ block: 'start' });
+  show(tab);
 }
 /** Llegan avisos nuevos: si se está viendo la página, se actualiza el listado (sin mover nada). */
 export function avisosChanged() {
   if (liveList && liveList.el.isConnected && /^#\/(avisos|traspasos)/.test(location.hash)) liveList.reload();
 }
 
-/** Lista de avisos con filtros (sin leer / todos y tipo). Se actualiza sola, sin recargar la página ni perder el foco. */
-const flt = { unread: false, kind: '' };
+/** Lista de avisos (sin leer / todos). Se actualiza sola, sin recargar la página ni perder el foco. */
+const flt = { unread: false };
 function listSection(first, onChanged, onData) {
   const sec = h('section.card.card-pad', { 'aria-labelledby': 'av-list' });
-  const KINDS = { '': 'Todos los tipos', date: '📅 Vencimientos', rule: '🔔 Altas y cambios', transfer: '⇄ Traspasos' };
   let rows = h('div');
   const draw = (notif) => {
     const k = notif.kinds || {};
+    const hasRead = Object.values(k).some((x) => x.total > x.unread);
     const seg = h('div.seg', { role: 'group', 'aria-label': 'Mostrar' },
       h('button', { class: flt.unread ? 'on' : '', 'aria-pressed': String(flt.unread), onclick: () => { flt.unread = true; reload(); } }, `Sin leer (${notif.unread})`),
-      h('button', { class: flt.unread ? '' : 'on', 'aria-pressed': String(!flt.unread), onclick: () => { flt.unread = false; reload(); } }, 'Todos'));
-    const kindSel = h('select', { 'aria-label': 'Tipo de aviso', style: { width: 'auto' }, onchange: (e) => { flt.kind = e.target.value; reload(); } },
-      Object.entries(KINDS).map(([v, l]) => h('option', { value: v, selected: flt.kind === v }, `${l}${v && k[v] ? ` (${k[v].unread ? k[v].unread + ' sin leer · ' : ''}${k[v].total})` : ''}`)));
-    const trIn = (state.transfers && state.transfers.incoming.length) || 0;
+      h('button', { class: flt.unread ? '' : 'on', 'aria-pressed': String(!flt.unread), onclick: () => { flt.unread = false; reload(); } }, `Todos (${Object.values(k).reduce((a, x) => a + x.total, 0)})`));
     rows = h('div', notif.items.length ? notif.items.map((n) => notifRow(n, (msg, id) => reload(msg, id), { full: true }))
-      : h('p.muted', flt.unread ? 'No tienes avisos sin leer.' : flt.kind ? 'No hay avisos de este tipo.' : 'No tienes avisos.'));
+      : h('p.muted', flt.unread ? 'No tienes avisos sin leer.' : 'No tienes avisos.'));
     clear(sec,
-      h('div.row', { style: { flexWrap: 'wrap', gap: '8px', marginBottom: '6px' } }, h('h2', { id: 'av-list', style: { flex: 1, margin: 0 } }, 'Avisos'), seg, kindSel),
-      trIn ? h('p.small.muted', { style: { margin: '0 0 6px' } }, `El número del menú suma también ${trIn === 1 ? 'el traspaso' : `los ${trIn} traspasos`} por aceptar (arriba).`) : null,
+      h('div.row', { style: { flexWrap: 'wrap', gap: '8px', marginBottom: '6px' } }, h('h2', { id: 'av-list', style: { flex: 1, margin: 0 } }, 'Avisos recibidos'), seg,
+        notif.unread ? h('button.btn.sm', { onclick: async () => { await api('/notifications/read-all', { method: 'POST' }).catch(toastErr); reload('Todos marcados como leídos'); } }, '✓ Marcar todo como leído') : null,
+        hasRead ? h('button.btn.sm.ghost', { onclick: async () => {
+          try { const r = await api('/notifications/clear-read', { method: 'POST' }); reload(`${r.deleted} aviso${r.deleted === 1 ? '' : 's'} leído${r.deleted === 1 ? '' : 's'} borrado${r.deleted === 1 ? '' : 's'}`); } catch (e) { toastErr(e); }
+        } }, '🗑 Borrar los leídos') : null),
       rows,
-      h('p.muted.small', '«✓ Leído» lo quita de tus pendientes (solo para ti). En los vencimientos, «✔ Hecho» lo finaliza para todos: deja de avisar. 🗑 lo borra. Los leídos se borran solos a los 6 meses.'));
-    onData && onData({ unread: notif.unread, has_read: Object.values(k).some((x) => x.total > x.unread) });
+      h('p.muted.small', '«✓ Leído» lo quita de tus pendientes (solo para ti). En los vencimientos, «✔ Hecho» lo finaliza para todos: deja de avisar. 🗑 lo borra. Los leídos se borran solos a los 6 meses. Las fechas pendientes completas están en la pestaña «📅 Vencimientos».'));
+    onData && onData({ unread: notif.unread });
   };
   /**
    * Recarga el listado. Si viene de una acción sobre un aviso (`id`), el foco pasa a ese aviso o al siguiente,
@@ -130,7 +152,7 @@ function listSection(first, onChanged, onData) {
     const pos = id ? ids.indexOf(id) : -1;
     const hadFocus = sec.contains(document.activeElement);
     const y = window.scrollY;
-    try { draw(await api(`/notifications?limit=200${flt.unread ? '&unread=1' : ''}${flt.kind ? '&kind=' + flt.kind : ''}`)); } catch (e) { return toastErr(e); }
+    try { draw(await api(`/notifications?limit=200${flt.unread ? '&unread=1' : ''}`)); } catch (e) { return toastErr(e); }
     window.scrollTo(0, y);
     if (id && hadFocus) {
       const all = [...rows.querySelectorAll('.notif-row')];
@@ -141,7 +163,7 @@ function listSection(first, onChanged, onData) {
     if (msg) announce(msg);
     onChanged && onChanged(msg);
   }
-  if (flt.unread || flt.kind) reload(); else draw(first);
+  draw(first);
   return { el: sec, reload };
 }
 
@@ -161,7 +183,7 @@ async function doneSection(after) {
         try { await api('/apps/_due/undo', { method: 'POST', body: { rule_id: x.rule_id, record_id: x.record_id, due: x.due } }); toast('Vuelve a estar pendiente', 'ok'); after(); } catch (e) { toastErr(e); }
       } }, 'Deshacer') : null))));
 }
-async function renderDue(box, forceView, onDone) {
+async function renderDue(box, forceView, onDone, onCount) {
   let view = forceView || 'list';
   try { view = forceView || localStorage.getItem('dueView') || 'list'; } catch { /* nada */ }
   let month = iso(new Date()).slice(0, 7);
@@ -175,6 +197,7 @@ async function renderDue(box, forceView, onDone) {
       const today = new Date();
       const r = await api(`/apps/_due?from=${iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 30))}&to=${iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90))}`).catch(() => ({ items: [] }));
       const over = r.items.filter((x) => x.days < 0); const next = r.items.filter((x) => x.days >= 0);
+      onCount && onCount(r.items.length);
       clear(box, h('div.cal-head', h('h2', { id: 'av-due' }, '📅 Vencimientos'), seg),
         h('div.card-pad',
           over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over, () => { draw(); onDone && onDone(); }))] : null,

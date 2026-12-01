@@ -137,7 +137,7 @@ export async function renderHomeDashboard(content, ctx) {
     clear(body, h('div.card.card-pad',
       h('div.row', h('h2', { style: { flex: 1 } }, `📅 ${w.title || `Vencimientos en los próximos ${days} días`}${r.items.length ? ` (${r.items.length})` : ''}`), h('a.btn.sm', { href: '#/avisos?cal=1' }, 'Calendario')),
       r.items.length ? h('div.due-list', dueGroups(r.items.slice(0, 12), () => fillDue(w, body))) : h('p.muted', 'Nada vence en ese plazo.'),
-      r.items.length > 12 ? h('a.small', { href: '#/avisos?cal=1' }, `Ver los ${r.items.length} →`) : null));
+      r.items.length > 12 ? h('a.small', { href: '#/avisos?tab=vencimientos' }, `Ver los ${r.items.length} →`) : null));
   }
 
   async function addWidget() {

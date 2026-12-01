@@ -652,3 +652,5 @@ span.catalog-pick { cursor: default; }
 .notif-row.done strong { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 760px) { .notif-row { grid-template-columns: auto 1fr; } .notif-row > .btn-group { grid-column: 2; justify-content: flex-start; } }
 .notif-row.gone strong { color: var(--muted); }
+.page-tabs { padding: 0; margin: 0 0 14px; }
+.page-tabs button { font-size: 1rem; padding: 10px 14px; }
