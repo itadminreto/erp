@@ -94,10 +94,14 @@ const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.i
  */
 async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
   if (!KEY_RE.test(rule.date_field)) return [];
+  const dj = (a) => `LEFT(JSON_VALUE(${a}.data, '$.${rule.date_field}'), 10)`;
+  // «solo el más reciente de cada vehículo»: se descartan los que tienen otro hermano con una fecha posterior
+  const latest = rule.latest_only && rule.parent_app_id ? `AND NOT EXISTS (SELECT 1 FROM records s WHERE s.app_id = r.app_id AND s.parent_id = r.parent_id
+      AND s.deleted_at IS NULL AND s.id <> r.id AND (${dj('s')} > ${dj('r')} OR (${dj('s')} = ${dj('r')} AND s.id > r.id)))` : '';
   const rows = await all(`SELECT r.id, r.number, r.company_id, r.center_id, r.parent_id, r.created_by, r.data, c.name center_name,
       LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) due
     FROM records r LEFT JOIN centers c ON c.id = r.center_id
-    WHERE r.app_id = ? AND r.deleted_at IS NULL AND LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) BETWEEN ? AND ? AND ${extraSql}
+    WHERE r.app_id = ? AND r.deleted_at IS NULL AND LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) BETWEEN ? AND ? AND ${extraSql} ${latest}
     ORDER BY due, r.id LIMIT 2000`, rule.app_id, from, to, ...extraParams);
   const closed = closedOf(rule);
   const out = [];
@@ -109,7 +113,9 @@ async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
   }
   // título del registro (y del padre en los subapartados: «Documento que vence: vehículo 1234 ABC»)
   const parentApp = rule.parent_app_id ? await get('SELECT `key`, name, icon, title_field FROM apps WHERE id = ?', rule.parent_app_id) : null;
+  const fl = await get('SELECT label FROM fields WHERE app_id = ? AND `key` = ?', rule.app_id, rule.date_field);
   for (const r of out) {
+    r.field_label = fl ? fl.label : rule.date_field;
     r.title = String(r.data[rule.title_field] || `Nº ${r.number}`);
     if (parentApp && r.parent_id) {
       const p = await get('SELECT number, data FROM records WHERE id = ?', r.parent_id);
@@ -155,7 +161,7 @@ async function runDateRules(now = new Date()) {
       sent += await notify(to, {
         company_id: r.company_id, app_id: rule.app_id, record_id: r.id, kind: 'date',
         title: `${rule.name}: ${who}`,
-        body: [left === 0 ? `Vence hoy (${fmtEs(r.due)})` : `Vence el ${fmtEs(r.due)} (en ${left} día${left === 1 ? '' : 's'})`,
+        body: [`${r.field_label}: ${left === 0 ? `vence hoy (${fmtEs(r.due)})` : `vence el ${fmtEs(r.due)} (en ${left} día${left === 1 ? '' : 's'})`}`,
           r.parent_title ? r.title : '', r.center_name ? `Centro: ${r.center_name}` : ''].filter(Boolean).join(' · '),
         link_app: r.link_app, link_record: r.link_record,
       }, { email: !!rule.email });

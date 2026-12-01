@@ -345,6 +345,8 @@ router.get('/_due', wrap(async (req, res) => {
     for (const r of await notify.dueRecords(rule, from, to, `r.company_id = ? AND ${f.sql}`, [req.companyId, ...f.params])) {
       items.push({ date: r.due, rule: rule.name, rule_id: rule.id, app_key: rule.app_key, app_name: rule.app_name, app_icon: (r.parent_app && r.parent_app.icon) || rule.app_icon,
         title: r.parent_title ? `${r.parent_title} · ${r.title}` : r.title, center: r.center_name || '', link_app: r.link_app, link_record: r.link_record,
+        // para agrupar por registro padre (vehículo) y explicar qué vence
+        main_title: r.parent_title || r.title, item_title: r.parent_title ? r.title : '', sub_app: r.parent_app ? rule.app_name : '', field_label: r.field_label,
         days: notify.daysBetween(today, r.due) });
     }
   }

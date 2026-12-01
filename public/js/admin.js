@@ -368,6 +368,8 @@ export async function renderAppsAdmin(root, onChange) {
         h('div.field', h('label', { for: 'ru-df' }, 'Fecha que se vigila'), dateFieldsA.length ? df : h('p.muted.small', 'Esta aplicación no tiene campos de fecha.')),
         h('div.field', h('label', { for: 'ru-days' }, 'Avisar con estos días de antelación'), days,
           h('div.help', 'Avisa al entrar en ese plazo y otra vez el mismo día. Los registros cerrados (p. ej. vehículos de baja) no avisan.')));
+      const latest = h('input', { type: 'checkbox', checked: rule ? !!rule.latest_only : true });
+      if (a.parent_app_id) dateBox.append(h('label.check', latest, 'Solo el más reciente de cada registro principal (p. ej. de cada vehículo): al añadir uno nuevo, el anterior deja de avisar'));
       const syncEv = () => { dateBox.hidden = event.value !== 'date'; };
       event.addEventListener('change', syncEv); syncEv();
       const toCenter = h('input', { type: 'checkbox', checked: rule ? !!rule.to_center : true });
@@ -388,7 +390,7 @@ export async function renderAppsAdmin(root, onChange) {
           h('label.check', active, 'Activo'),
           h('p.muted.small', 'Quien hace el cambio no recibe el aviso. En una modificación solo avisa cuando la condición pasa a cumplirse.')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-          const body = { name: name.value, event: event.value, date_field: df.value, days_before: Number(days.value), cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
+          const body = { name: name.value, event: event.value, date_field: df.value, days_before: Number(days.value), latest_only: !!a.parent_app_id && latest.checked, cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
             roles: [...roleSel.selectedOptions].map((o) => Number(o.value)), users: [...userSel.selectedOptions].map((o) => Number(o.value)), email: email.checked, active: active.checked };
           try {
             if (rule) await api(`/admin/rules/${rule.id}`, { method: 'PUT', body }); else await api(`/admin/apps/${a.id}/rules`, { method: 'POST', body });
@@ -405,7 +407,7 @@ export async function renderAppsAdmin(root, onChange) {
         h('p.muted.small', 'Cuando se da de alta o cambia un registro que cumple la condición, o cuando se acerca una fecha (ITV, seguro…), avisa en la campana 🔔 (y por correo si se marca).'),
         list.length ? h('div.sort-list', list.map((r) => h('div.sort-item', { class: r.active ? '' : 'inactive' },
           h('span', { 'aria-hidden': 'true' }, r.event === 'date' ? '📅' : '🔔'),
-          h('div.grow', h('strong', r.name), h('div.muted.small', [r.event === 'date' ? `${r.days_before} días antes de ${fLabel(r.date_field)}` : EV[r.event], r.cond_field ? ` · si ${fLabel(r.cond_field)} = ${r.cond_value}` : '', ' · a ',
+          h('div.grow', h('strong', r.name), h('div.muted.small', [r.event === 'date' ? `${r.days_before} días antes de ${fLabel(r.date_field)}${r.latest_only ? ' (solo el más reciente)' : ''}` : EV[r.event], r.cond_field ? ` · si ${fLabel(r.cond_field)} = ${r.cond_value}` : '', ' · a ',
             [r.to_center ? 'usuarios del centro' : '', r.roles.length ? `${r.roles.length} rol(es)` : '', r.users.length ? `${r.users.length} usuario(s)` : ''].filter(Boolean).join(', '),
             r.email ? ' · también por correo' : '', r.active ? '' : ' · DESACTIVADO'].join(''))),
           h('button.btn.sm', { onclick: () => editRule(r) }, 'Editar'),

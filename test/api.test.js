@@ -1212,7 +1212,7 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { itv_proxima: d(0) } });
   await admin.call('POST', '/admin/date-rules/run');
   const today = (await av1.call('GET', '/notifications')).body.items.filter((x) => /8888 ITV/.test(x.title));
-  assert.equal(today.length, 2); assert.match(today[0].body, /Vence hoy/);
+  assert.equal(today.length, 2); assert.match(today[0].body, /Próxima ITV: vence hoy/);
   // documento que vence (subapartado): título con el vehículo
   await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Seguro / póliza', descripcion: 'Póliza 2027', vencimiento: d(3), archivos: [{ data: 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64'), name: 'p.pdf' }] } });
   await admin.call('POST', '/admin/date-rules/run');
@@ -1250,4 +1250,34 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   assert.equal((await lk.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'count' })).status, 403);
   assert.ok(!(await lk.call('GET', '/apps/_home/sources')).body.some((a) => a.key === 'vehiculos'));
   assert.deepEqual((await av1.call('PUT', '/apps/_home', { reset: true })).body, { widgets: null });
+});
+
+test('vencimientos en subapartados: qué fecha vence, agrupables por vehículo y «solo el más reciente»', async () => {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rev = apps.find((a) => a.key === 'vehiculos_revisiones');
+  await admin.call('POST', `/admin/apps/${rev.id}/fields`, { label: 'Próxima revisión', key: 'fecha_proxima', type: 'date' });
+  const rr = await admin.call('POST', `/admin/apps/${rev.id}/rules`, { name: 'Próximas fechas', event: 'date', date_field: 'fecha_proxima', days_before: 30, to_center: true, latest_only: false });
+  assert.equal(rr.status, 201);
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '0140 DRY', estado: 'Activo' } })).body;
+  const mk = (desc, f) => admin.call('POST', '/apps/vehiculos_revisiones/records', { parent_id: v.id, data: { fecha: d(-10), descripcion: desc, fecha_proxima: f } });
+  await mk('se cambian las bujías', d(5)); await mk('cambio de aceite', d(20));
+  const get = async () => (await admin.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.filter((x) => x.main_title === '0140 DRY');
+  let items = await get();
+  assert.equal(items.length, 2, 'una por revisión');
+  assert.equal(items[0].field_label, 'Próxima revisión');
+  assert.equal(items[0].sub_app, 'Revisiones');
+  assert.equal(items[0].item_title, 'se cambian las bujías');
+  assert.ok(items.every((x) => x.link_app === 'vehiculos' && x.link_record === v.id), 'se agrupan por vehículo');
+  // solo la más reciente: la revisión nueva sustituye a la anterior
+  await admin.call('PUT', `/admin/rules/${rr.body.id}`, { name: 'Próximas fechas', event: 'date', date_field: 'fecha_proxima', days_before: 30, to_center: true, latest_only: true });
+  items = await get();
+  assert.deepEqual(items.map((x) => x.item_title), ['cambio de aceite']);
+  const rules = (await admin.call('GET', `/admin/apps/${rev.id}/rules`)).body;
+  assert.equal(rules.find((x) => x.id === rr.body.id).latest_only, 1);
+  // el aviso de la campana dice qué fecha vence
+  await admin.call('POST', '/admin/date-rules/run');
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123');
+  const n = (await av1.call('GET', '/notifications')).body.items.find((x) => /^Próximas fechas: vehículo 0140 DRY/.test(x.title));
+  assert.match(n.body, /^Próxima revisión: vence el .* \(en 20 días\) · cambio de aceite/);
 });

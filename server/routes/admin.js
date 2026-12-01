@@ -544,7 +544,7 @@ async function ruleInput(req, appId) {
   if (condField && !fields.some((f) => f.key === condField)) throw httpError(400, 'Campo de la condición no válido');
   const ids = (v) => JSON.stringify([...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))]);
   const out = { name, event: b.event, cond_field: condField, cond_value: condField ? String(b.cond_value ?? '').slice(0, 200) : null,
-    date_field: dateField, days_before: daysBefore,
+    date_field: dateField, days_before: daysBefore, latest_only: b.event === 'date' ? bool(b.latest_only) : 0,
     to_center: bool(b.to_center), roles: ids(b.roles), users: ids(b.users), email: bool(b.email), active: 'active' in b ? bool(b.active) : 1 };
   if (!out.to_center && out.roles === '[]' && out.users === '[]') throw httpError(400, 'Elige a quién avisar');
   return out;

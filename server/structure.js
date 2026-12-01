@@ -24,7 +24,7 @@ async function exportStructure(appId) {
     })),
     reports: (await all('SELECT name, config FROM app_reports WHERE app_id = ? AND deleted_at IS NULL ORDER BY sort, name', app.id)).map((r) => ({ name: r.name, config: parse(r.config, {}) })),
     // avisos automáticos (sin roles ni usuarios concretos, que dependen de cada instalación)
-    rules: (await all('SELECT name, event, cond_field, cond_value, date_field, days_before, to_center, email, active FROM notify_rules WHERE app_id = ? ORDER BY id', app.id)),
+    rules: (await all('SELECT name, event, cond_field, cond_value, date_field, days_before, latest_only, to_center, email, active FROM notify_rules WHERE app_id = ? ORDER BY id', app.id)),
   });
   const out = { format: FORMAT, version: 1, exported_at: new Date().toISOString(), app: await one(a) };
   out.app.children = [];
@@ -122,9 +122,9 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
       if (!r || !r.name || !['create', 'update', 'any', 'date'].includes(r.event)) continue;
       if (r.event === 'date' && !KEY_RE.test(r.date_field || '')) continue;
       if (await get('SELECT id FROM notify_rules WHERE app_id = ? AND name = ?', app.id, r.name)) continue;
-      await run('INSERT INTO notify_rules (app_id, name, event, cond_field, cond_value, date_field, days_before, to_center, email, active, roles, users) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+      await run('INSERT INTO notify_rules (app_id, name, event, cond_field, cond_value, date_field, days_before, latest_only, to_center, email, active, roles, users) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
         app.id, String(r.name).slice(0, 150), r.event, r.cond_field || null, r.cond_value ?? null, r.event === 'date' ? r.date_field : null,
-        Math.min(Math.max(Number(r.days_before) || 0, 0), 365), r.to_center ? 1 : 0, r.email ? 1 : 0, r.active === 0 ? 0 : 1, '[]', '[]');
+        Math.min(Math.max(Number(r.days_before) || 0, 0), 365), r.latest_only ? 1 : 0, r.to_center ? 1 : 0, r.email ? 1 : 0, r.active === 0 ? 0 : 1, '[]', '[]');
       summary.rules_added = (summary.rules_added || 0) + 1;
     }
     // informes que no existan con ese nombre

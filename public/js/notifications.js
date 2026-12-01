@@ -1,7 +1,7 @@
 // Avisos (campana): avisos automáticos de las apps (p. ej. «Multa: vehículo 1234 ABC») y traspasos por aceptar.
 import { api, h, clear, toast, toastErr, fmtDateTime, announce, modal } from './core.js';
 import { row as transferRow } from './transfers.js';
-import { dueRow, openDue } from './home.js';
+import { dueGroups, dueWhen, openDue } from './home.js';
 
 /** Abre el registro del aviso (y lo marca como leído). */
 async function openNotif(n) {
@@ -80,9 +80,9 @@ async function renderDue(box, forceView) {
       const over = r.items.filter((x) => x.days < 0); const next = r.items.filter((x) => x.days >= 0);
       clear(box, h('div.cal-head', h('h2', { id: 'av-due' }, '📅 Vencimientos'), seg),
         h('div.card-pad',
-          over.length ? [h('h3', `Vencidos en el último mes (${over.length})`), h('div.due-list', over.map(dueRow))] : null,
+          over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over))] : null,
           h('h3', `Próximos 90 días (${next.length})`),
-          next.length ? h('div.due-list', next.map(dueRow)) : h('p.muted', 'Nada vence en los próximos 90 días.'),
+          next.length ? h('div.due-list', dueGroups(next)) : h('p.muted', 'Nada vence en los próximos 90 días.'),
           h('p.muted.small', 'Salen de los avisos por fecha de cada aplicación (p. ej. Próxima ITV, Vencimiento del seguro). No incluyen registros cerrados o dados de baja.')));
       return;
     }
@@ -94,7 +94,7 @@ async function renderDue(box, forceView) {
     const map = {}; for (const it of r.items) (map[it.date] = map[it.date] || []).push(it);
     const today = iso(new Date());
     const shift = (n) => { const d = new Date(y, m - 1 + n, 1); month = iso(d).slice(0, 7); draw(); };
-    const chip = (it) => h('button.cal-ev', { class: it.days < 0 ? 'over' : '', style: { '--c': colorOf(it.rule) }, title: `${it.rule}: ${it.title}${it.center ? ' · ' + it.center : ''}`, onclick: () => openDue(it) }, `${it.title}`);
+    const chip = (it) => h('button.cal-ev', { class: it.days < 0 ? 'over' : '', style: { '--c': colorOf(it.rule) }, title: `${it.title} — ${it.field_label || it.rule}: ${it.date.split('-').reverse().join('/')} (${dueWhen(it).toLowerCase()})${it.center ? ' · ' + it.center : ''}`, onclick: () => openDue(it) }, `${it.title}`);
     const monthName = first.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
     const MAX = 4;
     const grid = h('div.cal-grid', DOW.map((d) => h('div.cal-dow', d)), days.map((d) => {
@@ -102,7 +102,7 @@ async function renderDue(box, forceView) {
       return h('div.cal-day', { role: 'group', 'aria-label': `${d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}: ${list.length ? list.length + ' vencimiento' + (list.length === 1 ? '' : 's') : 'nada'}`,
         class: [d.getMonth() !== m - 1 ? 'out' : '', k === today ? 'today' : '', d.getDay() % 6 === 0 ? 'we' : ''].join(' ') },
       h('div.cal-num', { 'aria-hidden': 'true' }, d.getDate()), list.slice(0, MAX).map(chip),
-      list.length > MAX ? h('button.cal-more', { onclick: () => { const mm = modal({ title: k.split('-').reverse().join('/'), size: 'sm', content: h('div.stack', { style: { gap: '6px' } }, list.map((it) => h('button.cal-ev', { style: { '--c': colorOf(it.rule) }, onclick: () => { mm.close(); openDue(it); } }, `${it.rule}: ${it.title}`))) }); } }, `+${list.length - MAX} más`) : null);
+      list.length > MAX ? h('button.cal-more', { onclick: () => { const mm = modal({ title: k.split('-').reverse().join('/'), size: 'sm', content: h('div.stack', { style: { gap: '6px' } }, list.map((it) => h('button.cal-ev', { style: { '--c': colorOf(it.rule) }, onclick: () => { mm.close(); openDue(it); } }, `${it.title} — ${it.field_label || it.rule}`))) }); } }, `+${list.length - MAX} más`) : null);
     }));
     const inMonth = days.filter((d) => d.getMonth() === m - 1 && map[iso(d)]);
     const agenda = h('div.cal-agenda', inMonth.length ? inMonth.map((d) => h('div.cal-agenda-day',

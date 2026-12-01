@@ -499,6 +499,8 @@ async function init() {
   // Avisos por fecha (ITV, seguro…): campo fecha y días de antelación; registro de los ya enviados
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS date_field VARCHAR(50) NULL');
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS days_before INT NOT NULL DEFAULT 30');
+  // en subapartados: solo cuenta el registro con la fecha más reciente de cada registro padre (las anteriores quedan sustituidas)
+  await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS latest_only TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query(`CREATE TABLE IF NOT EXISTS notify_sent (
     rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL, stage VARCHAR(5) NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

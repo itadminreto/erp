@@ -643,3 +643,6 @@ span.catalog-pick { cursor: default; }
 .due-row .chip { white-space: nowrap; }
 .due-card h3 { font-size: .9rem; margin: 6px 0 2px; color: var(--muted); }
 @media (max-width: 760px) { .due-row { flex-wrap: wrap; } .due-row .chip { margin-left: 34px; } }
+.due-items { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
+.due-items li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.due-items .chip { min-width: 128px; justify-content: center; }

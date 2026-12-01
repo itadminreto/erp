@@ -136,7 +136,7 @@ export async function renderHomeDashboard(content, ctx) {
     const r = await api(`/apps/_due?from=${iso(today)}&to=${iso(to)}`);
     clear(body, h('div.card.card-pad',
       h('div.row', h('h2', { style: { flex: 1 } }, `📅 ${w.title || `Vencimientos en los próximos ${days} días`}${r.items.length ? ` (${r.items.length})` : ''}`), h('a.btn.sm', { href: '#/avisos?cal=1' }, 'Calendario')),
-      r.items.length ? h('div.due-list', r.items.slice(0, 12).map(dueRow)) : h('p.muted', 'Nada vence en ese plazo.'),
+      r.items.length ? h('div.due-list', dueGroups(r.items.slice(0, 12))) : h('p.muted', 'Nada vence en ese plazo.'),
       r.items.length > 12 ? h('a.small', { href: '#/avisos?cal=1' }, `Ver los ${r.items.length} →`) : null));
   }
 
@@ -226,15 +226,29 @@ export async function renderHomeDashboard(content, ctx) {
   draw();
 }
 
-/** Fila de un vencimiento (inicio y Avisos). */
-export function dueRow(it) {
-  const cls = it.days < 0 ? 'danger' : it.days <= 7 ? 'warn' : '';
-  const when = it.days === 0 ? 'hoy' : it.days < 0 ? `hace ${-it.days} día${it.days === -1 ? '' : 's'}` : `en ${it.days} día${it.days === 1 ? '' : 's'}`;
-  return h('div.due-row',
-    h('span.ico', { 'aria-hidden': 'true' }, it.app_icon || '📅'),
-    h('div.grow', h('a', { href: '#/app/' + it.link_app, onclick: (e) => { e.preventDefault(); openDue(it); } }, h('strong', it.title)),
-      h('div.muted.small', `${it.rule}${it.center ? ' · ' + it.center : ''}`)),
-    h('span.chip', { class: cls, title: fmtDate(it.date) }, `${fmtDate(it.date)} · ${when}`));
+/** Texto claro del vencimiento: «Vence hoy», «Vence en 11 días», «Venció hace 3 días». */
+export const dueWhen = (it) => (it.days === 0 ? 'Vence hoy' : it.days < 0 ? `Venció hace ${-it.days} día${it.days === -1 ? '' : 's'}` : `Vence en ${it.days} día${it.days === 1 ? '' : 's'}`);
+const dueCls = (it) => (it.days < 0 ? 'danger' : it.days <= 7 ? 'warn' : '');
+
+/**
+ * Vencimientos agrupados por registro (un vehículo con varias fechas sale una sola vez, con cada fecha debajo).
+ * Cada línea dice qué vence (campo y apartado), cuándo y la fecha.
+ */
+export function dueGroups(items) {
+  const groups = new Map();
+  for (const it of items) {
+    const k = `${it.link_app}:${it.link_record}`;
+    if (!groups.has(k)) groups.set(k, { first: it, list: [] });
+    groups.get(k).list.push(it);
+  }
+  return [...groups.values()].map(({ first, list }) => h('div.due-row',
+    h('span.ico', { 'aria-hidden': 'true' }, first.app_icon || '📅'),
+    h('div.grow',
+      h('div', h('a', { href: '#/app/' + first.link_app, onclick: (e) => { e.preventDefault(); openDue(first); } }, h('strong', first.main_title || first.title)),
+        first.center ? h('span.muted.small', ` · ${first.center}`) : null),
+      h('ul.due-items', list.map((it) => h('li', { title: `Aviso «${it.rule}»` },
+        h('span.chip', { class: dueCls(it) }, dueWhen(it)), ' ',
+        h('span', h('strong', fmtDate(it.date)), ` · ${it.field_label || it.rule}`, it.sub_app ? h('span.muted', ` (${it.sub_app}${it.item_title ? ': ' + it.item_title : ''})`) : null),))))));
 }
 export function openDue(it) {
   try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.link_app, id: it.link_record })); } catch { /* nada */ }
