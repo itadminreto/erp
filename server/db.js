@@ -506,12 +506,18 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (rule_id, record_id, due, stage)
   )`);
-  // vencimientos marcados como hechos (dejan de salir y de avisar; si la fecha cambia, vuelve a contar la nueva)
+  // avisos de vencimiento: de qué regla y fecha son (para poder finalizarlos desde la campana)
+  await pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS rule_id INT NULL');
+  await pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS due VARCHAR(10) NULL');
+  // vencimientos marcados como hechos (y avisos anteriores a guardar la regla y la fecha: se completan con lo enviado) (dejan de salir y de avisar; si la fecha cambia, vuelve a contar la nueva)
   await pool.query(`CREATE TABLE IF NOT EXISTS due_done (
     rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL,
     done_by INT NULL, done_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, note VARCHAR(300) NULL,
     PRIMARY KEY (rule_id, record_id, due)
   )`);
+  await pool.query(`UPDATE notifications n JOIN notify_sent s ON s.record_id = n.record_id
+      JOIN notify_rules r ON r.id = s.rule_id AND n.title LIKE CONCAT(r.name, ': %')
+    SET n.rule_id = s.rule_id, n.due = s.due WHERE n.kind = 'date' AND n.rule_id IS NULL`);
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

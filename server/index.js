@@ -115,10 +115,31 @@ app.put('/api/me', requireAuth, wrap(async (req, res) => {
 const notifScope = (req) => ['user_id = ? AND (company_id IS NULL OR company_id = ?)', [req.user.id, req.companyId || 0]];
 app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   const [w, p] = notifScope(req);
-  const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon FROM notifications n LEFT JOIN apps a ON a.id = n.app_id
-    WHERE ${w.replace(/user_id|company_id/g, (m) => 'n.' + m)} ORDER BY n.id DESC LIMIT ?`, ...p, Math.min(Number(req.query.limit) || 50, 200));
+  const nw = w.replace(/user_id|company_id/g, (m) => 'n.' + m);
+  // filtros: solo sin leer y tipo (date = vencimientos, rule = altas y cambios, transfer = traspasos)
+  const extra = []; const ep = [];
+  if (req.query.unread === '1') extra.push('n.read_at IS NULL');
+  if (['date', 'rule', 'transfer'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
+  const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
+      (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done
+    FROM notifications n LEFT JOIN apps a ON a.id = n.app_id
+    WHERE ${nw}${extra.map((x) => ' AND ' + x).join('')} ORDER BY n.id DESC LIMIT ?`, ...p, ...ep, Math.min(Number(req.query.limit) || 50, 300));
+  // vencimientos: datos para poder marcarlos como hechos desde aquí
+  const rules = Object.fromEntries((await require('./notify').dateRules()).map((r) => [r.id, r]));
+  const { ymd, daysBetween } = require('./notify');
+  for (const n of items) {
+    n.done = !!n.done;
+    const r = n.kind === 'date' && n.rule_id && rules[n.rule_id];
+    if (r && n.due && !n.done) {
+      const f = await get('SELECT label FROM fields WHERE app_id = ? AND `key` = ?', r.app_id, r.date_field);
+      n.due_item = { rule_id: r.id, rule: r.name, rec_id: n.record_id, app_key: r.app_key, date_field: r.date_field, date: n.due,
+        field_label: f ? f.label : r.date_field, main_title: n.title.replace(/^[^:]*:\s*/, ''), item_title: '', days: daysBetween(ymd(), n.due) };
+    }
+  }
   const unread = (await get(`SELECT COUNT(*) n FROM notifications WHERE ${w} AND read_at IS NULL`, ...p)).n;
-  res.json({ unread: Number(unread), items });
+  const kinds = Object.fromEntries((await all(`SELECT kind, COUNT(*) n, SUM(read_at IS NULL) u FROM notifications WHERE ${w} GROUP BY kind`, ...p))
+    .map((k) => [k.kind, { total: Number(k.n), unread: Number(k.u) }]));
+  res.json({ unread: Number(unread), kinds, items });
 }));
 app.get('/api/notifications/count', requireAuth, wrap(async (req, res) => {
   const [w, p] = notifScope(req);
@@ -128,6 +149,20 @@ app.get('/api/notifications/count', requireAuth, wrap(async (req, res) => {
 app.post('/api/notifications/:id/read', requireAuth, wrap(async (req, res) => {
   await run('UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND read_at IS NULL', Number(req.params.id), req.user.id);
   res.json({ ok: true });
+}));
+app.post('/api/notifications/:id/unread', requireAuth, wrap(async (req, res) => {
+  await run('UPDATE notifications SET read_at = NULL WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
+  res.json({ ok: true });
+}));
+app.delete('/api/notifications/:id', requireAuth, wrap(async (req, res) => {
+  await run('DELETE FROM notifications WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
+  res.json({ ok: true });
+}));
+/** Borra los avisos ya leídos (de esta empresa). */
+app.post('/api/notifications/clear-read', requireAuth, wrap(async (req, res) => {
+  const [w, p] = notifScope(req);
+  const r = await run(`DELETE FROM notifications WHERE ${w} AND read_at IS NOT NULL`, ...p);
+  res.json({ ok: true, deleted: r.changes });
 }));
 app.post('/api/notifications/read-all', requireAuth, wrap(async (req, res) => {
   const [w, p] = notifScope(req);

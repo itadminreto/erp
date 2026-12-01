@@ -1311,3 +1311,34 @@ test('vencimientos: marcar como hecho (deja de salir y de avisar), deshacer y pe
   await av1.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { itv_proxima: d(20) } });
   assert.equal((await find()).date, d(20));
 });
+
+test('gestión de avisos: filtros, finalizar un vencimiento desde la campana, no leído, borrar y borrar los leídos', async () => {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123');
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '5151 GST', estado: 'Activo', seguro_vencimiento: d(6) } })).body;
+  await admin.call('POST', '/admin/date-rules/run');
+  let r = (await av1.call('GET', '/notifications?unread=1&kind=date')).body;
+  assert.ok(r.items.every((n) => n.kind === 'date' && !n.read_at));
+  assert.ok(r.kinds.date.total >= 1);
+  const n = r.items.find((x) => /5151 GST/.test(x.title));
+  assert.equal(n.due, d(6));
+  assert.ok(n.due_item && n.due_item.rec_id === v.id && n.due_item.field_label === 'Vencimiento seguro' && n.due_item.days === 6);
+  // finalizar desde el aviso
+  await av1.call('POST', '/apps/_due/done', { rule_id: n.due_item.rule_id, record_id: v.id, due: n.due });
+  const after = (await av1.call('GET', '/notifications?kind=date')).body.items.find((x) => x.id === n.id);
+  assert.equal(after.done, true); assert.ok(after.read_at); assert.equal(after.due_item, undefined);
+  assert.ok(!(await av1.call('GET', '/notifications?unread=1')).body.items.some((x) => x.id === n.id));
+  // no leído, borrar uno y borrar los leídos
+  await av1.call('POST', `/notifications/${n.id}/unread`);
+  assert.ok((await av1.call('GET', '/notifications?unread=1')).body.items.some((x) => x.id === n.id));
+  await av1.call('DELETE', `/notifications/${n.id}`);
+  assert.ok(!(await av1.call('GET', '/notifications?limit=300')).body.items.some((x) => x.id === n.id));
+  await av1.call('POST', '/notifications/read-all');
+  const cl = (await av1.call('POST', '/notifications/clear-read')).body;
+  assert.ok(cl.deleted >= 1);
+  assert.equal((await av1.call('GET', '/notifications')).body.items.length, 0);
+  // solo los suyos
+  const adminCount = (await admin.call('GET', '/notifications?limit=300')).body.items.length;
+  await av1.call('DELETE', '/notifications/1');
+  assert.equal((await admin.call('GET', '/notifications?limit=300')).body.items.length, adminCount);
+});

@@ -10,9 +10,9 @@ const plain = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').to
 async function notify(userIds, n, { email = false } = {}) {
   const ids = [...new Set(userIds.map(Number).filter(Boolean))];
   for (const uid of ids) {
-    await run(`INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title, body, link_app, link_record) VALUES (?,?,?,?,?,?,?,?,?)`,
+    await run(`INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title, body, link_app, link_record, rule_id, due) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       uid, n.company_id || null, n.app_id || null, n.record_id || null, n.kind || 'rule', String(n.title).slice(0, 300), String(n.body || '').slice(0, 1000),
-      n.link_app || null, n.link_record || null);
+      n.link_app || null, n.link_record || null, n.rule_id || null, n.due || null);
   }
   if (email && ids.length) {
     // por correo, sin bloquear el guardado (si falla el SMTP solo queda en el registro del servidor)
@@ -160,7 +160,7 @@ async function runDateRules(now = new Date()) {
       if (!to.length) continue;
       const who = r.parent_title ? `${r.parent_app.name.replace(/s$/, '').toLowerCase()} ${r.parent_title}` : r.title;
       sent += await notify(to, {
-        company_id: r.company_id, app_id: rule.app_id, record_id: r.id, kind: 'date',
+        company_id: r.company_id, app_id: rule.app_id, record_id: r.id, kind: 'date', rule_id: rule.id, due: r.due,
         title: `${rule.name}: ${who}`,
         body: [`${r.field_label}: ${left === 0 ? `vence hoy (${fmtEs(r.due)})` : `vence el ${fmtEs(r.due)} (en ${left} día${left === 1 ? '' : 's'})`}`,
           r.parent_title ? r.title : '', r.center_name ? `Centro: ${r.center_name}` : ''].filter(Boolean).join(' · '),

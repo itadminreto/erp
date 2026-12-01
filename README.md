@@ -176,6 +176,11 @@ quedan leídos. Opcionalmente se pone ya la nueva fecha (se guarda en la ficha y
 Lo puede hacer quien puede modificar ese registro; queda en la auditoría y en «Hechos en los últimos 30 días», con «Deshacer».
 Cambiar la fecha en la ficha, o dar el registro de baja, también lo quita.
 
+**Gestionar los avisos de la campana** (🔔 Avisos): filtro «Sin leer / Todos» y por tipo (vencimientos, altas y cambios, traspasos).
+En cada aviso: «✔ Hecho» (solo vencimientos: lo finaliza para todos), «✓ Leído» / «No leído» (solo para uno mismo) y 🗑 borrar.
+Arriba, «Marcar todo como leído» y «Borrar los leídos». Los leídos se borran solos a los 6 meses.
+Las reglas (qué avisa y a quién) se configuran en Apps y campos → la aplicación → Avisos automáticos.
+
 ## Campos de otras aplicaciones (sin duplicar datos)
 
 En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app
