@@ -326,6 +326,143 @@ router.get('/_transfers/pending', wrap(async (req, res) => {
   res.json(out);
 }));
 
+/**
+ * Próximos vencimientos (los de las reglas de aviso por fecha: ITV, seguro…) que el usuario puede ver, entre `from` y `to`.
+ * Para el calendario de Avisos y el panel de inicio.
+ */
+router.get('/_due', wrap(async (req, res) => {
+  const notify = require('../notify');
+  if (!req.companyId) return res.json({ items: [] });
+  const D = /^\d{4}-\d{2}-\d{2}$/;
+  const today = notify.ymd();
+  const from = D.test(req.query.from || '') ? req.query.from : today;
+  const to = D.test(req.query.to || '') ? req.query.to : notify.ymd(new Date(), 60);
+  const items = [];
+  for (const rule of await notify.dateRules()) {
+    const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+    if (!g.view.length) continue;
+    const f = sqlFilter(g, 'view', req.user, 'r');
+    for (const r of await notify.dueRecords(rule, from, to, `r.company_id = ? AND ${f.sql}`, [req.companyId, ...f.params])) {
+      items.push({ date: r.due, rule: rule.name, rule_id: rule.id, app_key: rule.app_key, app_name: rule.app_name, app_icon: (r.parent_app && r.parent_app.icon) || rule.app_icon,
+        title: r.parent_title ? `${r.parent_title} · ${r.title}` : r.title, center: r.center_name || '', link_app: r.link_app, link_record: r.link_record,
+        days: notify.daysBetween(today, r.due) });
+    }
+  }
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  res.json({ from, to, items });
+}));
+
+// ---------- inicio configurable: paneles de cada usuario (totales, recuentos, vencimientos…) ----------
+const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'due', 'note'];
+const NUMERIC = ['number', 'decimal'];
+const GROUPABLE = ['select', 'lookup', 'user', 'center', 'group', 'checkbox', 'text'];
+/** Limpia la configuración de un panel (solo claves y valores conocidos). */
+function cleanWidget(w) {
+  if (!w || !HOME_TYPES.includes(w.type)) return null;
+  const s = (v, n = 100) => String(v ?? '').slice(0, n);
+  const o = { id: s(w.id || Math.random().toString(36).slice(2, 10), 20), type: w.type, size: ['sm', 'md', 'lg'].includes(w.size) ? w.size : (w.type === 'kpi' ? 'sm' : 'lg') };
+  if (w.title) o.title = s(w.title, 80);
+  if (w.type === 'kpi') {
+    Object.assign(o, { app: s(w.app, 60), metric: ['count', 'sum', 'avg', 'min', 'max'].includes(w.metric) ? w.metric : 'count', field: s(w.field, 50),
+      period: s(w.period, 12), date_field: s(w.date_field, 50), only_open: !!w.only_open, group_by: s(w.group_by, 50),
+      filter_field: s(w.filter_field, 50), filter_value: s(w.filter_value, 200), unit: s(w.unit, 10), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '' });
+  }
+  if (w.type === 'due') o.days = Math.min(Math.max(Number(w.days) || 30, 1), 365);
+  if (w.type === 'note') o.text = s(w.text, 2000);
+  return o;
+}
+router.get('/_home', wrap(async (req, res) => {
+  const r = req.companyId ? await get('SELECT config FROM user_home WHERE user_id = ? AND company_id = ?', req.user.id, req.companyId) : null;
+  res.json(r ? JSON.parse(r.config) : { widgets: null }); // null = el inicio por defecto
+}));
+router.put('/_home', wrap(async (req, res) => {
+  if (!req.companyId) throw httpError(400, 'Sin empresa');
+  if (req.body && req.body.reset) { await run('DELETE FROM user_home WHERE user_id = ? AND company_id = ?', req.user.id, req.companyId); return res.json({ widgets: null }); }
+  const widgets = (Array.isArray(req.body && req.body.widgets) ? req.body.widgets : []).slice(0, 40).map(cleanWidget).filter(Boolean);
+  const config = JSON.stringify({ widgets });
+  await run('INSERT INTO user_home (user_id, company_id, config) VALUES (?,?,?) ON DUPLICATE KEY UPDATE config = VALUES(config)', req.user.id, req.companyId, config);
+  res.json({ widgets });
+}));
+/** Aplicaciones (también subapartados) que el usuario puede ver, con los campos que sirven para los paneles. */
+router.get('/_home/sources', wrap(async (req, res) => {
+  const out = [];
+  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, status_field, closed_values FROM apps WHERE active = 1 ORDER BY sort, name')) {
+    const g = await grantsFor(req.user, req.companyId, a.parent_app_id || a.id);
+    if (!g.view.length) continue;
+    const parent = a.parent_app_id ? await get('SELECT name FROM apps WHERE id = ?', a.parent_app_id) : null;
+    const fields = (await appFields(a.id)).filter((f) => [...NUMERIC, 'date', 'datetime', ...GROUPABLE].includes(f.type))
+      .map((f) => ({ key: f.key, label: f.label, type: f.type, choices: f.options.choices || null }));
+    out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, fields });
+  }
+  res.json(out);
+}));
+/** Rango de fechas de un periodo (fechas locales AAAA-MM-DD). */
+function periodRange(period, now = new Date()) {
+  const { ymd } = require('../notify');
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const dow = (now.getDay() + 6) % 7; // lunes = 0
+  const fmt = (dt) => ymd(dt);
+  switch (period) {
+    case 'today': return [fmt(now), fmt(now)];
+    case 'week': return [fmt(new Date(y, m, d - dow)), fmt(new Date(y, m, d - dow + 6))];
+    case 'month': return [fmt(new Date(y, m, 1)), fmt(new Date(y, m + 1, 0))];
+    case 'prev_month': return [fmt(new Date(y, m - 1, 1)), fmt(new Date(y, m, 0))];
+    case 'year': return [fmt(new Date(y, 0, 1)), fmt(new Date(y, 11, 31))];
+    case 'last30': return [fmt(new Date(y, m, d - 29)), fmt(now)];
+    case 'next30': return [fmt(now), fmt(new Date(y, m, d + 30))];
+    default: return null;
+  }
+}
+/** Valor de un panel de totales: recuento, suma, media… de una app, con filtros y desglose opcional. */
+router.post('/_home/kpi', wrap(async (req, res) => {
+  const w = cleanWidget({ ...(req.body || {}), type: 'kpi' });
+  const app = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', w.app);
+  if (!app || !req.companyId) throw httpError(404, 'Aplicación no encontrada');
+  const g = await grantsFor(req.user, req.companyId, app.parent_app_id || app.id);
+  if (!g.view.length) throw httpError(403, 'Sin acceso a esa aplicación');
+  const fields = await appFields(app.id);
+  const fk = (k, types) => { const f = fields.find((x) => x.key === k); return f && (!types || types.includes(f.type)) ? f : null; };
+  const jv = (k) => `JSON_VALUE(r.data, '$.${k}')`;
+  const f = sqlFilter(g, 'view', req.user, 'r');
+  const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql]; const params = [app.id, req.companyId, ...f.params];
+  // periodo sobre una fecha del registro (o la de alta)
+  const range = periodRange(w.period);
+  if (range) {
+    const df = w.date_field === '_created_at' || !w.date_field ? null : fk(w.date_field, ['date', 'datetime']);
+    where.push(df ? `LEFT(${jv(df.key)}, 10) BETWEEN ? AND ?` : 'DATE(r.created_at) BETWEEN ? AND ?'); params.push(...range);
+  }
+  if (w.filter_field && fk(w.filter_field)) {
+    const ff = fk(w.filter_field);
+    if (ff.type === 'checkbox') where.push(['1', 'true', 'si', 'sí'].includes(w.filter_value.toLowerCase()) ? `${jv(ff.key)} = 'true'` : `(${jv(ff.key)} IS NULL OR ${jv(ff.key)} = 'false')`);
+    else { where.push(`LOWER(${jv(ff.key)}) = LOWER(?)`); params.push(w.filter_value); }
+  }
+  if (w.only_open && app.status_field && KEY_RE.test(app.status_field)) {
+    const closed = closedValues(app);
+    if (closed.length) { where.push(`(${jv(app.status_field)} IS NULL OR ${jv(app.status_field)} NOT IN (${closed.map(() => '?').join(',')}))`); params.push(...closed); }
+  }
+  let expr = 'COUNT(*)';
+  if (w.metric !== 'count') {
+    const nf = fk(w.field, NUMERIC);
+    if (!nf) throw httpError(400, 'Elige un campo numérico para sumar o promediar');
+    expr = `${w.metric.toUpperCase()}(CAST(${jv(nf.key)} AS DECIMAL(18,4)))`;
+  }
+  const whereSql = where.join(' AND ');
+  const tot = await get(`SELECT ${expr} v, COUNT(*) n FROM records r WHERE ${whereSql}`, ...params);
+  const out = { value: tot.v === null ? 0 : Number(tot.v), count: Number(tot.n), range, groups: [] };
+  // desglose por centro o por un campo (los 10 mayores)
+  const gb = w.group_by === '_center' ? '_center' : fk(w.group_by, GROUPABLE) ? w.group_by : '';
+  if (gb) {
+    const col = gb === '_center' ? 'r.center_id' : jv(gb);
+    const rows = await all(`SELECT ${col} k, ${expr} v FROM records r WHERE ${whereSql} GROUP BY ${col} ORDER BY v DESC LIMIT 10`, ...params);
+    const gf = gb === '_center' ? { type: 'center' } : fk(gb);
+    const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
+    const centers = Object.fromEntries((await all('SELECT id, name FROM centers WHERE company_id = ?', req.companyId)).map((c) => [c.id, c]));
+    const groups = gf.type === 'group' ? await groupsMap(req.companyId) : {};
+    out.groups = rows.map((x) => ({ label: x.k === null || x.k === '' ? '(sin valor)' : String(toText(gf, gf.type === 'checkbox' ? x.k === 'true' : x.k, users, groups, centers)), value: x.v === null ? 0 : Number(x.v) }));
+  }
+  res.json(out);
+}));
+
 router.get('/:appKey/reports', wrap(async (req, res) => {
   const rows = await all('SELECT id, name, config FROM app_reports WHERE app_id = ? AND deleted_at IS NULL ORDER BY sort, name', req.appDef.id);
   res.json(rows.map((r) => ({ ...r, config: JSON.parse(r.config) })));

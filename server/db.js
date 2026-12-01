@@ -496,6 +496,30 @@ async function init() {
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_v4', '1')");
   }
+  // Avisos por fecha (ITV, seguro…): campo fecha y días de antelación; registro de los ya enviados
+  await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS date_field VARCHAR(50) NULL');
+  await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS days_before INT NOT NULL DEFAULT 30');
+  await pool.query(`CREATE TABLE IF NOT EXISTS notify_sent (
+    rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL, stage VARCHAR(5) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (rule_id, record_id, due, stage)
+  )`);
+  // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
+  await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
+    user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,
+    PRIMARY KEY (user_id, company_id)
+  )`);
+  const vh5 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_v5'");
+  if (!vh5.length) {
+    // vehículos ya instalados: avisos de ITV, seguro, tarjeta y documentos que vencen; vista calendario
+    if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'vehiculos'")).length) {
+      const { importStructure } = require('./structure');
+      const { VEHICULOS } = require('./templates/vehiculos');
+      await importStructure({ format: VEHICULOS.format, version: 1, app: { key: 'vehiculos', name: 'Vehículos', calendar: 1, rules: VEHICULOS.app.rules,
+        children: VEHICULOS.app.children.map((c) => ({ key: c.key, name: c.name, rules: c.rules || [] })) } });
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_v5', '1')");
+  }
   // Informe «Parte diario por grupo» en Recados (si aún no tiene informes). Una sola vez.
   const repDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_recados_report_v1'");
   if (!repDone.length) {
@@ -622,7 +646,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home'];
 
 const close = () => pool.end();
 

@@ -342,7 +342,8 @@ export async function renderAppsAdmin(root, onChange) {
       reportsBox));
     const activeFields = a.fields.filter((f) => f.active);
     // avisos automáticos de la app
-    const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar' };
+    const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar', date: 'Por fecha (ITV, vencimientos…)' };
+    const dateFieldsA = activeFields.filter((x) => ['date', 'datetime'].includes(x.type));
     const editRule = async (rule) => {
       const [roles, users] = await Promise.all([api('/admin/roles').then((r) => r.roles).catch(() => []), api('/admin/users').catch(() => [])]);
       const condFields = activeFields.filter((x) => ['select', 'text', 'checkbox', 'user', 'lookup', 'center', 'group'].includes(x.type));
@@ -360,6 +361,15 @@ export async function renderAppsAdmin(root, onChange) {
         clear(valBox, fd ? h('div.field', h('label', { for: 'ru-cv' }, `${fd.label} es igual a`), cv) : null);
       };
       cf.addEventListener('change', drawVal); drawVal();
+      // por fecha: qué fecha y con cuántos días de antelación
+      const df = h('select', { id: 'ru-df' }, dateFieldsA.map((x) => h('option', { value: x.key, selected: rule && rule.date_field === x.key }, x.label)));
+      const days = h('input', { id: 'ru-days', type: 'number', min: 0, max: 365, value: rule && rule.event === 'date' ? rule.days_before : 30 });
+      const dateBox = h('div.stack', { style: { gap: '8px' } },
+        h('div.field', h('label', { for: 'ru-df' }, 'Fecha que se vigila'), dateFieldsA.length ? df : h('p.muted.small', 'Esta aplicación no tiene campos de fecha.')),
+        h('div.field', h('label', { for: 'ru-days' }, 'Avisar con estos días de antelación'), days,
+          h('div.help', 'Avisa al entrar en ese plazo y otra vez el mismo día. Los registros cerrados (p. ej. vehículos de baja) no avisan.')));
+      const syncEv = () => { dateBox.hidden = event.value !== 'date'; };
+      event.addEventListener('change', syncEv); syncEv();
       const toCenter = h('input', { type: 'checkbox', checked: rule ? !!rule.to_center : true });
       const roleSel = h('select', { id: 'ru-roles', multiple: true, size: Math.min(5, roles.length || 2) }, roles.map((r) => h('option', { value: r.id, selected: rule && rule.roles.includes(r.id) }, r.name)));
       const userSel = h('select', { id: 'ru-users', multiple: true, size: 5 }, users.filter((u) => u.active).map((u) => h('option', { value: u.id, selected: rule && rule.users.includes(u.id) }, u.name)));
@@ -369,7 +379,7 @@ export async function renderAppsAdmin(root, onChange) {
       const m = modal({ title: rule ? `🔔 Aviso · ${rule.name}` : `🔔 Nuevo aviso en ${a.name}`, size: 'sm',
         content: h('div.stack',
           fld('Título del aviso *', name, 'Es lo que verán, p. ej. «Multa: vehículo 1234 ABC».'),
-          fld('Cuándo', event), fld('Condición', cf), valBox,
+          fld('Cuándo', event), dateBox, fld('Condición', cf), valBox,
           h('h3', 'A quién avisar'),
           h('label.check', toCenter, `Usuarios del centro del registro con acceso a ${a.parent_app_id ? 'la app' : a.name}`),
           roles.length ? fld('Y a estos roles (Ctrl+clic para varios)', roleSel) : null,
@@ -378,7 +388,7 @@ export async function renderAppsAdmin(root, onChange) {
           h('label.check', active, 'Activo'),
           h('p.muted.small', 'Quien hace el cambio no recibe el aviso. En una modificación solo avisa cuando la condición pasa a cumplirse.')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-          const body = { name: name.value, event: event.value, cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
+          const body = { name: name.value, event: event.value, date_field: df.value, days_before: Number(days.value), cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
             roles: [...roleSel.selectedOptions].map((o) => Number(o.value)), users: [...userSel.selectedOptions].map((o) => Number(o.value)), email: email.checked, active: active.checked };
           try {
             if (rule) await api(`/admin/rules/${rule.id}`, { method: 'PUT', body }); else await api(`/admin/apps/${a.id}/rules`, { method: 'POST', body });
@@ -392,10 +402,10 @@ export async function renderAppsAdmin(root, onChange) {
       const fLabel = (k) => (activeFields.find((x) => x.key === k) || {}).label || k;
       clear(rulesBox,
         h('div.row', { style: { marginTop: '10px' } }, h('h3', { style: { flex: 1 } }, '🔔 Avisos automáticos'), h('button.btn.primary.sm', { onclick: () => editRule(null) }, '＋ Nuevo aviso')),
-        h('p.muted.small', 'Cuando se da de alta o cambia un registro que cumple la condición, avisa en la campana 🔔 (y por correo si se marca).'),
+        h('p.muted.small', 'Cuando se da de alta o cambia un registro que cumple la condición, o cuando se acerca una fecha (ITV, seguro…), avisa en la campana 🔔 (y por correo si se marca).'),
         list.length ? h('div.sort-list', list.map((r) => h('div.sort-item', { class: r.active ? '' : 'inactive' },
-          h('span', '🔔'),
-          h('div.grow', h('strong', r.name), h('div.muted.small', [EV[r.event], r.cond_field ? ` · si ${fLabel(r.cond_field)} = ${r.cond_value}` : '', ' · a ',
+          h('span', { 'aria-hidden': 'true' }, r.event === 'date' ? '📅' : '🔔'),
+          h('div.grow', h('strong', r.name), h('div.muted.small', [r.event === 'date' ? `${r.days_before} días antes de ${fLabel(r.date_field)}` : EV[r.event], r.cond_field ? ` · si ${fLabel(r.cond_field)} = ${r.cond_value}` : '', ' · a ',
             [r.to_center ? 'usuarios del centro' : '', r.roles.length ? `${r.roles.length} rol(es)` : '', r.users.length ? `${r.users.length} usuario(s)` : ''].filter(Boolean).join(', '),
             r.email ? ' · también por correo' : '', r.active ? '' : ' · DESACTIVADO'].join(''))),
           h('button.btn.sm', { onclick: () => editRule(r) }, 'Editar'),

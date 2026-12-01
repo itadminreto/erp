@@ -526,17 +526,25 @@ router.post('/catalog/:list/fix-case', wrap(async (req, res) => {
 }));
 
 // ---------- reglas de aviso de cada app ----------
-const RULE_EVENTS = ['create', 'update', 'any'];
+const RULE_EVENTS = ['create', 'update', 'any', 'date'];
 async function ruleInput(req, appId) {
   const b = req.body || {};
   const name = String(b.name || '').trim().slice(0, 150);
   if (!name) throw httpError(400, 'Pon un nombre al aviso (es el título que verán)');
-  if (!RULE_EVENTS.includes(b.event)) throw httpError(400, 'Cuándo avisar: alta, modificación o ambas');
+  if (!RULE_EVENTS.includes(b.event)) throw httpError(400, 'Cuándo avisar: alta, modificación, ambas o por fecha');
   const fields = await appFields(appId);
+  let dateField = null; let daysBefore = 30;
+  if (b.event === 'date') { // por fecha: ITV, vencimiento del seguro…
+    dateField = String(b.date_field || '');
+    if (!fields.some((f) => f.key === dateField && ['date', 'datetime'].includes(f.type))) throw httpError(400, 'Elige el campo de fecha');
+    daysBefore = Number(b.days_before);
+    if (!Number.isInteger(daysBefore) || daysBefore < 0 || daysBefore > 365) throw httpError(400, 'Días de antelación: entre 0 y 365');
+  }
   const condField = b.cond_field ? String(b.cond_field) : null;
   if (condField && !fields.some((f) => f.key === condField)) throw httpError(400, 'Campo de la condición no válido');
   const ids = (v) => JSON.stringify([...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))]);
   const out = { name, event: b.event, cond_field: condField, cond_value: condField ? String(b.cond_value ?? '').slice(0, 200) : null,
+    date_field: dateField, days_before: daysBefore,
     to_center: bool(b.to_center), roles: ids(b.roles), users: ids(b.users), email: bool(b.email), active: 'active' in b ? bool(b.active) : 1 };
   if (!out.to_center && out.roles === '[]' && out.users === '[]') throw httpError(400, 'Elige a quién avisar');
   return out;
@@ -562,6 +570,8 @@ router.put('/rules/:id', wrap(async (req, res) => {
   await audit(req, { entity: 'apps', entityId: r.app_id, action: 'update', summary: `Aviso automático «${d.name}» modificado` });
   res.json({ ok: true });
 }));
+// revisar ahora los avisos por fecha (también se hace solo cada hora)
+router.post('/date-rules/run', wrap(async (req, res) => res.json({ sent: await require('../notify').runDateRules() })));
 router.delete('/rules/:id', wrap(async (req, res) => {
   const r = await get('SELECT * FROM notify_rules WHERE id = ?', Number(req.params.id));
   if (!r) throw httpError(404, 'Aviso no encontrado');

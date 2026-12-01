@@ -71,7 +71,13 @@ const VEHICULOS = {
   format: 'erp-app-structure', version: 1,
   app: {
     key: 'vehiculos', name: 'Vehículos', icon: '🚐', color: '#ef4444', description: 'Flota por centro de coste: ITV, seguros, tarjetas, revisiones, siniestros y traspasos',
-    title_field: 'matricula', status_field: 'estado', closed_values: ['Baja'], transfers: 1, center_kind: 'coste', state_filter: 0,
+    title_field: 'matricula', status_field: 'estado', closed_values: ['Baja'], transfers: 1, center_kind: 'coste', state_filter: 0, calendar: 1,
+    // avisos por fecha: a los usuarios del centro del vehículo, 30 días antes y el mismo día (no a los dados de baja)
+    rules: [
+      { name: 'Próxima ITV', event: 'date', date_field: 'itv_proxima', days_before: 30, to_center: 1, email: 0, active: 1 },
+      { name: 'Vencimiento del seguro', event: 'date', date_field: 'seguro_vencimiento', days_before: 30, to_center: 1, email: 0, active: 1 },
+      { name: 'Vencimiento de la tarjeta de transporte', event: 'date', date_field: 'tarjeta_vencimiento', days_before: 30, to_center: 1, email: 0, active: 1 },
+    ],
     form_layout: layout(sections),
     fields,
     reports: [
@@ -93,7 +99,8 @@ const VEHICULOS = {
         ],
         form_layout: layout([['Documento', ['tipo', 'descripcion', 'fecha', 'vencimiento', 'archivos', 'observaciones']]]),
         // aviso automático: al añadir una multa, a los usuarios del centro del vehículo
-        rules: [{ name: 'Multa', event: 'any', cond_field: 'tipo', cond_value: 'Multa', to_center: 1, email: 0, active: 1 }],
+        rules: [{ name: 'Multa', event: 'any', cond_field: 'tipo', cond_value: 'Multa', to_center: 1, email: 0, active: 1 },
+          { name: 'Documento que vence', event: 'date', date_field: 'vencimiento', days_before: 30, to_center: 1, email: 0, active: 1 }],
       },
       {
         key: 'vehiculos_revisiones', name: 'Revisiones', icon: '🔧', color: '#0ea5e9', description: 'Revisiones y trabajos de taller de cada vehículo',

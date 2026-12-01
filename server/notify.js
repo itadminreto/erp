@@ -57,14 +57,7 @@ async function fireRules(req, event, rec, data, before = null) {
   for (const rule of rules) {
     if (!matches(rule, data)) continue;
     if (event === 'update' && before && rule.cond_field && matches(rule, before)) continue;
-    const ids = [];
-    if (rule.to_center) ids.push(...await usersWith(req.appDef.id, req.companyId, rec.center_id, 'view'));
-    const roles = parse(rule.roles, []).map(Number).filter(Boolean);
-    if (roles.length) {
-      ids.push(...(await all(`SELECT DISTINCT a.user_id FROM user_assignments a JOIN users u ON u.id = a.user_id AND u.active = 1 AND u.deleted_at IS NULL
-        WHERE a.company_id = ? AND a.role_id IN (${roles.map(() => '?').join(',')}) AND (a.center_id IS NULL OR a.center_id = ?)`, req.companyId, ...roles, rec.center_id || 0)).map((r) => r.user_id));
-    }
-    ids.push(...parse(rule.users, []).map(Number));
+    const ids = await recipients(rule, req.companyId, rec.center_id);
     const to = ids.filter((id) => id !== req.user.id); // quien lo hace ya lo sabe
     if (!to.length) continue;
     // texto: «Multa en vehículo 1234 ABC: Exceso de velocidad»
@@ -82,4 +75,102 @@ async function fireRules(req, event, rec, data, before = null) {
   return sent;
 }
 
-module.exports = { notify, usersWith, fireRules };
+// ---------- avisos por fecha (ITV, seguro, documentos que vencen…) ----------
+const KEY_RE = /^[a-z][a-z0-9_]*$/;
+const pad = (n) => String(n).padStart(2, '0');
+/** Fecha local AAAA-MM-DD (+ días). */
+const ymd = (d = new Date(), add = 0) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + add); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
+const fmtEs = (s) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
+const daysBetween = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+const closedOf = (app) => { try { return app.status_field ? JSON.parse(app.closed_values || '[]').map(plain) : []; } catch { return []; } };
+
+/** Reglas por fecha activas, con su app. */
+const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.icon app_icon, a.title_field, a.parent_app_id, a.status_field, a.closed_values
+  FROM notify_rules r JOIN apps a ON a.id = r.app_id AND a.active = 1 WHERE r.event = 'date' AND r.active = 1 AND r.date_field IS NOT NULL`);
+
+/**
+ * Registros de una regla por fecha cuya fecha cae entre `from` y `to` (sin borrar, sin cerrar —p. ej. vehículos de baja— y que cumplen la condición).
+ * `extraSql`/`params` permiten limitar por empresa y permisos.
+ */
+async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
+  if (!KEY_RE.test(rule.date_field)) return [];
+  const rows = await all(`SELECT r.id, r.number, r.company_id, r.center_id, r.parent_id, r.created_by, r.data, c.name center_name,
+      LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) due
+    FROM records r LEFT JOIN centers c ON c.id = r.center_id
+    WHERE r.app_id = ? AND r.deleted_at IS NULL AND LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) BETWEEN ? AND ? AND ${extraSql}
+    ORDER BY due, r.id LIMIT 2000`, rule.app_id, from, to, ...extraParams);
+  const closed = closedOf(rule);
+  const out = [];
+  for (const r of rows) {
+    const data = parse(r.data, {});
+    if (!matches(rule, data)) continue;
+    if (closed.length && closed.includes(plain(data[rule.status_field]))) continue;
+    out.push({ ...r, data });
+  }
+  // título del registro (y del padre en los subapartados: «Documento que vence: vehículo 1234 ABC»)
+  const parentApp = rule.parent_app_id ? await get('SELECT `key`, name, icon, title_field FROM apps WHERE id = ?', rule.parent_app_id) : null;
+  for (const r of out) {
+    r.title = String(r.data[rule.title_field] || `Nº ${r.number}`);
+    if (parentApp && r.parent_id) {
+      const p = await get('SELECT number, data FROM records WHERE id = ?', r.parent_id);
+      r.parent_title = p ? String(parse(p.data, {})[parentApp.title_field] || `Nº ${p.number}`) : '';
+    }
+    r.link_app = parentApp ? parentApp.key : rule.app_key;
+    r.link_record = parentApp ? r.parent_id : r.id;
+    r.parent_app = parentApp;
+  }
+  return out;
+}
+
+/** Destinatarios de una regla para un registro. */
+async function recipients(rule, companyId, centerId) {
+  const ids = [];
+  if (rule.to_center) ids.push(...await usersWith(rule.app_id, companyId, centerId, 'view'));
+  const roles = parse(rule.roles, []).map(Number).filter(Boolean);
+  if (roles.length) {
+    ids.push(...(await all(`SELECT DISTINCT a.user_id FROM user_assignments a JOIN users u ON u.id = a.user_id AND u.active = 1 AND u.deleted_at IS NULL
+      WHERE a.company_id = ? AND a.role_id IN (${roles.map(() => '?').join(',')}) AND (a.center_id IS NULL OR a.center_id = ?)`, companyId, ...roles, centerId || 0)).map((r) => r.user_id));
+  }
+  ids.push(...parse(rule.users, []).map(Number));
+  return ids;
+}
+
+/**
+ * Revisa las reglas por fecha y avisa (una sola vez por registro, fecha y momento):
+ * «pre» al entrar en los días de antelación y «day» el mismo día. Si la fecha cambia (ITV renovada), vuelve a avisar en su momento.
+ */
+async function runDateRules(now = new Date()) {
+  const today = ymd(now);
+  let sent = 0;
+  for (const rule of await dateRules()) {
+    const days = Math.max(Number(rule.days_before) || 0, 0);
+    for (const r of await dueRecords(rule, today, ymd(now, days))) {
+      const left = daysBetween(today, r.due);
+      const stage = left === 0 ? 'day' : 'pre';
+      const ins = await run('INSERT IGNORE INTO notify_sent (rule_id, record_id, due, stage) VALUES (?,?,?,?)', rule.id, r.id, r.due, stage);
+      if (!ins.changes) continue;
+      const to = await recipients(rule, r.company_id, r.center_id);
+      if (!to.length) continue;
+      const who = r.parent_title ? `${r.parent_app.name.replace(/s$/, '').toLowerCase()} ${r.parent_title}` : r.title;
+      sent += await notify(to, {
+        company_id: r.company_id, app_id: rule.app_id, record_id: r.id, kind: 'date',
+        title: `${rule.name}: ${who}`,
+        body: [left === 0 ? `Vence hoy (${fmtEs(r.due)})` : `Vence el ${fmtEs(r.due)} (en ${left} día${left === 1 ? '' : 's'})`,
+          r.parent_title ? r.title : '', r.center_name ? `Centro: ${r.center_name}` : ''].filter(Boolean).join(' · '),
+        link_app: r.link_app, link_record: r.link_record,
+      }, { email: !!rule.email });
+    }
+  }
+  // limpieza de lo ya pasado hace más de un año
+  await run("DELETE FROM notify_sent WHERE due < ?", ymd(now, -400));
+  return sent;
+}
+
+let timer = null;
+function startDateScheduler() {
+  const tick = () => runDateRules().catch((e) => console.warn('Avisos por fecha:', e.message));
+  setTimeout(tick, 20e3).unref();
+  timer = setInterval(tick, 60 * 60e3); timer.unref();
+}
+
+module.exports = { notify, usersWith, fireRules, runDateRules, startDateScheduler, dateRules, dueRecords, ymd, daysBetween };

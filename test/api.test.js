@@ -266,14 +266,15 @@ test('cada usuario solo ve los centros que tiene asignados', async () => {
   } else assert.equal(p.status, 403); // el rol Editor no importa
 });
 
-test('vista calendario configurable por aplicación (por defecto solo en Recados)', async () => {
+test('vista calendario configurable por aplicación (por defecto en Recados y Vehículos)', async () => {
   const apps = (await admin.call('GET', '/admin/apps')).body;
-  assert.deepEqual(apps.filter((a) => a.calendar).map((a) => a.key), ['recados']);
+  assert.deepEqual(apps.filter((a) => a.calendar).map((a) => a.key), ['vehiculos', 'recados']);
   const veh = apps.find((a) => a.key === 'vehiculos');
   await admin.call('PUT', `/admin/apps/${veh.id}`, { calendar: true });
   assert.equal((await admin.call('GET', '/apps/vehiculos')).body.app.calendar, 1);
   await admin.call('PUT', `/admin/apps/${veh.id}`, { calendar: false });
   assert.equal((await admin.call('GET', '/apps/vehiculos')).body.app.calendar, 0);
+  await admin.call('PUT', `/admin/apps/${veh.id}`, { calendar: true });
 });
 
 test('centros: cuenta corriente (IBAN) como campo dinámico validado', async () => {
@@ -1179,4 +1180,74 @@ test('campos de otra aplicación: enlace sin duplicar datos, permisos, importaci
   assert.match(ex, /7777 LNK/);
   // los campos de entidades no admiten enlaces
   assert.equal((await admin.call('POST', '/admin/entity-fields/centers', { label: 'X', type: 'link' })).status, 400);
+});
+
+test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio configurable con totales', async () => {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const veh = apps.find((a) => a.key === 'vehiculos');
+  assert.equal(veh.calendar, 1, 'vehículos con vista calendario');
+  const rules = (await admin.call('GET', `/admin/apps/${veh.id}/rules`)).body;
+  assert.ok(rules.some((r) => r.event === 'date' && r.date_field === 'itv_proxima' && r.days_before === 30));
+  // validación de reglas por fecha
+  assert.equal((await admin.call('POST', `/admin/apps/${veh.id}/rules`, { name: 'X', event: 'date', date_field: 'matricula', days_before: 5, to_center: true })).status, 400);
+  assert.equal((await admin.call('POST', `/admin/apps/${veh.id}/rules`, { name: 'X', event: 'date', date_field: 'itv_proxima', days_before: 999, to_center: true })).status, 400);
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123'); // centro 1
+  const av2 = client(); await av2.login('av2@test.com', 'av2pass123'); // centro 2
+  await av1.call('POST', '/notifications/read-all');
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '8888 ITV', estado: 'Activo', itv_proxima: d(10), valor_compra: 1000.5 } })).body;
+  await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '8889 BAJ', estado: 'Baja', itv_proxima: d(5) } });
+  await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '8890 LEJ', estado: 'Activo', itv_proxima: d(200), valor_compra: 99 } });
+  await admin.call('POST', '/admin/date-rules/run');
+  let n = (await av1.call('GET', '/notifications')).body.items.filter((x) => x.kind === 'date');
+  assert.equal(n.filter((x) => /8888 ITV/.test(x.title)).length, 1);
+  assert.match(n.find((x) => /8888 ITV/.test(x.title)).title, /^Próxima ITV: 8888 ITV/);
+  assert.match(n.find((x) => /8888 ITV/.test(x.title)).body, /en 10 días/);
+  assert.ok(!n.some((x) => /8889 BAJ|8890 LEJ/.test(x.title)), 'ni de baja ni lejanos');
+  assert.equal(n.find((x) => /8888 ITV/.test(x.title)).link_record, v.id);
+  assert.ok(!(await av2.call('GET', '/notifications')).body.items.some((x) => /8888 ITV/.test(x.title)), 'otro centro no');
+  // no se repite; el mismo día vuelve a avisar; si cambia la fecha, también
+  await admin.call('POST', '/admin/date-rules/run');
+  assert.equal((await av1.call('GET', '/notifications')).body.items.filter((x) => /8888 ITV/.test(x.title)).length, 1);
+  await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { itv_proxima: d(0) } });
+  await admin.call('POST', '/admin/date-rules/run');
+  const today = (await av1.call('GET', '/notifications')).body.items.filter((x) => /8888 ITV/.test(x.title));
+  assert.equal(today.length, 2); assert.match(today[0].body, /Vence hoy/);
+  // documento que vence (subapartado): título con el vehículo
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Seguro / póliza', descripcion: 'Póliza 2027', vencimiento: d(3), archivos: [{ data: 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64'), name: 'p.pdf' }] } });
+  await admin.call('POST', '/admin/date-rules/run');
+  const dn = (await av1.call('GET', '/notifications')).body.items.find((x) => /^Documento que vence/.test(x.title));
+  assert.match(dn.title, /vehículo 8888 ITV/); assert.equal(dn.link_app, 'vehiculos');
+  // vencimientos (calendario): según permisos
+  const due1 = (await av1.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items;
+  assert.ok(due1.some((x) => x.title === '8888 ITV' && x.rule === 'Próxima ITV' && x.days === 0));
+  assert.ok(due1.some((x) => /8888 ITV · Póliza 2027/.test(x.title)));
+  assert.ok(!due1.some((x) => /8889 BAJ/.test(x.title)));
+  assert.ok(!(await av2.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.some((x) => /8888 ITV/.test(x.title)));
+  // inicio configurable
+  assert.equal((await av1.call('GET', '/apps/_home')).body.widgets, null, 'por defecto');
+  const put = await av1.call('PUT', '/apps/_home', { widgets: [{ type: 'kpi', app: 'vehiculos', metric: 'sum', field: 'valor_compra', title: 'Coste flota', unit: '€', group_by: '_center', evil: 'x' }, { type: 'due', days: 9999 }, { type: 'nope' }] });
+  assert.equal(put.body.widgets.length, 2);
+  assert.equal(put.body.widgets[0].evil, undefined); assert.equal(put.body.widgets[1].days, 365);
+  assert.equal((await av1.call('GET', '/apps/_home')).body.widgets[0].title, 'Coste flota');
+  const src = (await av1.call('GET', '/apps/_home/sources')).body;
+  assert.ok(src.find((a) => a.key === 'vehiculos').fields.some((f) => f.key === 'valor_compra' && f.type === 'decimal'));
+  assert.ok(src.some((a) => a.key === 'vehiculos_documentos' && /›/.test(a.name)), 'subapartados también');
+  // totales: el admin ve todo; av2 solo su centro
+  const kAll = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'sum', field: 'valor_compra', group_by: '_center' })).body;
+  assert.ok(kAll.value >= 1099.5);
+  assert.ok(kAll.groups.length >= 1 && kAll.groups[0].label);
+  const k2 = (await av2.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'sum', field: 'valor_compra' })).body;
+  assert.ok(k2.value < kAll.value, 'av2 no suma los del centro 1');
+  const kc = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'count', filter_field: 'estado', filter_value: 'baja' })).body;
+  assert.ok(kc.value >= 1);
+  const ko = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'count', only_open: true, filter_field: 'estado', filter_value: 'baja' })).body;
+  assert.equal(ko.value, 0, 'solo abiertos excluye las bajas');
+  const kp = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'count', period: 'next30', date_field: 'itv_proxima' })).body;
+  assert.ok(kp.value >= 1 && kp.range.length === 2);
+  assert.equal((await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'sum', field: 'matricula' })).status, 400, 'suma de un texto');
+  const lk = client(); await lk.login('lk@test.com', 'lkpass1234'); // solo recados
+  assert.equal((await lk.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'count' })).status, 403);
+  assert.ok(!(await lk.call('GET', '/apps/_home/sources')).body.some((a) => a.key === 'vehiculos'));
+  assert.deepEqual((await av1.call('PUT', '/apps/_home', { reset: true })).body, { widgets: null });
 });

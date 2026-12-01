@@ -150,6 +150,27 @@ estado Activo / En venta / Baja. Matrículas repetidas: se carga la que está en
 Las que ya existen en el ERP no se tocan, así que se puede repetir. Fechas imposibles: vacías. Todo va en una
 transacción: o se carga todo o nada. Deja un informe CSV (omitidas y avisos) junto al fichero.
 
+## Inicio configurable (paneles)
+
+Cada usuario pulsa **✎ Personalizar inicio** y añade, configura (⚙), mueve (arrastrando o con ↑ ↓) y quita paneles:
+
+- **Total de una aplicación**: número de registros, suma, media, mínimo o máximo de un campo numérico
+  (p. ej. *suma del valor de compra de los vehículos*, *suma del importe de los recados*), con periodo (hoy, semana, mes, año…
+  según la fecha de alta o cualquier fecha del registro), filtro por un campo, «solo abiertos» y desglose en barras por centro o por campo.
+- **Próximos vencimientos**, **Avisos**, **Accesos a las aplicaciones**, **Recogida por voz**, **Nota** y **Sistema** (super admin).
+
+Los totales solo cuentan lo que ese usuario puede ver (sus centros). Sin personalizar, el inicio es el de siempre; «Restablecer» vuelve a él.
+
+## Avisos por fecha y calendario de vencimientos
+
+En **Apps y campos → Avisos automáticos**, «Cuándo: **Por fecha**» vigila un campo de fecha (Próxima ITV, Vencimiento del seguro…):
+avisa en la campana 🔔 (y por correo si se marca) al entrar en los días de antelación y otra vez el mismo día. Se revisa cada hora;
+si la fecha cambia (ITV renovada) vuelve a avisar en su momento. Los registros cerrados (vehículos de baja) no avisan.
+Vehículos trae ya: Próxima ITV, Vencimiento del seguro, Vencimiento de la tarjeta de transporte y Documento que vence (30 días).
+
+En **🔔 Avisos → 📅 Vencimientos** se ven en lista o en **calendario** mensual (solo los de los centros de cada usuario).
+Vehículos tiene además la vista calendario propia (elige la fecha: ITV, seguro…).
+
 ## Campos de otras aplicaciones (sin duplicar datos)
 
 En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app

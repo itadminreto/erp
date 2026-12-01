@@ -3,8 +3,8 @@ import { api, h, clear, toast, toastErr, state, modal, announce } from './core.j
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
-import { renderSystemPanel } from './system.js';
-import { renderAvisos, avisosHomeCard, startNotifPolling } from './notifications.js';
+import { renderAvisos, startNotifPolling } from './notifications.js';
+import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
 const root = document.getElementById('root');
@@ -129,7 +129,7 @@ async function route() {
   if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); } else content.focus({ preventScroll: true });
 }
 async function routeInner() {
-  const hash = location.hash.replace(/^#\/?/, '');
+  const [hash, query = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const [a, b, c] = hash.split('/');
   drawNav();
   clear(content, h('p.muted', { role: 'status' }, 'Cargando…'));
@@ -140,7 +140,7 @@ async function routeInner() {
     }
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
-    if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps);
+    if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(query));
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };
       const views = { companies: () => renderCompanies(content, refreshAll), centers: () => renderCenters(content), groups: () => renderWorkGroups(content), users: () => renderUsers(content), roles: () => renderRoles(content),
@@ -158,18 +158,15 @@ function voiceApps() {
 }
 
 function renderHome() {
-  const company = state.me.companies.find((c) => c.id === state.companyId);
-  clear(content,
-    h('div.page-head', h('div.title', h('div', h('h1', `Hola, ${state.me.name.split(' ')[0]}`), h('div.muted', company ? company.name : 'Sin empresa asignada')))),
-    avisosHomeCard(state.notif, state.transfers, async () => { await refreshApps(); renderHome(); }),
-    state.me.is_superadmin ? h('div.sys-panel', { id: 'sys-panel' }) : null,
-    voiceApps().length ? h('div.row', { style: { marginBottom: '16px' } }, voiceApps().map((a) => h('a.btn.primary.voice-start', { href: '#/voz/' + a.key }, `📞 Recoger ${a.name.toLowerCase()} por voz`))) : null,
-    state.apps.length ? h('div.grid-cards', state.apps.map((a) => h('a.card.app-card', { href: '#/app/' + a.key },
+  // inicio configurable por cada usuario (paneles); por defecto: avisos, sistema, voz y accesos a las apps
+  return renderHomeDashboard(content, {
+    refresh: async () => { await refreshApps(); renderHome(); },
+    voiceButtons: () => (voiceApps().length ? h('div.row', voiceApps().map((a) => h('a.btn.primary.voice-start', { href: '#/voz/' + a.key }, `📞 Recoger ${a.name.toLowerCase()} por voz`))) : null),
+    appCards: () => (state.apps.length ? h('div.grid-cards', state.apps.map((a) => h('a.card.app-card', { href: '#/app/' + a.key },
       h('div.top', h('div.app-ico', { style: { width: '44px', height: '44px', borderRadius: '12px', display: 'grid', placeItems: 'center', fontSize: '22px', background: a.color + '22' } }, a.icon), h('span.big', a.count)),
       h('div', h('h2', a.name), h('div.muted.small', a.description || '')), homeStats(a)))) :
-      h('div.card.empty', h('div.big', '🔒'), h('p', 'No tienes acceso a ninguna aplicación en esta empresa.'), h('p.muted.small', 'Pide a un administrador que te asigne un rol.')));
-  const sp = content.querySelector('#sys-panel');
-  if (sp) renderSystemPanel(sp).catch(() => sp.remove());
+      h('div.card.empty', h('div.big', '🔒'), h('p', 'No tienes acceso a ninguna aplicación en esta empresa.'), h('p.muted.small', 'Pide a un administrador que te asigne un rol.'))),
+  });
 }
 
 /** Resumen en la tarjeta de inicio: abiertos, vencidos y míos (al pulsar, abre la lista ya filtrada). */

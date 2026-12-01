@@ -15,6 +15,36 @@
     "transfers": 1,
     "center_kind": "coste",
     "state_filter": 0,
+    "calendar": 1,
+    "rules": [
+      {
+        "name": "Próxima ITV",
+        "event": "date",
+        "date_field": "itv_proxima",
+        "days_before": 30,
+        "to_center": 1,
+        "email": 0,
+        "active": 1
+      },
+      {
+        "name": "Vencimiento del seguro",
+        "event": "date",
+        "date_field": "seguro_vencimiento",
+        "days_before": 30,
+        "to_center": 1,
+        "email": 0,
+        "active": 1
+      },
+      {
+        "name": "Vencimiento de la tarjeta de transporte",
+        "event": "date",
+        "date_field": "tarjeta_vencimiento",
+        "days_before": 30,
+        "to_center": 1,
+        "email": 0,
+        "active": 1
+      }
+    ],
     "form_layout": {
       "tabs": false,
       "items": [
@@ -796,6 +826,15 @@
             "to_center": 1,
             "email": 0,
             "active": 1
+          },
+          {
+            "name": "Documento que vence",
+            "event": "date",
+            "date_field": "vencimiento",
+            "days_before": 30,
+            "to_center": 1,
+            "email": 0,
+            "active": 1
           }
         ]
       },
@@ -1073,5 +1112,5 @@
       }
     ]
   },
-  "exported_at": "plantilla"
+  "exported_at": "2026-12-01T12:40:09.233Z"
 }
