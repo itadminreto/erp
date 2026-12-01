@@ -377,6 +377,7 @@ async function init() {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   // Filtro «Abiertos / Cerrados / Todos» en la lista (se puede ocultar por app, p. ej. Vehículos)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS state_filter TINYINT(1) NOT NULL DEFAULT 1');
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS timeline TINYINT(1) NOT NULL DEFAULT 0'); // vista historial (tarjetas por fecha)
   // Subapartados (apps hijas: p. ej. Revisiones dentro de Vehículos), traspasos entre centros y tipo de centro por app
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS parent_app_id INT NULL');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS transfers TINYINT(1) NOT NULL DEFAULT 0');
@@ -518,6 +519,24 @@ async function init() {
   await pool.query(`UPDATE notifications n JOIN notify_sent s ON s.record_id = n.record_id
       JOIN notify_rules r ON r.id = s.rule_id AND n.title LIKE CONCAT(r.name, ': %')
     SET n.rule_id = s.rule_id, n.due = s.due WHERE n.kind = 'date' AND n.rule_id IS NULL`);
+  // Revisiones: tipo, taller, importe y próxima revisión (fecha), vista historial y su aviso. Una sola vez.
+  const rv6 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_revisiones_v6'");
+  if (!rv6.length) {
+    if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'vehiculos_revisiones'")).length) {
+      const { importStructure } = require('./structure');
+      const { VEHICULOS } = require('./templates/vehiculos');
+      const pick = (k) => VEHICULOS.app.children.find((c) => c.key === k);
+      // el diseño nuevo de Revisiones se aplica (los campos propios añadidos se conservan al final)
+      await importStructure({ format: VEHICULOS.format, version: 1, app: { key: 'vehiculos', name: 'Vehículos', children: [pick('vehiculos_revisiones')] } }, { forceLayout: false });
+      const [rv] = await pool.query("SELECT id, form_layout FROM apps WHERE `key` = 'vehiculos_revisiones'");
+      await pool.query('UPDATE apps SET form_layout = ?, timeline = 1 WHERE id = ?', [JSON.stringify(pick('vehiculos_revisiones').form_layout), rv.id]);
+      await pool.query("UPDATE apps SET timeline = 1 WHERE `key` = 'vehiculos_siniestros'");
+      // etiquetas más claras en los campos que ya existían
+      await pool.query("UPDATE fields SET label = 'Taller / realizado por' WHERE app_id = ? AND `key` = 'realizado_por' AND label = 'Realizado por'", [rv.id]);
+      await pool.query("UPDATE fields SET label = 'Qué se hizo' WHERE app_id = ? AND `key` = 'descripcion' AND label = 'Trabajo realizado'", [rv.id]);
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_revisiones_v6', '1')");
+  }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

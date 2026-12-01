@@ -7,7 +7,7 @@ const { FIELD_TYPES } = require('./fields');
 
 const FORMAT = 'erp-app-structure';
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
-const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter'];
+const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline'];
 const FIELD_PROPS = ['label', 'type', 'options', 'required', 'unique_value', 'show_in_list', 'width', 'max_length', 'height', 'help'];
 const parse = (s, def) => { try { return s ? JSON.parse(s) : def; } catch { return def; } };
 
@@ -101,7 +101,7 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
     const props = {};
     for (const k of APP_PROPS) {
       if (t[k] === undefined || t[k] === null) continue;
-      props[k] = ['closed_values', 'voice_fields'].includes(k) ? JSON.stringify(t[k]) : ['calendar', 'transfers', 'state_filter'].includes(k) ? (t[k] ? 1 : 0) : t[k];
+      props[k] = ['closed_values', 'voice_fields'].includes(k) ? JSON.stringify(t[k]) : ['calendar', 'transfers', 'state_filter', 'timeline'].includes(k) ? (t[k] ? 1 : 0) : t[k];
     }
     // el diseño (secciones) se aplica si la app no tiene uno propio con secciones, o si se pide
     const lay = parse(app.form_layout, {});
@@ -122,6 +122,8 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
       if (!r || !r.name || !['create', 'update', 'any', 'date'].includes(r.event)) continue;
       if (r.event === 'date' && !KEY_RE.test(r.date_field || '')) continue;
       if (await get('SELECT id FROM notify_rules WHERE app_id = ? AND name = ?', app.id, r.name)) continue;
+      // no duplicar un aviso por fecha que ya exista sobre el mismo campo (aunque tenga otro nombre)
+      if (r.event === 'date' && await get("SELECT id FROM notify_rules WHERE app_id = ? AND event = 'date' AND date_field = ?", app.id, r.date_field)) continue;
       await run('INSERT INTO notify_rules (app_id, name, event, cond_field, cond_value, date_field, days_before, latest_only, to_center, email, active, roles, users) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
         app.id, String(r.name).slice(0, 150), r.event, r.cond_field || null, r.cond_value ?? null, r.event === 'date' ? r.date_field : null,
         Math.min(Math.max(Number(r.days_before) || 0, 0), 365), r.latest_only ? 1 : 0, r.to_center ? 1 : 0, r.email ? 1 : 0, r.active === 0 ? 0 : 1, '[]', '[]');

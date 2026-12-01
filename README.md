@@ -150,6 +150,17 @@ estado Activo / En venta / Baja. Matrículas repetidas: se carga la que está en
 Las que ya existen en el ERP no se tocan, así que se puede repetir. Fechas imposibles: vacías. Todo va en una
 transacción: o se carga todo o nada. Deja un informe CSV (omitidas y avisos) junto al fichero.
 
+## Revisiones de vehículos (vista historial)
+
+Dentro de la ficha del vehículo, la pestaña **🔧 Revisiones** se ve como **historial**: una tarjeta por revisión, de la más reciente
+a la más antigua, con la fecha y los km, el tipo (Mantenimiento, Avería…), qué se hizo, las piezas revisadas o cambiadas, el taller,
+el **coste** y, en un recuadro, **lo próximo** (fecha, km y qué toca). Arriba, el número de revisiones, la última y el **coste total**.
+Sigue disponible la vista «☰ Lista». La factura, si la hay, se sube en 📎 Documentos.
+
+El aviso **«Próxima revisión»** (30 días antes de la fecha próxima) cuenta solo la última revisión de cada vehículo.
+La vista historial se puede activar en cualquier aplicación con fecha (Apps y campos → Propiedades → «Vista historial»).
+Los campos de varias opciones se marcan como etiquetas con un clic.
+
 ## Inicio configurable (paneles)
 
 Cada usuario pulsa **✎ Personalizar inicio** y añade, configura (⚙), mueve (arrastrando o con ↑ ↓) y quita paneles:

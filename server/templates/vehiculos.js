@@ -10,6 +10,7 @@ const TIPOS = ['Turismo', 'Furgoneta', 'Vehículo ligero', 'Vehículo pesado', '
 const UBICACIONES = ['Adarzo', 'Avilés', 'Bezana', 'Compra-venta', 'Castellón', 'Cianca', 'Clásico', 'Desguace', 'Ecoreto', 'Finca', 'Gijón', 'Granada',
   'León', 'Matris', 'Nave roja', 'Oviedo', 'Pas', 'Pas chicas', 'Pedrosa', 'Rastro Adarzo', 'Rasines', 'Rastro Boo', 'Rescate', 'Santander',
   'Sustitución', 'Taller mecánica desguace', 'Torrelavega'];
+const TIPOS_REVISION = ['Mantenimiento', 'Avería', 'Neumáticos', 'Pre-ITV', 'Carrocería', 'Otro'];
 const PIEZAS = ['Bomba de agua', 'Correa auxiliar', 'Valvulina caja de cambio', 'Correa de distribución', 'Filtro de aceite', 'Filtro de aire',
   'Filtro caja automática', 'Filtro de gasoil', 'Filtro de habitáculo', 'Pastillas de freno', 'Engrase', 'Niveles', 'Válvulas'];
 
@@ -103,21 +104,28 @@ const VEHICULOS = {
           { name: 'Documento que vence', event: 'date', date_field: 'vencimiento', days_before: 30, to_center: 1, email: 0, active: 1 }],
       },
       {
-        key: 'vehiculos_revisiones', name: 'Revisiones', icon: '🔧', color: '#0ea5e9', description: 'Revisiones y trabajos de taller de cada vehículo',
-        title_field: 'descripcion',
+        key: 'vehiculos_revisiones', name: 'Revisiones', icon: '🔧', color: '#0ea5e9', description: 'Revisiones y trabajos de taller de cada vehículo: qué se hizo, coste y próxima revisión',
+        title_field: 'descripcion', timeline: 1,
         fields: [
           f('fecha', 'Fecha', 'date', 'sm', { required: 1, show_in_list: 1 }), f('km', 'Kilómetros', 'number', 'sm', list),
-          f('descripcion', 'Trabajo realizado', 'text', 'lg', list), f('realizado_por', 'Realizado por', 'text', 'md', list),
+          f('tipo', 'Tipo', 'select', 'sm', { ...list, options: { choices: TIPOS_REVISION, colors: { Mantenimiento: '#0ea5e9', Avería: '#ef4444', Neumáticos: '#64748b', 'Pre-ITV': '#8b5cf6', Carrocería: '#f59e0b', Otro: '#94a3b8' } } }),
+          f('descripcion', 'Qué se hizo', 'text', 'lg', { required: 1, show_in_list: 1 }),
           f('piezas_revisadas', 'Revisado / cambiado', 'multiselect', 'lg', { ...sel(PIEZAS), height: 2 }),
-          f('km_proxima', 'Km próxima revisión', 'number', 'sm', list),
+          f('realizado_por', 'Taller / realizado por', 'text', 'md', list),
+          f('importe', 'Coste (€)', 'decimal', 'sm', list),
+          f('fecha_proxima', 'Fecha próxima revisión', 'date', 'sm', list),
+          f('km_proxima', 'Km próxima revisión', 'number', 'sm'),
           f('piezas_proxima', 'A revisar en la próxima', 'multiselect', 'lg', { ...sel(PIEZAS), height: 2 }),
           f('observaciones', 'Observaciones', 'textarea', 'full', { height: 2 }),
         ],
-        form_layout: layout([['Revisión', ['fecha', 'km', 'descripcion', 'realizado_por']], ['Piezas', ['piezas_revisadas', 'km_proxima', 'piezas_proxima']], ['Notas', ['observaciones']]]),
+        form_layout: layout([['Qué se hizo', ['fecha', 'km', 'tipo', 'descripcion', 'piezas_revisadas']], ['Taller y coste', ['realizado_por', 'importe']],
+          ['Próxima revisión', ['fecha_proxima', 'km_proxima', 'piezas_proxima']], ['Notas', ['observaciones']]]),
+        // aviso: solo la última revisión de cada vehículo (al registrar una nueva, la anterior deja de avisar)
+        rules: [{ name: 'Próxima revisión', event: 'date', date_field: 'fecha_proxima', days_before: 30, latest_only: 1, to_center: 1, email: 0, active: 1 }],
       },
       {
         key: 'vehiculos_siniestros', name: 'Siniestros', icon: '💥', color: '#f59e0b', description: 'Partes de accidente y siniestros de cada vehículo',
-        title_field: 'descripcion', status_field: 'situacion', closed_values: ['Cerrado'],
+        title_field: 'descripcion', status_field: 'situacion', closed_values: ['Cerrado'], timeline: 1,
         fields: [
           f('fecha', 'Fecha', 'date', 'sm', { required: 1, show_in_list: 1 }), f('aseguradora', 'Aseguradora', 'select', 'sm', { ...list, ...sel(ASEGURADORAS) }),
           f('referencia', 'Referencia del siniestro', 'text', 'sm', list), f('situacion', 'Situación', 'select', 'sm', { ...list, options: { choices: ['Abierto', 'Cerrado'], colors: { Abierto: '#f59e0b', Cerrado: '#94a3b8' } } }),

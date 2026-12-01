@@ -843,8 +843,9 @@
         "name": "Revisiones",
         "icon": "🔧",
         "color": "#0ea5e9",
-        "description": "Revisiones y trabajos de taller de cada vehículo",
+        "description": "Revisiones y trabajos de taller de cada vehículo: qué se hizo, coste y próxima revisión",
         "title_field": "descripcion",
+        "timeline": 1,
         "fields": [
           {
             "key": "fecha",
@@ -869,23 +870,40 @@
             "options": {}
           },
           {
-            "key": "descripcion",
-            "label": "Trabajo realizado",
-            "type": "text",
-            "width": "lg",
+            "key": "tipo",
+            "label": "Tipo",
+            "type": "select",
+            "width": "sm",
             "show_in_list": 1,
             "required": 0,
             "unique_value": 0,
             "height": 1,
-            "options": {}
+            "options": {
+              "choices": [
+                "Mantenimiento",
+                "Avería",
+                "Neumáticos",
+                "Pre-ITV",
+                "Carrocería",
+                "Otro"
+              ],
+              "colors": {
+                "Mantenimiento": "#0ea5e9",
+                "Avería": "#ef4444",
+                "Neumáticos": "#64748b",
+                "Pre-ITV": "#8b5cf6",
+                "Carrocería": "#f59e0b",
+                "Otro": "#94a3b8"
+              }
+            }
           },
           {
-            "key": "realizado_por",
-            "label": "Realizado por",
+            "key": "descripcion",
+            "label": "Qué se hizo",
             "type": "text",
-            "width": "md",
+            "width": "lg",
             "show_in_list": 1,
-            "required": 0,
+            "required": 1,
             "unique_value": 0,
             "height": 1,
             "options": {}
@@ -918,11 +936,44 @@
             }
           },
           {
+            "key": "realizado_por",
+            "label": "Taller / realizado por",
+            "type": "text",
+            "width": "md",
+            "show_in_list": 1,
+            "required": 0,
+            "unique_value": 0,
+            "height": 1,
+            "options": {}
+          },
+          {
+            "key": "importe",
+            "label": "Coste (€)",
+            "type": "decimal",
+            "width": "sm",
+            "show_in_list": 1,
+            "required": 0,
+            "unique_value": 0,
+            "height": 1,
+            "options": {}
+          },
+          {
+            "key": "fecha_proxima",
+            "label": "Fecha próxima revisión",
+            "type": "date",
+            "width": "sm",
+            "show_in_list": 1,
+            "required": 0,
+            "unique_value": 0,
+            "height": 1,
+            "options": {}
+          },
+          {
             "key": "km_proxima",
             "label": "Km próxima revisión",
             "type": "number",
             "width": "sm",
-            "show_in_list": 1,
+            "show_in_list": 0,
             "required": 0,
             "unique_value": 0,
             "height": 1,
@@ -971,16 +1022,22 @@
           "tabs": false,
           "items": [
             {
-              "section": "Revisión"
+              "section": "Qué se hizo"
             },
             "fecha",
             "km",
+            "tipo",
             "descripcion",
-            "realizado_por",
-            {
-              "section": "Piezas"
-            },
             "piezas_revisadas",
+            {
+              "section": "Taller y coste"
+            },
+            "realizado_por",
+            "importe",
+            {
+              "section": "Próxima revisión"
+            },
+            "fecha_proxima",
             "km_proxima",
             "piezas_proxima",
             {
@@ -988,7 +1045,19 @@
             },
             "observaciones"
           ]
-        }
+        },
+        "rules": [
+          {
+            "name": "Próxima revisión",
+            "event": "date",
+            "date_field": "fecha_proxima",
+            "days_before": 30,
+            "latest_only": 1,
+            "to_center": 1,
+            "email": 0,
+            "active": 1
+          }
+        ]
       },
       {
         "key": "vehiculos_siniestros",
@@ -1001,6 +1070,7 @@
         "closed_values": [
           "Cerrado"
         ],
+        "timeline": 1,
         "fields": [
           {
             "key": "fecha",
@@ -1112,5 +1182,5 @@
       }
     ]
   },
-  "exported_at": "2026-12-01T12:40:09.233Z"
+  "exported_at": "2026-12-01T17:12:41.232Z"
 }

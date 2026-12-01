@@ -38,7 +38,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const colorFields = meta.fields.filter((f) => f.type === 'select' && (f.options.choices || []).length);
   if (!dateFields.some((f) => f.key === st.calField)) st.calField = (dateFields.find((f) => /limite|vencim|proxim|fecha/.test(f.key)) || dateFields[0] || {}).key || '';
   if (st.colorField !== '-' && !colorFields.some((f) => f.key === st.colorField)) st.colorField = (colorFields.find((f) => f.key === 'prioridad') || colorFields.find((f) => f.key === 'estado') || colorFields[0] || {}).key || '-';
-  if (!dateFields.length) st.view = 'list';
+  // vista historial (tarjetas por fecha: qué se hizo, coste y lo próximo), p. ej. Revisiones
+  const tlDate = meta.app.timeline ? (meta.fields.find((f) => f.key === 'fecha' && f.type === 'date') || meta.fields.find((f) => ['date', 'datetime'].includes(f.type) && !/proxim/.test(f.key))) : null;
+  if (tlDate && embedded) st.view = 'timeline';
+  if (st.view === 'timeline' && !tlDate) st.view = 'list';
+  if (st.view === 'calendar' && !dateFields.length) st.view = 'list';
   if (!/^\d{4}-\d{2}$/.test(st.calMonth)) st.calMonth = new Date().toISOString().slice(0, 7);
 
   // ----- colores, estado (abierto/cerrado) y vencimientos -----
@@ -128,13 +132,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const printBtn = h('div', { style: { display: 'contents' } });
   const drawPrintBtn = () => clear(printBtn, dropdown(h('button.btn', { title: 'Imprimir e informes' }, '🖨 ', h('span.lbl', 'Imprimir'), ' ▾'), printItems()));
   drawPrintBtn();
-  const viewBtns = dateFields.length ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
-    h('button', { class: st.view === 'list' ? 'on' : '', onclick: () => setView('list') }, '☰ Lista'),
-    h('button', { class: st.view === 'calendar' ? 'on' : '', onclick: () => setView('calendar') }, '📅 Calendario')) : null;
+  const VIEWS = [['list', '☰ Lista'], ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
+  const viewBtns = VIEWS.length > 1 ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
+    VIEWS.map(([v, l]) => h('button', { class: st.view === v ? 'on' : '', 'aria-pressed': String(st.view === v), dataset: { v }, onclick: () => setView(v) }, l))) : null;
   function setView(v) {
     st.view = v; st.selected.clear();
-    [...viewBtns.children].forEach((b, i) => b.classList.toggle('on', (i === 0) === (v === 'list')));
-    listCard.hidden = v !== 'list'; calCard.hidden = v !== 'calendar'; colsBtn.hidden = v !== 'list';
+    [...viewBtns.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
+    listCard.hidden = v !== 'list'; calCard.hidden = v !== 'calendar'; tlCard.hidden = v !== 'timeline'; colsBtn.hidden = v !== 'list';
     trashLbl.hidden = v !== 'list';
     load();
   }
@@ -258,6 +262,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const pager = h('div.pager');
   const listCard = h('div.card', { hidden: st.view !== 'list' }, tableWrap, h('div.mobile-only', { style: { padding: '10px' } }, mobileList), pager);
   const calCard = h('div.card.cal-card', { hidden: st.view !== 'calendar' });
+  const tlCard = h('div.tl-card', { hidden: st.view !== 'timeline' });
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
   // subapartados: Vehículos | Revisiones | Siniestros
@@ -265,13 +270,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const subtabs = family.length ? h('nav.app-subtabs', { 'aria-label': 'Apartados' }, family.map((a) => h('a', { href: '#/app/' + a.key, class: a.key === key ? 'on' : '', 'aria-current': a.key === key ? 'page' : null },
     h('span', { 'aria-hidden': 'true' }, a.icon || '📁'), ' ', a.name))) : null;
   if (embedded) {
-    clear(root, h('div.embed-bar', h('div.search', searchInp), stateSeg, h('div.spacer'), newBtn), activeBar, listCard);
+    clear(root, h('div.embed-bar', h('div.search', searchInp), stateSeg, h('div.spacer'), viewBtns, newBtn), activeBar, listCard, tlCard);
   } else {
     clear(root,
       h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)),
       subtabs,
       h('div.toolbar', h('div.search', searchInp), meta.centers.length ? centerSel : null, stateSeg, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn),
-      activeBar, bulkBar, listCard, calCard);
+      activeBar, bulkBar, listCard, tlCard, calCard);
   }
   drawActiveFilters();
 
@@ -279,12 +284,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   async function load() {
     saveSt();
     if (st.view === 'calendar') return loadCalendar();
-    const qs = new URLSearchParams({ page: st.page, size: st.size });
+    const qs = new URLSearchParams({ page: st.page, size: st.view === 'timeline' ? 100 : st.size });
+    if (st.view === 'timeline') { qs.set('sort', tlDate.key); qs.set('dir', 'desc'); }
     if (embedded) qs.set('parent', opts.parent.id);
     if (st.q) qs.set('q', st.q);
     if (st.center) qs.set('center', st.center);
     if (st.trash) qs.set('trash', '1');
-    if (st.sort) { qs.set('sort', st.sort); qs.set('dir', st.dir); }
+    if (st.sort && st.view !== 'timeline') { qs.set('sort', st.sort); qs.set('dir', st.dir); }
     appendFilters(qs);
     if (st.state) qs.set('state', st.state);
     if (st.mine) qs.set('mine', '1');
@@ -292,7 +298,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     try {
       const r = await api(`/apps/${key}/records?${qs}`);
       st.rows = r.rows; st.total = r.total;
-      draw();
+      if (st.view === 'timeline') drawTimeline(); else draw();
       announce(`${st.total} registro${st.total === 1 ? '' : 's'}${pagesCount() > 1 ? `, página ${st.page} de ${pagesCount()}` : ''}`);
     } catch (e) { toastErr(e); }
   }
@@ -737,6 +743,60 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
   }
 
+  /**
+   * Historial: una tarjeta por registro, de la más reciente a la más antigua. Fecha y km a la izquierda;
+   * qué se hizo, tipo, piezas, taller y coste; y en un recuadro, lo próximo (fecha, km, qué toca).
+   */
+  function drawTimeline() {
+    const F = meta.fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
+    const isNext = (f) => /proxim/.test(f.key);
+    const kmF = F.find((f) => !isNext(f) && f.type === 'number' && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
+    const typeF = F.find((f) => f.type === 'select' && f.key !== meta.app.status_field && !isNext(f));
+    const statusF = meta.app.status_field && fieldsByKey[meta.app.status_field];
+    const costF = F.find((f) => f.type === 'decimal' && !isNext(f));
+    const titleF = fieldsByKey[meta.app.title_field];
+    const used = new Set([tlDate.key, kmF && kmF.key, typeF && typeF.key, statusF && statusF.key, costF && costF.key, titleF && titleF.key].filter(Boolean));
+    const money = (v) => `${Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${costF && /€/.test(costF.label) ? ' €' : ''}`;
+    const has = (r, f) => { const v = r.data[f.key]; return !(v === '' || v === null || v === undefined || v === false || (Array.isArray(v) && !v.length)); };
+    const chips = (r, f) => h('span.tl-chips', (r.data[f.key] || []).map((x) => h('span.chip', x)));
+    const kv = (r, f, label = f.label) => h('span.tl-kv', h('span.muted', `${label}: `), f.type === 'multiselect' ? chips(r, f)
+      : f.type === 'number' ? Number(r.data[f.key]).toLocaleString('es-ES') : cellValue(r, f.key, { reveal: false }));
+    const total = costF ? st.rows.reduce((a, r) => a + (Number(r.data[costF.key]) || 0), 0) : 0;
+    const one = (r) => {
+      const d = String(r.data[tlDate.key] || '').slice(0, 10);
+      const dt = d ? new Date(d + 'T12:00:00') : null;
+      const rest = F.filter((f) => !used.has(f.key) && !isNext(f) && has(r, f));
+      const next = F.filter((f) => isNext(f) && has(r, f));
+      const title = titleF && r.data[titleF.key] ? String(r.data[titleF.key]) : `Nº ${r.number}`;
+      const plain = rest.filter((f) => !['multiselect', 'textarea'].includes(f.type));
+      const el = h('article.tl-item', { class: [r.deleted_at ? 'deleted' : '', isClosed(r) ? 'closed' : ''].join(' '), onclick: () => openRecord(r) },
+        h('div.tl-date', dt ? [h('strong', String(dt.getDate())), h('span', dt.toLocaleDateString('es-ES', { month: 'short', year: 'numeric' }))] : h('span.muted', 'Sin fecha'),
+          kmF && has(r, kmF) ? h('span.tl-km', `${Number(r.data[kmF.key]).toLocaleString('es-ES')} km`) : null),
+        h('div.tl-body',
+          h('div.tl-head',
+            typeF && has(r, typeF) ? h('span.chip.opt', { style: { '--c': choiceColor(typeF, r.data[typeF.key]) } }, r.data[typeF.key]) : null,
+            h('strong.tl-title', title),
+            !embedded && r.parent_title ? h('span.muted.small', `· ${r.parent_title}`) : null,
+            statusF && has(r, statusF) ? h('span.chip.opt', { style: { '--c': choiceColor(statusF, r.data[statusF.key]) } }, r.data[statusF.key]) : null,
+            h('span.spacer'),
+            costF && has(r, costF) ? h('strong.tl-cost', money(r.data[costF.key])) : null),
+          rest.filter((f) => f.type === 'multiselect').map((f) => h('div.tl-line', kv(r, f))),
+          plain.length ? h('div.tl-line', plain.map((f) => kv(r, f))) : null,
+          rest.filter((f) => f.type === 'textarea').map((f) => h('p.tl-notes', String(r.data[f.key]))),
+          next.length ? h('div.tl-next', h('span.tl-next-t', '➡ Próxima'),
+            next.filter((f) => f.type !== 'multiselect').sort((a, b) => (['date', 'datetime'].includes(b.type) ? 1 : 0) - (['date', 'datetime'].includes(a.type) ? 1 : 0))
+              .map((f) => kv(r, f, f.type === 'date' || f.type === 'datetime' ? 'Fecha' : f.type === 'number' ? 'Km' : f.label)),
+            next.filter((f) => f.type === 'multiselect').map((f) => kv(r, f, 'Toca'))) : null));
+      return pressable(el, { label: `${d ? fmtDate(d) : ''}: ${title}${costF && has(r, costF) ? ', ' + money(r.data[costF.key]) : ''}` });
+    };
+    clear(tlCard,
+      st.rows.length ? h('div.tl-sum',
+        h('span', `${st.total} registro${st.total === 1 ? '' : 's'}`),
+        st.rows[0] && st.rows[0].data[tlDate.key] ? h('span', `Último: ${fmtDate(st.rows[0].data[tlDate.key])}`) : null,
+        costF && total ? h('span', 'Coste total: ', h('strong', money(total)), st.total > st.rows.length ? ` (de los ${st.rows.length} más recientes)` : '') : null) : null,
+      st.rows.length ? h('div.tl-list', st.rows.map(one)) : h('div.card', emptyState()));
+  }
+
   function emptyState() {
     return h('div.empty', h('div.big', st.q || st.center ? '🔎' : meta.app.icon || '📁'),
       h('p', st.q || st.center ? 'No hay resultados con estos filtros.' : 'Todavía no hay registros.'),
@@ -969,7 +1029,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const i = inputs[f.key]; if (!i) return;
       const v = token(raw, f);
       if (f.type === 'checkbox') i.checked = ['1', 'si', 'sí', 'true', 'x'].includes(v.toLowerCase());
-      else if (f.type === 'multiselect') { const want = v.split(/[,;]/).map((x) => x.trim().toLowerCase()); [...i.options].forEach((o) => { o.selected = want.includes(o.value.toLowerCase()); }); }
+      else if (f.type === 'multiselect') { const want = v.split(/[,;]/).map((x) => x.trim().toLowerCase()); [...i.options].forEach((o) => { o.selected = want.includes(o.value.toLowerCase()); }); if (i._sync) i._sync(); }
       else if (f.type === 'select') { const o = [...i.options].find((x) => x.value.toLowerCase() === v.toLowerCase()); i.value = o ? o.value : ''; }
       else if (f.type === 'user') { const u = meta.users.find((x) => String(x.id) === v || x.name.toLowerCase() === v.toLowerCase() || x.email.toLowerCase() === v.toLowerCase()); i.value = u ? u.id : ''; }
       else i.value = v;
@@ -1134,7 +1194,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'checkbox': input = h('input', { type: 'checkbox', checked: !!v, disabled: dis }); break;
         case 'select': input = h('select', { disabled: dis }, h('option', { value: '' }, '—'), (f.options.choices || []).map((c) => h('option', { value: c, selected: c === v }, c)),
           v && !(f.options.choices || []).includes(v) ? h('option', { value: v, selected: true }, v) : null); break;
-        case 'multiselect': input = h('select', { multiple: true, disabled: dis, size: Math.min(6, (f.options.choices || []).length || 3) }, (f.options.choices || []).map((c) => h('option', { value: c, selected: Array.isArray(v) && v.includes(c) }, c))); break;
+        case 'multiselect': {
+          // varias opciones: etiquetas que se marcan con un clic (por debajo, la lista múltiple de siempre)
+          input = h('select', { multiple: true, disabled: dis, hidden: true, tabIndex: -1, 'aria-hidden': 'true' }, (f.options.choices || []).map((c) => h('option', { value: c, selected: Array.isArray(v) && v.includes(c) }, c)),
+            ...(Array.isArray(v) ? v.filter((x) => !(f.options.choices || []).includes(x)).map((x) => h('option', { value: x, selected: true }, x)) : []));
+          const pills = h('div.pills', { role: 'group', 'aria-label': f.label });
+          const sync = () => clear(pills, [...input.options].map((o) => h('label.pill', { class: o.selected ? 'on' : '' },
+            h('input', { type: 'checkbox', checked: o.selected, disabled: dis, onchange: (e) => { o.selected = e.target.checked; e.target.parentElement.classList.toggle('on', o.selected); input.dispatchEvent(new Event('change')); } }), o.value)));
+          input._sync = sync; sync();
+          extra = pills;
+          break;
+        }
         case 'user': input = h('select', { disabled: dis }, h('option', { value: '' }, '—'), meta.users.map((u) => h('option', { value: u.id, selected: Number(v) === u.id }, u.name))); break;
         case 'center': { // otro centro (p. ej. el de trabajo); se puede elegir cualquiera de la empresa del tipo indicado
           const kind = f.options.kind;
@@ -1263,9 +1333,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       inputs[f.key] = input;
       const label = h('label', f.label, f.required ? h('span.req', '*') : null);
       const body = f.type === 'checkbox' ? h('label.check', { style: { minHeight: '38px' } }, input, 'Sí')
-        : extra ? h('div.input-group', input, extra) : input;
+        : f.type === 'multiselect' ? h('div', input, extra)
+          : extra ? h('div.input-group', input, extra) : input;
       if (f.max_length && ['INPUT', 'TEXTAREA'].includes(input.tagName) && input.type !== 'checkbox') input.maxLength = f.max_length;
-      const hgt = ['textarea', 'multiselect'].includes(f.type) ? (f.height || 1) : 1; // altura en filas (diseñador)
+      const hgt = f.type === 'textarea' ? (f.height || 1) : 1; // altura en filas (diseñador)
       return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md') + (hgt > 1 ? ' tall' : ''), dataset: { key: f.key },
         style: hgt > 1 ? { gridRow: `span ${hgt}` } : {} }, label, body, f.help ? h('div.help', f.help) : null);
     }
