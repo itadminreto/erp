@@ -64,6 +64,18 @@ export async function renderAvisos(root, after, params = new URLSearchParams()) 
 const DOW = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const RULE_COLORS = ['#ef4444', '#0ea5e9', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#64748b'];
+/** Hechos en los últimos 30 días, con «Deshacer». */
+async function doneSection(after) {
+  const r = await api('/apps/_due/done').catch(() => ({ items: [] }));
+  if (!r.items.length) return null;
+  return h('details.due-done', h('summary', `✔ Hechos en los últimos 30 días (${r.items.length})`),
+    h('div.due-list', r.items.map((x) => h('div.due-row',
+      h('span.ico', { 'aria-hidden': 'true' }, '✔'),
+      h('div.grow', h('strong', x.title), h('div.muted.small', `${x.rule} del ${x.due.split('-').reverse().join('/')} · hecho por ${x.done_by || '—'} el ${fmtDateTime(x.done_at)}${x.note ? ` · «${x.note}»` : ''}`)),
+      x.can_undo ? h('button.btn.sm.ghost', { onclick: async () => {
+        try { await api('/apps/_due/undo', { method: 'POST', body: { rule_id: x.rule_id, record_id: x.record_id, due: x.due } }); toast('Vuelve a estar pendiente', 'ok'); after(); } catch (e) { toastErr(e); }
+      } }, 'Deshacer') : null))));
+}
 async function renderDue(box, forceView) {
   let view = forceView || 'list';
   try { view = forceView || localStorage.getItem('dueView') || 'list'; } catch { /* nada */ }
@@ -80,10 +92,11 @@ async function renderDue(box, forceView) {
       const over = r.items.filter((x) => x.days < 0); const next = r.items.filter((x) => x.days >= 0);
       clear(box, h('div.cal-head', h('h2', { id: 'av-due' }, '📅 Vencimientos'), seg),
         h('div.card-pad',
-          over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over))] : null,
+          over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over, draw))] : null,
           h('h3', `Próximos 90 días (${next.length})`),
-          next.length ? h('div.due-list', dueGroups(next)) : h('p.muted', 'Nada vence en los próximos 90 días.'),
-          h('p.muted.small', 'Salen de los avisos por fecha de cada aplicación (p. ej. Próxima ITV, Vencimiento del seguro). No incluyen registros cerrados o dados de baja.')));
+          next.length ? h('div.due-list', dueGroups(next, draw)) : h('p.muted', 'Nada vence en los próximos 90 días.'),
+          await doneSection(draw),
+          h('p.muted.small', 'Pulsa «✔ Hecho» cuando se haga (ITV pasada, seguro renovado…): deja de salir y de avisar. También desaparece al cambiar la fecha en la ficha. Salen de los avisos por fecha de cada aplicación (p. ej. Próxima ITV, Vencimiento del seguro). No incluyen registros cerrados o dados de baja.')));
       return;
     }
     const [y, m] = month.split('-').map(Number);

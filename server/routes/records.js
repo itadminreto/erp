@@ -343,7 +343,7 @@ router.get('/_due', wrap(async (req, res) => {
     if (!g.view.length) continue;
     const f = sqlFilter(g, 'view', req.user, 'r');
     for (const r of await notify.dueRecords(rule, from, to, `r.company_id = ? AND ${f.sql}`, [req.companyId, ...f.params])) {
-      items.push({ date: r.due, rule: rule.name, rule_id: rule.id, app_key: rule.app_key, app_name: rule.app_name, app_icon: (r.parent_app && r.parent_app.icon) || rule.app_icon,
+      items.push({ date: r.due, rule: rule.name, rule_id: rule.id, rec_id: r.id, date_field: rule.date_field, can_done: can(g, 'edit', req.user, r), app_key: rule.app_key, app_name: rule.app_name, app_icon: (r.parent_app && r.parent_app.icon) || rule.app_icon,
         title: r.parent_title ? `${r.parent_title} · ${r.title}` : r.title, center: r.center_name || '', link_app: r.link_app, link_record: r.link_record,
         // para agrupar por registro padre (vehículo) y explicar qué vence
         main_title: r.parent_title || r.title, item_title: r.parent_title ? r.title : '', sub_app: r.parent_app ? rule.app_name : '', field_label: r.field_label,
@@ -352,6 +352,59 @@ router.get('/_due', wrap(async (req, res) => {
   }
   items.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
   res.json({ from, to, items });
+}));
+
+/** Marca un vencimiento como hecho (deja de salir y de avisar). Hace falta poder modificar el registro. */
+async function dueTarget(req) {
+  const b = req.body || {};
+  const rule = (await require('../notify').dateRules()).find((x) => x.id === Number(b.rule_id));
+  if (!rule) throw httpError(404, 'Aviso no encontrado');
+  const rec = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ?', Number(b.record_id), rule.app_id, req.companyId);
+  if (!rec) throw httpError(404, 'Registro no encontrado');
+  const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+  if (!can(g, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso para modificar ese registro');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.due || ''))) throw httpError(400, 'Fecha no válida');
+  const d = JSON.parse(rec.data || '{}');
+  return { rule, rec, due: b.due, title: String(d[rule.title_field] || `Nº ${rec.number}`) };
+}
+router.post('/_due/done', wrap(async (req, res) => {
+  const { rule, rec, due, title } = await dueTarget(req);
+  const note = String((req.body || {}).note || '').trim().slice(0, 300);
+  await run('INSERT INTO due_done (rule_id, record_id, due, done_by, note) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE done_by = VALUES(done_by), done_at = UTC_TIMESTAMP(), note = VALUES(note)',
+    rule.id, rec.id, due, req.user.id, note || null);
+  // sus avisos de la campana quedan leídos para todos
+  await run("UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE record_id = ? AND kind = 'date' AND read_at IS NULL", rec.id);
+  await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: rule.app_id, companyId: req.companyId,
+    summary: `Vencimiento hecho: ${rule.name} (${due.split('-').reverse().join('/')}) de ${title}${note ? ` · ${note}` : ''}` });
+  res.json({ ok: true });
+}));
+router.post('/_due/undo', wrap(async (req, res) => {
+  const { rule, rec, due, title } = await dueTarget(req);
+  await run('DELETE FROM due_done WHERE rule_id = ? AND record_id = ? AND due = ?', rule.id, rec.id, due);
+  await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: rule.app_id, companyId: req.companyId,
+    summary: `Vencimiento vuelto a pendiente: ${rule.name} (${due.split('-').reverse().join('/')}) de ${title}` });
+  res.json({ ok: true });
+}));
+/** Hechos recientes (para poder deshacerlos). */
+router.get('/_due/done', wrap(async (req, res) => {
+  const out = [];
+  if (!req.companyId) return res.json({ items: out });
+  const rows = await all(`SELECT x.*, u.name done_by_name, r.number, r.data, r.parent_id, r.center_id, r.created_by, r.app_id FROM due_done x
+    JOIN records r ON r.id = x.record_id AND r.company_id = ? LEFT JOIN users u ON u.id = x.done_by
+    WHERE x.done_at > UTC_TIMESTAMP() - INTERVAL 30 DAY ORDER BY x.done_at DESC LIMIT 100`, req.companyId);
+  const rules = Object.fromEntries((await require('../notify').dateRules()).map((x) => [x.id, x]));
+  for (const x of rows) {
+    const rule = rules[x.rule_id]; if (!rule) continue;
+    const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+    if (!can(g, 'view', req.user, x)) continue;
+    let title = String(JSON.parse(x.data || '{}')[rule.title_field] || `Nº ${x.number}`);
+    if (rule.parent_app_id && x.parent_id) {
+      const p = await get('SELECT r.number, r.data, a.title_field FROM records r JOIN apps a ON a.id = r.app_id WHERE r.id = ?', x.parent_id);
+      if (p) title = `${JSON.parse(p.data || '{}')[p.title_field] || `Nº ${p.number}`} · ${title}`;
+    }
+    out.push({ rule_id: x.rule_id, rule: rule.name, record_id: x.record_id, due: x.due, title, done_at: x.done_at, done_by: x.done_by_name, note: x.note, can_undo: can(g, 'edit', req.user, x) });
+  }
+  res.json({ items: out });
 }));
 
 // ---------- inicio configurable: paneles de cada usuario (totales, recuentos, vencimientos…) ----------

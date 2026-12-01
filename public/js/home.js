@@ -136,7 +136,7 @@ export async function renderHomeDashboard(content, ctx) {
     const r = await api(`/apps/_due?from=${iso(today)}&to=${iso(to)}`);
     clear(body, h('div.card.card-pad',
       h('div.row', h('h2', { style: { flex: 1 } }, `📅 ${w.title || `Vencimientos en los próximos ${days} días`}${r.items.length ? ` (${r.items.length})` : ''}`), h('a.btn.sm', { href: '#/avisos?cal=1' }, 'Calendario')),
-      r.items.length ? h('div.due-list', dueGroups(r.items.slice(0, 12))) : h('p.muted', 'Nada vence en ese plazo.'),
+      r.items.length ? h('div.due-list', dueGroups(r.items.slice(0, 12), () => fillDue(w, body))) : h('p.muted', 'Nada vence en ese plazo.'),
       r.items.length > 12 ? h('a.small', { href: '#/avisos?cal=1' }, `Ver los ${r.items.length} →`) : null));
   }
 
@@ -234,7 +234,7 @@ const dueCls = (it) => (it.days < 0 ? 'danger' : it.days <= 7 ? 'warn' : '');
  * Vencimientos agrupados por registro (un vehículo con varias fechas sale una sola vez, con cada fecha debajo).
  * Cada línea dice qué vence (campo y apartado), cuándo y la fecha.
  */
-export function dueGroups(items) {
+export function dueGroups(items, after) {
   const groups = new Map();
   for (const it of items) {
     const k = `${it.link_app}:${it.link_record}`;
@@ -248,7 +248,34 @@ export function dueGroups(items) {
         first.center ? h('span.muted.small', ` · ${first.center}`) : null),
       h('ul.due-items', list.map((it) => h('li', { title: `Aviso «${it.rule}»` },
         h('span.chip', { class: dueCls(it) }, dueWhen(it)), ' ',
-        h('span', h('strong', fmtDate(it.date)), ` · ${it.field_label || it.rule}`, it.sub_app ? h('span.muted', ` (${it.sub_app}${it.item_title ? ': ' + it.item_title : ''})`) : null),))))));
+        h('span.grow', h('strong', fmtDate(it.date)), ` · ${it.field_label || it.rule}`, it.sub_app ? h('span.muted', ` (${it.sub_app}${it.item_title ? ': ' + it.item_title : ''})`) : null),
+        it.can_done ? h('button.btn.sm', { type: 'button', 'aria-label': `Marcar como hecho: ${it.field_label || it.rule} de ${it.main_title || it.title}`,
+          onclick: () => markDone(it, after) }, '✔ Hecho') : null))))));
+}
+
+/**
+ * Marca un vencimiento como hecho: deja de salir y de avisar. Opcionalmente pone ya la nueva fecha
+ * (p. ej. la de la próxima ITV), que volverá a avisar cuando se acerque.
+ */
+export function markDone(it, after) {
+  const label = it.field_label || it.rule;
+  const nd = h('input', { id: 'dd-new', type: 'date', min: new Date().toISOString().slice(0, 10) });
+  const note = h('input', { id: 'dd-note', maxLength: 300, placeholder: 'Opcional: taller, nº de factura, quién lo hizo…' });
+  const m = modal({ title: `✔ ${label}: hecho`, size: 'sm',
+    content: h('div.stack',
+      h('p', h('strong', it.main_title || it.title), it.item_title ? ` · ${it.item_title}` : '', h('br'), h('span.muted.small', `${label} del ${fmtDate(it.date)} (${dueWhen(it).toLowerCase()})`)),
+      h('div.field', h('label', { for: 'dd-new' }, `Nueva fecha de «${label}» (opcional)`), nd,
+        h('div.help', 'Si la pones, se guarda en la ficha y avisará de nuevo cuando se acerque. Si no, este vencimiento deja de salir y de avisar.')),
+      h('div.field', h('label', { for: 'dd-note' }, 'Nota'), note)),
+    footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+      try {
+        if (nd.value) await api(`/apps/${it.app_key}/records/${it.rec_id}`, { method: 'PUT', body: { data: { [it.date_field]: nd.value } } });
+        await api('/apps/_due/done', { method: 'POST', body: { rule_id: it.rule_id, record_id: it.rec_id, due: it.date, note: note.value } });
+        m.close();
+        toast(nd.value ? `Hecho. Nueva fecha de «${label}»: ${fmtDate(nd.value)}` : 'Hecho: ya no saldrá ni avisará', 'ok');
+        after && after();
+      } catch (e) { toastErr(e); }
+    } }, '✔ Marcar como hecho')] });
 }
 export function openDue(it) {
   try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.link_app, id: it.link_record })); } catch { /* nada */ }

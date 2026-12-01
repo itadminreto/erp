@@ -102,7 +102,8 @@ async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
       LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) due
     FROM records r LEFT JOIN centers c ON c.id = r.center_id
     WHERE r.app_id = ? AND r.deleted_at IS NULL AND LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) BETWEEN ? AND ? AND ${extraSql} ${latest}
-    ORDER BY due, r.id LIMIT 2000`, rule.app_id, from, to, ...extraParams);
+      AND NOT EXISTS (SELECT 1 FROM due_done x WHERE x.rule_id = ? AND x.record_id = r.id AND x.due = ${dj('r')})
+    ORDER BY due, r.id LIMIT 2000`, rule.app_id, from, to, ...extraParams, rule.id);
   const closed = closedOf(rule);
   const out = [];
   for (const r of rows) {

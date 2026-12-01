@@ -506,6 +506,12 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (rule_id, record_id, due, stage)
   )`);
+  // vencimientos marcados como hechos (dejan de salir y de avisar; si la fecha cambia, vuelve a contar la nueva)
+  await pool.query(`CREATE TABLE IF NOT EXISTS due_done (
+    rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL,
+    done_by INT NULL, done_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, note VARCHAR(300) NULL,
+    PRIMARY KEY (rule_id, record_id, due)
+  )`);
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,
@@ -648,7 +654,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done'];
 
 const close = () => pool.end();
 

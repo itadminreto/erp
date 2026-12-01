@@ -646,3 +646,6 @@ span.catalog-pick { cursor: default; }
 .due-items { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: .9rem; }
 .due-items li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .due-items .chip { min-width: 128px; justify-content: center; }
+.due-items li .grow { flex: 1; min-width: 0; }
+.due-done { margin: 12px 0 4px; }
+.due-done summary { cursor: pointer; color: var(--muted); font-weight: 600; font-size: .9rem; }

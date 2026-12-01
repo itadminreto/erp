@@ -1281,3 +1281,33 @@ test('vencimientos en subapartados: qué fecha vence, agrupables por vehículo y
   const n = (await av1.call('GET', '/notifications')).body.items.find((x) => /^Próximas fechas: vehículo 0140 DRY/.test(x.title));
   assert.match(n.body, /^Próxima revisión: vence el .* \(en 20 días\) · cambio de aceite/);
 });
+
+test('vencimientos: marcar como hecho (deja de salir y de avisar), deshacer y permisos', async () => {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '4444 HCH', estado: 'Activo', itv_proxima: d(8) } })).body;
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123'); // editor del centro 1
+  const find = async (c = av1) => (await c.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.find((x) => x.main_title === '4444 HCH' && x.rule === 'Próxima ITV');
+  const it = await find();
+  assert.ok(it && it.can_done && it.rec_id === v.id && it.date_field === 'itv_proxima');
+  await admin.call('POST', '/admin/date-rules/run');
+  assert.ok((await av1.call('GET', '/notifications')).body.items.some((x) => /4444 HCH/.test(x.title) && !x.read_at));
+  // quien no puede modificar, no puede marcarlo
+  const lk = client(); await lk.login('lk@test.com', 'lkpass1234');
+  assert.equal((await lk.call('POST', '/apps/_due/done', { rule_id: it.rule_id, record_id: v.id, due: it.date })).status, 403);
+  // hecho: desaparece, su aviso queda leído y no vuelve a avisar
+  assert.equal((await av1.call('POST', '/apps/_due/done', { rule_id: it.rule_id, record_id: v.id, due: it.date, note: 'Pasada en Itevelesa' })).status, 200);
+  assert.equal(await find(), undefined);
+  assert.ok((await av1.call('GET', '/notifications')).body.items.filter((x) => /4444 HCH/.test(x.title)).every((x) => x.read_at));
+  const before = (await av1.call('GET', '/notifications/count')).body.unread;
+  await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { km: 100 } });
+  await admin.call('POST', '/admin/date-rules/run');
+  assert.equal((await av1.call('GET', '/notifications/count')).body.unread, before);
+  const done = (await av1.call('GET', '/apps/_due/done')).body.items.find((x) => x.record_id === v.id);
+  assert.equal(done.note, 'Pasada en Itevelesa'); assert.equal(done.done_by, 'Av1'); assert.ok(done.can_undo);
+  // deshacer: vuelve a salir
+  await av1.call('POST', '/apps/_due/undo', { rule_id: it.rule_id, record_id: v.id, due: it.date });
+  assert.ok(await find());
+  // con la fecha nueva: la antigua ya no cuenta y la nueva sale con su fecha
+  await av1.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { itv_proxima: d(20) } });
+  assert.equal((await find()).date, d(20));
+});

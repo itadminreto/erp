@@ -171,6 +171,11 @@ Vehículos trae ya: Próxima ITV, Vencimiento del seguro, Vencimiento de la tarj
 En **🔔 Avisos → 📅 Vencimientos** se ven en lista o en **calendario** mensual (solo los de los centros de cada usuario).
 Vehículos tiene además la vista calendario propia (elige la fecha: ITV, seguro…).
 
+**Finalizar un vencimiento**: «✔ Hecho» en la lista (Avisos o panel de inicio). Deja de salir y de avisar, y sus avisos de la campana
+quedan leídos. Opcionalmente se pone ya la nueva fecha (se guarda en la ficha y avisará cuando se acerque) y una nota.
+Lo puede hacer quien puede modificar ese registro; queda en la auditoría y en «Hechos en los últimos 30 días», con «Deshacer».
+Cambiar la fecha en la ficha, o dar el registro de baja, también lo quita.
+
 ## Campos de otras aplicaciones (sin duplicar datos)
 
 En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app
