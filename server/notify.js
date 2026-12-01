@@ -52,27 +52,30 @@ const matches = (rule, data) => !rule.cond_field || plain(data[rule.cond_field])
 async function fireRules(req, event, rec, data, before = null) {
   const rules = (await all('SELECT * FROM notify_rules WHERE app_id = ? AND active = 1', req.appDef.id))
     .filter((r) => r.event === 'any' || r.event === event);
-  if (!rules.length) return 0;
-  let sent = 0;
+  const out = []; // resumen para quien guarda: «Aviso «Multa» enviado a 3 usuarios»
+  if (!rules.length) return out;
   for (const rule of rules) {
     if (!matches(rule, data)) continue;
     if (event === 'update' && before && rule.cond_field && matches(rule, before)) continue;
     const ids = await recipients(rule, req.companyId, rec.center_id);
-    const to = ids.filter((id) => id !== req.user.id); // quien lo hace ya lo sabe
-    if (!to.length) continue;
+    // quien lo hace ya lo sabe, salvo que esté puesto a mano en el aviso
+    const explicit = parse(rule.users, []).map(Number);
+    const to = [...new Set(ids)].filter((id) => id !== req.user.id || explicit.includes(id));
+    if (!to.length) { out.push({ rule: rule.name, count: 0 }); continue; }
     // texto: «Multa en vehículo 1234 ABC: Exceso de velocidad»
     const parent = req.parentApp && rec.parent_id ? await get('SELECT number, data FROM records WHERE id = ?', rec.parent_id) : null;
     const pTitle = parent ? String(parse(parent.data, {})[req.parentApp.title_field] || `Nº ${parent.number}`) : '';
     const title = String(data[req.appDef.title_field] || `Nº ${rec.number}`);
     const center = rec.center_id ? await get('SELECT name FROM centers WHERE id = ?', rec.center_id) : null;
-    sent += await notify(to, {
+    const n = await notify(to, {
       company_id: req.companyId, app_id: req.appDef.id, record_id: rec.id, kind: 'rule',
       title: `${rule.name}${pTitle ? `: ${req.parentApp.name.replace(/s$/, '').toLowerCase()} ${pTitle}` : `: ${title}`}`,
       body: [pTitle ? title : '', center ? `Centro: ${center.name}` : '', `${event === 'create' ? 'Añadido' : 'Modificado'} por ${req.user.name}`].filter(Boolean).join(' · '),
       link_app: req.parentApp ? req.parentApp.key : req.appDef.key, link_record: req.parentApp ? rec.parent_id : rec.id,
     }, { email: !!rule.email });
+    out.push({ rule: rule.name, count: n, email: !!rule.email });
   }
-  return sent;
+  return out;
 }
 
 // ---------- avisos por fecha (ITV, seguro, documentos que vencen…) ----------

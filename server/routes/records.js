@@ -844,7 +844,7 @@ router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
 }));
 /** Avisos automáticos de la app: un fallo aquí nunca impide guardar. */
 async function safeRules(req, event, rec, data, before) {
-  try { await require('../notify').fireRules(req, event, rec, data, before); } catch (e) { console.warn('Avisos:', e.message); }
+  try { return await require('../notify').fireRules(req, event, rec, data, before); } catch (e) { console.warn('Avisos:', e.message); return []; }
 }
 /** Registro padre de un subapartado (debe existir, ser de la empresa y poder verse). */
 async function parentRecord(req, id) {
@@ -873,9 +873,9 @@ router.post('/:appKey/records', wrap(async (req, res) => {
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
   });
   const saved = await getRecord(req, id);
-  await safeRules(req, 'create', saved, data);
+  const notified = await safeRules(req, 'create', saved, data);
   req.linkInfo = await resolveLinks(req, [saved]);
-  res.status(201).json(serialize(req, saved));
+  res.status(201).json({ ...serialize(req, saved), notified });
 }));
 
 router.put('/:appKey/records/:id', wrap(async (req, res) => {
@@ -903,9 +903,9 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
     if (centerId !== rec.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', centerId, rec.id); // sus subapartados le siguen
   });
   const saved = await getRecord(req, rec.id);
-  await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
+  const notified = await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
   req.linkInfo = await resolveLinks(req, [saved]);
-  res.json(serialize(req, saved));
+  res.json({ ...serialize(req, saved), notified });
 }));
 
 // ---------- traspasos entre centros (los solicita el centro de origen y los acepta el de destino) ----------

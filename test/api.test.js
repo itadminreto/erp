@@ -1342,3 +1342,27 @@ test('gestión de avisos: filtros, finalizar un vencimiento desde la campana, no
   await av1.call('DELETE', '/notifications/1');
   assert.equal((await admin.call('GET', '/notifications?limit=300')).body.items.length, adminCount);
 });
+
+test('aviso de multa: quien la añade lo recibe si está puesto a mano y se le dice a cuántos se ha avisado', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const docs = apps.find((a) => a.key === 'vehiculos_documentos');
+  const rule = (await admin.call('GET', `/admin/apps/${docs.id}/rules`)).body.find((r) => r.name === 'Multa');
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '6161 MLT', estado: 'Activo' } })).body;
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64');
+  const add = () => admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Multa', descripcion: 'Aparcamiento', archivos: [{ data: pdf, name: 'm.pdf' }] } });
+  // por defecto (usuarios del centro): avisa a los demás y se lo dice a quien la añade
+  const r1 = (await add()).body;
+  assert.ok(r1.notified.some((n) => n.rule === 'Multa' && n.count >= 1));
+  assert.ok(!(await admin.call('GET', '/notifications?limit=300')).body.items.some((n) => /Multa: vehículo 6161 MLT/.test(n.title)));
+  // puesto a mano en el aviso: también lo recibe quien la añade
+  const me = (await admin.call('GET', '/me')).body.id;
+  await admin.call('PUT', `/admin/rules/${rule.id}`, { name: 'Multa', event: rule.event, cond_field: 'tipo', cond_value: 'Multa', to_center: true, users: [me] });
+  await add();
+  assert.ok((await admin.call('GET', '/notifications?limit=300')).body.items.some((n) => /Multa: vehículo 6161 MLT/.test(n.title)));
+  // sin nadie a quien avisar: se dice
+  await admin.call('PUT', `/admin/rules/${rule.id}`, { name: 'Multa', event: rule.event, cond_field: 'tipo', cond_value: 'Multa', to_center: false, users: [me] });
+  const lonely = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c2, data: { matricula: '6162 MLT', estado: 'Activo' } })).body;
+  const r3 = (await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: lonely.id, data: { tipo: 'Seguro / póliza', descripcion: 'x', archivos: [{ data: pdf, name: 'x.pdf' }] } })).body;
+  assert.deepEqual(r3.notified, [], 'no es multa: no lanza el aviso');
+  await admin.call('PUT', `/admin/rules/${rule.id}`, { name: 'Multa', event: rule.event, cond_field: 'tipo', cond_value: 'Multa', to_center: true, users: [] });
+});

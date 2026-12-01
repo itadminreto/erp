@@ -65,7 +65,7 @@ export async function renderAvisos(root, after, params = new URLSearchParams()) 
   // próximos vencimientos (ITV, seguros…): lista o calendario
   const dueBox = h('section.card.due-card', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-due' });
   const avisosSec = root.querySelector('[aria-labelledby="av-list"]');
-  avisosSec.before(dueBox);
+  avisosSec.after(dueBox); // primero los avisos; debajo, los vencimientos
   if (params.get('cal') === '1') setTimeout(() => dueBox.scrollIntoView({ block: 'start' }), 50);
   renderDue(dueBox, params.get('cal') === '1' ? 'calendar' : null);
 }

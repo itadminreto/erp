@@ -1388,8 +1388,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             transferTo = Number(body.center_id); transferNote = ok.note;
             delete body.center_id; // el centro cambia cuando lo acepte el destino
           }
-          if (isNew) await api(`/apps/${key}/records`, { method: 'POST', body });
-          else await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
+          const res = isNew ? await api(`/apps/${key}/records`, { method: 'POST', body }) : await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
+          // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
+          for (const n of (res && res.notified) || []) {
+            setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`
+              : `🔔 Aviso «${n.rule}»: no hay a quién avisar (revisa sus destinatarios en Apps y campos → Avisos automáticos)`, n.count ? 'ok' : 'error'), 400);
+          }
           if (transferTo) {
             await api(`/apps/${key}/records/${rec.id}/transfer`, { method: 'POST', body: { to_center: transferTo, note: transferNote } });
             toast(`Cambios guardados y traspaso enviado a ${centerLabel(transferTo)}: queda pendiente de que lo acepten`, 'ok');

@@ -388,7 +388,7 @@ export async function renderAppsAdmin(root, onChange) {
           fld('Y a estos usuarios', userSel),
           h('label.check', email, 'Enviar también por correo (necesita el correo saliente configurado en Ajustes)'),
           h('label.check', active, 'Activo'),
-          h('p.muted.small', 'Quien hace el cambio no recibe el aviso. En una modificación solo avisa cuando la condición pasa a cumplirse.')),
+          h('p.muted.small', 'Quien hace el cambio no recibe el aviso (salvo que esté en «Y a estos usuarios»). Al guardar, se le dice a cuántos se ha avisado. En una modificación solo avisa cuando la condición pasa a cumplirse.')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
           const body = { name: name.value, event: event.value, date_field: df.value, days_before: Number(days.value), latest_only: !!a.parent_app_id && latest.checked, cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
             roles: [...roleSel.selectedOptions].map((o) => Number(o.value)), users: [...userSel.selectedOptions].map((o) => Number(o.value)), email: email.checked, active: active.checked };
