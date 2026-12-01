@@ -2,7 +2,7 @@
 import { api, h, clear, toast, toastErr, modal, fmtDateTime } from './core.js';
 
 /** Pide una nota opcional y ejecuta aceptar / rechazar / anular. */
-function act(t, action, after) {
+export function act(t, action, after) {
   const labels = { accept: ['Aceptar traspaso', 'Nota (opcional): estado en que llega, quién lo recibe…', 'primary'], reject: ['Rechazar traspaso', 'Motivo del rechazo', 'danger'], cancel: ['Anular traspaso', 'Motivo (opcional)', 'danger'] };
   const [title, ph, cls] = labels[action];
   const note = h('textarea', { id: 'tr-resp', rows: 3, placeholder: ph });
@@ -24,7 +24,7 @@ function act(t, action, after) {
 
 const open = (t) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: t.app_key, id: t.record_id })); } catch { /* nada */ } location.hash = '#/app/' + t.app_key; };
 
-function row(t, kind, after) {
+export function row(t, kind, after) {
   return h('div.inbox-row',
     h('span.ico', { 'aria-hidden': 'true' }, t.app_icon || '⇄'),
     h('div',

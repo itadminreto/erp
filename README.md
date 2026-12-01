@@ -127,6 +127,16 @@ Guarda también `APP_SECRET` o `data/secret.key`.
   aviso de vencimiento; se abren en el navegador o se descargan.
 - Sin el filtro «Abiertos / Cerrados / Todos» (Propiedades de la app → se puede volver a mostrar).
 
+### Avisos (🔔)
+
+- El menú **🔔 Avisos** (antes «Traspasos») reúne los avisos automáticos y los traspasos por aceptar; el número indica
+  los pendientes, se comprueba cada minuto y aparece un mensaje al llegar uno nuevo. También en Inicio.
+- **Avisos automáticos por app** (Apps y campos → la app → 🔔 Avisos automáticos): al dar de alta y/o modificar un registro
+  que cumple una condición (campo = valor), avisar a los usuarios del centro del registro, a roles o a usuarios concretos,
+  y opcionalmente por correo. En una modificación solo avisa cuando la condición pasa a cumplirse; quien hace el cambio
+  no recibe el aviso. Vehículos → Documentos trae **«Multa»**: al añadir un documento de tipo Multa avisa a los usuarios
+  del centro del vehículo. Los traspasos también avisan (al destino al pedirlo; al que lo pidió al aceptarlo o rechazarlo).
+
 ### Carga del maestro de vehículos del antiguo programa (Delphi / SQL Server)
 
 Solo el maestro (hoja RET001 de la exportación a Excel, con sus tablas de códigos). **Por defecto solo simula**:

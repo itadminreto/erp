@@ -113,6 +113,36 @@ const SCHEMA = [
     KEY ix_rt_record (record_id),
     KEY ix_rt_pending (company_id, status, to_center)
   )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    company_id INT NULL,
+    app_id INT NULL,
+    record_id INT NULL,
+    kind VARCHAR(20) NOT NULL DEFAULT 'rule',
+    title VARCHAR(300) NOT NULL,
+    body VARCHAR(1000),
+    link_app VARCHAR(60),
+    link_record INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at DATETIME NULL,
+    KEY ix_notif_user (user_id, read_at)
+  )`,
+  `CREATE TABLE IF NOT EXISTS notify_rules (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    app_id INT NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    event VARCHAR(10) NOT NULL DEFAULT 'create',
+    cond_field VARCHAR(50) NULL,
+    cond_value VARCHAR(200) NULL,
+    to_center TINYINT(1) NOT NULL DEFAULT 1,
+    roles TEXT NULL,
+    users TEXT NULL,
+    email TINYINT(1) NOT NULL DEFAULT 0,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY ix_rules_app (app_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS app_reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
     app_id INT NOT NULL,
@@ -454,7 +484,7 @@ async function init() {
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_catalog_marcas_v2', '1')");
   }
-  const vhDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_v3'");
+  const vhDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_v4'");
   if (!vhDone.length) {
     if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'vehiculos'")).length) {
       const { importStructure } = require('./structure');
@@ -464,7 +494,7 @@ async function init() {
       const [k] = await pool.query("SELECT COUNT(*) n FROM centers WHERE kind IN ('coste', 'ambos') AND deleted_at IS NULL");
       if (!Number(k.n)) await pool.query("UPDATE apps SET center_kind = '' WHERE `key` = 'vehiculos'");
     }
-    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_v3', '1')");
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_v4', '1')");
   }
   // Informe «Parte diario por grupo» en Recados (si aún no tiene informes). Una sola vez.
   const repDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_recados_report_v1'");
@@ -592,7 +622,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications'];
 
 const close = () => pool.end();
 

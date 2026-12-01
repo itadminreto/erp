@@ -111,6 +111,32 @@ app.put('/api/me', requireAuth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- avisos del usuario (campana) ----------
+const notifScope = (req) => ['user_id = ? AND (company_id IS NULL OR company_id = ?)', [req.user.id, req.companyId || 0]];
+app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
+  const [w, p] = notifScope(req);
+  const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon FROM notifications n LEFT JOIN apps a ON a.id = n.app_id
+    WHERE ${w.replace(/user_id|company_id/g, (m) => 'n.' + m)} ORDER BY n.id DESC LIMIT ?`, ...p, Math.min(Number(req.query.limit) || 50, 200));
+  const unread = (await get(`SELECT COUNT(*) n FROM notifications WHERE ${w} AND read_at IS NULL`, ...p)).n;
+  res.json({ unread: Number(unread), items });
+}));
+app.get('/api/notifications/count', requireAuth, wrap(async (req, res) => {
+  const [w, p] = notifScope(req);
+  const r = await get(`SELECT COUNT(*) n, MAX(id) last FROM notifications WHERE ${w} AND read_at IS NULL`, ...p);
+  res.json({ unread: Number(r.n), last: r.last ? Number(r.last) : 0 });
+}));
+app.post('/api/notifications/:id/read', requireAuth, wrap(async (req, res) => {
+  await run('UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE id = ? AND user_id = ? AND read_at IS NULL', Number(req.params.id), req.user.id);
+  res.json({ ok: true });
+}));
+app.post('/api/notifications/read-all', requireAuth, wrap(async (req, res) => {
+  const [w, p] = notifScope(req);
+  await run(`UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE ${w} AND read_at IS NULL`, ...p);
+  // limpieza: los leídos de hace más de 6 meses
+  await run('DELETE FROM notifications WHERE user_id = ? AND read_at < UTC_TIMESTAMP() - INTERVAL 180 DAY', req.user.id);
+  res.json({ ok: true });
+}));
+
 // ---------- enlaces de un solo uso para contraseñas compartidas ----------
 app.post('/api/share/:code', wrap(async (req, res) => {
   const out = await tx(async () => {

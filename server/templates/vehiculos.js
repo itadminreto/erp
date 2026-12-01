@@ -85,13 +85,15 @@ const VEHICULOS = {
         key: 'vehiculos_documentos', name: 'Documentos', icon: '📎', color: '#64748b', description: 'Seguros, permiso de circulación, ficha técnica, ITV y demás documentación en PDF',
         title_field: 'descripcion',
         fields: [
-          f('tipo', 'Tipo de documento', 'select', 'sm', { ...list, ...sel(['Seguro / póliza', 'Permiso de circulación', 'Ficha técnica', 'ITV', 'Tarjeta de transporte', 'Factura', 'Contrato / renting', 'Otro']) }),
+          f('tipo', 'Tipo de documento', 'select', 'sm', { ...list, ...sel(['Seguro / póliza', 'Permiso de circulación', 'Ficha técnica', 'ITV', 'Tarjeta de transporte', 'Multa', 'Factura', 'Contrato / renting', 'Otro']) }),
           f('descripcion', 'Descripción', 'text', 'lg', list),
           f('fecha', 'Fecha', 'date', 'sm', list), f('vencimiento', 'Vence', 'date', 'sm', { ...list, ...due }),
           f('archivos', 'Archivos (PDF, imagen, Word, Excel)', 'file', 'full', { required: 1, show_in_list: 1 }),
           f('observaciones', 'Observaciones', 'textarea', 'full'),
         ],
         form_layout: layout([['Documento', ['tipo', 'descripcion', 'fecha', 'vencimiento', 'archivos', 'observaciones']]]),
+        // aviso automático: al añadir una multa, a los usuarios del centro del vehículo
+        rules: [{ name: 'Multa', event: 'any', cond_field: 'tipo', cond_value: 'Multa', to_center: 1, email: 0, active: 1 }],
       },
       {
         key: 'vehiculos_revisiones', name: 'Revisiones', icon: '🔧', color: '#0ea5e9', description: 'Revisiones y trabajos de taller de cada vehículo',

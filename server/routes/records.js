@@ -557,6 +557,10 @@ async function checkLookups(req, data, existing = {}) {
   }
   if (errs.length) throw httpError(400, errs.join(' · '));
 }
+/** Avisos automáticos de la app: un fallo aquí nunca impide guardar. */
+async function safeRules(req, event, rec, data, before) {
+  try { await require('../notify').fireRules(req, event, rec, data, before); } catch (e) { console.warn('Avisos:', e.message); }
+}
 /** Registro padre de un subapartado (debe existir, ser de la empresa y poder verse). */
 async function parentRecord(req, id) {
   const p = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(id) || 0, req.parentApp.id, req.companyId);
@@ -582,7 +586,9 @@ router.post('/:appKey/records', wrap(async (req, res) => {
     await checkUnique(req, data);
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
   });
-  res.status(201).json(serialize(req, await getRecord(req, id)));
+  const saved = await getRecord(req, id);
+  await safeRules(req, 'create', saved, data);
+  res.status(201).json(serialize(req, saved));
 }));
 
 router.put('/:appKey/records/:id', wrap(async (req, res) => {
@@ -608,7 +614,9 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
     await updateRecord(req, rec, centerId, data);
     if (centerId !== rec.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', centerId, rec.id); // sus subapartados le siguen
   });
-  res.json(serialize(req, await getRecord(req, rec.id)));
+  const saved = await getRecord(req, rec.id);
+  await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
+  res.json(serialize(req, saved));
 }));
 
 // ---------- traspasos entre centros (los solicita el centro de origen y los acepta el de destino) ----------
@@ -635,6 +643,15 @@ router.post('/:appKey/records/:id/transfer', wrap(async (req, res) => {
     req.appDef.id, req.companyId, rec.id, rec.center_id, dest.id, note, req.user.id)).lastInsertRowid);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'transfer', appId: req.appDef.id, companyId: req.companyId,
     summary: `Traspaso solicitado: Nº ${rec.number} de ${rec.center_name || 'sin centro'} a ${dest.name}${note ? ` (${note})` : ''}` });
+  try {
+    const { notify, usersWith } = require('../notify');
+    const title = String(JSON.parse(rec.data)[req.appDef.title_field] || `Nº ${rec.number}`);
+    await notify((await usersWith(req.appDef.id, req.companyId, dest.id, 'edit')).filter((u) => u !== req.user.id), {
+      company_id: req.companyId, app_id: req.appDef.id, record_id: rec.id, kind: 'transfer',
+      title: `Traspaso por aceptar: ${title}`, body: `${rec.center_name || 'Sin centro'} → ${dest.name} · lo envía ${req.user.name}${note ? ` · «${note}»` : ''}`,
+      link_app: req.appDef.key, link_record: rec.id,
+    });
+  } catch (e) { console.warn('Avisos:', e.message); }
   res.status(201).json(transferOut(await get(`${transferSelect} WHERE t.id = ?`, id)));
 }));
 /** Aceptar / rechazar (centro de destino) o anular (centro de origen). */
@@ -662,6 +679,16 @@ router.post('/:appKey/transfers/:tid/:action(accept|reject|cancel)', wrap(async 
       summary: `Traspaso ${verb}: Nº ${rec.number} de ${rec.center_name || 'sin centro'} a ${dest ? dest.name : '?'}${response ? ` (${response})` : ''}`,
       changes: action === 'accept' ? [{ field: '_centro', from: t.from_center ?? '', to: t.to_center }] : [] });
   });
+  if (action !== 'cancel' && t.requested_by && t.requested_by !== req.user.id) {
+    try {
+      const title = String(JSON.parse(rec.data)[req.appDef.title_field] || `Nº ${rec.number}`);
+      await require('../notify').notify([t.requested_by], {
+        company_id: req.companyId, app_id: req.appDef.id, record_id: t.record_id, kind: 'transfer',
+        title: `Traspaso ${action === 'accept' ? 'aceptado' : 'rechazado'}: ${title}`,
+        body: `${dest ? dest.name : ''} · ${req.user.name}${response ? ` · «${response}»` : ''}`, link_app: req.appDef.key, link_record: t.record_id,
+      });
+    } catch (e) { console.warn('Avisos:', e.message); }
+  }
   res.json({ ok: true });
 }));
 

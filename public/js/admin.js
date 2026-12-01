@@ -323,6 +323,7 @@ export async function renderAppsAdmin(root, onChange) {
       create: (body) => api(`/admin/apps/${a.id}/fields`, { method: 'POST', body }),
       update: (f, body) => api(`/admin/fields/${f.id}`, { method: 'PUT', body }) };
     const reportsBox = h('div');
+    const rulesBox = h('div');
     const fieldsList = h('div.sort-list', a.fields.map((f) => fieldRow(f, () => editField(target, f),
       a.title_field === f.key ? h('span.chip', { style: { marginLeft: '6px' } }, 'Título') : null)));
     sortable(fieldsList, { handle: '.grip', onEnd: () => api(`/admin/apps/${a.id}/fields-order`, { method: 'PUT', body: { ids: [...fieldsList.children].map((e) => e.dataset.id) } }).then(reload).catch(toastErr) });
@@ -337,9 +338,74 @@ export async function renderAppsAdmin(root, onChange) {
       h('div.row', h('h3', { style: { flex: 1 } }, 'Campos'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
       fieldsList,
       h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'),
+      rulesBox,
       reportsBox));
-    // informes / listados imprimibles de la app
     const activeFields = a.fields.filter((f) => f.active);
+    // avisos automáticos de la app
+    const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar' };
+    const editRule = async (rule) => {
+      const [roles, users] = await Promise.all([api('/admin/roles').then((r) => r.roles).catch(() => []), api('/admin/users').catch(() => [])]);
+      const condFields = activeFields.filter((x) => ['select', 'text', 'checkbox', 'user', 'lookup', 'center', 'group'].includes(x.type));
+      const name = h('input', { id: 'ru-name', value: rule ? rule.name : '', placeholder: 'Ej.: Multa' });
+      const event = h('select', { id: 'ru-ev' }, Object.entries(EV).map(([k, l]) => h('option', { value: k, selected: (rule ? rule.event : 'create') === k }, l)));
+      const cf = h('select', { id: 'ru-cf' }, h('option', { value: '' }, '— Siempre (sin condición) —'), condFields.map((x) => h('option', { value: x.key, selected: rule && rule.cond_field === x.key }, x.label)));
+      const valBox = h('div');
+      let cv = null;
+      const drawVal = () => {
+        const fd = condFields.find((x) => x.key === cf.value);
+        const cur = rule && rule.cond_field === cf.value ? rule.cond_value : '';
+        cv = fd && fd.type === 'select' ? h('select', { id: 'ru-cv' }, (fd.options.choices || []).map((c) => h('option', { value: c, selected: c === cur }, c)))
+          : fd && fd.type === 'checkbox' ? h('select', { id: 'ru-cv' }, h('option', { value: 'true', selected: cur === 'true' }, 'Sí'), h('option', { value: 'false', selected: cur === 'false' }, 'No'))
+            : h('input', { id: 'ru-cv', value: cur || '' });
+        clear(valBox, fd ? h('div.field', h('label', { for: 'ru-cv' }, `${fd.label} es igual a`), cv) : null);
+      };
+      cf.addEventListener('change', drawVal); drawVal();
+      const toCenter = h('input', { type: 'checkbox', checked: rule ? !!rule.to_center : true });
+      const roleSel = h('select', { id: 'ru-roles', multiple: true, size: Math.min(5, roles.length || 2) }, roles.map((r) => h('option', { value: r.id, selected: rule && rule.roles.includes(r.id) }, r.name)));
+      const userSel = h('select', { id: 'ru-users', multiple: true, size: 5 }, users.filter((u) => u.active).map((u) => h('option', { value: u.id, selected: rule && rule.users.includes(u.id) }, u.name)));
+      const email = h('input', { type: 'checkbox', checked: rule ? !!rule.email : false });
+      const active = h('input', { type: 'checkbox', checked: rule ? !!rule.active : true });
+      const fld = (l, el, help) => h('div.field', h('label', { for: el.id }, l), el, help ? h('div.help', help) : null);
+      const m = modal({ title: rule ? `🔔 Aviso · ${rule.name}` : `🔔 Nuevo aviso en ${a.name}`, size: 'sm',
+        content: h('div.stack',
+          fld('Título del aviso *', name, 'Es lo que verán, p. ej. «Multa: vehículo 1234 ABC».'),
+          fld('Cuándo', event), fld('Condición', cf), valBox,
+          h('h3', 'A quién avisar'),
+          h('label.check', toCenter, `Usuarios del centro del registro con acceso a ${a.parent_app_id ? 'la app' : a.name}`),
+          roles.length ? fld('Y a estos roles (Ctrl+clic para varios)', roleSel) : null,
+          fld('Y a estos usuarios', userSel),
+          h('label.check', email, 'Enviar también por correo (necesita el correo saliente configurado en Ajustes)'),
+          h('label.check', active, 'Activo'),
+          h('p.muted.small', 'Quien hace el cambio no recibe el aviso. En una modificación solo avisa cuando la condición pasa a cumplirse.')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+          const body = { name: name.value, event: event.value, cond_field: cf.value, cond_value: cv ? cv.value : '', to_center: toCenter.checked,
+            roles: [...roleSel.selectedOptions].map((o) => Number(o.value)), users: [...userSel.selectedOptions].map((o) => Number(o.value)), email: email.checked, active: active.checked };
+          try {
+            if (rule) await api(`/admin/rules/${rule.id}`, { method: 'PUT', body }); else await api(`/admin/apps/${a.id}/rules`, { method: 'POST', body });
+            toast('Aviso guardado', 'ok'); m.close(); loadRules();
+          } catch (e) { toastErr(e); }
+        } }, 'Guardar')] });
+    };
+    async function loadRules() {
+      let list = [];
+      try { list = await api(`/admin/apps/${a.id}/rules`); } catch (e) { toastErr(e); }
+      const fLabel = (k) => (activeFields.find((x) => x.key === k) || {}).label || k;
+      clear(rulesBox,
+        h('div.row', { style: { marginTop: '10px' } }, h('h3', { style: { flex: 1 } }, '🔔 Avisos automáticos'), h('button.btn.primary.sm', { onclick: () => editRule(null) }, '＋ Nuevo aviso')),
+        h('p.muted.small', 'Cuando se da de alta o cambia un registro que cumple la condición, avisa en la campana 🔔 (y por correo si se marca).'),
+        list.length ? h('div.sort-list', list.map((r) => h('div.sort-item', { class: r.active ? '' : 'inactive' },
+          h('span', '🔔'),
+          h('div.grow', h('strong', r.name), h('div.muted.small', [EV[r.event], r.cond_field ? ` · si ${fLabel(r.cond_field)} = ${r.cond_value}` : '', ' · a ',
+            [r.to_center ? 'usuarios del centro' : '', r.roles.length ? `${r.roles.length} rol(es)` : '', r.users.length ? `${r.users.length} usuario(s)` : ''].filter(Boolean).join(', '),
+            r.email ? ' · también por correo' : '', r.active ? '' : ' · DESACTIVADO'].join(''))),
+          h('button.btn.sm', { onclick: () => editRule(r) }, 'Editar'),
+          h('button.btn.sm.ghost', { title: 'Eliminar aviso', 'aria-label': `Eliminar aviso ${r.name}`, onclick: async () => {
+            if (!(await confirmDlg(`¿Eliminar el aviso «${r.name}»?`, { danger: true }))) return;
+            try { await api(`/admin/rules/${r.id}`, { method: 'DELETE' }); loadRules(); } catch (e) { toastErr(e); }
+          } }, '🗑️')))) : h('p.muted', 'Sin avisos automáticos.'));
+    }
+    loadRules();
+    // informes / listados imprimibles de la app
     const editRep = async (rp) => {
       const res = await editReport({ fields: activeFields, app: a, report: rp, mode: 'admin' });
       if (!res) return;

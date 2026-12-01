@@ -708,6 +708,7 @@
                 "Ficha técnica",
                 "ITV",
                 "Tarjeta de transporte",
+                "Multa",
                 "Factura",
                 "Contrato / renting",
                 "Otro"
@@ -785,7 +786,18 @@
             "archivos",
             "observaciones"
           ]
-        }
+        },
+        "rules": [
+          {
+            "name": "Multa",
+            "event": "any",
+            "cond_field": "tipo",
+            "cond_value": "Multa",
+            "to_center": 1,
+            "email": 0,
+            "active": 1
+          }
+        ]
       },
       {
         "key": "vehiculos_revisiones",

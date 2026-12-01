@@ -525,6 +525,51 @@ router.post('/catalog/:list/fix-case', wrap(async (req, res) => {
   res.json({ ok: true, records: n });
 }));
 
+// ---------- reglas de aviso de cada app ----------
+const RULE_EVENTS = ['create', 'update', 'any'];
+async function ruleInput(req, appId) {
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 150);
+  if (!name) throw httpError(400, 'Pon un nombre al aviso (es el título que verán)');
+  if (!RULE_EVENTS.includes(b.event)) throw httpError(400, 'Cuándo avisar: alta, modificación o ambas');
+  const fields = await appFields(appId);
+  const condField = b.cond_field ? String(b.cond_field) : null;
+  if (condField && !fields.some((f) => f.key === condField)) throw httpError(400, 'Campo de la condición no válido');
+  const ids = (v) => JSON.stringify([...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))]);
+  const out = { name, event: b.event, cond_field: condField, cond_value: condField ? String(b.cond_value ?? '').slice(0, 200) : null,
+    to_center: bool(b.to_center), roles: ids(b.roles), users: ids(b.users), email: bool(b.email), active: 'active' in b ? bool(b.active) : 1 };
+  if (!out.to_center && out.roles === '[]' && out.users === '[]') throw httpError(400, 'Elige a quién avisar');
+  return out;
+}
+router.get('/apps/:id/rules', wrap(async (req, res) => {
+  res.json((await all('SELECT * FROM notify_rules WHERE app_id = ? ORDER BY id', Number(req.params.id))).map((r) => ({ ...r, roles: JSON.parse(r.roles || '[]'), users: JSON.parse(r.users || '[]') })));
+}));
+router.post('/apps/:id/rules', wrap(async (req, res) => {
+  const app = await get('SELECT id, name FROM apps WHERE id = ?', Number(req.params.id));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  const d = await ruleInput(req, app.id);
+  const keys = Object.keys(d);
+  const id = Number((await run(`INSERT INTO notify_rules (app_id, ${keys.join(',')}) VALUES (?, ${keys.map(() => '?').join(',')})`, app.id, ...keys.map((k) => d[k]))).lastInsertRowid);
+  await audit(req, { entity: 'apps', entityId: app.id, action: 'create', summary: `Aviso automático «${d.name}» en ${app.name}` });
+  res.status(201).json({ id });
+}));
+router.put('/rules/:id', wrap(async (req, res) => {
+  const r = await get('SELECT * FROM notify_rules WHERE id = ?', Number(req.params.id));
+  if (!r) throw httpError(404, 'Aviso no encontrado');
+  const d = await ruleInput(req, r.app_id);
+  const keys = Object.keys(d);
+  await run(`UPDATE notify_rules SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => d[k]), r.id);
+  await audit(req, { entity: 'apps', entityId: r.app_id, action: 'update', summary: `Aviso automático «${d.name}» modificado` });
+  res.json({ ok: true });
+}));
+router.delete('/rules/:id', wrap(async (req, res) => {
+  const r = await get('SELECT * FROM notify_rules WHERE id = ?', Number(req.params.id));
+  if (!r) throw httpError(404, 'Aviso no encontrado');
+  await run('DELETE FROM notify_rules WHERE id = ?', r.id);
+  await audit(req, { entity: 'apps', entityId: r.app_id, action: 'delete', summary: `Aviso automático «${r.name}» eliminado` });
+  res.json({ ok: true });
+}));
+
 // ---------- informes de cada app ----------
 const { cleanReport } = require('../reports');
 router.get('/apps/:id/reports', wrap(async (req, res) => {

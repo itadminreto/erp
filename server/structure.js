@@ -23,6 +23,8 @@ async function exportStructure(appId) {
       key: f.key, ...Object.fromEntries(FIELD_PROPS.map((k) => [k, k === 'options' ? parse(f.options, {}) : f[k]])),
     })),
     reports: (await all('SELECT name, config FROM app_reports WHERE app_id = ? AND deleted_at IS NULL ORDER BY sort, name', app.id)).map((r) => ({ name: r.name, config: parse(r.config, {}) })),
+    // avisos automáticos (sin roles ni usuarios concretos, que dependen de cada instalación)
+    rules: (await all('SELECT name, event, cond_field, cond_value, to_center, email, active FROM notify_rules WHERE app_id = ? ORDER BY id', app.id)),
   });
   const out = { format: FORMAT, version: 1, exported_at: new Date().toISOString(), app: await one(a) };
   out.app.children = [];
@@ -115,6 +117,14 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
     }
     const keys = Object.keys(props);
     if (keys.length) await run(`UPDATE apps SET ${keys.map((k) => `\`${k}\` = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => props[k]), app.id);
+    // avisos automáticos que no existan con ese nombre
+    for (const r of t.rules || []) {
+      if (!r || !r.name || !['create', 'update', 'any'].includes(r.event)) continue;
+      if (await get('SELECT id FROM notify_rules WHERE app_id = ? AND name = ?', app.id, r.name)) continue;
+      await run('INSERT INTO notify_rules (app_id, name, event, cond_field, cond_value, to_center, email, active, roles, users) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        app.id, String(r.name).slice(0, 150), r.event, r.cond_field || null, r.cond_value ?? null, r.to_center ? 1 : 0, r.email ? 1 : 0, r.active === 0 ? 0 : 1, '[]', '[]');
+      summary.rules_added = (summary.rules_added || 0) + 1;
+    }
     // informes que no existan con ese nombre
     for (const r of t.reports || []) {
       if (!r || !r.name) continue;

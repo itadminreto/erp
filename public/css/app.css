@@ -590,3 +590,12 @@ textarea.voice-input { min-height: 120px; }
 span.catalog-pick { cursor: default; }
 .catalog-row select { font-size: .8rem; padding: 3px 6px; min-height: 0; }
 @media (max-width: 760px) { .catalog-grid { grid-template-columns: 1fr; } }
+
+/* ---------- avisos ---------- */
+.notif-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.notif-row:first-of-type { border-top: 0; }
+.notif-row .ico { font-size: 1.3rem; }
+.notif-row .who { font-size: .8rem; color: var(--muted); }
+.notif-row.unread strong { color: var(--text); }
+.notif-row.unread { background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 8%, transparent), transparent 60%); }
+.notif-row:not(.unread) strong { font-weight: 500; color: var(--muted); }

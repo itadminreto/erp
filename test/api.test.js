@@ -1060,3 +1060,60 @@ test('vehículos: marca y modelo de la lista maestra, centro de trabajo, documen
   const listDocs = (await admin.call('GET', `/apps/vehiculos_documentos/records?parent=${ok.body.id}`)).body;
   assert.equal(listDocs.rows[0].data.archivos.count, 1, 'en la lista solo el número de archivos');
 });
+
+test('avisos: multa en un vehículo avisa a los usuarios de su centro; traspasos; reglas por app; leído', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const docs = apps.find((a) => a.key === 'vehiculos_documentos');
+  assert.ok(docs.fields.find((f) => f.key === 'tipo').options.choices.includes('Multa'));
+  const rules = (await admin.call('GET', `/admin/apps/${docs.id}/rules`)).body;
+  assert.ok(rules.some((r) => r.name === 'Multa' && r.cond_field === 'tipo' && r.cond_value === 'Multa' && r.to_center === 1));
+  // usuarios: uno del centro 1 (recibe), otro del centro 2 (no)
+  const editor = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'Editor');
+  await admin.call('POST', '/admin/users', { name: 'Av1', email: 'av1@test.com', password: 'av1pass123', must_change_password: false, assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: editor.id }] });
+  await admin.call('POST', '/admin/users', { name: 'Av2', email: 'av2@test.com', password: 'av2pass123', must_change_password: false, assignments: [{ company_id: ids.company, center_id: ids.c2, role_id: editor.id }] });
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123');
+  const av2 = client(); await av2.login('av2@test.com', 'av2pass123');
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '5555 MUL', estado: 'Activo' } })).body;
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 multa').toString('base64');
+  // un seguro no avisa; una multa sí
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Seguro / póliza', descripcion: 'Póliza', archivos: [{ data: pdf, name: 'p.pdf' }] } });
+  assert.equal((await av1.call('GET', '/notifications/count')).body.unread, 0);
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Multa', descripcion: 'Exceso de velocidad A-8', archivos: [{ data: pdf, name: 'multa.pdf' }] } });
+  const n1 = (await av1.call('GET', '/notifications')).body;
+  assert.equal(n1.unread, 1);
+  assert.match(n1.items[0].title, /^Multa: vehículo 5555 MUL/);
+  assert.match(n1.items[0].body, /Exceso de velocidad/);
+  assert.equal(n1.items[0].link_app, 'vehiculos'); assert.equal(n1.items[0].link_record, v.id);
+  assert.equal((await av2.call('GET', '/notifications/count')).body.unread, 0, 'otro centro no');
+  assert.equal((await admin.call('GET', '/notifications')).body.items.filter((n) => /5555 MUL/.test(n.title)).length, 0, 'quien la añade no');
+  // cambiar el tipo a Multa en una modificación también avisa (pasa a cumplirse)
+  const d2 = (await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Otro', descripcion: 'Papel', archivos: [{ data: pdf, name: 'x.pdf' }] } })).body;
+  await admin.call('PUT', `/apps/vehiculos_documentos/records/${d2.id}`, { data: { tipo: 'Multa' } });
+  assert.equal((await av1.call('GET', '/notifications/count')).body.unread, 2);
+  // leído
+  await av1.call('POST', `/notifications/${n1.items[0].id}/read`);
+  assert.equal((await av1.call('GET', '/notifications/count')).body.unread, 1);
+  await av1.call('POST', '/notifications/read-all');
+  assert.equal((await av1.call('GET', '/notifications/count')).body.unread, 0);
+  // traspaso: aviso al destino; aceptado: aviso a quien lo pidió
+  const t = (await av1.call('POST', `/apps/vehiculos/records/${v.id}/transfer`, { to_center: ids.c2 })).body;
+  const n2 = (await av2.call('GET', '/notifications')).body;
+  assert.ok(n2.items.some((n) => n.kind === 'transfer' && /Traspaso por aceptar: 5555 MUL/.test(n.title)));
+  await av2.call('POST', `/apps/vehiculos/transfers/${t.id}/accept`, {});
+  assert.ok((await av1.call('GET', '/notifications')).body.items.some((n) => /Traspaso aceptado: 5555 MUL/.test(n.title)));
+  // reglas: validación, a usuarios concretos, desactivar
+  assert.equal((await admin.call('POST', `/admin/apps/${docs.id}/rules`, { name: 'X', event: 'create', to_center: false })).status, 400, 'sin destinatarios');
+  const av2id = (await admin.call('GET', '/admin/users')).body.find((u) => u.email === 'av2@test.com').id;
+  const rr = await admin.call('POST', `/admin/apps/${docs.id}/rules`, { name: 'Ficha técnica nueva', event: 'create', cond_field: 'tipo', cond_value: 'ficha técnica', to_center: false, users: [av2id] });
+  assert.equal(rr.status, 201);
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Ficha técnica', descripcion: 'FT', archivos: [{ data: pdf, name: 'ft.pdf' }] } });
+  assert.ok((await av2.call('GET', '/notifications')).body.items.some((n) => /^Ficha técnica nueva/.test(n.title)), 'sin distinguir mayúsculas ni tildes');
+  await admin.call('PUT', `/admin/rules/${rr.body.id}`, { name: 'Ficha técnica nueva', event: 'create', cond_field: 'tipo', cond_value: 'Ficha técnica', to_center: false, users: [av2id], active: false });
+  const before = (await av2.call('GET', '/notifications/count')).body.unread;
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Ficha técnica', descripcion: 'FT2', archivos: [{ data: pdf, name: 'ft2.pdf' }] } });
+  assert.equal((await av2.call('GET', '/notifications/count')).body.unread, before, 'desactivada no avisa');
+  // estructura exportada con su aviso
+  const veh = apps.find((a) => a.key === 'vehiculos');
+  const ex = (await admin.call('GET', `/admin/apps/${veh.id}/structure`)).body;
+  assert.ok(ex.app.children.find((c) => c.key === 'vehiculos_documentos').rules.some((r) => r.name === 'Multa'));
+});
