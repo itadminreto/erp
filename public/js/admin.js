@@ -505,7 +505,7 @@ export async function renderAppsAdmin(root, onChange) {
   function editField(target, f) {
     const label = h('input', { value: f ? f.label : '' });
     const key = h('input', { value: f ? f.key : '', disabled: !!f, placeholder: 'automática' });
-    const type = h('select', Object.entries(types).filter(([k]) => !(target.noPassword && k === 'password')).map(([k, l]) => h('option', { value: k, selected: f ? f.type === k : k === 'text' }, l)));
+    const type = h('select', Object.entries(types).filter(([k]) => !(target.noPassword && ['password', 'link'].includes(k))).map(([k, l]) => h('option', { value: k, selected: f ? f.type === k : k === 'text' }, l)));
     const choices = h('textarea', { value: f && f.options.choices ? f.options.choices.join('\n') : '', placeholder: 'Una opción por línea' });
     const choicesField = h('div.field', h('label', 'Opciones'), choices);
     // Ancho visual: proporción de la fila (se adapta a cada pantalla)
@@ -532,7 +532,23 @@ export async function renderAppsAdmin(root, onChange) {
       h('div.field', h('label', 'Depende de'), depSel, h('div.help', 'P. ej. el modelo depende de la marca: solo se ofrecen los modelos de la marca elegida.')));
     const kindSel = h('select', [['', 'Cualquier centro'], ['trabajo', 'Centros de trabajo'], ['coste', 'Centros de coste']].map(([v, l]) => h('option', { value: v, selected: ((f && f.options && f.options.kind) || '') === v }, l)));
     const kindBox = h('div.field', h('label', 'Centros que se pueden elegir'), kindSel);
+    // registro de otra aplicación: cuál y qué campos suyos se muestran en el formulario (sin copiarlos)
+    const linkApps = apps;
+    const nameOf = (x) => { const p = x.parent_app_id && apps.find((y) => y.id === x.parent_app_id); return `${x.icon || ''} ${p ? p.name + ' › ' : ''}${x.name}`; };
+    const linkSel = h('select', h('option', { value: '' }, '— Elige la aplicación —'), linkApps.map((x) => h('option', { value: x.key, selected: f && f.options && f.options.app === x.key }, nameOf(x))));
+    const showBox = h('div.stack', { style: { gap: '4px', maxHeight: '220px', overflow: 'auto' } });
+    const drawShow = () => {
+      const t = linkApps.find((x) => x.key === linkSel.value);
+      const sel = new Set((f && f.options && f.options.app === linkSel.value && f.options.show) || []);
+      clear(showBox, t ? (t.fields || []).filter((x) => x.active !== 0 && !['password', 'signature', 'image', 'file'].includes(x.type))
+        .map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: sel.has(x.key) }), x.label)) : h('div.muted.small', 'Elige primero la aplicación'));
+    };
+    linkSel.onchange = drawShow; drawShow();
+    const linkBox = h('div.stack', { style: { gap: '8px' } },
+      h('div.field', h('label', 'Aplicación de la que se elige el registro'), linkSel, h('div.help', 'P. ej. en Recados, un campo «Vehículo» que apunta a Vehículos. Se guarda solo la referencia: los datos no se duplican.')),
+      h('div.field', h('label', 'Datos suyos que se muestran en el formulario'), showBox, h('div.help', 'Se ven en solo lectura y siempre actualizados. Quien no tenga acceso a esa aplicación solo verá el Nº.')));
     const sync = () => {
+      linkBox.hidden = type.value !== 'link';
       lookupBox.hidden = type.value !== 'lookup';
       kindBox.hidden = type.value !== 'center';
       choicesField.hidden = !['select', 'multiselect'].includes(type.value);
@@ -544,12 +560,14 @@ export async function renderAppsAdmin(root, onChange) {
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
-        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
+        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
         h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked } : {}),
-          ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}) };
+          ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
+          ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
+        if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');
         if (f) body.active = active.checked; else if (key.value) body.key = key.value;
         try { if (f) await target.update(f, body); else await target.create(body); toast('Campo guardado', 'ok'); m.close(); reload(); } catch (e) { toastErr(e); }
       } }, 'Guardar')],

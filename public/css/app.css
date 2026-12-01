@@ -599,3 +599,13 @@ span.catalog-pick { cursor: default; }
 .notif-row.unread strong { color: var(--text); }
 .notif-row.unread { background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 8%, transparent), transparent 60%); }
 .notif-row:not(.unread) strong { font-weight: 500; color: var(--muted); }
+
+/* campo «Registro de otra aplicación» */
+.link-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); padding: 8px 10px; }
+.link-card.deleted { opacity: .7; }
+.link-head { display: flex; align-items: flex-start; gap: 4px; }
+.link-title { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 3px; }
+.link-head .btn { flex: none; }
+.link-show { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: .9em; }
+.link-show dt { color: var(--muted); }
+.link-show dd { margin: 0; overflow-wrap: anywhere; }

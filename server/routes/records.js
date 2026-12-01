@@ -84,6 +84,13 @@ router.param('appKey', async (req, res, next, key) => {
   next();
 });
 
+/** Enlaces de un registro ya resueltos (req.linkInfo) para la respuesta. */
+const linksOf = (req, raw) => {
+  let d; try { d = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw || {}; } catch { d = {}; }
+  const o = {};
+  for (const [k, m] of Object.entries(req.linkInfo)) if (m[Number(d[k])]) o[k] = m[Number(d[k])];
+  return o;
+};
 const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
   p.number parent_number, p.data parent_data,
   (SELECT t.to_center FROM record_transfers t WHERE t.record_id = r.id AND t.status = 'pending' LIMIT 1) transfer_to
@@ -120,6 +127,7 @@ function serialize(req, r, full = true) {
     data: out,
     ...(r.parent_id ? { parent_id: r.parent_id, parent_number: r.parent_number, parent_title: parentTitle(req, r) } : {}),
     ...(r.transfer_to ? { transfer_to: r.transfer_to } : {}),
+    ...(req.linkInfo ? { links: linksOf(req, r.data) } : {}),
     created_at: r.created_at, updated_at: r.updated_at, created_by_name: r.created_by_name, updated_by_name: r.updated_by_name,
     deleted_at: r.deleted_at, deleted_by_name: r.deleted_by_name,
     can: {
@@ -342,6 +350,17 @@ router.get('/:appKey', wrap(async (req, res) => {
       const rows = await all(`SELECT list_key, value, parent FROM catalog WHERE active = 1 AND list_key IN (${lists.map(() => '?').join(',')}) ORDER BY value`, ...lists);
       return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l).map((x) => ({ value: x.value, parent: x.parent }))]));
     })(),
+    // «Registro de otra aplicación»: app enlazada de cada campo (y si el usuario puede ver registros suyos)
+    link_apps: await (async () => {
+      const out = {};
+      for (const f of req.fields.filter((x) => x.type === 'link' && x.options.app)) {
+        const t = await get('SELECT id, `key`, name, icon, title_field, parent_app_id FROM apps WHERE `key` = ? AND active = 1', f.options.app);
+        if (!t) continue;
+        const g = await grantsFor(req.user, req.companyId, t.parent_app_id || t.id);
+        out[f.key] = { key: t.key, name: t.name, icon: t.icon, title_field: t.title_field, can_view: g.view.length > 0 };
+      }
+      return out;
+    })(),
     siblings: req.parentApp ? await all('SELECT id, `key`, name, icon FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.parentApp.id) : [],
     parent_app: req.parentApp ? { id: req.parentApp.id, key: req.parentApp.key, name: req.parentApp.name, icon: req.parentApp.icon, title_field: req.parentApp.title_field } : null,
     can_create_without_center: can(req.grants, 'create', req.user, { center_id: null }),
@@ -473,10 +492,15 @@ router.get('/:appKey/records', wrap(async (req, res) => {
   const page = Math.max(Number(req.query.page) || 1, 1);
   const total = (await get(`SELECT COUNT(*) n FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${where}`, ...params)).n;
   const rows = await all(`${SELECT_REC} WHERE ${where} ORDER BY ${order}, r.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
+  req.linkInfo = await resolveLinks(req, rows);
   res.json({ total, page, size, rows: rows.map((r) => serialize(req, r, false)) });
 }));
 
-router.get('/:appKey/records/:id', wrap(async (req, res) => res.json(serialize(req, await getRecord(req, req.params.id)))));
+router.get('/:appKey/records/:id', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  req.linkInfo = await resolveLinks(req, [rec]);
+  res.json(serialize(req, rec));
+}));
 
 // ---------- alta / modificación ----------
 /**
@@ -557,6 +581,75 @@ async function checkLookups(req, data, existing = {}) {
   }
   if (errs.length) throw httpError(400, errs.join(' · '));
 }
+// ---------- campos «Registro de otra aplicación» (enlaces sin duplicar datos) ----------
+/**
+ * Datos de los registros enlazados (título y campos a mostrar), con los permisos del usuario sobre la app de destino:
+ * si no puede ver el registro enlazado, solo se muestra su Nº. Devuelve { campo: { id: info } }.
+ */
+async function resolveLinks(req, rows) {
+  const out = {};
+  const lf = req.fields.filter((f) => f.type === 'link' && f.options.app);
+  if (!lf.length || !rows.length) return out;
+  let maps = null;
+  for (const f of lf) {
+    const ids = [...new Set(rows.map((r) => Number((typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data || {})[f.key])).filter(Boolean))];
+    if (!ids.length) continue;
+    const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', f.options.app);
+    if (!target) continue;
+    const recs = await all(`SELECT id, number, center_id, created_by, data, deleted_at FROM records WHERE app_id = ? AND company_id = ? AND id IN (${ids.map(() => '?').join(',')})`, target.id, req.companyId, ...ids);
+    const grants = await grantsFor(req.user, req.companyId, target.parent_app_id || target.id);
+    const tf = await appFields(target.id);
+    const show = (f.options.show || []).map((k) => tf.find((x) => x.key === k)).filter((x) => x && !['password', 'signature', 'image', 'file'].includes(x.type));
+    if (show.length && !maps) {
+      maps = { users: Object.fromEntries((await activeUsers()).map((u) => [u.id, u])), groups: await groupsMap(req.companyId),
+        centers: Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c])) };
+    }
+    out[f.key] = {};
+    for (const rec of recs) {
+      const canView = can(grants, 'view', req.user, rec);
+      const d = JSON.parse(rec.data || '{}');
+      out[f.key][rec.id] = {
+        id: rec.id, number: rec.number, app_key: target.key, app_name: target.name, app_icon: target.icon, can_view: canView, deleted: !!rec.deleted_at,
+        title: canView ? String(d[target.title_field] || `Nº ${rec.number}`) : `Nº ${rec.number}`,
+        show: canView ? show.map((x) => ({ label: x.label, value: toText(x, d[x.key], maps.users, maps.groups, maps.centers) })) : [],
+      };
+    }
+  }
+  return out;
+}
+/** Comprueba y resuelve los enlaces (id desde el formulario; Nº o título al importar). El usuario tiene que poder ver el registro enlazado. */
+async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
+  const errs = [];
+  for (const f of req.fields.filter((x) => x.type === 'link' && x.options.app)) {
+    const v = data[f.key];
+    if (v === '' || v === null || v === undefined) continue;
+    if (existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v)) { data[f.key] = existing[f.key]; continue; }
+    const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', f.options.app);
+    if (!target) { errs.push(`${f.label}: la aplicación enlazada ya no existe`); continue; }
+    const s = String(v).trim();
+    let rec = byId && /^\d+$/.test(s) ? await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(s), target.id, req.companyId) : null;
+    if (!rec && !byId) {
+      const tf = target.title_field && KEY_RE.test(target.title_field) ? target.title_field : null;
+      rec = (tf ? await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+          AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${tf}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, target.id, req.companyId, s.toUpperCase().replace(/[\s.-]/g, '')) : null)
+        || (/^\d+$/.test(s) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', target.id, req.companyId, Number(s)) : null);
+    }
+    if (!rec) { errs.push(`${f.label}: «${s}» no encontrado en ${target.name}`); continue; }
+    const grants = await grantsFor(req.user, req.companyId, target.parent_app_id || target.id);
+    if (!can(grants, 'view', req.user, rec)) { errs.push(`${f.label}: no tienes acceso a ese registro de ${target.name}`); continue; }
+    data[f.key] = rec.id;
+  }
+  if (errs.length) throw httpError(400, errs.join(' · '));
+}
+/** Vista previa de un enlace al elegirlo en el formulario. */
+router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
+  const f = req.fields.find((x) => x.key === req.params.field && x.type === 'link');
+  if (!f) throw httpError(404, 'Campo no encontrado');
+  const info = (await resolveLinks(req, [{ data: { [f.key]: Number(req.params.id) } }]))[f.key] || {};
+  const it = info[Number(req.params.id)];
+  if (!it || !it.can_view || it.deleted) throw httpError(404, 'Registro no encontrado o sin acceso');
+  res.json(it);
+}));
 /** Avisos automáticos de la app: un fallo aquí nunca impide guardar. */
 async function safeRules(req, event, rec, data, before) {
   try { await require('../notify').fireRules(req, event, rec, data, before); } catch (e) { console.warn('Avisos:', e.message); }
@@ -581,6 +674,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   const groups = await companyGroups(req.companyId);
   const data = buildData(req, body.data || {}, {}, { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
   await checkLookups(req, data, {});
+  await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
   const id = await tx(async () => {
     await checkUnique(req, data);
@@ -588,6 +682,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   });
   const saved = await getRecord(req, id);
   await safeRules(req, 'create', saved, data);
+  req.linkInfo = await resolveLinks(req, [saved]);
   res.status(201).json(serialize(req, saved));
 }));
 
@@ -608,6 +703,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   const groups = await companyGroups(req.companyId);
   const data = buildData(req, body.data || {}, JSON.parse(rec.data), { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
   await checkLookups(req, data, JSON.parse(rec.data));
+  await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
   await tx(async () => {
     await checkUnique(req, data, rec.id);
@@ -616,6 +712,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   });
   const saved = await getRecord(req, rec.id);
   await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
+  req.linkInfo = await resolveLinks(req, [saved]);
   res.json(serialize(req, saved));
 }));
 
@@ -752,7 +849,8 @@ async function renderTemplate(req, rec, tpl) {
   const vars = { numero: rec.number, app: req.appDef.name, centro: rec.center_name || '', fecha: String(rec.created_at).slice(0, 10), usuario: req.user.name };
   const groups = await groupsMap(req.companyId);
   const centers = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
-  for (const f of req.fields) if (f.type !== 'password') vars[f.key] = toText(f, data[f.key], users, groups, centers);
+  const links = await resolveLinks(req, [rec]);
+  for (const f of req.fields) if (f.type !== 'password') vars[f.key] = toText(f, data[f.key], users, groups, centers, links);
   return String(tpl || '').replace(/\{([a-z0-9_]+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m));
 }
 router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
@@ -877,12 +975,13 @@ router.get('/:appKey/export', wrap(async (req, res) => {
   const groups = await groupsMap(req.companyId);
   const centersById = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
   const fields = req.fields.filter((f) => f.type !== 'password' || withPw);
+  const links = await resolveLinks(req, rows);
   const header = ['Nº', ...(req.parentApp ? [req.parentApp.name] : []), 'Centro', ...fields.map((f) => f.label), 'Creado', 'Modificado', 'Estado'];
   const matrix = rows.map((r) => {
     const d = JSON.parse(r.data);
     const rowCanPw = withPw && can(req.grants, 'view_passwords', req.user, r);
     return [r.number, ...(req.parentApp ? [parentTitle(req, r) || (r.parent_number ? `Nº ${r.parent_number}` : '')] : []), r.center_code || r.center_name || '',
-      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '') : toText(f, d[f.key], users, groups, centersById))),
+      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '') : toText(f, d[f.key], users, groups, centersById, links))),
       r.created_at, r.updated_at, r.deleted_at ? 'BORRADO' : 'Activo'];
   });
   await audit(req, { entity: 'app', entityId: req.appDef.id, action: 'export', appId: req.appDef.id, companyId: req.companyId,
@@ -999,6 +1098,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             if (newCenter !== existing.center_id) await checkCenter(req, newCenter, 'edit');
             const data = buildData(req, input, JSON.parse(existing.data), { users, groups, centerId: newCenter, centers: allCenters });
             await checkLookups(req, data, JSON.parse(existing.data));
+            await checkLinks(req, data, JSON.parse(existing.data), { byId: false });
             checkGroups(req, data, newCenter, groups);
             await checkUnique(req, data, existing.id);
             if (await updateRecord(req, existing, newCenter, data, 'Modificación por importación')) result.updated++;
@@ -1009,6 +1109,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             if (!can(req.grants, 'create', req.user, { center_id: p.center_id })) throw new Error('sin permiso en el centro de ' + (p.title || 'ese registro'));
             const data = buildData(req, input, {}, { users, groups, centerId: p.center_id, centers: allCenters });
             await checkLookups(req, data, {});
+            await checkLinks(req, data, {}, { byId: false });
             await checkUnique(req, data);
             await insertRecord(req, p.center_id, data, 'Alta por importación', p.id);
             result.created++;
@@ -1017,6 +1118,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             await checkCenter(req, cId, 'create');
             const data = buildData(req, input, {}, { users, groups, centerId: cId, centers: allCenters });
             await checkLookups(req, data, {});
+            await checkLinks(req, data, {}, { byId: false });
             checkGroups(req, data, cId, groups);
             await checkUnique(req, data);
             await insertRecord(req, cId, data, 'Alta por importación');

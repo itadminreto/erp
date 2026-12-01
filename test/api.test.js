@@ -1117,3 +1117,66 @@ test('avisos: multa en un vehículo avisa a los usuarios de su centro; traspasos
   const ex = (await admin.call('GET', `/admin/apps/${veh.id}/structure`)).body;
   assert.ok(ex.app.children.find((c) => c.key === 'vehiculos_documentos').rules.some((r) => r.name === 'Multa'));
 });
+
+test('campos de otra aplicación: enlace sin duplicar datos, permisos, importación y exportación', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const veh = apps.find((a) => a.key === 'vehiculos');
+  // validación del campo
+  assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Vehículo', type: 'link' })).status, 400, 'sin app');
+  assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Vehículo', type: 'link', link_app: 'noexiste' })).status, 400);
+  const fr = await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Vehículo', type: 'link', link_app: 'vehiculos', show: ['marca', 'centro_trabajo', 'nope'] });
+  assert.equal(fr.status, 201);
+  const fld = (await admin.call('GET', '/admin/apps')).body.find((a) => a.id === rec.id).fields.find((f) => f.key === fr.body.key);
+  assert.deepEqual(fld.options, { app: 'vehiculos', show: ['marca', 'centro_trabajo', 'nope'] });
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7777 LNK', marca: 'Ford', estado: 'Activo' } })).body;
+  const meta = (await admin.call('GET', '/apps/recados')).body;
+  assert.equal(meta.link_apps.vehiculo.key, 'vehiculos');
+  assert.equal(meta.link_apps.vehiculo.can_view, true);
+  // vista previa y guardado: se guarda solo el id, los datos se muestran del vehículo
+  const pv = await admin.call('GET', `/apps/recados/link/vehiculo/${v.id}`);
+  assert.equal(pv.body.title, '7777 LNK');
+  assert.deepEqual(pv.body.show.map((x) => x.label), ['Marca', 'Centro de trabajo']);
+  const base = { titulo: 'Revisar furgoneta', solicitante: 'Ana' };
+  const r1 = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { ...base, vehiculo: v.id } });
+  assert.equal(r1.status, 201, JSON.stringify(r1.body));
+  assert.equal(r1.body.data.vehiculo, v.id);
+  assert.equal(r1.body.links.vehiculo.title, '7777 LNK');
+  assert.equal(r1.body.links.vehiculo.show[0].value, 'Ford');
+  // si cambia el vehículo, el recado lo ve actualizado (no hay copia)
+  await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { marca: 'Seat' } });
+  assert.equal((await admin.call('GET', `/apps/recados/records/${r1.body.id}`)).body.links.vehiculo.show[0].value.toUpperCase(), 'SEAT');
+  const list = (await admin.call('GET', `/apps/recados/records?size=200`)).body.rows.find((x) => x.id === r1.body.id);
+  assert.equal(list.links.vehiculo.title, '7777 LNK');
+  // registros inexistentes o de otra app
+  assert.equal((await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { ...base, vehiculo: 99999999 } })).status, 400);
+  assert.equal((await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { ...base, vehiculo: r1.body.id } })).status, 400, 'id de un recado, no de un vehículo');
+  // usuario con acceso a Recados pero no a Vehículos: ve solo el Nº y no puede enlazar
+  const role = (await admin.call('POST', '/admin/roles', { name: 'Solo recados', permissions: [{ app_id: rec.id, can_view: 1, can_create: 1, can_edit: 1 }] })).body;
+  await admin.call('POST', '/admin/users', { name: 'Lk', email: 'lk@test.com', password: 'lkpass1234', must_change_password: false, assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: role.id }] });
+  const lk = client(); await lk.login('lk@test.com', 'lkpass1234');
+  const seen = (await lk.call('GET', `/apps/recados/records/${r1.body.id}`)).body;
+  assert.equal(seen.links.vehiculo.can_view, false);
+  assert.match(seen.links.vehiculo.title, /^Nº \d+$/);
+  assert.deepEqual(seen.links.vehiculo.show, []);
+  assert.equal((await lk.call('GET', '/apps/recados')).body.link_apps.vehiculo.can_view, false);
+  assert.equal((await lk.call('GET', `/apps/recados/link/vehiculo/${v.id}`)).status, 404);
+  assert.equal((await lk.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { ...base, vehiculo: v.id } })).status, 400);
+  // pero puede modificar otros campos del recado sin tocar el enlace
+  assert.equal((await lk.call('PUT', `/apps/recados/records/${r1.body.id}`, { data: { descripcion: 'Cambio' } })).status, 200);
+  assert.equal((await admin.call('GET', `/apps/recados/records/${r1.body.id}`)).body.data.vehiculo, v.id);
+  // importación: por matrícula (sin espacios ni mayúsculas)
+  const csv = 'Título;Solicitante;Teléfono;Descripción;Vehículo\nImp;Bea;611111111;Imp;7777lnk\nImp2;Carl;622222222;Imp2;0000 ZZZ\n';
+  const fd = new FormData(); fd.append('file', new Blob([csv], { type: 'text/csv' }), 'r.csv');
+  const p = await admin.call('POST', '/apps/recados/import/preview', undefined, { form: fd });
+  const mapping = p.body.mapping.map((m, i) => (i === 4 ? 'vehiculo' : m));
+  const c = await admin.call('POST', '/apps/recados/import/commit', { token: p.body.token, mapping, default_center: ids.c1 });
+  assert.equal(c.body.created, 1, JSON.stringify(c.body));
+  assert.equal(c.body.errors.length, 1);
+  assert.match(JSON.stringify(c.body.errors), /no encontrado en Vehículos/);
+  // exportación con el título del vehículo, no el id
+  const ex = (await admin.call('GET', '/apps/recados/export?format=csv')).body.toString('utf8');
+  assert.match(ex, /7777 LNK/);
+  // los campos de entidades no admiten enlaces
+  assert.equal((await admin.call('POST', '/admin/entity-fields/centers', { label: 'X', type: 'link' })).status, 400);
+});

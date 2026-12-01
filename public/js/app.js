@@ -134,6 +134,10 @@ async function routeInner() {
   drawNav();
   clear(content, h('p.muted', { role: 'status' }, 'Cargando…'));
   try {
+    if (a === 'app' && b && /^\d+$/.test(c || '')) { // enlace directo a una ficha: #/app/vehiculos/123
+      try { sessionStorage.setItem('openRec', JSON.stringify({ app: b, id: Number(c) })); } catch { /* nada */ }
+      history.replaceState(null, '', '#/app/' + b);
+    }
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps);

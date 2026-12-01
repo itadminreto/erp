@@ -150,6 +150,19 @@ estado Activo / En venta / Baja. Matrículas repetidas: se carga la que está en
 Las que ya existen en el ERP no se tocan, así que se puede repetir. Fechas imposibles: vacías. Todo va en una
 transacción: o se carga todo o nada. Deja un informe CSV (omitidas y avisos) junto al fichero.
 
+## Campos de otras aplicaciones (sin duplicar datos)
+
+En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app
+(por ejemplo, en Recados un campo «Vehículo» que apunta a Vehículos):
+
+- Se elige la aplicación (también subapartados) y qué **datos suyos se muestran** (marca, modelo, centro de trabajo…).
+- En el formulario se busca el registro (por matrícula, título o Nº) y debajo aparecen sus datos **en solo lectura y siempre
+  actualizados**: solo se guarda la referencia, nunca una copia. «↗ Abrir» abre su ficha en otra pestaña.
+- **Permisos**: solo se pueden enlazar registros que el usuario puede ver; quien no tenga acceso a la otra app solo ve su Nº
+  (y puede seguir modificando el resto del registro sin perder el enlace).
+- En listados, exportaciones, plantillas de correo e importación se usa el título del registro enlazado
+  (al importar se puede poner la matrícula o el Nº).
+
 ## Panel del sistema (inicio del super admin)
 
 Tarjetas que se actualizan cada 30 s y se pueden ocultar u ordenar (**⚙ Personalizar**): **base de datos** (tamaño,

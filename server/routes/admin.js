@@ -117,7 +117,7 @@ router.get('/entity-fields/:entity', wrap(async (req, res) => res.json(await ent
 router.post('/entity-fields/:entity', wrap(async (req, res) => {
   const entity = checkEntity(req.params.entity);
   const d = fieldData(req.body || {}, true);
-  if (['password', 'group', 'lookup', 'center', 'file'].includes(d.type)) throw httpError(400, 'Este tipo de campo solo puede usarse en las aplicaciones');
+  if (['password', 'group', 'lookup', 'center', 'file', 'link'].includes(d.type)) throw httpError(400, 'Este tipo de campo solo puede usarse en las aplicaciones');
   let key = String(req.body.key || slug(d.label)).trim().toLowerCase();
   if (!KEY_RE.test(key)) throw httpError(400, 'Clave de campo no válida');
   if (RESERVED.includes(key)) key = `${key}_2`;
@@ -141,7 +141,7 @@ router.put('/entity-fields/:entity/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM entity_fields WHERE id = ? AND entity = ?', Number(req.params.id), entity);
   if (!before) throw httpError(404, 'Campo no encontrado');
   const d = fieldData(req.body || {}, false);
-  if (['password', 'group', 'lookup', 'center', 'file'].includes(d.type)) throw httpError(400, 'Este tipo de campo solo puede usarse en las aplicaciones');
+  if (['password', 'group', 'lookup', 'center', 'file', 'link'].includes(d.type)) throw httpError(400, 'Este tipo de campo solo puede usarse en las aplicaciones');
   const keys = Object.keys(d);
   if (keys.length) await run(`UPDATE entity_fields SET ${keys.map((k) => q(k) + ' = ?').join(',')} WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
   const changes = diff(pick(before, keys), d);
@@ -712,7 +712,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -721,9 +721,20 @@ function fieldData(b, isNew, prevOptions = {}) {
     if ('list' in b) { if (b.list && !require('../catalog').LISTS[b.list]) throw httpError(400, 'Lista maestra no válida'); o.list = b.list || undefined; }
     if ('depends_on' in b) o.depends_on = KEY_RE.test(String(b.depends_on || '')) ? b.depends_on : undefined;
     if ('kind' in b) o.kind = ['trabajo', 'coste'].includes(b.kind) ? b.kind : undefined;
+    // «Registro de otra aplicación»: app enlazada y campos suyos que se muestran (sin copiarlos)
+    if ('link_app' in b) o.app = KEY_RE.test(String(b.link_app || '')) ? b.link_app : undefined;
+    if ('show' in b) o.show = (Array.isArray(b.show) ? b.show : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 12);
     d.options = JSON.stringify(o);
   }
   return d;
+}
+/** Un campo «Registro de otra aplicación» tiene que apuntar a otra app que exista. */
+async function checkLinkTarget(d, appId) {
+  if (d.type !== 'link') return;
+  const o = typeof d.options === 'string' ? JSON.parse(d.options || '{}') : d.options || {};
+  if (!o.app) throw httpError(400, 'Elige la aplicación de la que se enlazan los registros');
+  const t = await get('SELECT id FROM apps WHERE `key` = ?', o.app);
+  if (!t) throw httpError(400, 'La aplicación enlazada no existe');
 }
 const slug = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'c_$1').slice(0, 40);
 
@@ -731,6 +742,7 @@ router.post('/apps/:id/fields', wrap(async (req, res) => {
   const app = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!app) throw httpError(404, 'Aplicación no encontrada');
   const d = fieldData(req.body || {}, true);
+  await checkLinkTarget(d, app.id);
   let key = String(req.body.key || slug(d.label)).trim().toLowerCase();
   if (!KEY_RE.test(key)) throw httpError(400, 'Clave de campo no válida');
   let n = 2; const base = key;
@@ -747,6 +759,7 @@ router.put('/fields/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM fields WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'Campo no encontrado');
   const d = fieldData(req.body || {}, false, parseField(before).options);
+  await checkLinkTarget({ type: before.type, ...d, options: d.options || before.options }, before.app_id);
   if ('type' in d && d.type !== before.type && (d.type === 'password' || before.type === 'password')) {
     throw httpError(400, 'No se puede convertir un campo a/desde contraseña (crea un campo nuevo)');
   }

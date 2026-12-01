@@ -674,6 +674,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'image': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', `🖼 ${n}`) : ''; }
       case 'file': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', { title: Array.isArray(v) ? v.map((x) => x.name).join(', ') : '' }, `📎 ${n}`) : ''; }
       case 'center': return companyCenterName(v);
+      case 'link': { const l = r.links && r.links[c]; return l ? l.title : `#${v}`; }
       default: return String(v);
     }
   }
@@ -1184,6 +1185,52 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('label', f.label, f.required ? h('span.req', '*') : null), zone, f.help ? h('div.help', f.help) : null);
         }
         case 'group': input = h('select', { disabled: dis }); input.dataset.current = v || ''; groupSelects.push(input); break;
+        case 'link': { // registro de otra aplicación: se guarda solo la referencia y se muestran sus datos (sin copiarlos)
+          const la = (meta.link_apps || {})[f.key];
+          let cur = v ? ((rec && rec.links && rec.links[f.key]) || { id: Number(v), title: `#${v}`, show: [] }) : null;
+          input = { tagName: 'LINK', get value() { return cur ? cur.id : ''; }, set value(x) { if (!x) { cur = null; draw(); } else if (/^\d+$/.test(String(x))) choose(Number(x)); } };
+          const box = h('div.link-field');
+          const found = new Map();
+          const dl = h('datalist', { id: 'dl-link-' + f.key });
+          const pin = h('input', { id: 'f-' + f.key, list: dl.id, autocomplete: 'off', disabled: dis || !la || !la.can_view,
+            placeholder: !la ? 'Aplicación enlazada no disponible' : la.can_view ? `Busca en ${la.name}…` : `Sin acceso a ${la.name}`,
+            'aria-label': `${f.label}: buscar en ${la ? la.name : ''}`,
+            oninput: debounce(async () => {
+              const q = pin.value.trim();
+              if (found.has(q)) return choose(found.get(q));
+              if (q.length < 2) return;
+              try {
+                const res = await api(`/apps/${la.key}/records?q=${encodeURIComponent(q)}&size=15`);
+                found.clear();
+                clear(dl, res.rows.map((x) => { const t = `${String(x.data[la.title_field] || 'Nº ' + x.number)} · Nº ${x.number}`; found.set(t, x.id); return h('option', { value: t }); }));
+                if (found.has(pin.value.trim())) choose(found.get(pin.value.trim()));
+              } catch { /* sin resultados */ }
+            }, 250),
+            onchange: () => { const q = pin.value.trim(); if (found.has(q)) choose(found.get(q)); } });
+          async function choose(id) {
+            try { cur = await api(`/apps/${key}/link/${f.key}/${id}`); pin.value = ''; draw(); announce(`${f.label}: ${cur.title}`); } catch (e) { toastErr(e); }
+          }
+          function draw() {
+            clear(box,
+              cur ? h('div.link-card', { class: cur.deleted ? 'deleted' : '' },
+                h('div.link-head', h('div.link-title', h('span', { 'aria-hidden': 'true' }, (la && la.icon) || '🔗'), ' ',
+                  h('strong', cur.title), h('span.muted.small', ` · ${cur.app_name || (la && la.name) || ''} Nº ${cur.number ?? ''}`),
+                  cur.deleted ? h('span.chip.warn', 'En la papelera') : null),
+                  cur.can_view && cur.app_key ? h('a.btn.sm.ghost', { href: `#/app/${cur.app_key}/${cur.id}`, target: '_blank', rel: 'noopener', title: 'Abrir la ficha en otra pestaña', 'aria-label': `Abrir ${cur.title} en otra pestaña` }, '↗ Abrir') : null,
+                  !dis ? h('button.btn.sm.ghost', { type: 'button', title: 'Quitar', 'aria-label': `Quitar ${cur.title}`, onclick: () => { cur = null; draw(); } }, '✕') : null),
+                cur.show && cur.show.length ? h('dl.link-show', cur.show.map((x) => [h('dt', x.label), h('dd', x.value === '' || x.value == null ? '—' : String(x.value))])) : null,
+                cur.can_view === false ? h('div.muted.small', 'No tienes acceso a ese registro') : null)
+                : null,
+              !cur && !dis ? h('div', pin, dl) : null,
+              !cur && dis ? h('div.muted', '—') : null);
+          }
+          draw();
+          if (cur && !cur.app_key && la && la.can_view) choose(cur.id); // copia de otro registro: se cargan sus datos
+          inputs[f.key] = input;
+          return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
+            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null), box,
+            h('div.help', f.help || (la ? `Datos de ${la.name}: no se copian, se muestran siempre actualizados.` : '')));
+        }
         case 'password': {
           const hasValue = v === MASK;
           input = h('input', { type: 'password', value: '', autocomplete: 'new-password', placeholder: hasValue ? MASK + '  (guardada)' : '', disabled: dis,

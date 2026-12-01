@@ -8,6 +8,7 @@ const FIELD_TYPES = {
   select: 'Lista desplegable', multiselect: 'Selección múltiple', checkbox: 'Sí / No',
   password: 'Contraseña (cifrada)', user: 'Usuario', color: 'Color', iban: 'Cuenta bancaria (IBAN)', ip: 'Dirección IP', signature: 'Firma (en pantalla)', image: 'Imagen / foto', group: 'Grupo de trabajo',
   file: 'Documentos (PDF, Office…)', center: 'Centro (de trabajo o de coste)', lookup: 'Lista maestra (marcas, modelos…)',
+  link: 'Registro de otra aplicación (sin duplicar datos)',
 };
 
 function parseField(f) {
@@ -127,6 +128,7 @@ function normalize(field, raw, ctx = {}) {
       return c.id;
     }
     case 'lookup': return String(raw).trim().slice(0, 150); // se comprueba contra la lista maestra al guardar
+    case 'link': return typeof raw === 'number' ? raw : String(raw).trim().slice(0, 150); // se resuelve al guardar (id, Nº o título)
     case 'iban': return normIban(raw, L);
     case 'ip': return normIp(raw, L);
     case 'signature': {
@@ -182,9 +184,10 @@ function normIp(v, label = 'IP') {
 const fmtIban = (s) => String(s || '').replace(/(.{4})/g, '$1 ').trim();
 
 /** Convierte un valor almacenado a texto legible (para exportar). */
-function toText(field, v, usersById = {}, groupsById = {}, centersById = {}) {
+function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, links = null) {
   if (v === undefined || v === null || v === '') return '';
   switch (field.type) {
+    case 'link': { const l = links && links[field.key] && links[field.key][Number(v)]; return l ? l.title : `#${v}`; }
     case 'checkbox': return v ? 'Sí' : 'No';
     case 'multiselect': return Array.isArray(v) ? v.join(', ') : String(v);
     case 'user': return usersById[v] ? usersById[v].name : String(v);
