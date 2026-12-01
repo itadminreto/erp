@@ -861,7 +861,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
 
   // ----- formulario de registro -----
-  async function openRecord(rec, prefill = {}) {
+  async function openRecord(rec, prefill = {}, { tab = null } = {}) {
     if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { return toastErr(e); } }
     const isNew = !rec;
     const editable = isNew ? P.create : rec.can.edit;
@@ -1344,7 +1344,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const defs = [{ label: 'Datos', pane: dataPane }];
       for (const c of meta.children || []) {
         const pane = h('div', { hidden: true });
-        defs.push({ label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
+        defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
       }
       if (transfersOn) { const pane = h('div', { hidden: true }); defs.push({ label: '⇄ Traspasos', pane, load: () => loadTransfers(rec, pane) }); }
       if (rec.can.view_history) defs.push({ label: '🕘 Historial', pane: historyPane, load: () => loadHistory(rec, historyPane) });
@@ -1367,6 +1367,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const dueChip = dueF ? h('span.chip.head-chip', { class: dueState(rec, dueF) === 'over' ? 'danger' : 'warn' }, `${dueState(rec, dueF) === 'over' ? '⚠ Vencido' : 'Vence'} ${fmtDate(rec.data[dueF.key])}`) : null;
     const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane] });
     m.el.classList.add('rec-modal');
+    // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña
+    if (tab && typeof switchTab === 'function') { const i = (rec && meta.children || []).findIndex((c) => c.key === tab); if (i >= 0) switchTab(i + 1); }
     const footer = [];
     if (rec && rec.deleted_at) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));
@@ -1577,7 +1579,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   if (!embedded) {
     try {
       const o = JSON.parse(sessionStorage.getItem('openRec') || 'null');
-      if (o && o.app === key) { sessionStorage.removeItem('openRec'); openRecord({ id: o.id }); }
+      if (o && o.app === key) { sessionStorage.removeItem('openRec'); openRecord({ id: o.id }, {}, { tab: o.tab || null }); }
     } catch { /* nada */ }
   }
 }

@@ -1366,3 +1366,28 @@ test('aviso de multa: quien la añade lo recibe si está puesto a mano y se le d
   assert.deepEqual(r3.notified, [], 'no es multa: no lanza el aviso');
   await admin.call('PUT', `/admin/rules/${rule.id}`, { name: 'Multa', event: rule.event, cond_field: 'tipo', cond_value: 'Multa', to_center: true, users: [] });
 });
+
+test('avisos: registro borrado, sin acceso tras un traspaso y pestaña del subapartado al abrir', async () => {
+  const av1 = client(); await av1.login('av1@test.com', 'av1pass123'); // centro 1
+  const av2 = client(); await av2.login('av2@test.com', 'av2pass123'); // centro 2
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64');
+  const mk = async (mat) => {
+    const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: mat, estado: 'Activo' } })).body;
+    await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Multa', descripcion: 'x', archivos: [{ data: pdf, name: 'm.pdf' }] } });
+    return v;
+  };
+  const find = async (mat) => (await av1.call('GET', '/notifications?limit=300')).body.items.find((n) => n.title.includes(mat));
+  const a = await mk('3131 TAB');
+  let n = await find('3131 TAB');
+  assert.equal(n.link_app, 'vehiculos'); assert.equal(n.link_tab, 'vehiculos_documentos');
+  assert.equal(n.gone, false); assert.equal(n.no_access, false);
+  // borrado
+  const b = await mk('3232 BOR');
+  await admin.call('DELETE', `/apps/vehiculos/records/${b.id}`);
+  assert.equal((await find('3232 BOR')).gone, true);
+  // traspasado a otro centro: av1 ya no lo ve
+  const t = (await av1.call('POST', `/apps/vehiculos/records/${a.id}/transfer`, { to_center: ids.c2 })).body;
+  await av2.call('POST', `/apps/vehiculos/transfers/${t.id}/accept`, {});
+  n = await find('3131 TAB');
+  assert.equal(n.no_access, true);
+});

@@ -651,3 +651,4 @@ span.catalog-pick { cursor: default; }
 .due-done summary { cursor: pointer; color: var(--muted); font-weight: 600; font-size: .9rem; }
 .notif-row.done strong { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 760px) { .notif-row { grid-template-columns: auto 1fr; } .notif-row > .btn-group { grid-column: 2; justify-content: flex-start; } }
+.notif-row.gone strong { color: var(--muted); }

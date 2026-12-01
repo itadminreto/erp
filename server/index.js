@@ -121,16 +121,32 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   if (req.query.unread === '1') extra.push('n.read_at IS NULL');
   if (['date', 'rule', 'transfer'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
   const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
-      (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done
+      (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done,
+      -- el registro al que lleva (o el propio, p. ej. el documento de la multa) ya no existe o está en la papelera
+      (n.link_record IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records lr WHERE lr.id = n.link_record AND lr.deleted_at IS NULL))
+        OR (n.record_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records rr WHERE rr.id = n.record_id AND rr.deleted_at IS NULL)) gone
     FROM notifications n LEFT JOIN apps a ON a.id = n.app_id
     WHERE ${nw}${extra.map((x) => ' AND ' + x).join('')} ORDER BY n.id DESC LIMIT ?`, ...p, ...ep, Math.min(Number(req.query.limit) || 50, 300));
   // vencimientos: datos para poder marcarlos como hechos desde aquí
   const rules = Object.fromEntries((await require('./notify').dateRules()).map((r) => [r.id, r]));
   const { ymd, daysBetween } = require('./notify');
+  const grantCache = {};
+  const { grantsFor: gf, can: canDo } = require('./auth');
   for (const n of items) {
-    n.done = !!n.done;
+    n.done = !!n.done; n.gone = !!Number(n.gone);
+    // ¿sigue pudiendo verlo? (p. ej. el vehículo se traspasó a otro centro)
+    if (!n.gone && n.link_app && n.link_record) {
+      const lr = await get('SELECT r.center_id, r.created_by, a.id app_id, a.parent_app_id FROM records r JOIN apps a ON a.id = r.app_id WHERE r.id = ?', n.link_record);
+      if (lr) {
+        const pa = lr.parent_app_id || lr.app_id;
+        grantCache[pa] = grantCache[pa] || await gf(req.user, req.companyId, pa);
+        n.no_access = !canDo(grantCache[pa], 'view', req.user, lr);
+      }
+    }
+    // subapartado (p. ej. la multa está en Documentos): al abrir, la ficha del vehículo en esa pestaña
+    n.link_tab = n.rec_app_key && n.link_app && n.rec_app_key !== n.link_app ? n.rec_app_key : null;
     const r = n.kind === 'date' && n.rule_id && rules[n.rule_id];
-    if (r && n.due && !n.done) {
+    if (r && n.due && !n.done && !n.gone && !n.no_access) {
       const f = await get('SELECT label FROM fields WHERE app_id = ? AND `key` = ?', r.app_id, r.date_field);
       n.due_item = { rule_id: r.id, rule: r.name, rec_id: n.record_id, app_key: r.app_key, date_field: r.date_field, date: n.due,
         field_label: f ? f.label : r.date_field, main_title: n.title.replace(/^[^:]*:\s*/, ''), item_title: '', days: daysBetween(ymd(), n.due) };

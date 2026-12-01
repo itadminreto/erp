@@ -1,35 +1,51 @@
 // Avisos (campana): avisos automáticos de las apps (p. ej. «Multa: vehículo 1234 ABC») y traspasos por aceptar.
-import { api, h, clear, toast, toastErr, fmtDateTime, announce, modal } from './core.js';
+import { api, h, clear, toast, toastErr, fmtDateTime, announce, modal, state } from './core.js';
 import { row as transferRow } from './transfers.js';
 import { dueGroups, dueWhen, openDue, markDone } from './home.js';
 
-/** Abre el registro del aviso (y lo marca como leído). */
-async function openNotif(n) {
-  if (!n.read_at) await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {});
+/** Abre el registro del aviso (y lo marca como leído). Si ya no existe, lo dice en vez de intentar abrirlo. */
+async function openNotif(n, after) {
+  if (!n.read_at) { await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {}); }
+  if (n.gone) {
+    toast('Ese registro ya no existe (se borró o está en la papelera). Puedes borrar el aviso con 🗑.', 'error');
+    if (!n.read_at && after) after();
+    return;
+  }
+  if (n.no_access) {
+    toast('Ya no tienes acceso a ese registro (por ejemplo, se traspasó a otro centro).', 'error');
+    if (!n.read_at && after) after();
+    return;
+  }
   if (n.link_app && n.link_record) {
-    try { sessionStorage.setItem('openRec', JSON.stringify({ app: n.link_app, id: n.link_record })); } catch { /* nada */ }
+    try { sessionStorage.setItem('openRec', JSON.stringify({ app: n.link_app, id: n.link_record, tab: n.link_tab || null })); } catch { /* nada */ }
     location.hash = '#/app/' + n.link_app;
   }
 }
 const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅' };
+/**
+ * Fila de un aviso. `after(msg, id)` se llama tras cada acción para refrescar (sin recargar la página entera)
+ * y anunciar lo hecho.
+ */
 function notifRow(n, after, { full = false } = {}) {
-  const act = (url, method = 'POST') => async () => { try { await api(url, { method }); after && after(); } catch (e) { toastErr(e); } };
-  return h('div.notif-row', { class: [n.read_at ? '' : 'unread', n.done ? 'done' : ''].join(' ') },
+  const act = (url, method, msg) => async () => { try { await api(url, { method }); after && after(msg, n.id); } catch (e) { toastErr(e); } };
+  return h('div.notif-row', { class: [n.read_at ? '' : 'unread', n.done ? 'done' : '', n.gone ? 'gone' : ''].join(' '), dataset: { nid: n.id } },
     h('span.ico', { 'aria-hidden': 'true' }, n.app_icon || KIND_ICON[n.kind] || '🔔'),
     h('div',
-      h('a', { href: '#/app/' + (n.link_app || ''), onclick: (e) => { e.preventDefault(); openNotif(n); } }, h('strong', n.title), n.read_at ? null : h('span.sr-only', ' (sin leer)')),
+      h('a', { href: '#/app/' + (n.link_app || ''), onclick: (e) => { e.preventDefault(); openNotif(n, after); } }, h('strong', n.title), n.read_at ? null : h('span.sr-only', ' (sin leer)')),
       n.done ? h('span.chip.ok', { style: { marginLeft: '6px' } }, '✔ Hecho') : null,
+      n.gone ? h('span.chip', { style: { marginLeft: '6px' }, title: 'El registro se borró o está en la papelera' }, 'Borrado') : null,
+      n.no_access ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Ya no tienes acceso (p. ej. se traspasó a otro centro)' }, 'Sin acceso') : null,
       n.body ? h('div.small', n.body) : null,
       h('div.who', fmtDateTime(n.created_at), n.app_name ? ` · ${n.app_name}` : '')),
     h('div.btn-group', { style: { flexWrap: 'nowrap' } },
       // vencimiento: se finaliza desde aquí (deja de salir y de avisar para todos)
       n.due_item ? h('button.btn.sm', { title: 'Marcar el vencimiento como hecho', 'aria-label': `Marcar como hecho: ${n.title}`, onclick: () => markDone(n.due_item, async () => {
-        await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {}); after && after();
+        await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {}); after && after('Vencimiento marcado como hecho', n.id);
       }) }, '✔ Hecho') : null,
       n.read_at
-        ? (full ? h('button.btn.sm.ghost', { title: 'Volver a ponerlo como pendiente de leer', 'aria-label': `Marcar como no leído: ${n.title}`, onclick: act(`/notifications/${n.id}/unread`) }, 'No leído') : null)
-        : h('button.btn.sm.ghost', { title: 'Marcar como leído (solo para ti)', 'aria-label': `Marcar como leído: ${n.title}`, onclick: act(`/notifications/${n.id}/read`) }, '✓ Leído'),
-      full ? h('button.btn.sm.ghost', { title: 'Borrar este aviso', 'aria-label': `Borrar aviso: ${n.title}`, onclick: act(`/notifications/${n.id}`, 'DELETE') }, '🗑') : null));
+        ? (full ? h('button.btn.sm.ghost', { title: 'Volver a ponerlo como pendiente de leer', 'aria-label': `Marcar como no leído: ${n.title}`, onclick: act(`/notifications/${n.id}/unread`, 'POST', 'Marcado como no leído') }, 'No leído') : null)
+        : h('button.btn.sm.ghost', { title: 'Marcar como leído (solo para ti)', 'aria-label': `Marcar como leído: ${n.title}`, onclick: act(`/notifications/${n.id}/read`, 'POST', 'Marcado como leído') }, '✓ Leído'),
+      full ? h('button.btn.sm.ghost', { title: 'Borrar este aviso', 'aria-label': `Borrar aviso: ${n.title}`, onclick: act(`/notifications/${n.id}`, 'DELETE', 'Aviso borrado') }, '🗑') : null));
 }
 
 /** Tarjeta de inicio: avisos sin leer y traspasos por aceptar. */
@@ -44,53 +60,89 @@ export function avisosHomeCard(notif, transfers, after) {
 }
 
 /** Página «Avisos». */
+let liveList = null; // listado visible (para actualizarlo cuando llegan avisos nuevos)
 export async function renderAvisos(root, after, params = new URLSearchParams()) {
+  flt.unread = false; flt.kind = ''; // al entrar se ven todos (el filtro dura mientras estás en la página)
   const [notif, transfers] = await Promise.all([api('/notifications?limit=100'), api('/apps/_transfers/pending').catch(() => ({ incoming: [], outgoing: [] }))]);
-  const refresh = async () => { await renderAvisos(root, after); after && after(); };
+  const refresh = async () => { await renderAvisos(root, after); after && after(); }; // traspasos: cambian varias secciones
+  const head = h('div.btn-group');
+  let dueRedraw = null;
+  const list = listSection(notif, async (msg) => { after && after(); if (/hecho/i.test(msg || '') && dueRedraw) dueRedraw(); }, (data) => drawHead(data, transfers));
+  function drawHead(data) { // eslint-disable-line no-inner-declarations
+    clear(head,
+      data.unread ? h('button.btn', { onclick: async () => { await api('/notifications/read-all', { method: 'POST' }).catch(toastErr); list.reload('Todos marcados como leídos'); } }, '✓ Marcar todo como leído') : null,
+      data.has_read ? h('button.btn.ghost', { onclick: async () => {
+        try { const r = await api('/notifications/clear-read', { method: 'POST' }); list.reload(`${r.deleted} aviso${r.deleted === 1 ? '' : 's'} leído${r.deleted === 1 ? '' : 's'} borrado${r.deleted === 1 ? '' : 's'}`); } catch (e) { toastErr(e); }
+      } }, '🗑 Borrar los leídos') : null);
+  }
+  drawHead({ unread: notif.unread, has_read: Object.values(notif.kinds || {}).some((k) => k.total > k.unread) });
   clear(root,
-    h('div.page-head', h('div.title', h('div', h('h1', '🔔 Avisos'), h('div.muted.small', 'Avisos automáticos de las aplicaciones y traspasos entre centros.'))),
-      h('div.btn-group',
-        notif.unread ? h('button.btn', { onclick: async () => { await api('/notifications/read-all', { method: 'POST' }).catch(toastErr); announce('Todos marcados como leídos'); refresh(); } }, '✓ Marcar todo como leído') : null,
-        notif.items.some((n) => n.read_at) ? h('button.btn.ghost', { onclick: async () => {
-          try { const r = await api('/notifications/clear-read', { method: 'POST' }); toast(`${r.deleted} aviso${r.deleted === 1 ? '' : 's'} leído${r.deleted === 1 ? '' : 's'} borrado${r.deleted === 1 ? '' : 's'}`, 'ok'); refresh(); } catch (e) { toastErr(e); }
-        } }, '🗑 Borrar los leídos') : null)),
+    h('div.page-head', h('div.title', h('div', h('h1', '🔔 Avisos'), h('div.muted.small', 'Avisos automáticos de las aplicaciones y traspasos entre centros.'))), head),
     transfers.incoming.length ? h('section.card.card-pad', { style: { marginBottom: '14px' }, 'aria-labelledby': 'av-tr' },
       h('h2', { id: 'av-tr' }, `⇄ Traspasos por aceptar (${transfers.incoming.length})`),
       h('p.muted.small', 'Te los envían otros centros. Al aceptarlos pasan a tu centro.'),
       transfers.incoming.map((t) => transferRow(t, 'in', refresh))) : null,
-    listSection(notif, refresh),
+    list.el,
     transfers.outgoing.length ? h('section.card.card-pad', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-out' },
       h('h2', { id: 'av-out' }, `⇄ Traspasos enviados, esperando respuesta (${transfers.outgoing.length})`),
       transfers.outgoing.map((t) => transferRow(t, 'out', refresh))) : null);
+  liveList = list;
   // próximos vencimientos (ITV, seguros…): lista o calendario
   const dueBox = h('section.card.due-card', { style: { marginTop: '14px' }, 'aria-labelledby': 'av-due' });
-  const avisosSec = root.querySelector('[aria-labelledby="av-list"]');
-  avisosSec.after(dueBox); // primero los avisos; debajo, los vencimientos
-  if (params.get('cal') === '1') setTimeout(() => dueBox.scrollIntoView({ block: 'start' }), 50);
-  renderDue(dueBox, params.get('cal') === '1' ? 'calendar' : null);
+  list.el.after(dueBox); // primero los avisos; debajo, los vencimientos
+  dueRedraw = await renderDue(dueBox, params.get('cal') === '1' ? 'calendar' : null, () => list.reload());
+  if (params.get('cal') === '1') dueBox.scrollIntoView({ block: 'start' });
+}
+/** Llegan avisos nuevos: si se está viendo la página, se actualiza el listado (sin mover nada). */
+export function avisosChanged() {
+  if (liveList && liveList.el.isConnected && /^#\/(avisos|traspasos)/.test(location.hash)) liveList.reload();
 }
 
-/** Lista de avisos con filtros (sin leer / todos y tipo). */
+/** Lista de avisos con filtros (sin leer / todos y tipo). Se actualiza sola, sin recargar la página ni perder el foco. */
 const flt = { unread: false, kind: '' };
-function listSection(first, refresh) {
+function listSection(first, onChanged, onData) {
   const sec = h('section.card.card-pad', { 'aria-labelledby': 'av-list' });
   const KINDS = { '': 'Todos los tipos', date: '📅 Vencimientos', rule: '🔔 Altas y cambios', transfer: '⇄ Traspasos' };
+  let rows = h('div');
   const draw = (notif) => {
     const k = notif.kinds || {};
     const seg = h('div.seg', { role: 'group', 'aria-label': 'Mostrar' },
-      h('button', { class: flt.unread ? 'on' : '', 'aria-pressed': String(flt.unread), onclick: () => { flt.unread = true; load(); } }, `Sin leer (${notif.unread})`),
-      h('button', { class: flt.unread ? '' : 'on', 'aria-pressed': String(!flt.unread), onclick: () => { flt.unread = false; load(); } }, 'Todos'));
-    const kindSel = h('select', { 'aria-label': 'Tipo de aviso', style: { width: 'auto' }, onchange: (e) => { flt.kind = e.target.value; load(); } },
+      h('button', { class: flt.unread ? 'on' : '', 'aria-pressed': String(flt.unread), onclick: () => { flt.unread = true; reload(); } }, `Sin leer (${notif.unread})`),
+      h('button', { class: flt.unread ? '' : 'on', 'aria-pressed': String(!flt.unread), onclick: () => { flt.unread = false; reload(); } }, 'Todos'));
+    const kindSel = h('select', { 'aria-label': 'Tipo de aviso', style: { width: 'auto' }, onchange: (e) => { flt.kind = e.target.value; reload(); } },
       Object.entries(KINDS).map(([v, l]) => h('option', { value: v, selected: flt.kind === v }, `${l}${v && k[v] ? ` (${k[v].unread ? k[v].unread + ' sin leer · ' : ''}${k[v].total})` : ''}`)));
+    const trIn = (state.transfers && state.transfers.incoming.length) || 0;
+    rows = h('div', notif.items.length ? notif.items.map((n) => notifRow(n, (msg, id) => reload(msg, id), { full: true }))
+      : h('p.muted', flt.unread ? 'No tienes avisos sin leer.' : flt.kind ? 'No hay avisos de este tipo.' : 'No tienes avisos.'));
     clear(sec,
       h('div.row', { style: { flexWrap: 'wrap', gap: '8px', marginBottom: '6px' } }, h('h2', { id: 'av-list', style: { flex: 1, margin: 0 } }, 'Avisos'), seg, kindSel),
-      notif.items.length ? notif.items.map((n) => notifRow(n, refresh, { full: true }))
-        : h('p.muted', flt.unread ? 'No tienes avisos sin leer.' : 'No tienes avisos.'),
+      trIn ? h('p.small.muted', { style: { margin: '0 0 6px' } }, `El número del menú suma también ${trIn === 1 ? 'el traspaso' : `los ${trIn} traspasos`} por aceptar (arriba).`) : null,
+      rows,
       h('p.muted.small', '«✓ Leído» lo quita de tus pendientes (solo para ti). En los vencimientos, «✔ Hecho» lo finaliza para todos: deja de avisar. 🗑 lo borra. Los leídos se borran solos a los 6 meses.'));
+    onData && onData({ unread: notif.unread, has_read: Object.values(k).some((x) => x.total > x.unread) });
   };
-  const load = async () => { try { draw(await api(`/notifications?limit=200${flt.unread ? '&unread=1' : ''}${flt.kind ? '&kind=' + flt.kind : ''}`)); } catch (e) { toastErr(e); } };
-  if (flt.unread || flt.kind) load(); else draw(first);
-  return sec;
+  /**
+   * Recarga el listado. Si viene de una acción sobre un aviso (`id`), el foco pasa a ese aviso o al siguiente,
+   * y se anuncia lo hecho (lectores de pantalla). La página no se mueve.
+   */
+  async function reload(msg, id) {
+    const ids = [...rows.querySelectorAll('.notif-row')].map((x) => Number(x.dataset.nid));
+    const pos = id ? ids.indexOf(id) : -1;
+    const hadFocus = sec.contains(document.activeElement);
+    const y = window.scrollY;
+    try { draw(await api(`/notifications?limit=200${flt.unread ? '&unread=1' : ''}${flt.kind ? '&kind=' + flt.kind : ''}`)); } catch (e) { return toastErr(e); }
+    window.scrollTo(0, y);
+    if (id && hadFocus) {
+      const all = [...rows.querySelectorAll('.notif-row')];
+      const target = all.find((x) => Number(x.dataset.nid) === id) || all[Math.min(pos, all.length - 1)];
+      const f = target && (target.querySelector('.btn-group button') || target.querySelector('a'));
+      if (f) f.focus({ preventScroll: true }); else sec.querySelector('h2').focus?.();
+    }
+    if (msg) announce(msg);
+    onChanged && onChanged(msg);
+  }
+  if (flt.unread || flt.kind) reload(); else draw(first);
+  return { el: sec, reload };
 }
 
 // ---------- vencimientos: lista de los próximos o calendario por meses ----------
@@ -109,7 +161,7 @@ async function doneSection(after) {
         try { await api('/apps/_due/undo', { method: 'POST', body: { rule_id: x.rule_id, record_id: x.record_id, due: x.due } }); toast('Vuelve a estar pendiente', 'ok'); after(); } catch (e) { toastErr(e); }
       } }, 'Deshacer') : null))));
 }
-async function renderDue(box, forceView) {
+async function renderDue(box, forceView, onDone) {
   let view = forceView || 'list';
   try { view = forceView || localStorage.getItem('dueView') || 'list'; } catch { /* nada */ }
   let month = iso(new Date()).slice(0, 7);
@@ -125,10 +177,10 @@ async function renderDue(box, forceView) {
       const over = r.items.filter((x) => x.days < 0); const next = r.items.filter((x) => x.days >= 0);
       clear(box, h('div.cal-head', h('h2', { id: 'av-due' }, '📅 Vencimientos'), seg),
         h('div.card-pad',
-          over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over, draw))] : null,
+          over.length ? [h('h3', `Ya vencidos (último mes): ${over.length}`), h('div.due-list', dueGroups(over, () => { draw(); onDone && onDone(); }))] : null,
           h('h3', `Próximos 90 días (${next.length})`),
-          next.length ? h('div.due-list', dueGroups(next, draw)) : h('p.muted', 'Nada vence en los próximos 90 días.'),
-          await doneSection(draw),
+          next.length ? h('div.due-list', dueGroups(next, () => { draw(); onDone && onDone(); })) : h('p.muted', 'Nada vence en los próximos 90 días.'),
+          await doneSection(() => { draw(); onDone && onDone(); }),
           h('p.muted.small', 'Pulsa «✔ Hecho» cuando se haga (ITV pasada, seguro renovado…): deja de salir y de avisar. También desaparece al cambiar la fecha en la ficha. Salen de los avisos por fecha de cada aplicación (p. ej. Próxima ITV, Vencimiento del seguro). No incluyen registros cerrados o dados de baja.')));
       return;
     }
@@ -164,6 +216,7 @@ async function renderDue(box, forceView) {
       h('div.muted.small', { style: { padding: '0 14px 12px' } }, `${r.items.filter((x) => x.date.startsWith(month)).length} vencimientos este mes`));
   };
   await draw();
+  return draw;
 }
 
 /** Comprueba cada minuto si hay avisos nuevos: actualiza el contador del menú y avisa con un mensaje. */
@@ -179,7 +232,7 @@ export function startNotifPolling(onChange) {
         if (n.items[0] && !n.items[0].read_at) toast(`🔔 ${n.items[0].title}`, 'ok');
         onChange && onChange();
       }
-      lastSeen = r.last;
+      lastSeen = Math.max(lastSeen || 0, r.last); // solo los de número mayor son nuevos (volver a «no leído» uno viejo no avisa)
     } catch { /* sin sesión o sin red: se reintenta */ }
   };
   tick();

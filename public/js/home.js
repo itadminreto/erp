@@ -278,6 +278,7 @@ export function markDone(it, after) {
     } }, '✔ Marcar como hecho')] });
 }
 export function openDue(it) {
-  try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.link_app, id: it.link_record })); } catch { /* nada */ }
+  // subapartado (p. ej. una revisión): la ficha del vehículo, en su pestaña
+  try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.link_app, id: it.link_record, tab: it.app_key && it.app_key !== it.link_app ? it.app_key : null })); } catch { /* nada */ }
   location.hash = '#/app/' + it.link_app;
 }

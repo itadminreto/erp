@@ -3,7 +3,7 @@ import { api, h, clear, toast, toastErr, state, modal, announce } from './core.j
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
-import { renderAvisos, startNotifPolling } from './notifications.js';
+import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -25,7 +25,7 @@ async function boot() {
   await refreshApps();
   window.addEventListener('hashchange', route);
   route();
-  startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); });
+  startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   if (state.me.must_change_password) changePassword(true);
 }
 
@@ -160,7 +160,9 @@ function voiceApps() {
 function renderHome() {
   // inicio configurable por cada usuario (paneles); por defecto: avisos, sistema, voz y accesos a las apps
   return renderHomeDashboard(content, {
-    refresh: async () => { await refreshApps(); renderHome(); },
+    refresh: async (msg) => { // tras una acción en la tarjeta de avisos: sin saltar arriba
+      const y = window.scrollY; await refreshApps(); await renderHome(); window.scrollTo(0, y); if (typeof msg === 'string') announce(msg);
+    },
     voiceButtons: () => (voiceApps().length ? h('div.row', voiceApps().map((a) => h('a.btn.primary.voice-start', { href: '#/voz/' + a.key }, `📞 Recoger ${a.name.toLowerCase()} por voz`))) : null),
     appCards: () => (state.apps.length ? h('div.grid-cards', state.apps.map((a) => h('a.card.app-card', { href: '#/app/' + a.key },
       h('div.top', h('div.app-ico', { style: { width: '44px', height: '44px', borderRadius: '12px', display: 'grid', placeItems: 'center', fontSize: '22px', background: a.color + '22' } }, a.icon), h('span.big', a.count)),
