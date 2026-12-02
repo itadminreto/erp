@@ -436,7 +436,9 @@ export async function renderAppsAdmin(root, onChange) {
         h('p.muted.small', 'Aparecen en el menú «Imprimir» de la aplicación para todos los que pueden verla. Eliges campos, orden, agrupación (p. ej. por grupo de trabajo), periodo, columnas en blanco y firma.'),
         list.length ? h('div.sort-list', list.map((rp) => h('div.sort-item',
           h('span', '📄'),
-          h('div.grow', h('strong', rp.name), h('div.muted.small', [rp.config.columns.map(lbl).join(', '), rp.config.group_by ? ` · agrupado por ${lbl(rp.config.group_by)}` : ''].join(''))),
+          h('div.grow', h('strong', rp.name), h('div.muted.small', rp.config.kind === 'summary'
+            ? `∑ Resumen: ${(rp.config.metrics || []).map((m) => (m.fn === 'count' ? 'nº de registros' : `${({ sum: 'suma', avg: 'media', min: 'mínimo', max: 'máximo' })[m.fn]} de ${lbl(m.field)}`)).join(', ')}`
+            : [rp.config.columns.map(lbl).join(', '), rp.config.group_by ? ` · agrupado por ${lbl(rp.config.group_by)}` : '', (rp.config.totals || []).length ? ` · totales: ${rp.config.totals.map(lbl).join(', ')}` : ''].join(''))),
           h('button.btn.sm', { onclick: () => editRep(rp) }, 'Editar'),
           h('button.btn.sm.ghost', { title: 'Eliminar informe', 'aria-label': `Eliminar informe ${rp.name}`, onclick: async () => {
             if (!(await confirmDlg(`¿Eliminar el informe «${rp.name}»?`, { danger: true }))) return;

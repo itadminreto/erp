@@ -1395,3 +1395,32 @@ test('avisos: registro borrado, sin acceso tras un traspaso y pestaña del subap
   n = await find('3131 TAB');
   assert.equal(n.no_access, true);
 });
+
+test('informes numéricos: totales en listados y resúmenes (suma por mes, por categoría, tabla cruzada) validados', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rev = apps.find((a) => a.key === 'vehiculos_revisiones');
+  const post = (config) => admin.call('POST', `/admin/apps/${rev.id}/reports`, { name: 'R' + Math.random(), config });
+  // listado con totales: solo campos numéricos
+  const l = await post({ columns: ['fecha', 'descripcion', 'importe'], totals: ['importe', 'descripcion'] });
+  assert.equal(l.status, 201);
+  const got = (await admin.call('GET', `/admin/apps/${rev.id}/reports`)).body.find((x) => x.id === l.body.id);
+  assert.deepEqual(got.config.totals, ['importe']); assert.equal(got.config.kind, 'list');
+  // resumen: gastos por mes, sin columnas obligatorias
+  const s1 = await post({ kind: 'summary', rows_by: 'date:fecha:month', metrics: [{ fn: 'sum', field: 'importe' }, { fn: 'count' }, { fn: 'sum', field: 'descripcion' }], date_field: 'fecha', period: 'prev_month' });
+  assert.equal(s1.status, 201, JSON.stringify(s1.body));
+  const g1 = (await admin.call('GET', `/admin/apps/${rev.id}/reports`)).body.find((x) => x.id === s1.body.id).config;
+  assert.deepEqual(g1.metrics, [{ fn: 'sum', field: 'importe' }, { fn: 'count' }], 'sin sumar textos');
+  assert.equal(g1.period, 'prev_month'); assert.deepEqual(g1.columns, []);
+  // tabla cruzada: meses × tipo
+  assert.equal((await post({ kind: 'summary', rows_by: 'date:fecha:month', cols_by: 'tipo', metrics: [{ fn: 'sum', field: 'importe' }] })).status, 201);
+  // errores
+  assert.equal((await post({ kind: 'summary', rows_by: 'date:fecha:month', metrics: [] })).status, 400, 'sin cálculos');
+  assert.equal((await post({ kind: 'summary', rows_by: 'date:descripcion:month', metrics: [{ fn: 'count' }] })).status, 400, 'no es fecha');
+  assert.equal((await post({ kind: 'summary', rows_by: 'date:fecha:siglo', metrics: [{ fn: 'count' }] })).status, 400);
+  assert.equal((await post({ kind: 'summary', rows_by: 'tipo', cols_by: 'tipo', metrics: [{ fn: 'count' }] })).status, 400, 'filas = columnas');
+  assert.equal((await post({ columns: [] })).status, 400, 'listado sin campos');
+  // se exporta con la estructura
+  const veh = apps.find((a) => a.key === 'vehiculos');
+  const ex = (await admin.call('GET', `/admin/apps/${veh.id}/structure`)).body;
+  assert.ok(ex.app.children.find((c) => c.key === 'vehiculos_revisiones').reports.some((r) => r.config.kind === 'summary'));
+});

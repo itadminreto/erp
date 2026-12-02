@@ -226,6 +226,17 @@ o **«Siempre contraseña local»**. El **super admin** siempre puede entrar con
 
 ## Imprimir e informes
 
+**Informes numéricos.** Al crear un informe (Apps y campos → Informes, o «Imprimir → Elegir campos») se elige el tipo:
+
+- **☰ Listado** (una fila por registro) con **Totales**: se marcan los campos numéricos a sumar (p. ej. Importe) y salen
+  el subtotal de cada grupo y el total general.
+- **∑ Resumen numérico**: qué calcular (suma, media, mínimo, máximo de un campo numérico y/o número de registros) y cómo agrupar:
+  por **filas** (centro, una lista, o una fecha por día, semana, mes, trimestre o año) y, opcionalmente, por **columnas**
+  (tabla cruzada, p. ej. *gastos por mes × categoría*), con fila de total.
+
+Periodos: hoy, semana, este mes, **mes anterior**, **trimestre**, **este año**, **año anterior** o entre dos fechas.
+Cada informe se puede **ver en pantalla (👁)**, imprimir, descargar en PDF o en **Excel** (CSV con coma decimal).
+
 El botón **🖨 Imprimir ▾** de cada aplicación ofrece: la lista actual, **«Elegir campos a imprimir…»** (marcar y ordenar
 campos, agrupar, apaisado, columnas en blanco y firma) y los **informes guardados**. El super admin los crea en
 **Apps y campos → (app) → Informes** o desde «Guardar como informe…». Cada informe tiene campos y orden, agrupación

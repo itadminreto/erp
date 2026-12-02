@@ -687,3 +687,8 @@ span.catalog-pick { cursor: default; }
 .pill.on { background: var(--primary-2); border-color: var(--primary); color: var(--primary); font-weight: 600; }
 .pill:has(input:disabled) { cursor: default; opacity: .85; }
 .pill:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* informes: cálculos y vista en pantalla */
+.met-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.met-row .grow { flex: 1; min-width: 120px; }
+.met-row label.check { gap: 4px; }
+iframe.rep-view { width: 100%; height: min(70vh, 720px); border: 1px solid var(--border); border-radius: 8px; background: #fff; }

@@ -6,7 +6,21 @@ export const REPORT_META_COLS = { _num: 'Nº', _center: 'Centro', _created_at: '
 const NO_COLUMN = ['password', 'signature', 'image'];
 const GROUP_TYPES = ['select', 'user', 'group', 'checkbox'];
 export const REPORT_PERIODS = [['', 'Sin filtro de fecha'], ['today', 'Hoy'], ['tomorrow', 'Mañana'], ['week', 'Esta semana'], ['next7', 'Próximos 7 días'],
-  ['month', 'Este mes'], ['future', 'De hoy en adelante'], ['past', 'Anteriores a hoy']];
+  ['month', 'Este mes'], ['prev_month', 'Mes anterior'], ['quarter', 'Este trimestre'], ['year', 'Este año'], ['prev_year', 'Año anterior'],
+  ['future', 'De hoy en adelante'], ['past', 'Anteriores a hoy']];
+// informes numéricos
+export const BUCKETS = { day: 'día', week: 'semana', month: 'mes', quarter: 'trimestre', year: 'año' };
+export const FNS = { count: 'Número de registros', sum: 'Suma', avg: 'Media', min: 'Mínimo', max: 'Máximo' };
+const NUMERIC = ['number', 'decimal'];
+const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center'];
+/** Opciones para agrupar un resumen: total, centro, campos de lista y fechas por día/semana/mes/trimestre/año. */
+export function summaryDims(fields) {
+  const out = [['_center', 'Centro'], ...fields.filter((f) => SUM_GROUP_TYPES.includes(f.type)).map((f) => [f.key, f.label])];
+  for (const f of fields.filter((x) => ['date', 'datetime'].includes(x.type))) {
+    for (const [b, l] of Object.entries(BUCKETS)) out.push([`date:${f.key}:${b}`, `${f.label}, por ${l}`]);
+  }
+  return out;
+}
 
 /**
  * Ventana de configuración. `fields`: campos de la app; `app`: { status_field };
@@ -15,8 +29,9 @@ export const REPORT_PERIODS = [['', 'Sin filtro de fecha'], ['today', 'Hoy'], ['
  */
 export function editReport({ fields, app, report = null, mode = 'admin', defaults = {}, canSave = false }) {
   return new Promise((resolve) => {
-    const c = { columns: [], group_by: '', page_per_group: false, date_field: '', period: '', sort: '', dir: 'asc', layout: 'table',
+    const c = { kind: 'list', columns: [], totals: [], rows_by: '', cols_by: '', metrics: [], group_by: '', page_per_group: false, date_field: '', period: '', sort: '', dir: 'asc', layout: 'table',
       landscape: false, only_open: false, blank_cols: [], signature: '', notes: '', ...defaults, ...(report ? report.config : {}) };
+    const numFields = fields.filter((f) => NUMERIC.includes(f.type));
     const byKey = Object.fromEntries(fields.map((f) => [f.key, f]));
     const label = (k) => REPORT_META_COLS[k] || (byKey[k] ? byKey[k].label : k);
     const allCols = [...Object.keys(REPORT_META_COLS), ...fields.filter((f) => !NO_COLUMN.includes(f.type)).map((f) => f.key)];
@@ -59,31 +74,77 @@ export function editReport({ fields, app, report = null, mode = 'admin', default
     groupSel.addEventListener('change', syncGroup); syncGroup();
 
     const fld = (lbl, input, help) => h('div.field', h('label', { for: input.id }, lbl), input, help ? h('div.help', help) : null);
+    // tipo: listado (una fila por registro, con totales) o resumen numérico (sumas por mes, por categoría…)
+    let kind = c.kind === 'summary' ? 'summary' : 'list';
+    const kindSeg = h('div.seg', { role: 'group', 'aria-label': 'Tipo de informe' },
+      h('button', { type: 'button', dataset: { k: 'list' }, onclick: () => setKind('list') }, '☰ Listado'),
+      h('button', { type: 'button', dataset: { k: 'summary' }, onclick: () => setKind('summary') }, '∑ Resumen numérico'));
+    // totales del listado
+    const totalsBox = h('div.stack', { style: { gap: '4px' } }, numFields.length
+      ? numFields.map((f) => h('label.check', h('input', { type: 'checkbox', value: f.key, checked: (c.totals || []).includes(f.key) }), `Sumar «${f.label}»`))
+      : h('p.muted.small', 'Esta aplicación no tiene campos numéricos.'));
+    // cálculos del resumen
+    const has = (fn, field) => (c.metrics || []).some((m) => m.fn === fn && (m.field || '') === (field || ''));
+    const countCb = h('input', { type: 'checkbox', checked: has('count') || ((!c.metrics || !c.metrics.length) && !numFields.length) });
+    const metricRows = numFields.map((f) => h('div.met-row', h('span.grow', f.label),
+      ['sum', 'avg', 'min', 'max'].map((fn) => h('label.check.small', h('input', { type: 'checkbox', dataset: { fn, field: f.key }, checked: has(fn, f.key) || (fn === 'sum' && !(c.metrics || []).length && f === numFields[0]) }), FNS[fn]))));
+    const metricsBox = h('div.stack', { style: { gap: '6px' } },
+      h('label.check', countCb, FNS.count),
+      numFields.length ? metricRows : h('p.muted.small', 'Esta aplicación no tiene campos numéricos: solo se puede contar registros.'));
+    const dims = summaryDims(fields);
+    const rowsSel = sel('rows', [['', 'Total general (una sola fila)'], ...dims], c.rows_by);
+    const colsSel = sel('cols', [['', 'Sin columnas (solo filas)'], ...dims], c.cols_by);
+    // al agrupar por una fecha, el periodo se aplica a esa misma fecha
+    rowsSel.addEventListener('change', () => { const m = rowsSel.value.match(/^date:([^:]+):/); if (m && mode === 'admin' && !dateSel.value) { dateSel.value = m[1]; syncDate(); } });
+    const listOnly = []; const sumOnly = [];
+    const L = (el) => { listOnly.push(el); return el; }; const S = (el) => { sumOnly.push(el); return el; };
     const content = h('div.rep-editor',
       h('div.rep-left',
         mode === 'admin' ? fld('Nombre del informe *', name) : null,
-        h('h3.rep-h', 'Campos a imprimir'),
-        h('p.muted.small', 'Marca los campos y ordénalos arrastrando o con ▲ ▼.'),
-        h('div.row', { style: { gap: '6px', marginBottom: '6px' } },
-          h('button.btn.sm', { type: 'button', onclick: () => list.querySelectorAll('input').forEach((i) => { i.checked = true; }) }, 'Todos'),
-          h('button.btn.sm', { type: 'button', onclick: () => list.querySelectorAll('input').forEach((i) => { i.checked = false; }) }, 'Ninguno')),
-        list),
+        h('div.field', h('label', 'Tipo de informe'), kindSeg),
+        L(h('div',
+          h('h3.rep-h', 'Campos a imprimir'),
+          h('p.muted.small', 'Marca los campos y ordénalos arrastrando o con ▲ ▼.'),
+          h('div.row', { style: { gap: '6px', marginBottom: '6px' } },
+            h('button.btn.sm', { type: 'button', onclick: () => list.querySelectorAll('input').forEach((i) => { i.checked = true; }) }, 'Todos'),
+            h('button.btn.sm', { type: 'button', onclick: () => list.querySelectorAll('input').forEach((i) => { i.checked = false; }) }, 'Ninguno')),
+          list,
+          h('h3.rep-h', 'Totales'),
+          h('p.muted.small', 'Suma al final de cada grupo y en total (p. ej. el importe de los gastos).'),
+          totalsBox)),
+        S(h('div',
+          h('h3.rep-h', 'Qué calcular'),
+          h('p.muted.small', 'Ejemplo: «Suma» de Importe para saber cuánto se ha gastado.'),
+          metricsBox))),
       h('div.rep-right',
-        h('h3.rep-h', 'Agrupar y filtrar'),
-        fld('Agrupar por', groupSel, 'Por ejemplo, por grupo de trabajo: un bloque por grupo.'),
-        h('label.check', pagePer, 'Cada grupo en una hoja nueva'),
-        mode === 'admin' ? [fld('Campo de fecha', dateSel), fld('Periodo por defecto', periodSel, 'Al lanzarlo se puede cambiar.')] : null,
+        S(h('div',
+          h('h3.rep-h', 'Cómo agrupar'),
+          fld('Filas', rowsSel, 'Ej.: «Fecha, por mes» = una fila por mes.'),
+          fld('Columnas (opcional)', colsSel, 'Ej.: Categoría = una columna por categoría (tabla cruzada). Con columnas se muestra un solo cálculo: la primera suma o media marcada.'))),
+        h('h3.rep-h', 'Filtrar'),
+        L(h('div', fld('Agrupar por', groupSel, 'Por ejemplo, por grupo de trabajo: un bloque por grupo.'), h('label.check', pagePer, 'Cada grupo en una hoja nueva'))),
+        mode === 'admin' ? [fld('Campo de fecha', dateSel), fld('Periodo por defecto', periodSel, 'Al lanzarlo se puede cambiar (p. ej. «Mes anterior» o entre dos fechas).')] : null,
         app.status_field ? h('label.check', onlyOpen, 'Solo abiertos (sin cerrados)') : null,
-        h('h3.rep-h', 'Orden y aspecto'),
-        h('div.two-col', fld('Ordenar por', sortSel), fld('Sentido', dirSel)),
-        fld('Formato', layoutSel),
+        h('h3.rep-h', 'Aspecto'),
+        L(h('div', h('div.two-col', fld('Ordenar por', sortSel), fld('Sentido', dirSel)), fld('Formato', layoutSel))),
         h('label.check', landscape, 'Hoja apaisada (horizontal)'),
-        fld('Columnas en blanco para rellenar a mano', blank, 'Separadas por comas. Máx. 6.'),
-        fld('Firma al final de cada grupo', signature),
+        L(h('div', fld('Columnas en blanco para rellenar a mano', blank, 'Separadas por comas. Máx. 6.'), fld('Firma al final de cada grupo', signature))),
         fld('Nota al pie', notes)));
+    function setKind(k) {
+      kind = k;
+      [...kindSeg.children].forEach((b) => { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-pressed', String(b.dataset.k === k)); });
+      listOnly.forEach((el) => { el.hidden = k !== 'list'; }); sumOnly.forEach((el) => { el.hidden = k !== 'summary'; });
+    }
+    setKind(kind);
 
     const collect = () => ({
+      kind,
       columns: [...list.children].filter((el) => el.querySelector('input').checked).map((el) => el.dataset.col),
+      totals: [...totalsBox.querySelectorAll('input:checked')].map((i) => i.value),
+      rows_by: kind === 'summary' ? rowsSel.value : '', cols_by: kind === 'summary' ? colsSel.value : '',
+      // primero las sumas, medias…; el número de registros al final (en la tabla cruzada se usa el primero)
+      metrics: kind !== 'summary' ? [] : [...[...metricsBox.querySelectorAll('input[data-fn]:checked')].map((i) => ({ fn: i.dataset.fn, field: i.dataset.field })),
+        ...(countCb.checked ? [{ fn: 'count' }] : [])],
       group_by: groupSel.value, page_per_group: pagePer.checked && !!groupSel.value,
       date_field: mode === 'admin' ? dateSel.value : c.date_field, period: mode === 'admin' ? (dateSel.value ? periodSel.value : '') : c.period,
       sort: sortSel.value, dir: dirSel.value, layout: layoutSel.value, landscape: landscape.checked, only_open: onlyOpen.checked,
@@ -91,7 +152,9 @@ export function editReport({ fields, app, report = null, mode = 'admin', default
     });
     const done = (action) => {
       const config = collect();
-      if (!config.columns.length) return toast('Marca al menos un campo', 'error');
+      if (config.kind === 'list' && !config.columns.length) return toast('Marca al menos un campo', 'error');
+      if (config.kind === 'summary' && !config.metrics.length) return toast('Marca al menos un cálculo (suma, número de registros…)', 'error');
+      if (config.kind === 'summary' && config.cols_by && config.cols_by === config.rows_by) return toast('Filas y columnas no pueden ser lo mismo', 'error');
       if (action === 'save' && !name.value.trim()) { name.focus(); return toast('Pon un nombre al informe', 'error'); }
       result = { name: name.value.trim(), config, action }; m.close();
     };
@@ -101,6 +164,7 @@ export function editReport({ fields, app, report = null, mode = 'admin', default
         ? [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: () => done('save') }, 'Guardar informe')]
         : [canSave ? h('button.btn.ghost', { title: 'Guardar esta configuración como informe de la aplicación', onclick: () => done('saveas') }, '💾 Guardar como informe…') : null,
           h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+          h('button.btn', { onclick: () => done('view') }, '👁 Ver'), h('button.btn', { onclick: () => done('xlsx') }, '📊 Excel'),
           h('button.btn', { onclick: () => done('pdf') }, '⬇ PDF'), h('button.btn.primary', { onclick: () => done('print') }, '🖨 Imprimir')],
       onClose: () => resolve(result),
     });

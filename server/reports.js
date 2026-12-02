@@ -3,7 +3,12 @@
 
 const META_COLS = ['_num', '_center', '_created_at', '_updated_at', '_updated_by'];
 const GROUP_TYPES = ['select', 'user', 'group', 'checkbox'];
-const PERIODS = ['', 'today', 'tomorrow', 'week', 'next7', 'month', 'future', 'past'];
+const PERIODS = ['', 'today', 'tomorrow', 'week', 'next7', 'month', 'prev_month', 'quarter', 'year', 'prev_year', 'future', 'past'];
+// informes numéricos (resumen): filas por un campo o por fecha (día, semana, mes, trimestre, año), columnas opcionales y cálculos
+const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center'];
+const BUCKETS = ['day', 'week', 'month', 'quarter', 'year'];
+const FNS = ['count', 'sum', 'avg', 'min', 'max'];
+const NUMERIC = ['number', 'decimal'];
 const NO_COLUMN = ['password', 'signature', 'image'];
 
 const err = (msg) => Object.assign(new Error(msg), { status: 400 });
@@ -14,8 +19,32 @@ function cleanReport(input, fields, app) {
   const c = input && typeof input === 'object' ? input : {};
   const byKey = Object.fromEntries(fields.map((f) => [f.key, f]));
   const okCol = (k) => META_COLS.includes(k) || (byKey[k] && !NO_COLUMN.includes(byKey[k].type));
+  const kind = c.kind === 'summary' ? 'summary' : 'list';
   const columns = (Array.isArray(c.columns) ? c.columns : []).map(String).filter((k, i, a) => a.indexOf(k) === i && okCol(k)).slice(0, 30);
-  if (!columns.length) throw err('Elige al menos un campo para el informe');
+  if (kind === 'list' && !columns.length) throw err('Elige al menos un campo para el informe');
+  // totales (listado): campos numéricos que se suman por grupo y en total
+  const totals = (Array.isArray(c.totals) ? c.totals : []).map(String).filter((k, i, a) => a.indexOf(k) === i && byKey[k] && NUMERIC.includes(byKey[k].type)).slice(0, 10);
+  // resumen: filas, columnas y cálculos
+  const dim = (v, allowDate) => {
+    const x = str(v, 80);
+    if (!x) return '';
+    if (x === '_center') return x;
+    const m = x.match(/^date:([a-z][a-z0-9_]*):([a-z]+)$/);
+    if (m) {
+      if (!allowDate || !byKey[m[1]] || !['date', 'datetime'].includes(byKey[m[1]].type) || !BUCKETS.includes(m[2])) throw err('Agrupación por fecha no válida');
+      return x;
+    }
+    if (!(byKey[x] && SUM_GROUP_TYPES.includes(byKey[x].type))) throw err('Campo de agrupación no válido');
+    return x;
+  };
+  const rowsBy = kind === 'summary' ? dim(c.rows_by, true) : '';
+  const colsBy = kind === 'summary' ? dim(c.cols_by, true) : '';
+  if (colsBy && colsBy === rowsBy) throw err('Filas y columnas no pueden ser el mismo campo');
+  const metrics = kind !== 'summary' ? [] : (Array.isArray(c.metrics) ? c.metrics : []).map((m) => ({ fn: String(m && m.fn), field: str(m && m.field, 50) }))
+    .filter((m) => FNS.includes(m.fn) && (m.fn === 'count' ? !m.field : byKey[m.field] && NUMERIC.includes(byKey[m.field].type)))
+    .map((m) => (m.fn === 'count' ? { fn: 'count' } : m))
+    .filter((m, i, a) => a.findIndex((x) => x.fn === m.fn && x.field === m.field) === i).slice(0, 8);
+  if (kind === 'summary' && !metrics.length) throw err('Elige al menos un cálculo (suma, número de registros…)');
   const groupBy = str(c.group_by, 50);
   if (groupBy && groupBy !== '_center' && !(byKey[groupBy] && GROUP_TYPES.includes(byKey[groupBy].type))) throw err('Campo de agrupación no válido');
   const dateField = str(c.date_field, 50);
@@ -26,7 +55,8 @@ function cleanReport(input, fields, app) {
   const blank = (Array.isArray(c.blank_cols) ? c.blank_cols : String(c.blank_cols || '').split(','))
     .map((x) => str(x, 40)).filter(Boolean).slice(0, 6);
   return {
-    columns,
+    kind, columns, totals,
+    rows_by: rowsBy, cols_by: colsBy, metrics,
     group_by: groupBy,
     page_per_group: !!c.page_per_group && !!groupBy,
     date_field: dateField,
@@ -62,4 +92,4 @@ function recadosDailyReport(fields) {
   };
 }
 
-module.exports = { cleanReport, recadosDailyReport, META_COLS, GROUP_TYPES };
+module.exports = { cleanReport, recadosDailyReport, META_COLS, GROUP_TYPES, SUM_GROUP_TYPES };

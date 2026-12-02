@@ -46,6 +46,11 @@ const CSS = `
   .rcard { border: 1px solid #c9ced6; border-radius: 5px; padding: 5px 7px 7px; page-break-inside: avoid; }
   .rc-h { font-weight: 700; font-size: 10.5pt; margin-bottom: 4px; }
   .rep-empty { color: #666; font-style: italic; }
+  table.rep .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  table.rep tfoot td, table.rep tr.tot td { font-weight: 700; background: #eef0f5; border-top: 1.5px solid #4f46e5; }
+  table.rep.sum { width: auto; min-width: 55%; }
+  table.rep.sum td, table.rep.sum th { padding: 4px 10px; font-size: 10pt; }
+  .rep-tot { margin: 6px 0 12px; font-size: 9.5pt; }
   .rep-notes { font-size: 8.5pt; color: #444; margin-top: 10px; white-space: pre-wrap; }
 
   /* ----- parte / ficha profesional ----- */

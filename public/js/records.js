@@ -4,8 +4,8 @@ import {
   genPassword, copy, sortable, ACTION_LABELS, state, ipMask, signaturePad, prepareImage, imageViewer, webcamPhoto, canUseWebcam,
   announce, pressable, a11yOn,
 } from './core.js';
-import { printDoc, docPdf, blobToBase64, esc } from './print.js';
-import { editReport, REPORT_PERIODS } from './reports.js';
+import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
+import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 
 const MASK = '••••••••';
 const META_COLS = {
@@ -166,6 +166,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'week': { const dow = (t.getDay() + 6) % 7; return { from: add(-dow), to: add(6 - dow) }; }
       case 'next7': return { from: add(0), to: add(6) };
       case 'month': return { from: isoD(new Date(t.getFullYear(), t.getMonth(), 1)), to: isoD(new Date(t.getFullYear(), t.getMonth() + 1, 0)) };
+      case 'prev_month': return { from: isoD(new Date(t.getFullYear(), t.getMonth() - 1, 1)), to: isoD(new Date(t.getFullYear(), t.getMonth(), 0)) };
+      case 'quarter': { const q = Math.floor(t.getMonth() / 3) * 3; return { from: isoD(new Date(t.getFullYear(), q, 1)), to: isoD(new Date(t.getFullYear(), q + 3, 0)) }; }
+      case 'year': return { from: `${t.getFullYear()}-01-01`, to: `${t.getFullYear()}-12-31` };
+      case 'prev_year': return { from: `${t.getFullYear() - 1}-01-01`, to: `${t.getFullYear() - 1}-12-31` };
       case 'future': return { from: add(0) };
       case 'past': return { to: add(-1) };
       case 'empty': return { empty: '1' };
@@ -358,7 +362,105 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     return [String(v), String(v)];
   }
   /** HTML del informe: un bloque por grupo (opcionalmente en hoja nueva), tabla o fichas, columnas en blanco y firma. */
+  // ----- informes numéricos -----
+  const numFmt = (f, v, dec) => {
+    const d = dec ?? (f && f.type === 'decimal' ? 2 : 0);
+    const n = Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' }); // 1.516,43
+    return f && /€/.test(f.label) ? `${n} €` : n;
+  };
+  const metricLabel = (m) => (m.fn === 'count' ? FNS.count : `${FNS[m.fn]} de ${(fieldsByKey[m.field] || {}).label || m.field}`);
+  /** Valor de un cálculo sobre unos registros (los vacíos no cuentan en media, mínimo y máximo). */
+  function calc(rows, m) {
+    if (m.fn === 'count') return rows.length;
+    const vals = rows.map((r) => r.data[m.field]).filter((v) => v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v))).map(Number);
+    if (m.fn === 'sum') return vals.reduce((a, b) => a + b, 0);
+    if (!vals.length) return null;
+    if (m.fn === 'avg') return vals.reduce((a, b) => a + b, 0) / vals.length;
+    return m.fn === 'min' ? Math.min(...vals) : Math.max(...vals);
+  }
+  const fmtMetric = (m, v) => (v === null ? '—' : m.fn === 'count' ? numFmt(null, v, 0) : numFmt(fieldsByKey[m.field], v, m.fn === 'avg' ? 2 : undefined));
+  const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  /** Clave (ordenable) y etiqueta de un registro para una dimensión del resumen. */
+  function dimKey(dim, r) {
+    if (!dim) return ['', 'Total'];
+    const m = dim.match(/^date:([^:]+):([a-z]+)$/);
+    if (m) {
+      const d = String(r.data[m[1]] || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return ['~', '(sin fecha)'];
+      const [y, mo, da] = d.split('-').map(Number);
+      switch (m[2]) {
+        case 'day': return [d, fmtDate(d)];
+        case 'week': { const dt = new Date(y, mo - 1, da); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); const k = isoD(dt); return [k, `Semana del ${fmtDate(k)}`]; }
+        case 'month': return [d.slice(0, 7), `${MONTHS[mo - 1]} ${y}`];
+        case 'quarter': { const q = Math.floor((mo - 1) / 3) + 1; return [`${y}-Q${q}`, `${q}.º trimestre ${y}`]; }
+        default: return [String(y), String(y)];
+      }
+    }
+    if (dim === '_center' || fieldsByKey[dim]) {
+      const f = fieldsByKey[dim];
+      if (f && f.type === 'center') return r.data[dim] ? [String(r.data[dim]), companyCenterName(r.data[dim])] : ['~', '(sin valor)'];
+      const [k, l] = groupKeyLabel({ group_by: dim }, r);
+      return k === '' ? ['~', '(sin valor)'] : [l.toLocaleLowerCase('es'), l];
+    }
+    return ['', ''];
+  }
+  const dimLabel = (dim) => (summaryDims(meta.fields).find(([k]) => k === dim) || [, dim === '' ? 'Total' : dim])[1];
+  /** Tabla del resumen: filas (y columnas si es cruzado) con sus cálculos y la fila de total. */
+  function computeSummary(rows, cfg) {
+    const metrics = (cfg.metrics || []).length ? cfg.metrics : [{ fn: 'count' }];
+    const byRow = new Map();
+    for (const r of rows) { const [k, l] = dimKey(cfg.rows_by, r); if (!byRow.has(k)) byRow.set(k, { label: l, rows: [] }); byRow.get(k).rows.push(r); }
+    const rowList = [...byRow.entries()].sort((a, b) => (a[0] === '~') - (b[0] === '~') || a[0].localeCompare(b[0], 'es', { numeric: true }));
+    const rowsHead = cfg.rows_by ? dimLabel(cfg.rows_by) : '';
+    if (cfg.cols_by) { // tabla cruzada: una columna por valor, con el primer cálculo
+      const m = metrics[0];
+      const colMap = new Map();
+      for (const r of rows) { const [k, l] = dimKey(cfg.cols_by, r); if (!colMap.has(k)) colMap.set(k, l); }
+      const colList = [...colMap.entries()].sort((a, b) => (a[0] === '~') - (b[0] === '~') || a[0].localeCompare(b[0], 'es', { numeric: true }));
+      const cell = (rs, ck) => calc(rs.filter((r) => dimKey(cfg.cols_by, r)[0] === ck), m);
+      return {
+        title: metricLabel(m), metrics: [m],
+        head: [rowsHead || ' ', ...colList.map(([, l]) => l), 'Total'],
+        body: rowList.map(([, g]) => [g.label, ...colList.map(([ck]) => cell(g.rows, ck)), calc(g.rows, m)]),
+        foot: ['Total', ...colList.map(([ck]) => cell(rows, ck)), calc(rows, m)],
+        fmt: (v, i) => (i === 0 ? v : fmtMetric(m, v)),
+      };
+    }
+    return {
+      title: '', metrics,
+      head: [rowsHead || ' ', ...metrics.map(metricLabel)],
+      body: cfg.rows_by ? rowList.map(([, g]) => [g.label, ...metrics.map((m) => calc(g.rows, m))]) : [],
+      foot: ['Total', ...metrics.map((m) => calc(rows, m))],
+      fmt: (v, i) => (i === 0 ? v : fmtMetric(metrics[i - 1], v)),
+    };
+  }
+  function summaryHtml(rows, cfg) {
+    if (!rows.length) return '<p class="rep-empty">No hay registros para estos criterios.</p>';
+    const t = computeSummary(rows, cfg);
+    const tr = (cells, tag = 'td') => `<tr>${cells.map((v, i) => `<${tag}${i ? ' class="n"' : ''}>${esc(tag === 'th' ? v : t.fmt(v, i))}</${tag}>`).join('')}</tr>`;
+    return `${t.title ? `<h2 class="rg">${esc(t.title)}</h2>` : ''}<table class="rep sum"><thead>${tr(t.head, 'th')}</thead>
+      <tbody>${t.body.map((x) => tr(x)).join('')}</tbody><tfoot>${tr(t.foot)}</tfoot></table>
+      ${cfg.notes ? `<p class="rep-notes">${esc(cfg.notes)}</p>` : ''}<footer>${rows.length} registro${rows.length === 1 ? '' : 's'}</footer>`;
+  }
+  /** Lo mismo en CSV para Excel (punto y coma, coma decimal, con BOM). */
+  function reportCsv(rows, cfg) {
+    const q = (v) => { const x = String(v ?? ''); return /[;"\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+    const n = (v) => (v === null || v === undefined || v === '' ? '' : typeof v === 'number' ? String(Math.round(v * 100) / 100).replace('.', ',') : v);
+    let lines = [];
+    if (cfg.kind === 'summary') {
+      const t = computeSummary(rows, cfg);
+      lines = [t.head, ...t.body, t.foot].map((r) => r.map((v, i) => q(i ? n(v) : v)).join(';'));
+    } else {
+      const cols = cfg.columns.filter((k) => META_COLS[k] || fieldsByKey[k]);
+      const lbl = (k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k].label);
+      lines.push(cols.map((k) => q(lbl(k))).join(';'));
+      for (const r of rows) lines.push(cols.map((k) => { const f = fieldsByKey[k]; return q(f && ['number', 'decimal'].includes(f.type) && r.data[k] !== '' && r.data[k] != null ? n(Number(r.data[k])) : cellText(r, k)); }).join(';'));
+      if ((cfg.totals || []).length) lines.push(cols.map((k, i) => q((cfg.totals || []).includes(k) ? n(calc(rows, { fn: 'sum', field: k })) : i === 0 ? 'Total' : '')).join(';'));
+    }
+    return '\ufeff' + lines.join('\r\n');
+  }
   function reportBody(rows, cfg, { timeOnly = false } = {}) {
+    if (cfg.kind === 'summary') return summaryHtml(rows, cfg);
     const cols = cfg.columns.filter((k) => META_COLS[k] || fieldsByKey[k]);
     const lbl = (k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k].label);
     const val = (r, k) => {
@@ -376,8 +478,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     const list = [...groups.values()].sort((a, b) => (!a.label) - (!b.label) || a.label.localeCompare(b.label, 'es'));
     const gName = cfg.group_by === '_center' ? 'Centro' : cfg.group_by ? fieldsByKey[cfg.group_by].label : '';
-    const table = (rs) => `<table class="rep"><thead><tr>${cols.map((k) => `<th>${esc(lbl(k))}</th>`).join('')}${blank.map((b) => `<th class="blank">${esc(b)}</th>`).join('')}</tr></thead>
-      <tbody>${rs.map((r) => `<tr>${cols.map((k) => `<td${k === '_num' ? ' class="num"' : ''}>${esc(val(r, k))}</td>`).join('')}${blank.map(() => '<td class="blank"></td>').join('')}</tr>`).join('')}</tbody></table>`;
+    const tot = (cfg.totals || []).filter((k) => fieldsByKey[k]);
+    const isTot = (k) => tot.includes(k);
+    const sumOf = (rs, k) => numFmt(fieldsByKey[k], calc(rs, { fn: 'sum', field: k }));
+    // fila de totales: «Total (n)» en la primera columna y la suma bajo cada campo a sumar
+    const totRow = (rs, label) => `<tr class="tot">${cols.map((k, i) => `<td${isTot(k) ? ' class="n"' : ''}>${isTot(k) ? esc(sumOf(rs, k)) : i === 0 ? esc(label) : ''}</td>`).join('')}${blank.map(() => '<td></td>').join('')}</tr>`;
+    const table = (rs) => `<table class="rep"><thead><tr>${cols.map((k) => `<th${isTot(k) ? ' class="n"' : ''}>${esc(lbl(k))}</th>`).join('')}${blank.map((b) => `<th class="blank">${esc(b)}</th>`).join('')}</tr></thead>
+      <tbody>${rs.map((r) => `<tr>${cols.map((k) => `<td class="${[k === '_num' ? 'num' : '', isTot(k) ? 'n' : ''].join(' ').trim()}">${esc(isTot(k) && r.data[k] !== '' && r.data[k] != null ? numFmt(fieldsByKey[k], r.data[k]) : val(r, k))}</td>`).join('')}${blank.map(() => '<td class="blank"></td>').join('')}</tr>`).join('')}</tbody>
+      ${tot.length ? `<tfoot>${totRow(rs, cfg.group_by ? 'Subtotal' : 'Total')}</tfoot>` : ''}</table>`;
+    const totLine = (rs, label) => (tot.length ? `<p class="rep-tot">${esc(label)}: ${tot.map((k) => `${esc(fieldsByKey[k].label)} <b>${esc(sumOf(rs, k))}</b>`).join(' · ')}</p>` : '');
     const cards = (rs) => `<div class="rcards">${rs.map((r) => `<div class="rcard"><div class="rc-h">Nº ${esc(r.number)}${r.data[meta.app.title_field] ? ' · ' + esc(r.data[meta.app.title_field]) : ''}</div>
       <div class="grid">${cols.filter((k) => k !== '_num' && k !== meta.app.title_field).map((k) => {
         const f = fieldsByKey[k]; const span = f && f.type === 'textarea' ? 12 : 4;
@@ -387,13 +496,28 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (!rows.length) return '<p class="rep-empty">No hay registros para estos criterios.</p>';
     return list.map((g, i) => `<section class="rgroup${cfg.page_per_group && i > 0 ? ' pb' : ''}">
       ${cfg.group_by ? `<h2 class="rg">${esc(gName)}: ${esc(g.label || '(sin asignar)')} <span>${g.rows.length} registro${g.rows.length === 1 ? '' : 's'}</span></h2>` : ''}
-      ${cfg.layout === 'cards' ? cards(g.rows) : table(g.rows)}
+      ${cfg.layout === 'cards' ? cards(g.rows) + totLine(g.rows, cfg.group_by ? 'Subtotal' : 'Total') : table(g.rows)}
       ${cfg.signature ? `<div class="firma"><div>${esc(cfg.signature)}</div><div>Fecha y hora</div></div>` : ''}
-    </section>`).join('') + (cfg.notes ? `<p class="rep-notes">${esc(cfg.notes)}</p>` : '')
+    </section>`).join('') + (cfg.group_by && list.length > 1 ? totLine(rows, 'Total general') : '') + (cfg.notes ? `<p class="rep-notes">${esc(cfg.notes)}</p>` : '')
       + `<footer>${rows.length} registro${rows.length === 1 ? '' : 's'}</footer>`;
   }
-  async function outputReport(action, title, subtitle, bodyHtml, landscape) {
+  async function outputReport(action, title, subtitle, bodyHtml, landscape, { rows, cfg } = {}) {
     const doc = { title, subtitle, bodyHtml, landscape };
+    if (action === 'xlsx') { // Excel (CSV)
+      const blob = new Blob([reportCsv(rows, cfg)], { type: 'text/csv;charset=utf-8' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: `${title}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.csv' });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      return;
+    }
+    if (action === 'view') { // en pantalla, tal cual se imprimirá
+      const frame = h('iframe.rep-view', { title: `Vista del informe ${title}`, srcdoc: docHtml(doc) });
+      const vm = modal({ title: `👁 ${title}`, size: 'lg', content: frame,
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => vm.close() }, 'Cerrar'),
+          h('button.btn', { onclick: () => outputReport('xlsx', title, subtitle, bodyHtml, landscape, { rows, cfg }) }, '📊 Excel'),
+          h('button.btn', { onclick: () => outputReport('pdf', title, subtitle, bodyHtml, landscape) }, '⬇ PDF'),
+          h('button.btn.primary', { onclick: () => printDoc(doc) }, '🖨 Imprimir')] });
+      return;
+    }
     if (action === 'pdf') {
       toast('Generando PDF…');
       const blob = await docPdf(doc);
@@ -423,7 +547,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (res.config.only_open) qs.set('state', 'open');
       let rows = await fetchAllRows(qs);
       if (st.selected.size) rows = rows.filter((x) => st.selected.has(x.id));
-      await outputReport(res.action, meta.app.name, filterSummary(), reportBody(rows, res.config), res.config.landscape);
+      await outputReport(res.action, meta.app.name, filterSummary(), reportBody(rows, res.config), res.config.landscape, { rows, cfg: res.config });
     } catch (e) { toastErr(e); }
   }
   /** Lanza un informe guardado: se eligen periodo, grupo y centro, y se imprime o se descarga en PDF. */
@@ -449,8 +573,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         gf && gOpts.length ? h('div.field', h('label', { for: 'rr-g' }, gf.label), gSel) : null,
         meta.centers.length > 1 ? h('div.field', h('label', { for: 'rr-c' }, 'Centro'), cSel) : null,
         meta.app.status_field ? h('label.check', onlyOpen, 'Solo abiertos') : null,
-        h('p.muted.small', `Campos: ${cfg.columns.map((k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k] ? fieldsByKey[k].label : k)).join(', ')}`)),
+        h('p.muted.small', cfg.kind === 'summary'
+          ? `Calcula: ${(cfg.metrics || []).map(metricLabel).join(', ')}${cfg.rows_by ? ` · por ${dimLabel(cfg.rows_by).toLowerCase()}` : ''}${cfg.cols_by ? ` y ${dimLabel(cfg.cols_by).toLowerCase()}` : ''}`
+          : `Campos: ${cfg.columns.map((k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k] ? fieldsByKey[k].label : k)).join(', ')}${(cfg.totals || []).length ? ` · Totales: ${cfg.totals.map((k) => (fieldsByKey[k] || {}).label || k).join(', ')}` : ''}`)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+        h('button.btn', { onclick: () => { action = 'view'; m.close(); } }, '👁 Ver'), h('button.btn', { onclick: () => { action = 'xlsx'; m.close(); } }, '📊 Excel'),
         h('button.btn', { onclick: () => { action = 'pdf'; m.close(); } }, '⬇ PDF'), h('button.btn.primary', { onclick: () => { action = 'print'; m.close(); } }, '🖨 Imprimir')],
       onClose: async () => {
         if (!action) return;
@@ -472,7 +599,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           if (gf && gSel.value) sub.push(`${gf.label}: ${gSel.selectedOptions[0].textContent}`);
           qs.set('sort', sortParam(cfg.sort)); qs.set('dir', cfg.dir || 'asc');
           const rows = await fetchAllRows(qs);
-          await outputReport(action, rp.name, sub.join(' · '), reportBody(rows, cfg, { timeOnly: single }), cfg.landscape);
+          await outputReport(action, rp.name, sub.join(' · '), reportBody(rows, cfg, { timeOnly: single }), cfg.landscape, { rows, cfg });
         } catch (e) { toastErr(e); }
       } });
   }
