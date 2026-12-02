@@ -1424,3 +1424,17 @@ test('informes numéricos: totales en listados y resúmenes (suma por mes, por c
   const ex = (await admin.call('GET', `/admin/apps/${veh.id}/structure`)).body;
   assert.ok(ex.app.children.find((c) => c.key === 'vehiculos_revisiones').reports.some((r) => r.config.kind === 'summary'));
 });
+
+test('paneles del inicio: comparación con el periodo anterior y evolución de 6 periodos', async () => {
+  const d = (m, day = 10) => { const x = new Date(); x.setDate(1); x.setMonth(x.getMonth() + m); x.setDate(day); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '5656 KPI', estado: 'Activo' } })).body;
+  const add = (fecha, importe) => admin.call('POST', '/apps/vehiculos_revisiones/records', { parent_id: v.id, data: { fecha, descripcion: 'kpi', tipo: 'Avería', importe } });
+  await add(d(0), 100); await add(d(-1), 50); await add(d(-2), 25);
+  const k = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos_revisiones', metric: 'sum', field: 'importe', period: 'month', date_field: 'fecha', filter_field: 'descripcion', filter_value: 'kpi' })).body;
+  assert.equal(k.value, 100); assert.equal(k.prev, 50); assert.equal(k.prev_label, 'mes anterior');
+  assert.equal(k.series.length, 6); assert.deepEqual(k.series.slice(-3).map((x) => x.value), [25, 50, 100]);
+  assert.equal(k.series[5].from, d(0, 1));
+  // sin periodo: sin comparación
+  const all = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos_revisiones', metric: 'sum', field: 'importe', filter_field: 'descripcion', filter_value: 'kpi' })).body;
+  assert.equal(all.value, 175); assert.equal(all.prev, undefined);
+});

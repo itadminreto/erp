@@ -468,6 +468,17 @@ function periodRange(period, now = new Date()) {
     default: return null;
   }
 }
+/** Periodos que se pueden comparar con el anterior (y cuánto se desplazan). */
+const PERIOD_STEP = { today: ['day', 1], week: ['day', 7], month: ['month', 1], prev_month: ['month', 1], year: ['year', 1], last30: ['day', 30], next30: ['day', 30] };
+const PERIOD_PREV_LABEL = { today: 'ayer', week: 'semana anterior', month: 'mes anterior', prev_month: 'mes previo', year: 'año anterior', last30: '30 días anteriores', next30: '30 días anteriores' };
+/** El rango del periodo, `k` periodos hacia atrás. */
+function shiftedRange(period, k) {
+  const [unit, n] = PERIOD_STEP[period];
+  const now = new Date();
+  const ref = unit === 'day' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - n * k)
+    : unit === 'month' ? new Date(now.getFullYear(), now.getMonth() - n * k, Math.min(now.getDate(), 28)) : new Date(now.getFullYear() - n * k, now.getMonth(), Math.min(now.getDate(), 28));
+  return periodRange(period, ref);
+}
 /** Valor de un panel de totales: recuento, suma, media… de una app, con filtros y desglose opcional. */
 router.post('/_home/kpi', wrap(async (req, res) => {
   const w = cleanWidget({ ...(req.body || {}), type: 'kpi' });
@@ -482,10 +493,8 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql]; const params = [app.id, req.companyId, ...f.params];
   // periodo sobre una fecha del registro (o la de alta)
   const range = periodRange(w.period);
-  if (range) {
-    const df = w.date_field === '_created_at' || !w.date_field ? null : fk(w.date_field, ['date', 'datetime']);
-    where.push(df ? `LEFT(${jv(df.key)}, 10) BETWEEN ? AND ?` : 'DATE(r.created_at) BETWEEN ? AND ?'); params.push(...range);
-  }
+  const df = w.date_field === '_created_at' || !w.date_field ? null : fk(w.date_field, ['date', 'datetime']);
+  const dateCol = df ? `LEFT(${jv(df.key)}, 10)` : 'DATE(r.created_at)';
   if (w.filter_field && fk(w.filter_field)) {
     const ff = fk(w.filter_field);
     if (ff.type === 'checkbox') where.push(['1', 'true', 'si', 'sí'].includes(w.filter_value.toLowerCase()) ? `${jv(ff.key)} = 'true'` : `(${jv(ff.key)} IS NULL OR ${jv(ff.key)} = 'false')`);
@@ -501,9 +510,23 @@ router.post('/_home/kpi', wrap(async (req, res) => {
     if (!nf) throw httpError(400, 'Elige un campo numérico para sumar o promediar');
     expr = `${w.metric.toUpperCase()}(CAST(${jv(nf.key)} AS DECIMAL(18,4)))`;
   }
+  const baseSql = where.join(' AND '); const baseParams = params.slice();
+  const valueIn = async (rg) => {
+    const x = await get(`SELECT ${expr} v, COUNT(*) n FROM records r WHERE ${baseSql}${rg ? ` AND ${dateCol} BETWEEN ? AND ?` : ''}`, ...baseParams, ...(rg || []));
+    return { v: x.v === null ? 0 : Number(x.v), n: Number(x.n) };
+  };
+  if (range) { where.push(`${dateCol} BETWEEN ? AND ?`); params.push(...range); }
   const whereSql = where.join(' AND ');
-  const tot = await get(`SELECT ${expr} v, COUNT(*) n FROM records r WHERE ${whereSql}`, ...params);
-  const out = { value: tot.v === null ? 0 : Number(tot.v), count: Number(tot.n), range, groups: [] };
+  const tot = await valueIn(range);
+  const out = { value: tot.v, count: tot.n, range, groups: [] };
+  // comparación con el periodo anterior y evolución de los últimos 6 periodos (para la minigráfica)
+  if (range && PERIOD_STEP[w.period]) {
+    const series = [];
+    for (let k = 5; k >= 0; k--) { const rg = shiftedRange(w.period, k); series.push({ from: rg[0], to: rg[1], value: k === 0 ? tot.v : (await valueIn(rg)).v }); }
+    out.series = series;
+    out.prev = series[4].value;
+    out.prev_label = PERIOD_PREV_LABEL[w.period];
+  }
   // desglose por centro o por un campo (los 10 mayores)
   const gb = w.group_by === '_center' ? '_center' : fk(w.group_by, GROUPABLE) ? w.group_by : '';
   if (gb) {

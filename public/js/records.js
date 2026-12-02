@@ -26,12 +26,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const fieldsByKey = Object.fromEntries(meta.fields.map((f) => [f.key, f]));
   const usersById = { ...Object.fromEntries(Object.entries(meta.user_names || {}).map(([id, name]) => [id, { id: Number(id), name }])), ...Object.fromEntries(meta.users.map((u) => [u.id, u])) };
   const P = meta.perms;
-  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '' };
+  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '', calMode: 'month', calDay: '' };
   const persistKey = `view:${key}`;
   if (!embedded) try { Object.assign(st, JSON.parse(sessionStorage.getItem(persistKey) || '{}'), { selected: new Set(), page: 1 }); } catch { /* sin estado previo */ }
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
-  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField })); } catch { /* ignorar */ } };
+  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
   const dateFields = meta.app.calendar && !embedded ? meta.fields.filter((f) => ['date', 'datetime'].includes(f.type)) : [];
@@ -44,6 +44,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   if (st.view === 'timeline' && !tlDate) st.view = 'list';
   if (st.view === 'calendar' && !dateFields.length) st.view = 'list';
   if (!/^\d{4}-\d{2}$/.test(st.calMonth)) st.calMonth = new Date().toISOString().slice(0, 7);
+  if (!['month', 'week', 'day'].includes(st.calMode)) st.calMode = 'month';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(st.calDay || '')) st.calDay = st.calMonth === new Date().toISOString().slice(0, 7) ? new Date().toISOString().slice(0, 10) : `${st.calMonth}-01`;
 
   // ----- colores, estado (abierto/cerrado) y vencimientos -----
   const PALETTE = ['#10b981', '#0ea5e9', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
@@ -684,27 +686,47 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     return { title: `${meta.app.name} Nº ${rec.number}`, bodyHtml: body, bare: true };
   }
 
-  // ----- calendario -----
+  // ----- calendario: mes, semana y día (con horas) -----
 
   const DOW = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parseD = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const monday = (d) => addDays(d, -((d.getDay() + 6) % 7));
+  const calF = () => fieldsByKey[st.calField];
+  const hasTime = () => calF() && calF().type === 'datetime';
+  /** Hora del registro («09:30») o '' si no tiene (campo solo fecha o sin hora). */
+  const timeOf = (r) => { const v = String(r.data[st.calField] || ''); return hasTime() && v.length >= 16 ? v.slice(11, 16) : ''; };
+  const mins = (r) => { const t = timeOf(r); return t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : -1; };
   function monthGrid() {
     const [y, m] = st.calMonth.split('-').map(Number);
     const first = new Date(y, m - 1, 1);
-    const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7)); // lunes anterior
+    const start = monday(first);
     const days = [];
-    for (let i = 0; i < 42; i++) { const d = new Date(start); d.setDate(start.getDate() + i); days.push(d); }
+    for (let i = 0; i < 42; i++) days.push(addDays(start, i));
     while (days.length > 35 && days[days.length - 7].getMonth() !== m - 1) days.splice(-7); // quita semanas sobrantes
     return { y, m, days };
+  }
+  /** Días visibles según la vista (mes: rejilla; semana: lunes a domingo; día: uno). */
+  function calDays() {
+    const a = parseD(st.calDay || iso(new Date()));
+    if (st.calMode === 'day') return [a];
+    if (st.calMode === 'week') { const s = monday(a); return Array.from({ length: 7 }, (_, i) => addDays(s, i)); }
+    return monthGrid().days;
   }
   function colorOf(r) {
     if (st.colorField === '-') return meta.app.color || '#6366f1';
     return choiceColor(fieldsByKey[st.colorField], r.data[st.colorField]);
   }
   const titleOf = (r) => String(r.data[meta.app.title_field] || `Nº ${r.number}`);
+  /** Datos que acompañan al trabajo (las columnas del listado, sin repetir título ni fecha). */
+  const detailsOf = (r) => columns.filter((c) => c !== meta.app.title_field && c !== st.calField && c !== '_num' && (c === '_center' || fieldsByKey[c]))
+    .map((c) => [colDef(c).label, cellText(r, c)]).filter(([, v]) => v).slice(0, 5);
+  /** Texto del aviso flotante: fecha y hora, Nº y detalles. */
+  const tipOf = (r) => [`${titleOf(r)} (Nº ${r.number})`, `${fmtDate(r.data[st.calField])}${timeOf(r) ? ' · ' + timeOf(r) : ''}`, ...detailsOf(r).map(([l, v]) => `${l}: ${v}`)].join('\n');
   let calRows = [];
   async function loadCalendar() {
-    const { days } = monthGrid();
+    const days = calDays();
     const qs = filterQS();
     qs.set('date_field', st.calField); qs.set('from', iso(days[0])); qs.set('to', iso(days[days.length - 1]));
     qs.set('size', 1000); qs.set('sort', st.calField); qs.set('dir', 'asc');
@@ -713,60 +735,150 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   function byDay() {
     const map = {};
     for (const r of calRows) { const d = String(r.data[st.calField] || '').slice(0, 10); (map[d] = map[d] || []).push(r); }
+    for (const k of Object.keys(map)) map[k].sort((a, b) => mins(a) - mins(b)); // por hora
     return map;
   }
+  const newAt = (k, hm) => P.create && openRecord(null, { [st.calField]: hasTime() ? `${k}T${hm || '09:00'}` : k });
+  /** Trabajo en la rejilla del mes / agenda: punto de color, hora y título. */
+  const chip = (r, { detail = false } = {}) => h('button.cal-ev', {
+    class: [isClosed(r) ? 'closed' : '', calF() && dueState(r, calF()) === 'over' ? 'over' : ''].join(' '),
+    style: { '--c': colorOf(r) }, title: tipOf(r), 'aria-label': `${timeOf(r) ? timeOf(r) + ', ' : ''}${titleOf(r)}`,
+    onclick: (e) => { e.stopPropagation(); openRecord(r); } },
+  h('span.cal-dot', { 'aria-hidden': 'true' }), timeOf(r) ? h('span.cal-time', timeOf(r)) : null, h('span.cal-t', titleOf(r)),
+  detail ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
+
   function drawCalendar() {
-    const { y, m, days } = monthGrid();
-    const map = byDay();
     const today = iso(new Date());
-    const monthName = new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
-    const shift = (n) => { const d = new Date(y, m - 1 + n, 1); st.calMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(); };
-    const dateSel = h('select', { onchange: (e) => { st.calField = e.target.value; load(); } }, dateFields.map((f) => h('option', { value: f.key, selected: f.key === st.calField }, f.label)));
-    const colorSel = h('select', { onchange: (e) => { st.colorField = e.target.value; saveSt(); drawCalendar(); } },
+    const map = byDay();
+    const days = calDays();
+    const anchor = parseD(st.calDay || today);
+    const fmtL = (d, o) => d.toLocaleDateString('es-ES', o);
+    const cap = (s) => s.replace(/^./, (c) => c.toUpperCase());
+    const title = st.calMode === 'day' ? cap(fmtL(anchor, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))
+      : st.calMode === 'week' ? `${fmtL(days[0], { day: 'numeric', month: 'short' })} – ${fmtL(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`
+        : cap(fmtL(new Date(monthGrid().y, monthGrid().m - 1, 1), { month: 'long', year: 'numeric' }));
+    const go = (d) => { st.calDay = iso(d); st.calMonth = st.calDay.slice(0, 7); load(); };
+    const shift = (n) => {
+      if (st.calMode === 'month') { const [y, m] = st.calMonth.split('-').map(Number); go(new Date(y, m - 1 + n, 1)); }
+      else go(addDays(anchor, n * (st.calMode === 'week' ? 7 : 1)));
+    };
+    const setMode = (md) => { st.calMode = md; if (md === 'month') st.calMonth = (st.calDay || today).slice(0, 7); load(); };
+    const modeSeg = h('div.seg', { role: 'group', 'aria-label': 'Vista del calendario' },
+      [['month', 'Mes'], ['week', 'Semana'], ['day', 'Día']].map(([md, l]) => h('button', { class: st.calMode === md ? 'on' : '', 'aria-pressed': String(st.calMode === md), onclick: () => setMode(md) }, l)));
+    const dateSel = h('select', { id: 'cal-date-sel', onchange: (e) => { st.calField = e.target.value; load(); } }, dateFields.map((f) => h('option', { value: f.key, selected: f.key === st.calField }, f.label)));
+    const colorSel = h('select', { id: 'cal-color-sel', onchange: (e) => { st.colorField = e.target.value; saveSt(); drawCalendar(); } },
       h('option', { value: '-' }, 'Sin color'), colorFields.map((f) => h('option', { value: f.key, selected: f.key === st.colorField }, f.label)));
-    const chip = (r) => h('button.cal-ev', { class: [isClosed(r) ? 'closed' : '', fieldsByKey[st.calField] && dueState(r, fieldsByKey[st.calField]) === 'over' ? 'over' : ''].join(' '),
-      style: { '--c': colorOf(r) }, title: titleOf(r), onclick: (e) => { e.stopPropagation(); openRecord(r); } }, titleOf(r));
-    const MAX = 3;
-    const grid = h('div.cal-grid',
-      DOW.map((d) => h('div.cal-dow', d)),
-      days.map((d) => {
-        const k = iso(d); const list = map[k] || [];
-        return h('div.cal-day', {
-          role: 'group', 'aria-label': `${d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}${k === today ? ', hoy' : ''}: ${list.length ? list.length + ' elemento' + (list.length === 1 ? '' : 's') : 'nada'}`,
-          class: [d.getMonth() !== m - 1 ? 'out' : '', k === today ? 'today' : '', d.getDay() % 6 === 0 ? 'we' : ''].join(' '),
-          title: P.create ? 'Doble clic para crear' : '',
-          ondblclick: () => P.create && openRecord(null, { [st.calField]: st.calField && fieldsByKey[st.calField].type === 'datetime' ? k + 'T09:00' : k }),
-        }, h('div.cal-num', { 'aria-hidden': 'true' }, d.getDate()),
-        list.slice(0, MAX).map(chip),
-        list.length > MAX ? h('button.cal-more', { onclick: () => openDay(k, list) }, `+${list.length - MAX} más`) : null);
-      }));
-    // vista agenda (móvil)
-    const daysWith = days.filter((d) => d.getMonth() === m - 1 && map[iso(d)]);
-    const agenda = h('div.cal-agenda', daysWith.length ? daysWith.map((d) => h('div.cal-agenda-day',
-      h('div.cal-agenda-date', { class: iso(d) === today ? 'today' : '' }, d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })),
-      h('div', map[iso(d)].map(chip)))) : h('div.empty', 'Nada este mes'));
-    const legend = st.colorField !== '-' ? h('div.cal-legend', (fieldsByKey[st.colorField].options.choices || []).map((c, i) => h('span', { style: { '--c': choiceColor(fieldsByKey[st.colorField], c) } }, c))) : null;
+
+    let body;
+    if (st.calMode === 'month') {
+      const { m } = monthGrid();
+      const MAX = 4;
+      body = h('div.cal-grid',
+        DOW.map((d) => h('div.cal-dow', d)),
+        days.map((d) => {
+          const k = iso(d); const list = map[k] || [];
+          return h('div.cal-day', {
+            role: 'group', 'aria-label': `${fmtL(d, { weekday: 'long', day: 'numeric', month: 'long' })}${k === today ? ', hoy' : ''}: ${list.length ? list.length + ' elemento' + (list.length === 1 ? '' : 's') : 'nada'}`,
+            class: [d.getMonth() !== m - 1 ? 'out' : '', k === today ? 'today' : '', d.getDay() % 6 === 0 ? 'we' : ''].join(' '),
+            title: P.create ? 'Doble clic para crear' : '', ondblclick: () => newAt(k),
+          }, h('button.cal-num', { type: 'button', title: 'Ver el día', 'aria-label': `Ver el ${fmtL(d, { day: 'numeric', month: 'long' })}`, onclick: (e) => { e.stopPropagation(); st.calMode = 'day'; go(d); } }, d.getDate()),
+          list.slice(0, MAX).map((r) => chip(r)),
+          list.length > MAX ? h('button.cal-more', { onclick: () => openDay(k, list) }, `+${list.length - MAX} más`) : null);
+        }));
+    } else body = timeGrid(days, map, today);
+    // agenda (móvil, y en semana/día sin horas): días con trabajos, cada uno con hora y detalles
+    const agendaDays = (st.calMode === 'month' ? days.filter((d) => d.getMonth() === monthGrid().m - 1) : days).filter((d) => map[iso(d)]);
+    const agenda = h('div.cal-agenda', agendaDays.length ? agendaDays.map((d) => h('div.cal-agenda-day',
+      h('div.cal-agenda-date', { class: iso(d) === today ? 'today' : '' }, h('strong', d.getDate()), h('span', fmtL(d, { weekday: 'short', month: 'short' }))),
+      h('div', map[iso(d)].map((r) => chip(r, { detail: true }))))) : h('div.empty', 'Nada en este periodo'));
+    const legend = st.colorField !== '-' ? h('div.cal-legend', (fieldsByKey[st.colorField].options.choices || []).map((c) => h('span', { style: { '--c': choiceColor(fieldsByKey[st.colorField], c) } }, c))) : null;
+    const count = calRows.filter((r) => days.some((d) => iso(d) === String(r.data[st.calField] || '').slice(0, 10))).length;
     clear(calCard,
       h('div.cal-head',
-        h('div.row', h('button.btn.sm', { 'aria-label': 'Mes anterior', onclick: () => shift(-1) }, '‹'), h('button.btn.sm', { onclick: () => { st.calMonth = today.slice(0, 7); load(); } }, 'Hoy'), h('button.btn.sm', { 'aria-label': 'Mes siguiente', onclick: () => shift(1) }, '›'),
-          h('h2.cal-title', { 'aria-live': 'polite' }, monthName)),
-        h('div.row', h('label.small.muted', { for: (dateSel.id = 'cal-date-sel') }, 'Fecha'), dateSel, colorFields.length ? [h('label.small.muted', { for: (colorSel.id = 'cal-color-sel') }, 'Color'), colorSel] : null)),
-      h('div.desktop-only', grid), h('div.mobile-only', agenda), legend,
-      h('div.muted.small', { style: { padding: '0 14px 12px' } }, `${calRows.length} en el periodo${P.create ? ' · doble clic en un día para crear' : ''}`));
+        h('div.cal-nav',
+          h('button.btn.sm', { onclick: () => go(new Date()) }, 'Hoy'),
+          h('div.btn-group.cal-arrows', h('button.btn.sm', { 'aria-label': 'Anterior', onclick: () => shift(-1) }, '‹'), h('button.btn.sm', { 'aria-label': 'Siguiente', onclick: () => shift(1) }, '›')),
+          h('h2.cal-title', { 'aria-live': 'polite' }, title), h('span.cal-count', `${count} ${count === 1 ? 'trabajo' : 'trabajos'}`)),
+        h('div.cal-tools', modeSeg,
+          dateFields.length > 1 ? h('label.cal-opt', h('span', 'Fecha'), dateSel) : null,
+          colorFields.length ? h('label.cal-opt', h('span', 'Color'), colorSel) : null)),
+      h('div.desktop-only', body), h('div.mobile-only', agenda), legend,
+      h('div.cal-foot', P.create ? (hasTime() && st.calMode !== 'month' ? 'Doble clic en una hora para crear un trabajo a esa hora' : 'Doble clic en un día para crear') : ''));
+    if (st.calMode !== 'month') { const sc = calCard.querySelector('.tg-scroll'); if (sc) sc.scrollTop = sc.dataset.start ? Number(sc.dataset.start) : 0; }
+  }
+  /** Semana / día con horas: cada trabajo en su franja (1 h), los que coinciden se reparten el ancho; sin hora, arriba. */
+  function timeGrid(days, map, today) {
+    const HOUR = 48; // px por hora
+    if (!hasTime()) { // campo solo fecha: columnas por día con la lista
+      return h('div.tg.tg-dates', { style: { '--n': days.length } },
+        days.map((d) => h('div.tg-colhead', { class: iso(d) === today ? 'today' : '' }, h('span', DOW[(d.getDay() + 6) % 7]), h('strong', d.getDate()))),
+        days.map((d) => h('div.tg-datecol', { ondblclick: () => newAt(iso(d)) }, (map[iso(d)] || []).map((r) => chip(r, { detail: days.length === 1 })))));
+    }
+    const all = days.flatMap((d) => map[iso(d)] || []);
+    const timed = all.filter((r) => timeOf(r));
+    const first = Math.min(7, ...timed.map((r) => Math.floor(mins(r) / 60)));
+    const last = Math.max(20, ...timed.map((r) => Math.floor(mins(r) / 60) + 1));
+    const hours = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+    const now = new Date();
+    const col = (d) => {
+      const k = iso(d);
+      const list = (map[k] || []).filter((r) => timeOf(r));
+      // reparto en columnas de los que se solapan (duración: 1 h)
+      const lanes = []; const place = new Map();
+      for (const r of list) {
+        const s = mins(r); let li = lanes.findIndex((end) => end <= s);
+        if (li < 0) { li = lanes.length; lanes.push(0); }
+        lanes[li] = s + 60; place.set(r, li);
+      }
+      const n = Math.max(1, lanes.length);
+      return h('div.tg-col', { class: [k === today ? 'today' : '', d.getDay() % 6 === 0 ? 'we' : ''].join(' '), style: { height: `${hours.length * HOUR}px` },
+        ondblclick: (e) => { if (e.target.closest('.tg-ev')) return; const y = e.offsetY; const hh = first + Math.floor(y / HOUR); const mm = y % HOUR < HOUR / 2 ? '00' : '30'; newAt(k, `${String(hh).padStart(2, '0')}:${mm}`); } },
+      hours.map((hh) => h('div.tg-slot', { style: { top: `${(hh - first) * HOUR}px`, height: `${HOUR}px` } })),
+      k === today && now.getHours() >= first && now.getHours() <= last ? h('div.tg-now', { style: { top: `${((now.getHours() - first) * 60 + now.getMinutes()) / 60 * HOUR}px` } }) : null,
+      list.map((r) => {
+        const s = mins(r); const li = place.get(r);
+        return h('button.tg-ev', { class: [isClosed(r) ? 'closed' : '', calF() && dueState(r, calF()) === 'over' ? 'over' : ''].join(' '),
+          style: { '--c': colorOf(r), top: `${(s / 60 - first) * HOUR}px`, height: `${HOUR - 3}px`, left: `calc(${(li / n) * 100}% + 2px)`, width: `calc(${100 / n}% - 4px)` },
+          title: tipOf(r), 'aria-label': `${timeOf(r)}, ${titleOf(r)}`, onclick: (e) => { e.stopPropagation(); openRecord(r); } },
+        h('span.tg-ev-h', h('span.cal-time', timeOf(r)), h('span.cal-t', titleOf(r))), days.length === 1 || n === 1 ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
+      }));
+    };
+    const untimed = days.map((d) => (map[iso(d)] || []).filter((r) => !timeOf(r)));
+    const scroll = h('div.tg-scroll', { dataset: { start: String(Math.max(0, (8 - first) * HOUR)) } },
+      h('div.tg-body', { style: { '--n': days.length } },
+        h('div.tg-hours', hours.map((hh) => h('div.tg-hour', { style: { height: `${HOUR}px` } }, `${String(hh).padStart(2, '0')}:00`))),
+        days.map(col)));
+    return h('div.tg', { style: { '--n': days.length } },
+      h('div.tg-head', h('div.tg-corner'), days.map((d) => h('div.tg-colhead', { class: iso(d) === today ? 'today' : '' },
+        h('span', DOW[(d.getDay() + 6) % 7]), h('button.tg-daynum', { type: 'button', 'aria-label': `Ver el ${d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`, onclick: () => { st.calMode = 'day'; st.calDay = iso(d); load(); } }, d.getDate())))),
+      untimed.some((l) => l.length) ? h('div.tg-allday', h('div.tg-corner.small', 'Sin hora'), untimed.map((l, i) => h('div', { ondblclick: () => newAt(iso(days[i])) }, l.map((r) => chip(r))))) : null,
+      scroll);
   }
   function openDay(k, list) {
-    const m = modal({ title: fmtDate(k), size: 'sm', content: h('div.stack', { style: { gap: '6px' } }, list.map((r) => h('button.cal-ev', { style: { '--c': colorOf(r) }, onclick: () => { m.close(); openRecord(r); } }, titleOf(r)))) });
+    const m = modal({ title: cap0(parseD(k).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })), size: 'sm',
+      content: h('div.stack', { style: { gap: '6px' } }, list.map((r) => h('div', { onclick: () => m.close() }, chip(r, { detail: true })))),
+      footer: [h('button.btn', { onclick: () => { m.close(); st.calMode = 'day'; st.calDay = k; load(); } }, 'Ver el día completo'), h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cerrar')] });
   }
+  const cap0 = (s) => s.replace(/^./, (c) => c.toUpperCase());
   function printCalendar() {
-    const { y, m, days } = monthGrid();
     const map = byDay();
-    const weeks = []; for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
-    const body = `<table class="cal"><thead><tr>${DOW.map((d) => `<th>${d}</th>`).join('')}</tr></thead><tbody>
-      ${weeks.map((w) => `<tr>${w.map((d) => `<td class="${d.getMonth() !== m - 1 ? 'out' : ''}"><div class="d">${d.getDate()}</div>${(map[iso(d)] || []).map((r) => `<div class="ev" style="border-color:${colorOf(r)}">${esc(titleOf(r))}</div>`).join('')}</td>`).join('')}</tr>`).join('')}
-      </tbody></table>
-      ${st.colorField !== '-' ? `<div class="legend">${(fieldsByKey[st.colorField].options.choices || []).map((c, i) => `<span style="--c:${choiceColor(fieldsByKey[st.colorField], c)}">${esc(c)}</span>`).join('')}</div>` : ''}`;
-    const title = `${meta.app.name} · ${new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}`;
-    printDoc({ title, subtitle: [fieldsByKey[st.calField].label, filterSummary()].filter(Boolean).join(' · '), bodyHtml: body, landscape: true });
+    const days = calDays();
+    const line = (r) => `<div class="ev" style="border-color:${colorOf(r)}">${timeOf(r) ? `<b>${esc(timeOf(r))}</b> ` : ''}${esc(titleOf(r))}</div>`;
+    let body; let title;
+    if (st.calMode === 'month') {
+      const { y, m } = monthGrid();
+      const weeks = []; for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
+      body = `<table class="cal"><thead><tr>${DOW.map((d) => `<th>${d}</th>`).join('')}</tr></thead><tbody>
+        ${weeks.map((w) => `<tr>${w.map((d) => `<td class="${d.getMonth() !== m - 1 ? 'out' : ''}"><div class="d">${d.getDate()}</div>${(map[iso(d)] || []).map(line).join('')}</td>`).join('')}</tr>`).join('')}
+        </tbody></table>`;
+      title = `${meta.app.name} · ${new Date(y, m - 1, 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}`;
+    } else { // semana / día: agenda por días con hora y detalles
+      body = days.map((d) => `<h2 class="rg">${esc(cap0(d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })))} <span>${(map[iso(d)] || []).length} trabajo(s)</span></h2>
+        <table class="rep"><tbody>${(map[iso(d)] || []).map((r) => `<tr><td class="num" style="width:16mm">${esc(timeOf(r) || '—')}</td><td style="border-left:4px solid ${colorOf(r)}"><b>${esc(titleOf(r))}</b> · Nº ${r.number}</td><td>${esc(detailsOf(r).map(([l, v]) => `${l}: ${v}`).join(' · '))}</td></tr>`).join('') || '<tr><td colspan="3" class="rep-empty">Sin trabajos</td></tr>'}</tbody></table>`).join('');
+      title = `${meta.app.name} · ${st.calMode === 'day' ? days[0].toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }) : `semana del ${days[0].toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })}`}`;
+    }
+    body += st.colorField !== '-' ? `<div class="legend">${(fieldsByKey[st.colorField].options.choices || []).map((c) => `<span style="--c:${choiceColor(fieldsByKey[st.colorField], c)}">${esc(c)}</span>`).join('')}</div>` : '';
+    printDoc({ title, subtitle: [calF().label, filterSummary()].filter(Boolean).join(' · '), bodyHtml: body, landscape: st.calMode === 'month' });
   }
 
   function cellValue(r, c, { reveal = true } = {}) {

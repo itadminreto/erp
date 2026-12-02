@@ -19,7 +19,7 @@ const TYPES = {
 const uid = () => Math.random().toString(36).slice(2, 10);
 const defaults = () => [{ id: uid(), type: 'avisos', size: 'lg' }, ...(state.me.is_superadmin ? [{ id: uid(), type: 'system', size: 'lg' }] : []),
   { id: uid(), type: 'voice', size: 'lg' }, { id: uid(), type: 'apps', size: 'lg' }];
-const num = (v, dec) => Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const num = (v, dec) => Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: 'always' });
 
 let sourcesCache = null;
 const sources = async () => (sourcesCache = sourcesCache || await api('/apps/_home/sources'));
@@ -106,10 +106,10 @@ export async function renderHomeDashboard(content, ctx) {
 
   async function fillKpi(w, body) {
     const src = (await sources()).find((a) => a.key === w.app);
-    const box = h('div.card.card-pad.kpi', { style: w.color ? { '--c': w.color } : {} });
+    const box = h('div.card.kpi2', { style: w.color ? { '--c': w.color } : {} });
     clear(body, box);
     if (!src) return clear(box, h('p.muted.small', 'Sin acceso a la aplicación de este panel'));
-    clear(box, h('p.muted.small', 'Calculando…'));
+    clear(box, h('div.kpi2-skel', h('span'), h('span'), h('span')));
     const r = await api('/apps/_home/kpi', { method: 'POST', body: w });
     const f = src.fields.find((x) => x.key === w.field);
     const dec = w.metric === 'count' ? 0 : (f && f.type === 'decimal') || w.metric === 'avg' ? 2 : 0;
@@ -117,15 +117,41 @@ export async function renderHomeDashboard(content, ctx) {
     const fmtV = (v) => `${num(v, dec)}${unit ? ' ' + unit : ''}`;
     const title = w.title || (w.metric === 'count' ? src.name : `${METRICS[w.metric]} ${f ? f.label.toLowerCase() : ''}`);
     const max = Math.max(...r.groups.map((g) => Math.abs(g.value)), 1);
+    // comparación con el periodo anterior
+    let trend = null;
+    if (r.prev !== undefined) {
+      const diff = r.value - r.prev;
+      const pct = r.prev ? (diff / Math.abs(r.prev)) * 100 : null;
+      const dir = Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 ? 'up' : 'down';
+      trend = h('div.kpi2-trend',
+        h('span.kpi2-delta', { class: dir }, dir === 'flat' ? '＝ igual' : `${dir === 'up' ? '▲' : '▼'} ${pct === null ? 'nuevo' : `${num(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)} %`}`),
+        h('span.muted', `vs ${r.prev_label} (${fmtV(r.prev)})`));
+    }
+    // minigráfica de los últimos 6 periodos
+    let spark = null;
+    if (r.series && r.series.length > 1) {
+      const vals = r.series.map((x) => x.value); const hi = Math.max(...vals, 0); const lo = Math.min(...vals, 0); const span = hi - lo || 1;
+      const pts = vals.map((v, i) => [(i / (vals.length - 1)) * 100, 36 - ((v - lo) / span) * 32]);
+      const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const gid = 'g' + w.id;
+      spark = h('div.kpi2-spark', { role: 'img', 'aria-label': `Evolución: ${r.series.map((x) => fmtV(x.value)).join(', ')}`, title: r.series.map((x) => `${fmtDate(x.from)}: ${fmtV(x.value)}`).join('\n') });
+      spark.innerHTML = `<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>`
+        + `<path d="${line} L100,40 L0,40 Z" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+        + '</svg>';
+      // punto final (aparte, para que no se deforme al estirar la gráfica)
+      spark.append(h('i.kpi2-dot', { style: { left: `${pts[pts.length - 1][0]}%`, top: `${(pts[pts.length - 1][1] / 40) * 100}%` } }));
+    }
+    const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
+      w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? 'solo abiertos' : ''].filter(Boolean).join(' · ');
     clear(box,
-      h('div.kpi-head', h('span.kpi-ico', { 'aria-hidden': 'true' }, src.icon || '📊'), h('h2.kpi-title', title)),
-      h('div.kpi-value', fmtV(r.value)),
-      h('div.muted.small', [w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '', PERIODS[w.period] && w.period ? PERIODS[w.period] : '',
-        w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? 'solo abiertos' : '', src.name !== title ? src.name : '']
-        .filter(Boolean).join(' · ')),
-      r.groups.length ? h('div.kpi-bars', r.groups.map((g) => h('div.kpi-bar', { title: `${g.label}: ${fmtV(g.value)}` },
-        h('span.kpi-lbl', g.label), h('span.kpi-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max * 100)}%` } })), h('span.kpi-num', fmtV(g.value))))) : null,
-      h('a.small', { href: '#/app/' + w.app }, 'Abrir →'));
+      h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📊')),
+      h('div.kpi2-value', fmtV(r.value)),
+      trend,
+      spark,
+      r.groups.length ? h('div.kpi2-bars', r.groups.map((g) => h('div.kpi2-bar', { title: `${g.label}: ${fmtV(g.value)}` },
+        h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label), h('span.kpi2-num', fmtV(g.value))),
+        h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max * 100)}%` } }))))) : null,
+      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}` }, `${src.name} →`)));
   }
 
   async function fillDue(w, body) {

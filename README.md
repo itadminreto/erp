@@ -170,7 +170,7 @@ Cada usuario pulsa **✎ Personalizar inicio** y añade, configura (⚙), mueve 
   según la fecha de alta o cualquier fecha del registro), filtro por un campo, «solo abiertos» y desglose en barras por centro o por campo.
 - **Próximos vencimientos**, **Avisos**, **Accesos a las aplicaciones**, **Recogida por voz**, **Nota** y **Sistema** (super admin).
 
-Los totales solo cuentan lo que ese usuario puede ver (sus centros). Sin personalizar, el inicio es el de siempre; «Restablecer» vuelve a él.
+Con periodo, cada total se compara con el **periodo anterior** (▲/▼ %) y muestra una **minigráfica de los últimos 6 periodos**. Los totales solo cuentan lo que ese usuario puede ver (sus centros). Sin personalizar, el inicio es el de siempre; «Restablecer» vuelve a él.
 
 ## Avisos por fecha y calendario de vencimientos
 
@@ -181,6 +181,10 @@ Vehículos trae ya: Próxima ITV, Vencimiento del seguro, Vencimiento de la tarj
 
 En **🔔 Avisos → 📅 Vencimientos** se ven en lista o en **calendario** mensual (solo los de los centros de cada usuario).
 Vehículos tiene además la vista calendario propia (elige la fecha: ITV, seguro…).
+
+**Calendario de las aplicaciones** (p. ej. Recados con la cita con el cliente): vistas **Mes, Semana y Día**. En semana y día los trabajos
+se colocan en su **franja horaria** (con línea de «ahora»), los que coinciden se reparten el ancho y los que no tienen hora van arriba.
+Cada trabajo muestra su **hora**; al pasar el ratón, sus datos. Doble clic en una hora crea el trabajo a esa hora; el número del día abre la vista Día.
 
 **Finalizar un vencimiento**: «✔ Hecho» en la lista (Avisos o panel de inicio). Deja de salir y de avisar, y sus avisos de la campana
 quedan leídos. Opcionalmente se pone ya la nueva fecha (se guarda en la ficha y avisará cuando se acerque) y una nota.
