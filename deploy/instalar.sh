@@ -48,6 +48,8 @@ log "Instalando paquetes base y MariaDB"
 apt-get update -q
 apt-get install -y -q ca-certificates curl gnupg git mariadb-server mariadb-client
 systemctl enable --now mariadb
+log "Ajustando MariaDB a este servidor (memoria, paquetes grandes, consultas lentas)"
+bash "$APP_DIR/deploy/mariadb-ajustes.sh" || warn "No se ha podido ajustar MariaDB: funciona con su configuración de serie"
 
 # ---------- Node.js 22 ----------
 NODE_MAJOR=0

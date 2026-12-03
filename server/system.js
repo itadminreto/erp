@@ -45,6 +45,8 @@ async function database() {
   const st = Object.fromEntries((await all("SHOW GLOBAL STATUS WHERE Variable_name IN ('Uptime', 'Threads_connected', 'Max_used_connections', 'Questions', 'Slow_queries')"))
     .map((r) => [r.Variable_name, Number(r.Value)]));
   const maxConn = await get("SHOW VARIABLES LIKE 'max_connections'");
+  const cfg = await get('SELECT @@innodb_buffer_pool_size pool, @@max_allowed_packet packet');
+  const tuned = require('fs').existsSync('/etc/mysql/mariadb.conf.d/90-erp.cnf') || require('fs').existsSync('/etc/my.cnf.d/90-erp.cnf');
   const counts = await get(`SELECT (SELECT COUNT(*) FROM records WHERE deleted_at IS NULL) records, (SELECT COUNT(*) FROM records WHERE deleted_at IS NOT NULL) trash,
     (SELECT COUNT(*) FROM audit_log) audit, (SELECT COUNT(*) FROM record_files) files, (SELECT COALESCE(SUM(size), 0) FROM record_files) files_size,
     (SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND active = 1) users, (SELECT COUNT(*) FROM companies WHERE deleted_at IS NULL) companies`);
@@ -52,7 +54,9 @@ async function database() {
     name: DB_NAME, version: v.v, size: tables.reduce((a, t) => a + Number(t.size || 0), 0),
     tables: tables.map((t) => ({ name: t.name, rows: Number(t.rows || 0), size: Number(t.size || 0) })),
     uptime: st.Uptime || 0, connections: st.Threads_connected || 0, max_used: st.Max_used_connections || 0,
-    max_connections: maxConn ? Number(maxConn.Value) : null, queries: st.Questions || 0, slow_queries: st.Slow_queries || 0,
+    max_connections: maxConn ? Number(maxConn.Value) : null,
+    // memoria de MariaDB para datos e índices: con la de serie (128 MB) va lento en cuanto crecen los datos
+    pool: Number(cfg.pool), packet: Number(cfg.packet), ram: require('os').totalmem(), tuned, queries: st.Questions || 0, slow_queries: st.Slow_queries || 0,
     counts: Object.fromEntries(Object.entries(counts).map(([k, x]) => [k, Number(x)])),
   };
 }

@@ -93,7 +93,9 @@ export async function renderSystemPanel(container) {
         kv([['Versión', b.version], ['Encendida', dur(b.uptime)], ['Conexiones', `${b.connections} ahora · máx. usadas ${b.max_used}${b.max_connections ? ` de ${b.max_connections}` : ''}`],
           ['Registros', `${c.records.toLocaleString('es-ES')} (+${c.trash} en papelera)`], ['Imágenes y firmas', `${c.files} · ${bytes(c.files_size)}`],
           ['Auditoría', `${c.audit.toLocaleString('es-ES')} eventos`], ['Usuarios activos', c.users], ['Empresas', c.companies],
+          b.pool ? ['Memoria para datos', `${bytes(b.pool)} de ${bytes(b.ram)} de RAM`] : null,
           b.slow_queries ? ['Consultas lentas', b.slow_queries] : null]),
+        b.pool && b.pool <= 134217728 && b.ram > 2 * 1073741824 ? h('div.sys-warn.small', '⚠ MariaDB usa la memoria de serie (128 MB). Ajústalo con: sudo bash deploy/mariadb-ajustes.sh') : null,
         h('details.sys-details', h('summary', 'Tablas más grandes'),
           h('table.data.sys-mini', h('tbody', b.tables.slice(0, 8).map((t) => h('tr', h('td', t.name), h('td.num', bytes(t.size)), h('td.num.muted', `${t.rows.toLocaleString('es-ES')} filas`)))))));
     },

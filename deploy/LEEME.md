@@ -77,8 +77,35 @@ Abre `http://192.168.0.201` desde cualquier equipo de la red.
 sudo bash /opt/erp/deploy/actualizar.sh
 ```
 
-Hace una copia de seguridad, `git pull`, instala dependencias, reinicia el servicio y comprueba que responde.
+Hace una copia de seguridad, `git pull`, instala dependencias, ajusta MariaDB, reinicia el servicio y comprueba que responde.
 Si algo falla te indica el comando para volver a la versión anterior.
+
+## Ajustes de MariaDB
+
+`instalar.sh` y `actualizar.sh` ejecutan `deploy/mariadb-ajustes.sh`, que escribe `/etc/mysql/mariadb.conf.d/90-erp.cnf`
+según el servidor:
+
+| Ajuste | Valor |
+|---|---|
+| Memoria para datos (`innodb_buffer_pool_size`) | 256 MB con 2 GB de RAM o menos · 40 % hasta 4 GB · 50 % hasta 16 GB · 60 % con más (dejando siempre 2 GB para el sistema y la aplicación) |
+| Diario de cambios (`innodb_log_file_size`) | ¼ de la memoria anterior (entre 256 MB y 2 GB) |
+| Tamaño de paquete (`max_allowed_packet`) | 256 MB: fotos y PDF grandes, y restaurar copias (de serie, 16 MB) |
+| Disco (`innodb_io_capacity`) | SSD/NVMe 2000 · máquina virtual 1000 · disco mecánico 200 |
+| Consultas lentas | Las de más de 2 s, en `/var/log/mysql/mariadb-slow.log` |
+| Seguridad | Cada guardado queda en disco al momento (sin pérdidas si se va la luz) |
+
+Solo reinicia MariaDB si algo cambia (unos segundos), y si no arranca con los ajustes nuevos vuelve sola a los anteriores.
+Si se amplía la RAM del servidor, se recalcula en la siguiente actualización (o a mano). El panel del sistema (Inicio del
+super admin) muestra la memoria asignada.
+
+```bash
+sudo bash /opt/erp/deploy/mariadb-ajustes.sh          # aplicar ahora
+sudo bash /opt/erp/deploy/mariadb-ajustes.sh --ver    # ver qué pondría, sin cambiar nada
+sudo ERP_DB_POOL=8G bash /opt/erp/deploy/mariadb-ajustes.sh   # fijar la memoria a mano
+```
+
+Para ajustes propios usa `/etc/mysql/mariadb.conf.d/91-erp-local.cnf` (se lee después y no se toca). Si editas a mano
+`90-erp.cnf` y quitas su primera línea, el script deja de cambiarlo.
 
 ## Pasar a producción
 
@@ -98,20 +125,10 @@ Después, en `/etc/erp/erp.env`, pon `COOKIE_SECURE=1` y `PUBLIC_URL=https://erp
 
 ### ¿Llevar los datos del servidor interno a producción?
 
-Cada servidor tiene su propia base de datos y su propia clave `APP_SECRET` (en `/etc/erp/erp.env`).
-Si quieres trasladar los datos, copia **las dos cosas**: sin la misma `APP_SECRET` las contraseñas guardadas no se pueden descifrar.
-
-```bash
-mariadb-dump --single-transaction erp | gzip > erp.sql.gz     # en el servidor interno
-```
-
-En producción, antes del primer arranque o con el servicio parado (`systemctl stop erp`):
-
-```bash
-zcat erp.sql.gz | mariadb erp
-```
-
-Copia el valor de `APP_SECRET` del servidor interno al `/etc/erp/erp.env` de producción y ejecuta `systemctl restart erp`.
+Desde la propia aplicación: **Ajustes → 🚚 Llevar a otro servidor**. Instala primero el servidor nuevo (pasos 1–3) y,
+en él, «🌐 Traer de otro servidor» con la dirección del servidor antiguo y el código que da «🔑 Preparar traslado directo».
+Pregunta si quieres **solo la estructura** o **todos los datos**, y las contraseñas guardadas pasan sin copiar `APP_SECRET`.
+Si los servidores no se ven por la red, usa «📦 Crear paquete» y «📦 Traer desde un paquete».
 
 ---
 

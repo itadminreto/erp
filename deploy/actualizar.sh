@@ -21,6 +21,9 @@ echo "==> Dependencias"
 npm ci --omit=dev --no-audit --no-fund
 chmod -R o+rX "$APP_DIR"
 
+echo "==> Ajustes de MariaDB"
+bash "$APP_DIR/deploy/mariadb-ajustes.sh" || echo "[aviso] No se han podido aplicar los ajustes de MariaDB" >&2
+
 echo "==> Reiniciando el servicio"
 systemctl restart erp
 for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done
