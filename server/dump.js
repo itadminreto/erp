@@ -16,7 +16,8 @@ const { encrypt, decrypt } = require('./crypto');
 const FORMAT = 'erp-dump';
 const CANARY = 'erp-backup-canary';
 /** Los datos del día a día; el resto (empresas, centros, usuarios, roles, apps, campos, listas, avisos, informes, ajustes) es la estructura. */
-const DATA_TABLES = ['records', 'record_files', 'record_transfers', 'record_counters', 'notifications', 'notify_sent', 'due_done', 'share_links', 'audit_log'];
+// stores va con los datos: con «solo la estructura» el destino se queda con su propio almacén de archivos
+const DATA_TABLES = ['records', 'record_files', 'blobs', 'stores', 'record_transfers', 'record_counters', 'notifications', 'notify_sent', 'due_done', 'share_links', 'audit_log'];
 const STRUCTURE_TABLES = BACKUP_TABLES.filter((t) => !DATA_TABLES.includes(t));
 const tablesFor = (mode) => (mode === 'structure' ? STRUCTURE_TABLES : BACKUP_TABLES);
 const httpError = (status, msg, extra = {}) => Object.assign(new Error(msg), { status, ...extra });
@@ -282,6 +283,7 @@ async function applyDump(file, { mode = 'full', pass = null, dropSecrets = false
   });
   await assignMissingNumbers(); // copias anteriores a la numeración por app
   await syncCounters(); // la numeración sigue donde iba (las copias antiguas no traían los contadores)
+  await require('./storage').afterRestore(); // almacén de archivos activo, carpetas de red montadas…
   onProgress({ table: '', done, total });
   return { counts, header: h, same_secret: sameSecret(h) };
 }

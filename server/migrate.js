@@ -152,7 +152,7 @@ async function createCode(user, hours = 2) {
   const h = Math.min(Math.max(Number(hours) || 2, 1), 24);
   const raw = shortCode(20);
   const code = raw.match(/.{4}/g).join('-');
-  const cfg = { hash: hash(code), expires_at: new Date(Date.now() + h * 3600e3).toISOString(), created_by: user.name, fails: 0, uses: 0 };
+  const cfg = { hash: hash(code), expires_at: new Date(Date.now() + h * 3600e3).toISOString(), created_by: user.name, created_at: new Date().toISOString(), fails: 0, uses: 0 };
   await run("INSERT INTO settings (`key`, value) VALUES ('migr_pull', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)", JSON.stringify(cfg));
   return { code, expires_at: cfg.expires_at };
 }
@@ -173,6 +173,17 @@ async function verifyCode(code) {
     throw httpError(403, c.fails >= 10 ? 'Código incorrecto demasiadas veces: el traslado se ha anulado en el origen' : 'Código de traslado incorrecto');
   }
   return c;
+}
+/**
+ * Mientras el destino sigue copiando archivos (con un millón de escaneos son horas), el código no caduca:
+ * se alarga de hora en hora, como mucho hasta 7 días después de crearlo.
+ */
+async function keepAlive(c) {
+  const left = new Date(c.expires_at).getTime() - Date.now();
+  const limit = new Date(c.created_at || Date.now()).getTime() + 7 * 24 * 3600e3;
+  if (left > 30 * 60e3 || Date.now() > limit) return;
+  c.expires_at = new Date(Math.min(Date.now() + 3600e3, limit)).toISOString();
+  await run("UPDATE settings SET value = ? WHERE `key` = 'migr_pull'", JSON.stringify(c));
 }
 async function markUsed() {
   const c = await pullConfig();
@@ -249,12 +260,49 @@ function pullFrom(url, code, mode) {
       while (inner.state === 'running') { job.done = inner.done; job.total = inner.total; job.step = inner.step; await new Promise((ok) => setTimeout(ok, 300)); }
       jobs.delete(inner.id);
       if (inner.state === 'error') throw httpError(400, inner.error);
-      return { ...inner.result, bytes, source: base };
+      // los archivos (escaneos, PDF, fotos) que el origen guarda en su propio disco no van en el volcado: se copian
+      // ahora uno a uno (los de un NAS o S3 ya están allí: este servidor los lee directamente)
+      const files = mode === 'full' ? await copyFiles(job, base, code) : null;
+      return { ...inner.result, bytes, source: base, files };
     } finally { try { fs.unlinkSync(tmp); } catch { /* nada */ } }
   });
 }
 
+/** Destino: copia del origen los archivos de sus almacenes en disco local que aún no estén aquí. */
+async function copyFiles(job, base, code) {
+  const storage = require('./storage');
+  const { all: allRows } = require('./db');
+  const r = { copied: 0, present: 0, failed: 0, error: null };
+  job.step = 'Copiando los archivos (escaneos, PDF, fotos)…';
+  job.done = 0;
+  job.total = Number((await get("SELECT COUNT(*) n FROM blobs b JOIN stores s ON s.id = b.store_id WHERE s.type = 'local'")).n);
+  let after = '';
+  for (;;) {
+    const rows = await allRows(`SELECT b.hash, b.store_id FROM blobs b JOIN stores s ON s.id = b.store_id
+      WHERE s.type = 'local' AND b.hash > ? ORDER BY b.hash LIMIT 200`, after);
+    if (!rows.length) break;
+    after = rows[rows.length - 1].hash;
+    let i = 0;
+    const worker = async () => {
+      while (i < rows.length) {
+        const b = rows[i++];
+        try {
+          const d = await storage.driverFor(b.store_id);
+          if (await d.has(b.hash)) { r.present++; continue; }
+          const res = await remote(base, `blob/${b.hash}`, code);
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (storage.sha256(buf) !== b.hash) throw new Error('el archivo ha llegado dañado');
+          await d.put(b.hash, buf);
+          r.copied++;
+        } catch (e) { r.failed++; r.error = e.message; } finally { job.done++; }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker)); // 6 a la vez: aprovecha la red sin saturar el origen
+  }
+  return r;
+}
+
 module.exports = {
   exportPackage, listPackages, packagePath, uploadChunk, uploadedFile, describeFile, importFile, jobStatus,
-  createCode, revokeCode, codeStatus, verifyCode, markUsed, sourceInfo, streamTo, remoteInfo, pullFrom, MODES,
+  createCode, revokeCode, codeStatus, verifyCode, keepAlive, markUsed, sourceInfo, streamTo, remoteInfo, pullFrom, MODES,
 };

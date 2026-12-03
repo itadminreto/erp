@@ -10,6 +10,7 @@ const { sendMail } = require('../mailer');
 const { wrap, httpError, sendSheet, bumpData } = require('./records');
 const multer = require('multer');
 const backup = require('../backup');
+const storage = require('../storage');
 
 const uploadLogo = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
 // las copias subidas van a disco (pueden ocupar varios GB)
@@ -602,7 +603,8 @@ router.post('/apps/:id/files', wrap(async (req, res) => {
   if (buf.subarray(0, 5).toString() !== '%PDF-') throw httpError(400, 'El fichero no es un PDF válido');
   if (buf.length > 10 * 1024 * 1024) throw httpError(400, 'El PDF supera 10 MB');
   const name = String(b.name || 'documento.pdf').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 200);
-  const id = Number((await run('INSERT INTO app_files (app_id, name, mime, size, data) VALUES (?,?,?,?,?)', app.id, name, 'application/pdf', buf.length, buf)).lastInsertRowid);
+  const blob = await storage.putFile(buf);
+  const id = Number((await run('INSERT INTO app_files (app_id, name, mime, size, blob_hash) VALUES (?,?,?,?,?)', app.id, name, 'application/pdf', buf.length, blob)).lastInsertRowid);
   await audit(req, { entity: 'apps', entityId: app.id, appId: app.id, action: 'update', summary: `PDF para correos subido en ${app.name}: ${name}` });
   res.status(201).json({ id, name, size: buf.length });
 }));
@@ -1080,6 +1082,86 @@ router.post('/migration/pull', wrap(async (req, res) => {
   const job = migrate.pullFrom(url, code, mode);
   await audit(req, { entity: 'backup', action: 'restore', summary: `Traslado directo desde ${url}: ${mode === 'full' ? 'todos los datos' : 'solo la estructura'}` });
   res.status(202).json({ job: job.id });
+}));
+
+// ---------- almacén de archivos (escaneos, PDF, fotos) ----------
+const NET_TYPES = ['smb', 'nfs'];
+const storeRow = async (id) => {
+  const s = await get('SELECT * FROM stores WHERE id = ? AND deleted_at IS NULL', Number(id));
+  if (!s) throw httpError(404, 'Almacén no encontrado');
+  return s;
+};
+const storeName = (v) => { const n = String(v || '').trim().slice(0, 100); if (!n) throw httpError(400, 'Ponle un nombre al almacén'); return n; };
+router.get('/storage', wrap(async (req, res) => res.json(await storage.overview())));
+// probar una configuración antes de guardarla (las carpetas de red se prueban al guardarlas: hay que montarlas)
+router.post('/storage/test', wrap(async (req, res) => {
+  const { type, config, id } = req.body || {};
+  if (NET_TYPES.includes(type)) throw httpError(400, 'Las carpetas de red se prueban después de guardarlas (hay que montarlas en el sistema)');
+  const prev = id ? JSON.parse((await storeRow(id)).config || '{}') : {};
+  const d = storage.makeDriver({ type, config: storage.cleanConfig(type, config, prev) });
+  try { await d.test(); } finally { await d.close(); }
+  res.json({ ok: true, message: 'Conexión correcta: se puede escribir, leer y borrar' });
+}));
+router.post('/storage', wrap(async (req, res) => {
+  const { name, type, config } = req.body || {};
+  const cfg = storage.cleanConfig(type, config);
+  const id = Number((await run('INSERT INTO stores (name, type, config, active) VALUES (?,?,?,0)', storeName(name), type, JSON.stringify(cfg))).lastInsertRowid);
+  await audit(req, { entity: 'settings', action: 'create', summary: `Almacén de archivos añadido: ${name} (${storage.TYPE_LABEL[type]}, ${storage.describeWhere(type, cfg)})` });
+  let mount = null;
+  if (NET_TYPES.includes(type)) { try { mount = { ok: true, message: await storage.mountHelper('mount', await storeRow(id)) }; } catch (e) { mount = { ok: false, message: e.message }; } }
+  res.status(201).json({ id, mount });
+}));
+router.put('/storage/:id', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  const b = req.body || {};
+  const cfg = storage.cleanConfig(s.type, b.config || {}, JSON.parse(s.config || '{}'));
+  const changed = JSON.stringify(cfg) !== s.config;
+  await run('UPDATE stores SET name = ?, config = ? WHERE id = ?', storeName(b.name ?? s.name), JSON.stringify(cfg), s.id);
+  await storage.forget(s.id);
+  await audit(req, { entity: 'settings', action: 'update', summary: `Almacén de archivos modificado: ${b.name ?? s.name} (${storage.describeWhere(s.type, cfg)})` });
+  let mount = null;
+  if (changed && NET_TYPES.includes(s.type)) { try { mount = { ok: true, message: await storage.mountHelper('mount', await storeRow(s.id)) }; } catch (e) { mount = { ok: false, message: e.message }; } }
+  res.json({ ok: true, mount });
+}));
+router.post('/storage/:id/mount', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  if (!NET_TYPES.includes(s.type)) throw httpError(400, 'Solo se montan las carpetas de red (SMB / NFS)');
+  const message = await storage.mountHelper('mount', s);
+  await storage.forget(s.id);
+  res.json({ ok: true, message });
+}));
+router.post('/storage/:id/test', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  await storage.forget(s.id);
+  await (await storage.driverFor(s.id)).test();
+  res.json({ ok: true, message: 'Conexión correcta: se puede escribir, leer y borrar' });
+}));
+router.post('/storage/:id/activate', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  await storage.forget(s.id);
+  await (await storage.driverFor(s.id)).test(); // no se activa un almacén que no funciona
+  await tx(async () => { await run('UPDATE stores SET active = 0'); await run('UPDATE stores SET active = 1 WHERE id = ?', s.id); });
+  await audit(req, { entity: 'settings', action: 'update', summary: `Los archivos nuevos se guardan en: ${s.name}` });
+  res.json({ ok: true });
+}));
+router.post('/storage/:id/move', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  storage.moveAll(s.id);
+  await audit(req, { entity: 'settings', action: 'update', summary: `Pasando todos los archivos al almacén: ${s.name}` });
+  res.status(202).json({ ok: true });
+}));
+router.post('/storage/move/cancel', wrap(async (req, res) => { storage.cancelMove(); res.json({ ok: true }); }));
+router.post('/storage/offload', wrap(async (req, res) => { storage.offloadFromDb(); res.status(202).json({ ok: true }); }));
+router.delete('/storage/:id', wrap(async (req, res) => {
+  const s = await storeRow(req.params.id);
+  if (s.active) throw httpError(400, 'Es el almacén de los archivos nuevos: activa otro antes de quitarlo');
+  const n = Number((await get('SELECT COUNT(*) n FROM blobs WHERE store_id = ?', s.id)).n);
+  if (n) throw httpError(400, `Aún tiene ${n} archivo(s): pásalos antes a otro almacén`);
+  if (NET_TYPES.includes(s.type)) { try { await storage.mountHelper('umount', s); } catch (e) { console.error(`Desmontar ${s.name}: ${e.message}`); } }
+  await run('UPDATE stores SET deleted_at = UTC_TIMESTAMP(), active = 0 WHERE id = ?', s.id);
+  await storage.forget(s.id);
+  await audit(req, { entity: 'settings', action: 'delete', summary: `Almacén de archivos quitado: ${s.name}` });
+  res.json({ ok: true });
 }));
 
 // ---------- auditoría global ----------

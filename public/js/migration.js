@@ -230,7 +230,7 @@ export function migrationCard() {
         h('button.btn.primary', { onclick: prepareDirect }, '🔑 Preparar traslado directo'), codeBox,
         h('p.small', h('b', 'Por archivo'), ': si los servidores no se ven entre sí.'),
         h('button.btn', { onclick: exportDlg }, '📦 Crear paquete'), pkgBox,
-        h('p.muted.small', 'Los paquetes llevan todos los datos: se borran solos a las 48 horas.')),
+        h('p.muted.small', 'Los paquetes se borran solos a las 48 horas. No llevan los archivos del almacén (escaneos, PDF, fotos): con el traslado directo se copian solos; con un paquete, copia la carpeta del almacén al servidor nuevo (o usa un NAS o S3 que vean los dos).')),
       h('div.mig-col', h('h3', '⬇ En este servidor (el nuevo)'),
         h('button.btn.primary', { onclick: pullDlg }, '🌐 Traer de otro servidor'),
         h('button.btn', { onclick: fromFileDlg }, '📦 Traer desde un paquete'),

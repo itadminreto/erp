@@ -9,6 +9,7 @@ const { encrypt, decrypt, shortCode } = require('../crypto');
 const { audit, diff } = require('../audit');
 const { parseCSV, toCSV } = require('../csv');
 const { sendMail, publicUrl } = require('../mailer');
+const storage = require('../storage');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -756,8 +757,10 @@ async function storeImages(req, recId, data) {
     const out = [];
     for (const it of list) {
       if (!it.pending) { out.push(it); continue; }
-      const id = Number((await run(`INSERT INTO record_files (record_id, field_key, name, mime, size, width, height, data, created_by) VALUES (?,?,?,?,?,?,?,?,?)`,
-        recId, f.key, it.name, it.mime, it.size, it.w, it.h, it.b64, req.user.id)).lastInsertRowid);
+      // el contenido va al almacén de archivos (disco, NAS, S3…); aquí solo queda su huella
+      const blob = await storage.putFile(Buffer.from(String(it.b64 || ''), 'base64'));
+      const id = Number((await run(`INSERT INTO record_files (record_id, field_key, name, mime, size, width, height, blob_hash, created_by) VALUES (?,?,?,?,?,?,?,?,?)`,
+        recId, f.key, it.name, it.mime, it.size, it.w, it.h, blob, req.user.id)).lastInsertRowid);
       out.push({ id, name: it.name, mime: it.mime, ...(f.type === 'file' ? { size: it.size } : { w: it.w, h: it.h }), at: new Date().toISOString() });
       changed = true;
     }
@@ -1169,15 +1172,16 @@ router.post('/:appKey/bulk', wrap(async (req, res) => {
 // ---------- imágenes ----------
 router.get('/:appKey/records/:id/files/:fid', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id); // comprueba permisos sobre el registro
-  const f = await get('SELECT name, mime, data FROM record_files WHERE id = ? AND record_id = ?', Number(req.params.fid), rec.id);
+  const f = await get('SELECT name, mime, data, blob_hash FROM record_files WHERE id = ? AND record_id = ?', Number(req.params.fid), rec.id);
   if (!f) throw httpError(404, 'Archivo no encontrado');
+  const content = f.blob_hash ? await storage.getFile(f.blob_hash) : Buffer.from(f.data || '', 'base64'); // (los antiguos, aún en la BD)
   res.setHeader('Content-Type', f.mime);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   // PDF e imágenes se abren en el navegador; el resto se descarga
   const inline = /^(application\/pdf|image\/)/.test(f.mime) && req.query.download !== '1';
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'archivo')}`);
   res.setHeader('Cache-Control', 'private, max-age=86400'); // el id de una imagen no cambia de contenido
-  res.send(Buffer.from(f.data, 'base64'));
+  res.send(content);
 }));
 
 // ---------- botones de acción: enviar por correo ----------
@@ -1336,8 +1340,8 @@ router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
   // 2) PDF fijos del botón (los que el usuario deja marcados)
   const keep = Array.isArray(body.files) ? body.files.map(Number) : e.files.map((f) => f.id);
   for (const f of e.files.filter((x) => keep.includes(x.id))) {
-    const row = await get('SELECT name, data FROM app_files WHERE id = ?', f.id);
-    attachments.push({ filename: row.name, content: row.data, contentType: 'application/pdf' });
+    const row = await get('SELECT name, data, blob_hash FROM app_files WHERE id = ?', f.id);
+    attachments.push({ filename: row.name, content: row.blob_hash ? await storage.getFile(row.blob_hash) : row.data, contentType: 'application/pdf' });
   }
   // 3) PDF añadidos en el momento
   for (const x of (Array.isArray(body.extra) ? body.extra : []).slice(0, 5)) {

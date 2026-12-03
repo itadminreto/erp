@@ -107,6 +107,39 @@ sudo ERP_DB_POOL=8G bash /opt/erp/deploy/mariadb-ajustes.sh   # fijar la memoria
 Para ajustes propios usa `/etc/mysql/mariadb.conf.d/91-erp-local.cnf` (se lee después y no se toca). Si editas a mano
 `90-erp.cnf` y quitas su primera línea, el script deja de cambiarlo.
 
+## Almacén de archivos (escaneos, PDF, fotos)
+
+Los archivos se guardan fuera de la base de datos, de serie en `/var/lib/erp/archivos`. Para llevarlos a un NAS o a otro
+sitio: *Ajustes → 🗄️ Almacén de archivos → ➕ Añadir almacén* (NFS, SMB, disco, S3/MinIO, SFTP o FTP), **Probar**,
+**Usar para los nuevos** y, si se quiere, **Pasar aquí todos**.
+
+`instalar.sh` y `actualizar.sh` ejecutan `deploy/almacen-sistema.sh`, que:
+
+- instala `cifs-utils` y `nfs-common` (montar carpetas de Windows/NAS);
+- crea la cola de montaje `/var/lib/erp-montaje` y la unidad `erp-almacen.path`, que monta las carpetas de red como root
+  con `deploy/almacen-montar.js` (la aplicación sigue sin permisos de root);
+- deja escribir al servicio en `/mnt`, `/srv` y `/media` (`/etc/systemd/system/erp.service.d/almacen.conf`).
+
+Para un **segundo disco** en este servidor: móntalo (p. ej. en `/srv/archivos`), dale la carpeta al usuario del servicio
+(`sudo chown erp:erp /srv/archivos`) y añádelo como «Disco de este servidor».
+
+En el **NAS**:
+
+- **NFS** (Synology: *Carpeta compartida → Editar → Permisos NFS*): la IP de este servidor con lectura/escritura y
+  «Asignar todos los usuarios a admin» (o el UID del usuario `erp`: `id -u erp`).
+- **SMB**: un usuario solo para el ERP con lectura/escritura en la carpeta.
+
+Comprobar el montaje:
+
+```bash
+findmnt /mnt/erp/almacen-2                 # (el número es el del almacén)
+systemctl status 'mnt-erp-almacen\x2d2.mount'
+journalctl -u erp-almacen -n 20            # lo que ha hecho el ayudante de montaje
+```
+
+**Copias**: las copias del ERP llevan la lista de archivos, no los archivos. Copia también el almacén (instantáneas del NAS,
+versionado de S3 o `rsync -a /var/lib/erp/archivos/ destino/`: los archivos nunca cambian, solo se añaden).
+
 ## Pasar a producción
 
 En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:
@@ -140,6 +173,8 @@ Si los servidores no se ven por la red, usa «📦 Crear paquete» y «📦 Trae
 | Configuración y claves | `/etc/erp/erp.env` (solo root) — **haz copia** |
 | Copias de seguridad diarias del sistema (03:15, 14 días) | `/var/backups/erp` |
 | Copias hechas desde la aplicación (*Ajustes → Copias de seguridad*) | `/var/lib/erp/backups` |
+| Escaneos, PDF y fotos (almacén de serie) | `/var/lib/erp/archivos` — **haz copia** |
+| Carpetas de red montadas (almacenes SMB/NFS) | `/mnt/erp/almacen-<n>` |
 | Copia manual | `sudo bash /opt/erp/deploy/backup.sh` |
 | Ver registros del servicio | `journalctl -u erp -f` |
 | Reiniciar / estado | `systemctl restart erp` · `systemctl status erp` |

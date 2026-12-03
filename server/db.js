@@ -518,6 +518,29 @@ async function init() {
     id INT AUTO_INCREMENT PRIMARY KEY, app_id INT NOT NULL, name VARCHAR(200) NOT NULL, mime VARCHAR(100) NOT NULL, size INT NOT NULL,
     data LONGBLOB NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at DATETIME NULL, KEY ix_app_files_app (app_id)
   )`);
+  // Almacenes de archivos (fuera de la base de datos): disco local, carpeta de red (SMB/NFS), SFTP, FTP o S3.
+  // Los archivos se guardan una sola vez por contenido (huella SHA-256): blobs dice en qué almacén está cada uno.
+  await pool.query(`CREATE TABLE IF NOT EXISTS stores (
+    id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, type VARCHAR(10) NOT NULL, config TEXT NOT NULL,
+    active TINYINT NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at DATETIME NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS blobs (
+    hash CHAR(64) NOT NULL PRIMARY KEY, size BIGINT NOT NULL, store_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, orphan_since DATETIME NULL,
+    KEY ix_blobs_store (store_id), KEY ix_blobs_orphan (orphan_since)
+  ) ENGINE=InnoDB`);
+  for (const sql of [
+    'ALTER TABLE record_files MODIFY data LONGTEXT NULL',
+    'ALTER TABLE record_files ADD COLUMN IF NOT EXISTS blob_hash CHAR(64) NULL',
+    'ALTER TABLE record_files ADD INDEX IF NOT EXISTS ix_files_blob (blob_hash)',
+    'ALTER TABLE app_files MODIFY data LONGBLOB NULL',
+    'ALTER TABLE app_files ADD COLUMN IF NOT EXISTS blob_hash CHAR(64) NULL',
+    'ALTER TABLE app_files ADD INDEX IF NOT EXISTS ix_app_files_blob (blob_hash)',
+  ]) await pool.query(sql);
+  if (!(await pool.query('SELECT id FROM stores WHERE deleted_at IS NULL LIMIT 1')).length) {
+    // de serie: una carpeta del propio servidor (en producción /var/lib/erp/archivos)
+    await pool.query("INSERT INTO stores (name, type, config, active) VALUES ('Disco de este servidor', 'local', ?, 1)", [JSON.stringify({ path: path.join(DATA_DIR, 'archivos') })]);
+  }
   // vencimientos marcados como hechos (y avisos anteriores a guardar la regla y la fecha: se completan con lo enviado) (dejan de salir y de avisar; si la fecha cambia, vuelve a contar la nueva)
   await pool.query(`CREATE TABLE IF NOT EXISTS due_done (
     rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL,
@@ -750,7 +773,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs'];
 
 const close = () => pool.end();
 

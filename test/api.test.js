@@ -265,8 +265,10 @@ test('copias: las antiguas (un único JSON) se siguen restaurando; los PDF fijos
   assert.equal(up.status, 200, JSON.stringify(up.body));
   await admin.login('admin@erp.local', 'superadmin123');
   const { get } = db;
-  const f = await get('SELECT data FROM app_files WHERE id = 900');
-  assert.equal(Buffer.from(f.data).toString(), '%PDF-1.4 fijo', 'el PDF vuelve intacto');
+  // (tras restaurar, los archivos que venían dentro de la copia se pasan solos al almacén de archivos)
+  const f = await get('SELECT data, blob_hash FROM app_files WHERE id = 900');
+  const content = f.blob_hash ? await require('../server/storage').getFile(f.blob_hash) : Buffer.from(f.data);
+  assert.equal(content.toString(), '%PDF-1.4 fijo', 'el PDF vuelve intacto');
   // la numeración sigue después del último Nº (antes, en un servidor nuevo, repetía números y fallaba)
   await db.run('DELETE FROM record_counters');
   await db.syncCounters();
@@ -1959,4 +1961,129 @@ test('llevar a otro servidor: directo con código y por archivo con clave; estru
   assert.ok((await admin.call('GET', '/admin/apps')).body.some((a) => a.key === 'vehiculos'), 'con las aplicaciones');
   const nv = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: 'NUEVO 1' } });
   assert.equal(nv.status, 201, JSON.stringify(nv.body));
+});
+
+test('almacén de archivos: fuera de la BD, sin duplicados, archivos antiguos, otro almacén, limpieza y montaje', async () => {
+  const storage = require('../server/storage');
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const pngBuf = Buffer.from(png.split(',')[1], 'base64');
+  const hash = storage.sha256(pngBuf);
+  const onDisk = (root, h) => path.join(root, h.slice(0, 2), h.slice(2, 4), h);
+  const defRoot = path.join(process.env.DATA_DIR, 'archivos');
+  const veh = (await admin.call('GET', '/admin/apps')).body.find((x) => x.key === 'vehiculos');
+  if (!veh.fields.some((x) => x.key === 'fotos')) await admin.call('POST', `/admin/apps/${veh.id}/fields`, { label: 'Fotos', type: 'image', multiple: true });
+  await db.run("UPDATE fields SET active = 1 WHERE app_id = ? AND `key` = 'fotos'", veh.id); // (otra prueba lo deja desactivado)
+  // --- la foto va al disco (no a la BD) y la misma foto dos veces se guarda una sola vez
+  const r = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: 'ALM-1', fotos: [{ data: png, name: 'a.png' }, { data: png, name: 'b.png' }] } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const rows = await db.all('SELECT data, blob_hash FROM record_files WHERE record_id = ?', r.body.id);
+  assert.equal(rows.length, 2, JSON.stringify(r.body.data));
+  assert.ok(rows.every((x) => x.data === null && x.blob_hash === hash), 'solo la huella en la BD');
+  assert.equal(Number((await db.get('SELECT COUNT(*) n FROM blobs WHERE hash = ?', hash)).n), 1);
+  assert.ok(fs.existsSync(onDisk(defRoot, hash)), 'el archivo está en el disco');
+  const f = await admin.call('GET', `/apps/vehiculos/records/${r.body.id}/files/${r.body.data.fotos[0].id}`);
+  assert.equal(f.status, 200); assert.ok(Buffer.from(f.body).equals(pngBuf));
+  // --- archivos de versiones anteriores (dentro de la BD) siguen viéndose y se sacan al almacén
+  const old = Buffer.from('%PDF-1.4 documento antiguo ' + Date.now());
+  const oldId = Number((await db.run("INSERT INTO record_files (record_id, field_key, name, mime, size, data, created_by) VALUES (?, 'fotos', 'viejo.pdf', 'application/pdf', ?, ?, 1)",
+    r.body.id, old.length, old.toString('base64'))).lastInsertRowid);
+  assert.ok(Buffer.from((await admin.call('GET', `/apps/vehiculos/records/${r.body.id}/files/${oldId}`)).body).equals(old), 'el antiguo se lee de la BD');
+  let ov = (await admin.call('GET', '/admin/storage')).body;
+  assert.equal(ov.in_db.files, 1);
+  assert.equal(ov.saved_duplicates, 1, 'una foto repetida no ocupa dos veces');
+  assert.equal((await admin.call('POST', '/admin/storage/offload')).status, 202);
+  for (let i = 0; i < 50 && (await db.get('SELECT data FROM record_files WHERE id = ?', oldId)).data !== null; i++) await new Promise((ok) => setTimeout(ok, 100));
+  const moved = await db.get('SELECT data, blob_hash FROM record_files WHERE id = ?', oldId);
+  assert.equal(moved.data, null); assert.equal(moved.blob_hash, storage.sha256(old));
+  assert.ok(Buffer.from((await admin.call('GET', `/apps/vehiculos/records/${r.body.id}/files/${oldId}`)).body).equals(old), 'y ahora del almacén');
+  // --- PDF fijos de los correos, también fuera
+  const appId = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos').id;
+  const pdf = Buffer.from('%PDF-1.4 condiciones');
+  const af = await admin.call('POST', `/admin/apps/${appId}/files`, { name: 'condiciones.pdf', data: 'data:application/pdf;base64,' + pdf.toString('base64') });
+  assert.equal(af.status, 201, JSON.stringify(af.body));
+  assert.equal((await db.get('SELECT data, blob_hash FROM app_files WHERE id = ?', af.body.id)).blob_hash, storage.sha256(pdf));
+  // --- otro almacén: validaciones, prueba, activar, pasar todo y quitar el que queda vacío
+  assert.equal((await admin.call('POST', '/admin/storage', { name: 'Mal', type: 'local', config: { path: 'relativa' } })).status, 400);
+  assert.equal((await admin.call('POST', '/admin/storage', { name: 'Mal', type: 'ftp', config: { host: 'a b;c' } })).status, 400);
+  assert.equal((await admin.call('POST', '/admin/storage', { name: 'Mal', type: 'xx', config: {} })).status, 400);
+  assert.equal((await admin.call('POST', '/admin/storage/test', { type: 'smb', config: { host: 'nas', share: 'x' } })).status, 400, 'SMB se prueba al guardarlo');
+  const root2 = path.join(process.env.DATA_DIR, 'nas-simulado');
+  assert.equal((await admin.call('POST', '/admin/storage/test', { type: 'local', config: { path: root2 } })).body.ok, true);
+  const s2 = await admin.call('POST', '/admin/storage', { name: 'Segundo', type: 'local', config: { path: root2 } });
+  assert.equal(s2.status, 201, JSON.stringify(s2.body));
+  const sftp = await admin.call('POST', '/admin/storage', { name: 'SFTP', type: 'sftp', config: { host: '127.0.0.1', port: 1, user: 'u', password: 'secreto' } });
+  ov = (await admin.call('GET', '/admin/storage')).body;
+  const sf = ov.stores.find((s) => s.id === sftp.body.id);
+  assert.equal(sf.config.password, '••••••••', 'la contraseña no sale');
+  assert.match((await db.get('SELECT config FROM stores WHERE id = ?', sftp.body.id)).config, /enc:v1:/, 'cifrada en la BD');
+  assert.ok(!JSON.stringify(ov).includes('secreto'));
+  assert.equal((await admin.call('PUT', `/admin/storage/${sftp.body.id}`, { name: 'SFTP 2', config: { host: '127.0.0.1', port: 1, user: 'u', password: '••••••••' } })).status, 200);
+  assert.equal(storage.cleanConfig('sftp', { host: 'h', password: '••••••••' }, JSON.parse((await db.get('SELECT config FROM stores WHERE id = ?', sftp.body.id)).config)).password.startsWith('enc:v1:'), true, 'se conserva');
+  const bad = await admin.call('POST', `/admin/storage/${sftp.body.id}/activate`);
+  assert.equal(bad.status, 502, 'no se activa un almacén que no responde'); assert.match(bad.body.error, /SFTP 127\.0\.0\.1/);
+  assert.equal((await admin.call('DELETE', `/admin/storage/${sftp.body.id}`)).status, 200);
+  const first = ov.stores.find((s) => s.active);
+  assert.equal((await admin.call('DELETE', `/admin/storage/${first.id}`)).status, 400, 'no se quita el activo');
+  assert.equal((await admin.call('POST', `/admin/storage/${s2.body.id}/activate`)).status, 200);
+  const nuevo = Buffer.from('%PDF-1.4 escaneo nuevo');
+  const h2 = await storage.putFile(nuevo);
+  assert.ok(fs.existsSync(onDisk(root2, h2)), 'lo nuevo va al almacén activo');
+  assert.equal((await admin.call('DELETE', `/admin/storage/${first.id}`)).status, 400, 'no se quita si tiene archivos');
+  assert.equal((await admin.call('POST', `/admin/storage/${s2.body.id}/move`)).status, 202);
+  for (let i = 0; i < 100 && (await admin.call('GET', '/admin/storage')).body.tasks.move.state === 'running'; i++) await new Promise((ok) => setTimeout(ok, 100));
+  ov = (await admin.call('GET', '/admin/storage')).body;
+  assert.equal(ov.tasks.move.state, 'done'); assert.equal(ov.tasks.move.errors, 0);
+  assert.equal(ov.stores.find((s) => s.id === first.id).files, 0);
+  assert.ok(!fs.existsSync(onDisk(defRoot, hash)) && fs.existsSync(onDisk(root2, hash)), 'movido de verdad');
+  assert.ok(Buffer.from((await admin.call('GET', `/apps/vehiculos/records/${r.body.id}/files/${r.body.data.fotos[0].id}`)).body).equals(pngBuf), 'se sigue viendo');
+  assert.equal((await admin.call('DELETE', `/admin/storage/${first.id}`)).status, 200, 'vacío ya se puede quitar');
+  // --- limpieza: lo que no usa nadie se borra pasados los días de gracia, no antes
+  assert.equal(await storage.collectGarbage(), 0, 'h2 queda huérfano pero aún dentro del plazo');
+  assert.ok((await db.get('SELECT orphan_since FROM blobs WHERE hash = ?', h2)).orphan_since);
+  assert.equal(await storage.collectGarbage({ graceDays: -1 }), 1);
+  assert.ok(!fs.existsSync(onDisk(root2, h2)));
+  assert.ok(fs.existsSync(onDisk(root2, hash)), 'lo que se usa no se toca');
+  // si vuelve a subirse antes de borrarlo, deja de ser huérfano
+  const h3 = await storage.putFile(Buffer.from('suelto'));
+  await storage.collectGarbage();
+  await storage.putFile(Buffer.from('suelto'));
+  assert.equal((await db.get('SELECT orphan_since FROM blobs WHERE hash = ?', h3)).orphan_since, null);
+  // --- copia de seguridad antigua (sin almacenes): al restaurarla queda uno activo
+  await db.run('DELETE FROM stores');
+  await storage.afterRestore();
+  assert.ok(await db.get('SELECT id FROM stores WHERE active = 1'));
+  // --- montar SMB/NFS: sin el permiso del sistema se dice qué hacer
+  const smb = await admin.call('POST', '/admin/storage', { name: 'NAS', type: 'smb', config: { host: '192.168.0.50', share: 'escaneos', user: 'erp', password: 'x' } });
+  assert.equal(smb.status, 201); assert.equal(smb.body.mount.ok, false); assert.match(smb.body.mount.message, /actualizar\.sh/);
+  assert.equal((await admin.call('POST', `/admin/storage/${smb.body.id}/activate`)).status, 503, 'sin montar no se activa (ni escribe en el disco local)');
+});
+
+test('ayudante de montaje: valida los datos y no sigue enlaces', { skip: process.getuid && process.getuid() !== 0 ? 'necesita root' : false }, async () => {
+  const { execFileSync } = require('child_process');
+  const helper = path.join(__dirname, '..', 'deploy', 'almacen-montar.js');
+  const runIt = (p) => { try { return { ok: true, out: execFileSync(process.execPath, [helper], { input: JSON.stringify(p), encoding: 'utf8', stdio: 'pipe' }) }; } catch (e) { return { ok: false, out: String(e.stderr) }; } };
+  assert.match(runIt({ action: 'mount', id: '../../etc', type: 'smb' }).out, /Almacén no válido/);
+  assert.match(runIt({ action: 'mount', id: 3, type: 'smb', host: 'nas;rm -rf /', share: 'x' }).out, /Servidor no válido/);
+  assert.match(runIt({ action: 'mount', id: 3, type: 'smb', host: 'nas', share: "x,uid=0" }).out, /Carpeta compartida no válida/);
+  assert.match(runIt({ action: 'mount', id: 3, type: 'smb', host: 'nas', share: 'x', user: 'a,b' }).out, /Usuario no válido/);
+  assert.match(runIt({ action: 'mount', id: 3, type: 'smb', host: 'nas', share: 'x', password: 'a\nb' }).out, /Contraseña no válida/);
+  assert.match(runIt({ action: 'mount', id: 3, type: 'nfs', host: 'nas', path: '/a/../etc' }).out, /Ruta NFS no válida/);
+  assert.match(runIt({ action: 'formatear', id: 3 }).out, /Acción no válida/);
+  // cola: peticiones de la aplicación; un enlace simbólico no se sigue y la respuesta no pisa nada
+  const q = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-cola-'));
+  fs.chmodSync(q, 0o755);
+  fs.mkdirSync(path.join(q, 'peticiones')); fs.mkdirSync(path.join(q, 'resultados'), { mode: 0o755 });
+  fs.writeFileSync(path.join(q, 'peticiones', 'aaaaaaaaaaaaaaaa.json'), JSON.stringify({ action: 'mount', id: 4, type: 'smb', host: 'x y' }));
+  const secret = path.join(q, 'secreto'); fs.writeFileSync(secret, 'no tocar');
+  fs.symlinkSync(secret, path.join(q, 'peticiones', 'bbbbbbbbbbbbbbbb.json'));
+  fs.symlinkSync(secret, path.join(q, 'resultados', 'bbbbbbbbbbbbbbbb.json'));
+  fs.writeFileSync(path.join(q, 'peticiones', 'raro.txt'), 'x');
+  execFileSync(process.execPath, [helper, '--cola', q]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(q, 'resultados', 'aaaaaaaaaaaaaaaa.json'), 'utf8')), { ok: false, message: 'Servidor no válido' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(q, 'resultados', 'bbbbbbbbbbbbbbbb.json'), 'utf8')).ok, false);
+  assert.equal(fs.readFileSync(secret, 'utf8'), 'no tocar', 'no ha seguido el enlace');
+  assert.deepEqual(fs.readdirSync(path.join(q, 'peticiones')), [], 'peticiones borradas (llevan la contraseña)');
+  fs.chmodSync(path.join(q, 'resultados'), 0o777);
+  assert.throws(() => execFileSync(process.execPath, [helper, '--cola', q], { stdio: 'pipe' }), /root no escribible/);
+  fs.rmSync(q, { recursive: true, force: true });
 });

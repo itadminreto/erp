@@ -162,6 +162,8 @@ if (( FIRST_INSTALL )); then
   printf '[Service]\nEnvironment=ADMIN_PASSWORD=%s\nEnvironment=ADMIN_MUST_CHANGE=1\n' "$ADMIN_PASSWORD" > /etc/systemd/system/$SERVICE.service.d/primer-arranque.conf
   chmod 0600 /etc/systemd/system/$SERVICE.service.d/primer-arranque.conf
 fi
+log "Preparando los almacenes de archivos (carpetas de red SMB/NFS)"
+SVC_USER="$SVC_USER" SERVICE="$SERVICE" bash "$APP_DIR/deploy/almacen-sistema.sh" || warn "No se ha podido preparar el montaje de carpetas de red"
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null
 systemctl restart "$SERVICE"

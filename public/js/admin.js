@@ -2,6 +2,7 @@
 import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn } from './core.js';
 import { editReport } from './reports.js';
 import { migrationCard, uploadChunked } from './migration.js';
+import { storageCard } from './storage.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -675,6 +676,7 @@ export async function renderSettings(root) {
         } }, 'Guardar'))),
     radiusCard(s),
     amiCard(s),
+    storageCard(),
     backupCard(s),
     migrationCard());
 }

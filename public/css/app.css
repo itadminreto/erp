@@ -897,3 +897,11 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .mig-fill { height: 100%; width: 2%; background: var(--primary); border-radius: 99px; transition: width .4s; }
 .mig-warn { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, #f59e0b 15%, transparent); }
 .sys-warn { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, #f59e0b 15%, transparent); }
+
+/* almacén de archivos (Ajustes) */
+.store-list { display: grid; gap: 8px; }
+.store-item { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.store-item.is-active { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.store-head, .store-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.store-where { word-break: break-all; }
+.store-head .spacer, .store-actions .spacer { flex: 1; }

@@ -80,6 +80,38 @@ sirven igual con cientos de miles de registros (700.000 filas: unos 40 s y menos
 numeración de cada aplicación. Las copias antiguas se siguen pudiendo restaurar. Los archivos grandes se suben por trozos
 (el proxy Nginx/Apache admite 25 MB por petición).
 
+### Almacén de archivos (escaneos, PDF, fotos)
+
+*Ajustes → 🗄️ Almacén de archivos*. Los archivos **no van dentro de la base de datos**: se guardan en un almacén y la base de
+datos solo guarda su nombre, tipo, tamaño y **huella SHA-256**. Así la base de datos sigue siendo pequeña (copias y
+restauraciones rápidas, la memoria de MariaDB se dedica a los datos) aunque haya millones de archivos. Cada archivo se guarda
+**una sola vez por contenido** (`ab/cd/abcd…`): el mismo PDF subido diez veces ocupa una, y un archivo guardado nunca cambia,
+así que las copias incrementales del almacén son triviales.
+
+| Tipo | Cuándo |
+|---|---|
+| 🗄️ **NFS** de un NAS (Synology, QNAP, TrueNAS, Linux) | Recomendado con muchos archivos en la oficina. Lo monta el sistema |
+| 🗂️ **SMB** (carpeta compartida de Windows o NAS) | Igual de bueno si el servidor de archivos es Windows. Lo monta el sistema |
+| 💽 **Disco de este servidor** (o un segundo disco en `/srv`, `/mnt`, `/media`) | Lo más rápido; vigilar espacio y copias. Es el de serie (`/var/lib/erp/archivos`) |
+| ☁️ **S3 / MinIO** (Amazon, Wasabi, Backblaze B2, Cloudflare R2, MinIO propio) | Para crecer sin límite. Firma AWS v4 propia, sin dependencias |
+| 🔐 **SFTP** | Servidor fuera de la oficina; más lento con cientos de miles de archivos |
+| 📡 **FTP / FTPS** | Último recurso (lento con muchos archivos; sin TLS la contraseña viaja en claro) |
+
+- **Probar conexión** escribe, lee y borra un archivo de prueba. Un almacén que no responde no se puede activar.
+- **Usar para los nuevos**: los archivos nuevos van ahí; los demás se quedan donde están y se siguen viendo.
+- **Pasar aquí todos**: copia, comprueba la huella de cada archivo y lo borra del anterior. Por detrás, sin parar el ERP;
+  se puede detener y reanudar.
+- Las carpetas de red las monta el sistema en `/mnt/erp/almacen-<n>` (unidad de systemd, vuelve a montarse al reiniciar).
+  La aplicación no tiene permisos de root: deja la petición en `/var/lib/erp-montaje/peticiones` y la unidad
+  `erp-almacen.path` lanza `deploy/almacen-montar.js` como root, que valida cada dato. La contraseña SMB queda en
+  `/etc/erp/almacen-<n>.cred` (solo root). Si el NAS no está montado **no se escribe en el disco local** por error
+  (cada almacén de red lleva la marca `.erp-almacen`).
+- Contraseñas y claves de los almacenes, cifradas como el resto de secretos.
+- Al actualizar, los archivos de versiones anteriores (dentro de la base de datos) **se pasan solos** al almacén, por lotes.
+- Un archivo que ya no usa ningún registro se borra a los **35 días** (por si se restaura una copia de esos días).
+- **Copias**: las copias del ERP guardan la lista de archivos, no los archivos. Haz copia del almacén con sus herramientas
+  (instantáneas del NAS, versionado de S3, `rsync` de la carpeta).
+
 ### Llevar la aplicación a otro servidor
 
 *Ajustes → 🚚 Llevar a otro servidor*. Primero se instala el servidor nuevo con `instalar.sh`; luego, en cualquiera de los dos modos,
@@ -98,7 +130,10 @@ Dos formas:
    Los paquetes se borran solos a las 48 h.
 
 Las contraseñas guardadas (y las de correo, RADIUS y centralita) viajan cifradas con el código o la clave, y el servidor nuevo
-las vuelve a cifrar con la suya (no hace falta copiar `APP_SECRET`). Antes de aplicar se hace una copia de seguridad del
+las vuelve a cifrar con la suya (no hace falta copiar `APP_SECRET`). Con «todos los datos», el traslado directo copia después los
+archivos del almacén en disco del origen (6 a la vez, comprobando cada uno; el código no caduca mientras se copian, hasta 7 días);
+los de un NAS o S3 no se copian: el servidor nuevo los lee de allí. Los paquetes no llevan los archivos: copia la carpeta del
+almacén (`/var/lib/erp/archivos`) al servidor nuevo. «Solo la estructura» no trae los almacenes: el nuevo se queda con el suyo. Antes de aplicar se hace una copia de seguridad del
 servidor nuevo; se conserva su dirección pública y se cierran las sesiones (se entra con los usuarios del origen). Si el
 origen tiene una versión más nueva, hay que actualizar antes el servidor nuevo.
 
@@ -387,6 +422,14 @@ server/
   routes/records.js  registros, papelera, historial, contraseñas, import/export
   routes/admin.js    panel de super admin y auditoría
   seed.js         datos iniciales (apps, campos, roles)
+  storage.js      almacén de archivos (disco, SMB/NFS, SFTP, FTP, S3) por huella SHA-256
+  dump.js         copias y traslados por flujo
+  migrate.js      llevar la aplicación a otro servidor
+deploy/
+  instalar.sh, actualizar.sh   instalación y actualización en Ubuntu
+  mariadb-ajustes.sh           MariaDB según la RAM y el disco
+  almacen-sistema.sh           montaje de carpetas de red (cola + erp-almacen.path)
+  almacen-montar.js            ayudante de montaje (root, valida cada dato)
 public/           frontend (HTML + JS sin compilación)
 test/api.test.js  pruebas de integración (contra MariaDB)
 docker-compose.yml  MariaDB + aplicación

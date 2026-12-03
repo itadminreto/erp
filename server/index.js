@@ -260,6 +260,13 @@ app.get('/api/migration/pull', wrap(async (req, res) => {
   await audit(req, { entity: 'backup', action: 'export', summary: `Traslado directo: ${mode === 'full' ? 'todos los datos' : 'la estructura'} enviados a ${req.ip}` });
   await migrate.streamTo(res, mode, code);
 }));
+// un archivo del almacén del origen (lo pide el destino tras traerse los datos)
+app.get('/api/migration/blob/:hash', wrap(async (req, res) => {
+  await migrate.keepAlive(await migrate.verifyCode(req.headers['x-migration-code']));
+  if (!/^[a-f0-9]{64}$/.test(req.params.hash)) throw httpError(400, 'Huella no válida');
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.send(await require('./storage').getFile(req.params.hash));
+}));
 // estado de un traslado en marcha (sin sesión: al aplicarlo se cierran todas las sesiones; el id es aleatorio)
 app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
   const j = migrate.jobStatus(req.params.id);
@@ -309,7 +316,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;
