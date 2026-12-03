@@ -133,7 +133,7 @@ router.post('/entity-fields/:entity', wrap(async (req, res) => {
 }));
 router.put('/entity-fields/:entity/order', wrap(async (req, res) => {
   const entity = checkEntity(req.params.entity);
-  await tx(async () => { for (const [i, id] of (req.body.ids || []).entries()) await run('UPDATE entity_fields SET sort = ? WHERE id = ? AND entity = ?', i, Number(id), entity); });
+  await tx(async () => { for (const [i, id] of (Array.isArray(req.body.ids) ? req.body.ids : []).entries()) await run('UPDATE entity_fields SET sort = ? WHERE id = ? AND entity = ?', i, Number(id), entity); });
   res.json({ ok: true });
 }));
 router.put('/entity-fields/:entity/:id', wrap(async (req, res) => {
@@ -753,7 +753,7 @@ function cleanButton(b, byKey) {
 }
 
 router.put('/apps-order', wrap(async (req, res) => {
-  await tx(async () => { for (const [i, id] of (req.body.ids || []).entries()) await run('UPDATE apps SET sort = ? WHERE id = ?', i, Number(id)); });
+  await tx(async () => { for (const [i, id] of (Array.isArray(req.body.ids) ? req.body.ids : []).entries()) await run('UPDATE apps SET sort = ? WHERE id = ?', i, Number(id)); });
   res.json({ ok: true });
 }));
 
@@ -860,7 +860,7 @@ async function reviewValues(appId, key, field) {
   return { checked: rows.length, converted, invalid_count: invalid.length, invalid: invalid.slice(0, 50) };
 }
 router.put('/apps/:id/fields-order', wrap(async (req, res) => {
-  await tx(async () => { for (const [i, id] of (req.body.ids || []).entries()) await run('UPDATE fields SET sort = ? WHERE id = ? AND app_id = ?', i, Number(id), Number(req.params.id)); });
+  await tx(async () => { for (const [i, id] of (Array.isArray(req.body.ids) ? req.body.ids : []).entries()) await run('UPDATE fields SET sort = ? WHERE id = ? AND app_id = ?', i, Number(id), Number(req.params.id)); });
   await audit(req, { entity: 'apps', entityId: Number(req.params.id), appId: Number(req.params.id), action: 'update', summary: 'Reordenación de campos por defecto' });
   res.json({ ok: true });
 }));

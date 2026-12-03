@@ -116,20 +116,27 @@ async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
     out.push({ ...r, data });
   }
   // título del registro (y del padre en los subapartados: «Documento que vence: vehículo 1234 ABC»)
-  const parentApp = rule.parent_app_id ? await get('SELECT `key`, name, icon, title_field FROM apps WHERE id = ?', rule.parent_app_id) : null;
+  const parentApp = rule.parent_app_id ? await get('SELECT `key`, name, icon, title_field, status_field, closed_values FROM apps WHERE id = ?', rule.parent_app_id) : null;
+  const pClosed = parentApp ? closedOf(parentApp) : [];
   const fl = await get('SELECT label FROM fields WHERE app_id = ? AND `key` = ?', rule.app_id, rule.date_field);
+  const keep = [];
   for (const r of out) {
     r.field_label = fl ? fl.label : rule.date_field;
     r.title = String(r.data[rule.title_field] || `Nº ${r.number}`);
     if (parentApp && r.parent_id) {
-      const p = await get('SELECT number, data FROM records WHERE id = ?', r.parent_id);
-      r.parent_title = p ? String(parse(p.data, {})[parentApp.title_field] || `Nº ${p.number}`) : '';
+      const p = await get('SELECT number, data, deleted_at FROM records WHERE id = ?', r.parent_id);
+      // el vehículo borrado o de baja ya no avisa de sus revisiones ni documentos
+      if (!p || p.deleted_at) continue;
+      const pd = parse(p.data, {});
+      if (pClosed.length && pClosed.includes(plain(pd[parentApp.status_field]))) continue;
+      r.parent_title = String(pd[parentApp.title_field] || `Nº ${p.number}`);
     }
     r.link_app = parentApp ? parentApp.key : rule.app_key;
     r.link_record = parentApp ? r.parent_id : r.id;
     r.parent_app = parentApp;
+    keep.push(r);
   }
-  return out;
+  return keep;
 }
 
 /** Destinatarios de una regla para un registro. */

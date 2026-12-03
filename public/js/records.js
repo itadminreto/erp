@@ -897,7 +897,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   function printCalendar() {
     const map = byDay();
     const days = calDays();
-    const line = (r) => `<div class="ev" style="border-color:${colorOf(r)}">${timeOf(r) ? `<b>${esc(timeOf(r))}</b> ` : ''}${esc(titleOf(r))}</div>`;
+    const line = (r) => `<div class="ev" style="border-color:${esc(colorOf(r))}">${timeOf(r) ? `<b>${esc(timeOf(r))}</b> ` : ''}${esc(titleOf(r))}</div>`;
     let body; let title;
     if (st.calMode === 'month') {
       const { y, m } = monthGrid();

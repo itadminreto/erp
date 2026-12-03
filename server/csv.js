@@ -26,12 +26,15 @@ function parseCSV(text, delimiter) {
     } else cell += ch;
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  return rows;
+  // lo que neutralizó la exportación vuelve a su valor al importar
+  return rows.map((r) => r.map((c) => (/^'[=+\-@]/.test(c) ? c.slice(1) : c)));
 }
 
 function toCSV(matrix, d = ';') {
   return matrix.map((r) => r.map((v) => {
-    const s = v === null || v === undefined ? '' : v instanceof Date ? v.toISOString() : String(v);
+    let s = v === null || v === undefined ? '' : v instanceof Date ? v.toISOString() : String(v);
+    // Excel ejecuta como fórmula lo que empieza por = + - @ (p. ej. «=HYPERLINK(…)» escrito en un campo): se neutraliza
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
     return /[";\n\r,\t]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }).join(d)).join('\r\n');
 }

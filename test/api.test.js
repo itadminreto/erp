@@ -1286,6 +1286,35 @@ test('revisiones: aviso «Próxima revisión» de serie, qué fecha vence, agrup
   assert.match(n.body, /^Fecha próxima revisión: vence el .* \(en 20 días\) · cambio de aceite/);
 });
 
+test('papelera: el vehículo se lleva sus apartados (no avisan ni cuentan) y vuelven al restaurar; de baja no avisa', async () => {
+  const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7777 PPL', estado: 'Activo' } })).body;
+  const r1 = (await admin.call('POST', '/apps/vehiculos_revisiones/records', { parent_id: v.id, data: { fecha: d(-3), tipo: 'Mantenimiento', descripcion: 'filtros', importe: 50, fecha_proxima: d(9) } })).body;
+  const old = (await admin.call('POST', '/apps/vehiculos_revisiones/records', { parent_id: v.id, data: { fecha: d(-30), tipo: 'Mantenimiento', descripcion: 'antigua', importe: 10 } })).body;
+  await admin.call('DELETE', `/apps/vehiculos_revisiones/records/${old.id}`); // ya estaba en la papelera antes
+  const due = async () => (await admin.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.filter((x) => x.main_title === '7777 PPL');
+  const alive = async (id) => !(await admin.call('GET', `/apps/vehiculos_revisiones/records/${id}`)).body.deleted_at;
+  assert.equal((await due()).length, 1);
+  assert.equal((await admin.call('DELETE', `/apps/vehiculos/records/${v.id}`)).status, 200);
+  assert.equal(await alive(r1.id), false, 'la revisión va a la papelera con el vehículo');
+  assert.equal((await due()).length, 0, 'no avisa');
+  assert.equal((await admin.call('POST', `/apps/vehiculos/records/${v.id}/restore`)).status, 200);
+  assert.equal(await alive(r1.id), true, 'vuelve con el vehículo');
+  assert.equal(await alive(old.id), false, 'la que ya estaba borrada sigue en la papelera');
+  assert.equal((await due()).length, 1);
+  // de baja: sus revisiones dejan de avisar
+  const baja = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos');
+  const closed = JSON.parse(baja.closed_values || '[]');
+  if (baja.status_field && closed.length) {
+    await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { ...v.data, [baja.status_field]: closed[0] } });
+    assert.equal((await due()).length, 0, 'de baja no avisa');
+  }
+  // eliminar definitivamente: también sus apartados
+  await admin.call('DELETE', `/apps/vehiculos/records/${v.id}`);
+  assert.equal((await admin.call('DELETE', `/apps/vehiculos/records/${v.id}/purge`)).status, 200);
+  assert.equal((await admin.call('GET', `/apps/vehiculos_revisiones/records/${r1.id}`)).status, 404);
+});
+
 test('vencimientos: marcar como hecho (deja de salir y de avisar), deshacer y permisos', async () => {
   const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '4444 HCH', estado: 'Activo', itv_proxima: d(8) } })).body;

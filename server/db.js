@@ -31,6 +31,8 @@ const pool = mariadb.createPool({
 const txStore = new AsyncLocalStorage();
 
 async function query(sql, params = []) {
+  // un identificador no numérico (Number('abc') = NaN) llega como NULL: no encuentra nada en vez de romper la consulta
+  if (params.some((v) => typeof v === 'number' && Number.isNaN(v))) params = params.map((v) => (typeof v === 'number' && Number.isNaN(v) ? null : v));
   const conn = txStore.getStore();
   return conn ? conn.query(sql, params) : pool.query(sql, params);
 }
@@ -582,6 +584,13 @@ async function init() {
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v2', '1')");
   }
   // v3: sin relaciones (se quita el enlace parte → cliente) y el DNI del cliente no se puede repetir. Una vez.
+  // subapartados de registros que ya estaban en la papelera: van con ellos (antes se quedaban «vivos» y seguían avisando)
+  await pool.query('ALTER TABLE records ADD COLUMN IF NOT EXISTS deleted_with INT NULL');
+  const casc = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_trash_cascade_v1'");
+  if (!casc.length) {
+    await pool.query('UPDATE records c JOIN records p ON p.id = c.parent_id SET c.deleted_at = p.deleted_at, c.deleted_by = p.deleted_by, c.deleted_with = p.id WHERE p.deleted_at IS NOT NULL AND c.deleted_at IS NULL');
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_trash_cascade_v1', '1')");
+  }
   const cl3 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_clientes_v3'");
   if (!cl3.length) {
     for (const a of await pool.query('SELECT id, client_sync FROM apps WHERE client_sync IS NOT NULL')) {

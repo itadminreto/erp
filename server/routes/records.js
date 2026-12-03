@@ -98,6 +98,7 @@ const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name 
   LEFT JOIN users uc ON uc.id = r.created_by LEFT JOIN users uu ON uu.id = r.updated_by LEFT JOIN users ud ON ud.id = r.deleted_by`;
 
 async function getRecord(req, id) {
+  if (!/^\d{1,10}$/.test(String(id))) throw httpError(404, 'Registro no encontrado');
   const r = await get(`${SELECT_REC} WHERE r.id = ? AND r.app_id = ? AND r.company_id = ?`, Number(id), req.appDef.id, req.companyId);
   if (!r) throw httpError(404, 'Registro no encontrado');
   const perm = r.deleted_at ? 'view_trash' : 'view';
@@ -144,6 +145,7 @@ function serialize(req, r, full = true) {
 
 /** Valida y normaliza el payload de un registro. `existing` = datos actuales (cifrados). */
 function buildData(req, input, existing, ctx) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpError(400, 'Datos no válidos');
   const data = { ...(existing || {}) };
   const errors = [];
   for (const f of req.fields) {
@@ -240,7 +242,8 @@ const wrap = (fn) => async (req, res) => {
 function fail(res, e) {
   if (!e.status) console.error(e);
   if (res.headersSent) return res.end();
-  const body = { error: e.status ? e.message : 'Error interno: ' + e.message };
+  // los errores inesperados no se enseñan tal cual (pueden llevar SQL o rutas internas): quedan en el registro del servidor
+  const body = { error: e.status ? e.message : 'Error interno del servidor. Si se repite, avisa al administrador.' };
   if (e.status && typeof e.code === 'string' && /^[a-z_]+$/.test(e.code)) body.code = e.code;
   res.status(e.status || 500).json(body);
 }
@@ -1082,13 +1085,18 @@ async function softDelete(req, rec) {
   if (rec.deleted_at) return;
   if (!can(req.grants, 'delete', req.user, rec)) throw httpError(403, 'Sin permiso para borrar');
   await run(`UPDATE records SET deleted_at = UTC_TIMESTAMP(), deleted_by = ? WHERE id = ?`, req.user.id, rec.id);
-  await audit(req, { entity: 'record', entityId: rec.id, action: 'delete', appId: req.appDef.id, companyId: req.companyId, summary: 'Enviado a la papelera' });
+  // sus subapartados (revisiones, documentos…) van con él: dejan de avisar y de contar en paneles e informes
+  const kids = await run('UPDATE records SET deleted_at = UTC_TIMESTAMP(), deleted_by = ?, deleted_with = ? WHERE parent_id = ? AND deleted_at IS NULL', req.user.id, rec.id, rec.id);
+  const nk = Number(kids.changes ?? kids.affectedRows ?? 0);
+  await audit(req, { entity: 'record', entityId: rec.id, action: 'delete', appId: req.appDef.id, companyId: req.companyId, summary: `Enviado a la papelera${nk ? ` (con ${nk} apartado${nk === 1 ? '' : 's'})` : ''}` });
 }
 async function restore(req, rec) {
   if (!rec.deleted_at) return;
   if (!can(req.grants, 'restore', req.user, rec)) throw httpError(403, 'Sin permiso para restaurar');
   await checkUnique(req, JSON.parse(rec.data), rec.id);
-  await run(`UPDATE records SET deleted_at = NULL, deleted_by = NULL, updated_at = UTC_TIMESTAMP(), updated_by = ? WHERE id = ?`, req.user.id, rec.id);
+  await run(`UPDATE records SET deleted_at = NULL, deleted_by = NULL, deleted_with = NULL, updated_at = UTC_TIMESTAMP(), updated_by = ? WHERE id = ?`, req.user.id, rec.id);
+  // vuelven los subapartados que se borraron con él (no los que ya estaban en la papelera antes)
+  await run('UPDATE records SET deleted_at = NULL, deleted_by = NULL, deleted_with = NULL WHERE parent_id = ? AND deleted_with = ?', rec.id, rec.id);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'restore', appId: req.appDef.id, companyId: req.companyId, summary: 'Restaurado desde la papelera' });
 }
 async function purge(req, rec) {
@@ -1096,7 +1104,9 @@ async function purge(req, rec) {
   if (!can(req.grants, 'purge', req.user, rec)) throw httpError(403, 'Sin permiso para eliminar definitivamente');
   await audit(req, { entity: 'record', entityId: rec.id, action: 'purge', appId: req.appDef.id, companyId: req.companyId,
     summary: `Eliminado definitivamente (Nº ${rec.number})`, changes: diff(auditView(req, JSON.parse(rec.data)), {}, pwKeysOf(req)) });
-  await run('DELETE FROM share_links WHERE record_id = ?', rec.id);
+  const kids = (await all('SELECT id FROM records WHERE parent_id = ?', rec.id)).map((k) => k.id);
+  for (const id of [...kids, rec.id]) await run('DELETE FROM share_links WHERE record_id = ?', id);
+  if (kids.length) await run(`DELETE FROM records WHERE id IN (${kids.map(() => '?').join(',')})`, ...kids);
   await run('DELETE FROM records WHERE id = ?', rec.id);
 }
 
@@ -1108,7 +1118,8 @@ router.delete('/:appKey/records/:id/purge', wrap(async (req, res) => { const r =
 const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
 const bulkable = (req, f) => f && BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== req.appDef.title_field;
 router.post('/:appKey/bulk', wrap(async (req, res) => {
-  const { action, ids = [] } = req.body || {};
+  const { action } = req.body || {};
+  const ids = Array.isArray((req.body || {}).ids) ? req.body.ids : [];
   if (action === 'set') { // cambiar un dato en varios registros a la vez (p. ej. el operador, el tipo de vehículo)
     const f = req.fields.find((x) => x.key === (req.body || {}).field);
     if (!bulkable(req, f)) throw httpError(400, 'Ese dato no se puede cambiar en bloque (es único o propio de cada registro)');
