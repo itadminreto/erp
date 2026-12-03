@@ -942,6 +942,57 @@ router.get('/:appKey/records/:id/transfers', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   res.json((await all(`${transferSelect} WHERE t.record_id = ? ORDER BY t.id DESC`, rec.id)).map(transferOut));
 }));
+// ---------- pasar un registro a otra empresa (p. ej. una línea o un vehículo que cambia de empresa) ----------
+/** Empresas y centros a los que el usuario puede pasar registros de esta aplicación (puede crear allí). */
+async function moveTargets(req) {
+  const out = [];
+  for (const c of await require('../auth').userCompanies(req.user)) {
+    if (c.id === req.companyId) continue;
+    const g = await grantsFor(req.user, c.id, req.appDef.id);
+    if (!g.create.length) continue;
+    const centers = (await companyCenters(c.id)).filter((x) => kindOk(req.appDef, x) && can(g, 'create', req.user, { center_id: x.id }));
+    const noCenter = can(g, 'create', req.user, { center_id: null });
+    if (centers.length || noCenter) out.push({ id: c.id, name: c.name, centers: centers.map((x) => ({ id: x.id, code: x.code, name: x.name })), no_center: noCenter });
+  }
+  return out;
+}
+router.get('/:appKey/move-targets', wrap(async (req, res) => { res.json(req.parentApp ? [] : await moveTargets(req)); }));
+router.post('/:appKey/records/:id/move-company', wrap(async (req, res) => {
+  if (req.parentApp) throw httpError(400, `Se pasa con su ${req.parentApp.name.toLowerCase().replace(/s$/, '')}`);
+  const rec = await getRecord(req, req.params.id);
+  if (rec.deleted_at) throw httpError(400, 'El registro está en la papelera');
+  if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso para modificarlo');
+  const b = req.body || {};
+  const target = (await moveTargets(req)).find((c) => c.id === Number(b.company_id));
+  if (!target) throw httpError(403, 'No puedes pasar registros a esa empresa (necesitas poder crear en ella)');
+  const centerId = b.center_id ? Number(b.center_id) : null;
+  if (centerId ? !target.centers.some((c) => c.id === centerId) : !target.no_center) throw httpError(400, 'Elige un centro de la empresa de destino');
+  if (await get("SELECT id FROM record_transfers WHERE record_id = ? AND status = 'pending'", rec.id)) throw httpError(400, 'Tiene un traspaso entre centros pendiente: anúlalo primero');
+  const source = (req.companies || []).find((c) => c.id === req.companyId) || { name: `empresa ${req.companyId}` };
+  // datos que dependen de la empresa: centros, grupos de trabajo y enlaces a registros de la empresa de origen se vacían
+  const data = JSON.parse(rec.data || '{}'); const cleared = [];
+  for (const f of req.fields) {
+    if (['center', 'group', 'link'].includes(f.type) && data[f.key]) { data[f.key] = ''; cleared.push(f.label); }
+  }
+  // únicos (matrícula, nº de línea…): no pueden repetirse en la empresa de destino
+  await checkUnique({ appDef: req.appDef, fields: req.fields, companyId: target.id }, data, rec.id);
+  const result = await tx(async () => {
+    const number = await nextNumber(req.appDef.id, target.id);
+    await run('UPDATE records SET company_id = ?, center_id = ?, number = ?, data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+      target.id, centerId, number, JSON.stringify(data), req.user.id, rec.id);
+    // sus subapartados (revisiones, documentos…) van con él, con su numeración en la nueva empresa
+    const kids = await all('SELECT id, app_id FROM records WHERE parent_id = ?', rec.id);
+    for (const k of kids) await run('UPDATE records SET company_id = ?, center_id = ?, number = ? WHERE id = ?', target.id, centerId, await nextNumber(k.app_id, target.id), k.id);
+    const where = centerId ? (target.centers.find((c) => c.id === centerId) || {}).name : 'sin centro';
+    await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
+      summary: `Pasado a la empresa ${target.name} (${where}) · allí es el Nº ${number}${kids.length ? ` · con ${kids.length} registro(s) de sus apartados` : ''}${cleared.length ? ` · vaciados: ${cleared.join(', ')}` : ''}` });
+    await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: target.id,
+      summary: `Recibido de la empresa ${source.name} (allí era el Nº ${rec.number})` });
+    return { number, kids: kids.length };
+  });
+  res.json({ ok: true, company: target.name, number: result.number, children: result.kids, cleared });
+}));
+
 router.post('/:appKey/records/:id/transfer', wrap(async (req, res) => {
   if (!req.appDef.transfers) throw httpError(400, 'Esta aplicación no tiene traspasos');
   const rec = await getRecord(req, req.params.id);

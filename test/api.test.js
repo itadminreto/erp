@@ -1746,3 +1746,35 @@ test('cambios en bloque: un dato común en varios registros, sin únicos ni el t
   assert.equal((await set(admin, 'estado', '', [a.id])).body.ok, 1);
   assert.equal((await admin.call('GET', `/apps/recados/records/${a.id}`)).body.data.estado, '');
 });
+
+test('pasar un registro a otra empresa: con sus apartados, Nº nuevo, centro, únicos y permisos', async () => {
+  const comps = (await admin.call('GET', '/admin/companies')).body;
+  let other = comps.find((c) => c.name === 'Otra Empresa');
+  if (!other) other = { id: (await admin.call('POST', '/admin/companies', { name: 'Otra Empresa' })).body.id };
+  const ctr = (await admin.call('POST', '/admin/centers', { company_id: other.id, code: 'OT1', name: 'Centro Otra', kind: 'ambos' })).body;
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } })).body;
+  const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64');
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: v.id, data: { tipo: 'Otro', descripcion: 'Ficha', archivos: [{ data: pdf, name: 'f.pdf' }] } });
+  const tg = (await admin.call('GET', '/apps/vehiculos/move-targets', undefined, { company: ids.company })).body;
+  assert.ok(tg.some((c) => c.id === other.id && c.centers.some((x) => x.id === ctr.id)));
+  // sin centro válido no
+  assert.equal((await admin.call('POST', `/apps/vehiculos/records/${v.id}/move-company`, { company_id: other.id, center_id: ids.c1 }, { company: ids.company })).status, 400);
+  // un usuario sin acceso a la otra empresa no puede
+  const lk = client(); await lk.login('av1@test.com', 'av1pass123');
+  assert.deepEqual((await lk.call('GET', '/apps/vehiculos/move-targets')).body, []);
+  assert.equal((await lk.call('POST', `/apps/vehiculos/records/${v.id}/move-company`, { company_id: other.id, center_id: ctr.id })).status, 403);
+  const r = await admin.call('POST', `/apps/vehiculos/records/${v.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.children, 1);
+  // ya no está en la empresa de origen; sí en la de destino, con su Nº y su centro, y sus documentos
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`, undefined, { company: ids.company })).status, 404);
+  const moved = (await admin.call('GET', `/apps/vehiculos/records/${v.id}`, undefined, { company: other.id })).body;
+  assert.equal(moved.number, r.body.number); assert.equal(moved.center_id, ctr.id);
+  const docs = (await admin.call('GET', `/apps/vehiculos_documentos/records?parent=${v.id}`, undefined, { company: other.id })).body;
+  assert.equal(docs.total, 1);
+  const hist = (await admin.call('GET', `/apps/vehiculos/records/${v.id}/history`, undefined, { company: other.id })).body;
+  assert.ok(hist.some((x) => /Recibido de la empresa/.test(x.summary))); assert.ok(hist.some((x) => /Pasado a la empresa Otra Empresa/.test(x.summary)));
+  // únicos: si en la empresa de destino ya existe esa matrícula, no se pasa
+  const dup = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } }, { company: ids.company })).body;
+  const d2 = await admin.call('POST', `/apps/vehiculos/records/${dup.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
+  assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: ya existe/);
+});

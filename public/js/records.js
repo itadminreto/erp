@@ -626,6 +626,32 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     } catch (e) { toastErr(e); }
   }
   /** Parte / ficha imprimible: cabecera con empresa y Nº, campos en recuadros según el diseño y casillas de firma. */
+  /** Pasar un registro (con sus apartados) a otra empresa: allí recibe su Nº y su centro. */
+  async function moveCompany(rec, closeForm) {
+    let targets = [];
+    try { targets = await api(`/apps/${key}/move-targets`); } catch (e) { return toastErr(e); }
+    if (!targets.length) return toast('No tienes permiso para crear registros de esta aplicación en otra empresa', 'error');
+    const comp = h('select', { id: 'mv-company' }, targets.map((c) => h('option', { value: c.id }, c.name)));
+    const cen = h('select', { id: 'mv-center' });
+    const sync = () => { const t = targets.find((c) => String(c.id) === comp.value); clear(cen, t.no_center ? h('option', { value: '' }, '— Sin centro —') : null, t.centers.map((c) => h('option', { value: c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`))); };
+    comp.onchange = sync; sync();
+    const title = String(rec.data[meta.app.title_field] || `Nº ${rec.number}`);
+    const mm = modal({ title: `⇆ Pasar a otra empresa: ${title}`, size: 'sm',
+      content: h('div.stack',
+        h('div.field', h('label', { for: 'mv-company' }, 'Empresa de destino'), comp),
+        h('div.field', h('label', { for: 'mv-center' }, 'Centro'), cen),
+        h('p.muted.small', `Pasa con todo su historial${(meta.children || []).length ? ` y sus apartados (${meta.children.map((c) => c.name).join(', ')})` : ''}. Allí recibirá un Nº nuevo de esa empresa. Los datos que dependen de la empresa (centro de trabajo, grupo, enlaces a otros registros) se vacían. Dejará de verse en esta empresa.`)),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+        const cname = comp.selectedOptions[0].textContent;
+        if (!(await confirmDlg(`¿Pasar «${title}» a ${cname}?`, { ok: 'Pasar' }))) return;
+        try {
+          const r = await api(`/apps/${key}/records/${rec.id}/move-company`, { method: 'POST', body: { company_id: Number(comp.value), center_id: cen.value ? Number(cen.value) : null } });
+          mm.close(); closeForm && closeForm();
+          toast(`«${title}» pasado a ${r.company}: allí es el Nº ${r.number}${r.cleared.length ? ` (vaciado: ${r.cleared.join(', ')})` : ''}`, 'ok');
+          load(); onCountsChanged && onCountsChanged();
+        } catch (e) { toastErr(e); }
+      } }, '⇆ Pasar')] });
+  }
   async function printRecord(rec) { printDoc(await parteFor(rec)); }
   /** Parte con el membrete (empresa y centro de coste de quien lo imprime). */
   async function parteFor(rec) { return parteDoc(rec, await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null)); }
@@ -1910,6 +1936,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));
       if (rec.can.purge) footer.push(h('button.btn.danger', { onclick: () => purgeRec(rec, () => m.close()) }, 'Eliminar definitivamente'));
     } else if (rec && rec.can.delete) footer.push(h('button.btn.danger', { onclick: () => deleteRec(rec, () => m.close()) }, '🗑️ Papelera'));
+    // pasar a otra empresa (p. ej. una línea o un vehículo que cambia de empresa)
+    if (rec && !rec.deleted_at && !isChild && rec.can.edit && (state.me.companies || []).length > 1) {
+      footer.push(h('button.btn', { title: 'Pasar este registro a otra empresa', onclick: () => moveCompany(rec, () => m.close()) }, '⇆ Otra empresa'));
+    }
     if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', onclick: () => printRecord(rec) }, '🖨 Imprimir'),
       h('button.btn', { title: 'Descargar el parte en PDF', onclick: () => downloadPdf(rec) }, '⬇ PDF'));
     footer.push(h('div.spacer'), h('button.btn', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
