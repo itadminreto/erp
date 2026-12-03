@@ -96,6 +96,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
     })()),
     accessible: !!u.is_accessible,
     extension: u.session_extension || '', ami: (await require('./ami').amiConfig()).enabled,
+    roles: u.is_superadmin ? ['Super administrador'] : (await all(`SELECT DISTINCT r.name FROM user_assignments a JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
+      WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
   });

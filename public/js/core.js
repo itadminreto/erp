@@ -153,7 +153,8 @@ export function dropdown(button, items) {
   button.addEventListener('click', () => {
     if (menu) return closeMenu();
     menu = h('div.dropdown-menu', { role: 'menu' }, items.filter(Boolean).map((it) => it === '-' ? h('hr', { role: 'separator' })
-      : h('button', { role: 'menuitem', tabindex: '-1', onclick: () => { closeMenu(true); it.onclick(); } }, it.label)));
+      : it.node ? (typeof it.node === 'function' ? it.node() : it.node) // contenido informativo (p. ej. la ficha del usuario)
+        : h('button', { role: 'menuitem', tabindex: '-1', onclick: () => { closeMenu(true); it.onclick(); } }, it.label)));
     menu.addEventListener('keydown', (e) => {
       const list = [...menu.querySelectorAll('[role=menuitem]')];
       const i = list.indexOf(document.activeElement);
