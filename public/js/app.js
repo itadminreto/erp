@@ -1,5 +1,5 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
@@ -108,16 +108,25 @@ function buildShell() {
       state.me.companies.map((c) => h('option', { value: c.id, selected: c.id === state.companyId }, '🏢 ' + c.name)))
     : state.me.companies.length ? h('div.company-select.muted.small', '🏢 ' + state.me.companies[0].name) : h('div.company-select.error.small', 'Sin empresa asignada');
   const initials = state.me.name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+  // pie del menú: nombre, extensión (si hay centralita) y un único menú con el resto de opciones
+  const moreBtn = h('button.btn.ghost.icon.foot-more', { title: 'Mi cuenta', 'aria-label': 'Mi cuenta: perfil, tema, cerrar sesión…' }, '⋯');
+  const userDrop = dropdown(moreBtn, [
+    { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
+    state.me.ami ? { label: state.me.extension ? `📞 Cambiar extensión (${state.me.extension})` : '📞 Poner mi extensión', onclick: changeExtension } : null,
+    { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
+    '-',
+    { label: '⎋ Cerrar sesión', onclick: async () => { await api('/logout', { method: 'POST' }); location.reload(); } },
+  ]);
+  userDrop.classList.add('up');
   const userMenu = h('div.foot',
     h('div.who', h('div.avatar', initials), h('div', { style: { flex: 1, minWidth: 0 } },
-      h('div', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, state.me.name),
-      h('div.muted.small', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, state.me.is_superadmin ? 'Super admin' : state.me.email))),
-    h('div.acts',
-      h('button.btn.sm.ghost', { title: 'Mi perfil', onclick: () => changePassword(false) }, '⚙ Perfil'),
-      h('button.btn.sm.ghost', { title: 'Cambiar tema claro/oscuro', onclick: toggleTheme }, '◐ Tema'),
-      state.me.ami ? h('button.btn.sm.ghost', { title: 'Extensión con la que llamas desde el ERP', onclick: changeExtension }, state.me.extension ? `📞 Ext. ${state.me.extension}` : '📞 Extensión') : null,
-      state.me.accessible ? h('button.btn.sm.ghost', { title: 'Accesibilidad: tamaño de letra, contraste, lector de pantalla', onclick: openA11y }, '♿ Accesibilidad') : null,
-      h('button.btn.sm.ghost', { title: 'Cerrar sesión', onclick: async () => { await api('/logout', { method: 'POST' }); location.reload(); } }, '⎋ Salir')));
+      h('div.foot-name', state.me.name),
+      h('div.foot-sub',
+        h('span.muted.small', state.me.is_superadmin ? 'Super admin' : state.me.email),
+        state.me.ami ? h('button.ext-chip', { class: state.me.extension ? '' : 'off', title: 'Extensión con la que llamas desde el ERP', onclick: changeExtension },
+          state.me.extension ? `📞 ${state.me.extension}` : '📞 Sin ext.') : null)),
+    userDrop));
   const company = state.me.companies.find((c) => c.id === state.companyId);
   const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' }) : h('div.logo', 'G');
   const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span', state.me.app_name)), companySel, nav, userMenu);

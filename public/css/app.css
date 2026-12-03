@@ -817,3 +817,13 @@ img.flag { flex: none; width: 24px; height: 18px; border-radius: 3px; object-fit
 .v-badge img.flag { width: 24px; height: 18px; }
 .v-badge.bank { --bk: #64748b; min-width: 34px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--bk); color: #fff; font-size: .72rem; font-weight: 800; letter-spacing: .02em; }
 .v-badge.bank.sm { min-width: 26px; height: 18px; padding: 0 4px; font-size: .62rem; border-radius: 4px; }
+/* pie del menú: nombre, extensión y menú de la cuenta */
+.sidebar .foot .who { gap: 10px; }
+.foot-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foot-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.foot-sub > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ext-chip { flex: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.ext-chip:hover { border-color: var(--primary); color: var(--primary); }
+.ext-chip.off { color: var(--muted); font-weight: 400; }
+.foot-more { flex: none; font-size: 1.2rem; line-height: 1; width: 34px; height: 34px; }
+.dropdown.up .dropdown-menu { top: auto; bottom: calc(100% + 6px); right: 0; left: auto; }
