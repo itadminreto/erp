@@ -214,10 +214,14 @@ async function checkUnique(req, data, exceptId = 0) {
     const v = data[f.key];
     if (v === '' || v === undefined || v === null) continue;
     const dup = await get(
-      `SELECT id, number FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND id <> ?
+      `SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND id <> ?
        AND LOWER(${jv(f.key, '')}) = LOWER(?) LIMIT 1`,
       req.appDef.id, req.companyId, exceptId, String(v));
-    if (dup) throw httpError(409, `${f.label}: ya existe un registro con "${v}" (Nº ${dup.number})`);
+    if (dup) {
+      let t = ''; try { t = String(JSON.parse(dup.data || '{}')[req.appDef.title_field] || ''); } catch { t = ''; }
+      const shown = String(v).replace(/^[A-Z]{2}:/, '');
+      throw httpError(409, `${f.label}: «${shown}» ya existe${t && t !== shown ? ` en «${t}»` : ''} (Nº ${dup.number}). No se puede repetir`);
+    }
   }
 }
 
@@ -567,8 +571,6 @@ router.get('/:appKey', wrap(async (req, res) => {
       const rows = await all(`SELECT list_key, value, parent FROM catalog WHERE active = 1 AND list_key IN (${lists.map(() => '?').join(',')}) ORDER BY value`, ...lists);
       return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l).map((x) => ({ value: x.value, parent: x.parent }))]));
     })(),
-    // aplicaciones que enlazan con esta (para la pestaña «Relacionados» de la ficha)
-    related: (await relatedFields(req)).map((x) => ({ app_key: x.app_key, app_name: x.app_name, icon: x.icon, field: x.key, field_label: x.label })),
     // «Registro de otra aplicación»: app enlazada de cada campo (y si el usuario puede ver registros suyos)
     link_apps: await (async () => {
       const out = {};
@@ -860,38 +862,6 @@ async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
   }
   if (errs.length) throw httpError(400, errs.join(' · '));
 }
-/** Campos «Registro de otra aplicación» de otras apps que apuntan a esta (y que el usuario puede ver). */
-async function relatedFields(req) {
-  const rows = await all(`SELECT f.key, f.label, f.options, a.id app_id, a.\`key\` app_key, a.name app_name, a.icon, a.title_field, a.status_field, a.parent_app_id
-    FROM fields f JOIN apps a ON a.id = f.app_id AND a.active = 1 WHERE f.type = 'link' AND f.active = 1 ORDER BY a.sort, a.name`);
-  const out = [];
-  for (const r of rows) {
-    let o = {}; try { o = JSON.parse(r.options || '{}'); } catch { o = {}; }
-    if (o.app !== req.appDef.key || !KEY_RE.test(r.key)) continue;
-    const g = await grantsFor(req.user, req.companyId, r.parent_app_id || r.app_id);
-    if (g.view.length) out.push({ ...r, grants: g });
-  }
-  return out;
-}
-/** Registros de otras aplicaciones que enlazan con este (p. ej. los partes de un cliente). */
-router.get('/:appKey/records/:id/related', wrap(async (req, res) => {
-  const rec = await getRecord(req, req.params.id);
-  const out = [];
-  for (const r of await relatedFields(req)) {
-    const f = sqlFilter(r.grants, 'view', req.user, 'x');
-    const rows = await all(`SELECT x.id, x.number, x.data, x.created_at, x.parent_id, c.name center_name FROM records x LEFT JOIN centers c ON c.id = x.center_id
-      WHERE x.app_id = ? AND x.company_id = ? AND x.deleted_at IS NULL AND JSON_VALUE(x.data, '$.${r.key}') = ? AND ${f.sql}
-      ORDER BY x.created_at DESC LIMIT 100`, r.app_id, req.companyId, String(rec.id), ...f.params);
-    if (!rows.length) continue;
-    const parentApp = r.parent_app_id ? await get('SELECT `key` FROM apps WHERE id = ?', r.parent_app_id) : null;
-    out.push({ app_key: r.app_key, app_name: r.app_name, icon: r.icon, field_label: r.label, items: rows.map((x) => {
-      const d = JSON.parse(x.data || '{}');
-      return { id: x.id, number: x.number, title: String(d[r.title_field] || `Nº ${x.number}`), status: r.status_field ? d[r.status_field] || '' : '', date: x.created_at, center: x.center_name || '',
-        open_app: parentApp ? parentApp.key : r.app_key, open_id: parentApp ? x.parent_id : x.id };
-    }) });
-  }
-  res.json(out);
-}));
 /** Antes de guardar: ¿el cliente (solicitante) ya existe? Para preguntar si se guarda como cliente. */
 router.post('/:appKey/client-match', wrap(async (req, res) => {
   const b = req.body || {};
@@ -903,7 +873,6 @@ router.post('/:appKey/client-match', wrap(async (req, res) => {
     if (!f || !b.data || b.data[rf] === undefined) continue;
     try { data[rf] = normalize(f, b.data[rf], {}); } catch { /* no válido: no cuenta */ }
   }
-  if (cfg && cfg.link && b.data && b.data[cfg.link]) data[cfg.link] = b.data[cfg.link];
   res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null));
 }));
 /** Vista previa de un enlace al elegirlo en el formulario. */
@@ -941,8 +910,8 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   await checkLookups(req, data, {});
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
-  // cliente: se enlaza si ya existe (DNI, teléfono o nombre); solo se crea si el usuario ha dicho que sí
-  const client = await require('../clientes').syncClient(req, data, centerId, { create: body.save_client === true });
+  // cliente nuevo: se guarda solo si el usuario ha dicho que sí (y si no existe ya)
+  const client = body.save_client === true ? await require('../clientes').syncClient(req, data, centerId, { create: true }) : null;
   const id = await tx(async () => {
     await checkUnique(req, data);
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
@@ -972,7 +941,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   await checkLookups(req, data, JSON.parse(rec.data));
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
-  const client = await require('../clientes').syncClient(req, data, centerId, { create: body.save_client === true });
+  const client = null; // en las modificaciones no se toca el cliente
   await tx(async () => {
     await checkUnique(req, data, rec.id);
     await updateRecord(req, rec, centerId, data);

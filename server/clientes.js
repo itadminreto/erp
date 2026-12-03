@@ -14,7 +14,7 @@ const CLIENTES = {
     title_field: 'nombre', state_filter: 0,
     fields: [
       f('nombre', 'Nombre', 'text', 'lg', { required: 1 }), f('telefono', 'Teléfono', 'phone', 'sm'), f('telefono2', 'Otro teléfono', 'phone', 'sm', { show_in_list: 0 }),
-      f('email', 'Email', 'email', 'md'), f('direccion', 'Dirección', 'text', 'lg'), f('dni', 'DNI / NIE / CIF', 'docid', 'sm', { options: { allowed: ['dni', 'nie', 'cif', 'pas'] } }),
+      f('email', 'Email', 'email', 'md'), f('direccion', 'Dirección', 'text', 'lg'), f('dni', 'DNI / NIE / CIF', 'docid', 'sm', { unique_value: 1, options: { allowed: ['dni', 'nie', 'cif', 'pas'] } }),
       f('notas', 'Notas', 'textarea', 'full', { show_in_list: 0, height: 2 }),
     ],
     form_layout: { items: [{ section: 'Cliente' }, 'nombre', 'dni', 'telefono', 'telefono2', 'email', 'direccion', { section: 'Notas' }, 'notas'] },
@@ -42,20 +42,9 @@ async function ensureClientes() {
     direccion: find((x) => /direcci/i.test(x.label) && ['text', 'textarea'].includes(x.type)), dni: find((x) => x.type === 'docid'),
   };
   Object.keys(map).forEach((k) => { if (!map[k]) delete map[k]; });
-  // campo «Cliente» en Recados (enlace a la ficha del cliente), delante del solicitante
-  if (!fields.some((x) => x.key === 'cliente_ficha')) {
-    const sort = ((await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', rec.id)).m ?? -1) + 1;
-    await run(`INSERT INTO fields (app_id, \`key\`, label, type, options, required, unique_value, show_in_list, width, height, help, sort)
-      VALUES (?, 'cliente_ficha', 'Ficha del cliente', 'link', ?, 0, 0, 0, 'lg', 1, NULL, ?)`, rec.id, JSON.stringify({ app: 'clientes', show: [], hidden: true }), sort);
-    const lay = parse(rec.form_layout, null);
-    if (lay && Array.isArray(lay.items)) {
-      lay.items = lay.items.filter((x) => x !== 'cliente_ficha');
-      await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify(lay), rec.id);
-    }
-  }
   // el solicitante es el cliente
   if (map.nombre) await run("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante'", rec.id, map.nombre);
-  await run('UPDATE apps SET client_sync = ? WHERE id = ?', JSON.stringify({ app: 'clientes', link: 'cliente_ficha', map }), rec.id);
+  await run('UPDATE apps SET client_sync = ? WHERE id = ?', JSON.stringify({ app: 'clientes', link: null, map }), rec.id);
   return true;
 }
 
@@ -100,48 +89,28 @@ async function findClient(req, ctx, centerId) {
 }
 
 /**
- * Al guardar un registro (p. ej. un parte), con su cliente:
- *  · si ya está enlazado, o existe uno con su DNI, teléfono o nombre: se enlaza y se completan los datos que le falten (nunca se cambian);
- *  · si no existe: solo se crea si el usuario ha dicho que sí (`create`).
- * Deja el enlace en `data[link]`. Devuelve { id, status: 'linked' | 'created' } o null.
+ * Guardar como cliente (el usuario ha dicho que sí al guardar un trabajo nuevo): solo si no existe ya
+ * (mismo DNI, teléfono o nombre). Nunca se duplica ni se cambia un cliente existente. Devuelve { id, status } o null.
  */
-async function syncClient(req, data, centerId, { create = false } = {}) {
+async function syncClient(req, data, centerId) {
   const ctx = await clientCtx(req, data);
   if (!ctx) return null;
-  const { cfg, app, vals } = ctx;
+  const { app, vals } = ctx;
   if (!vals.nombre && !vals.telefono && !vals.dni) return null;
-  let client = null;
-  if (cfg.link && data[cfg.link]) client = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(data[cfg.link]), app.id, req.companyId);
-  if (!client) { const f = await findClient(req, ctx, centerId); client = f ? f.client : null; }
-  const { audit } = require('./audit');
-  let status = 'linked';
-  if (client) {
-    const d = parse(client.data, {});
-    const add = Object.entries(vals).filter(([k]) => d[k] === undefined || d[k] === '' || d[k] === null);
-    if (add.length) {
-      for (const [k, v] of add) d[k] = v;
-      await run('UPDATE records SET data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', JSON.stringify(d), req.user.id, client.id);
-      await audit(req, { entity: 'record', entityId: client.id, action: 'update', appId: app.id, companyId: req.companyId,
-        summary: `Datos completados desde ${req.appDef.name}: ${add.map(([k]) => k).join(', ')}` });
-    }
-  } else {
-    if (!create) return null; // no se guarda si no se ha pedido
-    if (!vals.nombre) vals.nombre = String(vals.telefono || vals.dni);
-    const number = await nextNumber(app.id, req.companyId);
-    const id = Number((await run('INSERT INTO records (app_id, company_id, number, center_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
-      app.id, req.companyId, number, centerId, JSON.stringify(vals), req.user.id, req.user.id)).lastInsertRowid);
-    await audit(req, { entity: 'record', entityId: id, action: 'create', appId: app.id, companyId: req.companyId, summary: `Alta desde ${req.appDef.name} · Nº ${number}` });
-    client = { id }; status = 'created';
-  }
-  if (cfg.link) data[cfg.link] = client.id;
-  return { id: client.id, status };
+  const found = await findClient(req, ctx, centerId);
+  if (found) return { id: found.client.id, status: 'exists', by: found.by };
+  if (!vals.nombre) vals.nombre = String(vals.telefono || vals.dni);
+  const number = await nextNumber(app.id, req.companyId);
+  const id = Number((await run('INSERT INTO records (app_id, company_id, number, center_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
+    app.id, req.companyId, number, centerId, JSON.stringify(vals), req.user.id, req.user.id)).lastInsertRowid);
+  await require('./audit').audit(req, { entity: 'record', entityId: id, action: 'create', appId: app.id, companyId: req.companyId, summary: `Alta desde ${req.appDef.name} · Nº ${number}` });
+  return { id, status: 'created' };
 }
 
 /** Antes de guardar: ¿este cliente ya existe? (para preguntar si se guarda como cliente). */
 async function clientMatch(req, data, centerId) {
   const ctx = await clientCtx(req, data);
   if (!ctx || (!ctx.vals.nombre && !ctx.vals.telefono && !ctx.vals.dni)) return { applies: false };
-  if (ctx.cfg.link && data[ctx.cfg.link]) return { applies: true, linked: true };
   const f = await findClient(req, ctx, centerId);
   if (!f) return { applies: true, exists: false, name: ctx.vals.nombre || ctx.vals.telefono || ctx.vals.dni };
   const d = parse(f.client.data, {});

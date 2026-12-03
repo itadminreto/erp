@@ -652,19 +652,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         } catch (e) { toastErr(e); }
       } }, '⇆ Pasar')] });
   }
-  /** Pestaña «Relacionados»: lo que enlaza con este registro desde otras aplicaciones. */
-  async function loadRelated(rec, pane) {
-    clear(pane, h('p.muted', 'Cargando…'));
-    let groups = [];
-    try { groups = await api(`/apps/${key}/records/${rec.id}/related`); } catch (e) { return clear(pane, h('p.error', e.message)); }
-    const open = (it) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.open_app, id: it.open_id })); } catch { /* nada */ } document.querySelectorAll('.modal-bg').forEach((x) => x.remove()); location.hash = '#/app/' + it.open_app; };
-    clear(pane, h('div.related', groups.length ? groups.map((g) => h('section.related-g',
-      h('h3', `${g.icon || ''} ${g.app_name} `, h('span.muted.small', `(${g.items.length}${g.items.length >= 100 ? '+' : ''}) · por «${g.field_label}»`)),
-      h('div.related-list', g.items.map((it) => h('button.related-row', { type: 'button', onclick: () => open(it), title: `Abrir ${g.app_name} Nº ${it.number}` },
-        h('span.num', `Nº ${it.number}`), h('span.grow', it.title), it.status ? h('span.chip', it.status) : null,
-        h('span.muted.small', `${fmtDate(String(it.date).slice(0, 10))}${it.center ? ' · ' + it.center : ''}`))))))
-      : h('p.muted', 'Nada enlaza todavía con este registro.')));
-  }
   async function printRecord(rec) { printDoc(await parteFor(rec)); }
   /** Parte con el membrete (empresa y centro de coste de quien lo imprime). */
   async function parteFor(rec) { return parteDoc(rec, await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null)); }
@@ -1980,8 +1967,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
       }
       if (transfersOn) { const pane = h('div', { hidden: true }); defs.push({ label: '⇄ Traspasos', pane, load: () => loadTransfers(rec, pane) }); }
-      // registros de otras aplicaciones que enlazan con este (p. ej. los partes de un cliente)
-      if ((meta.related || []).length) { const pane = h('div', { hidden: true }); defs.push({ label: '🔗 Relacionados', pane, load: () => loadRelated(rec, pane) }); }
       if (rec.can.view_history) defs.push({ label: '🕘 Historial', pane: historyPane, load: () => loadHistory(rec, historyPane) });
       if (defs.length > 1) {
         const btns = defs.map((d, i) => h('button', { class: i === 0 ? 'active' : '', onclick: () => switchTab(i) }, d.label));
@@ -2031,8 +2016,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             delete body.center_id; // el centro cambia cuando lo acepte el destino
           }
           let clientCfg = null; try { clientCfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { clientCfg = null; }
-          if (isNew && clientCfg && body.data && !(clientCfg.link && body.data[clientCfg.link])) {
-            // el cliente (solicitante): si ya existe se enlaza solo; si no, se pregunta si se guarda
+          if (isNew && clientCfg && body.data) {
+            // trabajo nuevo: si el cliente no existe, se pregunta si se guarda como cliente
             const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data: body.data, center_id: body.center_id } }).catch(() => ({ applies: false }));
             if (mt.applies && !mt.exists && !mt.linked) {
               body.save_client = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente? Así, la próxima vez, al escribir su nombre, teléfono o DNI se rellenarán todos sus datos.`,
@@ -2040,7 +2025,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             }
           }
           const res = isNew ? await api(`/apps/${key}/records`, { method: 'POST', body }) : await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
-          if (res && res.client) setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente' : '👤 Enlazado con la ficha del cliente', 'ok'), 300);
+          if (res && res.client) setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente' : `👤 Ya era cliente (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
           for (const n of (res && res.notified) || []) {
             setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`

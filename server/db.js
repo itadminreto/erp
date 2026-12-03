@@ -581,6 +581,18 @@ async function init() {
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v2', '1')");
   }
+  // v3: sin relaciones (se quita el enlace parte → cliente) y el DNI del cliente no se puede repetir. Una vez.
+  const cl3 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_clientes_v3'");
+  if (!cl3.length) {
+    for (const a of await pool.query('SELECT id, client_sync FROM apps WHERE client_sync IS NOT NULL')) {
+      let cfg; try { cfg = JSON.parse(a.client_sync); } catch { continue; }
+      if (cfg.link) await pool.query('UPDATE fields SET active = 0 WHERE app_id = ? AND `key` = ?', [a.id, cfg.link]);
+      cfg.link = null;
+      await pool.query('UPDATE apps SET client_sync = ? WHERE id = ?', [JSON.stringify(cfg), a.id]);
+    }
+    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'clientes' SET f.unique_value = 1 WHERE f.`key` = 'dni'");
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v3', '1')");
+  }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

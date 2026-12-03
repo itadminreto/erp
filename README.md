@@ -219,16 +219,15 @@ su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuand
 El **solicitante es el cliente** (en Recados el campo se llama «Cliente»). La aplicación **Clientes** (nombre, teléfonos, email,
 dirección, DNI/NIE/CIF, notas) guarda sus datos para no tener que escribirlos otra vez:
 
-- Al **guardar un parte nuevo** se comprueba si el cliente ya existe por su **DNI, teléfono o nombre**: si existe, el parte se enlaza
-  con su ficha (y se completan los datos que le falten, sin cambiar los que tiene); si no existe, se pregunta **«¿Guardar como cliente?»**
-  y solo se guarda si se dice que sí.
+- Al **guardar un parte nuevo** se comprueba si el cliente ya existe por su **DNI, teléfono o nombre**. Solo si **no existe**
+  se pregunta **«¿Guardar como cliente?»** y se guarda si se dice que sí. Si ya existe no se pregunta nada y no se duplica
+  ni se cambia su ficha.
+- El **DNI/NIE/CIF es único**: no se puede dar de alta (ni cambiar) un cliente con un DNI que ya tiene otro; el aviso dice quién lo tiene.
+  La comprobación es por empresa. Los duplicados que ya hubiera no se borran solos: se ven buscando el DNI en Clientes.
 - Al **rellenar un parte nuevo**, al escribir el **nombre, el teléfono o el DNI** salen los clientes guardados y, al elegir uno,
   se rellenan todos sus datos.
-- En la ficha del cliente, la pestaña **🔗 Relacionados** muestra todos sus partes.
 
 Se configura en Apps y campos → Recados → «👤 Guardar clientes automáticamente» (vale para cualquier aplicación).
-
-La pestaña **🔗 Relacionados** aparece en cualquier ficha a la que enlacen otras aplicaciones (p. ej. un vehículo y los recados que lo citan).
 
 ## Cambios en bloque y cambio de empresa
 

@@ -1776,54 +1776,64 @@ test('pasar un registro a otra empresa: con sus apartados, Nº nuevo, centro, ú
   // únicos: si en la empresa de destino ya existe esa matrícula, no se pasa
   const dup = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } }, { company: ids.company })).body;
   const d2 = await admin.call('POST', `/apps/vehiculos/records/${dup.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
-  assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: ya existe/);
+  assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: «3434 MVC» ya existe \(Nº/);
 });
 
-test('clientes: el solicitante es el cliente; se guarda si se pide, se enlaza si ya existe (DNI, teléfono o nombre) y sale en Relacionados', async () => {
+test('clientes: el solicitante es el cliente; solo se guarda si no existe (DNI, teléfono o nombre) y el DNI no se repite', async () => {
   const apps = (await admin.call('GET', '/admin/apps')).body;
   const cli = apps.find((a) => a.key === 'clientes'); const rec = apps.find((a) => a.key === 'recados');
   assert.ok(cli, 'existe Clientes');
   const cfg = JSON.parse(rec.client_sync);
-  assert.equal(cfg.app, 'clientes'); assert.equal(cfg.link, 'cliente_ficha'); assert.equal(cfg.map.nombre, 'solicitante'); assert.equal(cfg.map.telefono, 'telefono');
-  const linkF = rec.fields.find((f) => f.key === 'cliente_ficha');
-  assert.ok(linkF && linkF.type === 'link' && linkF.options.hidden, 'enlace oculto a la ficha');
+  assert.equal(cfg.app, 'clientes'); assert.equal(cfg.link, null, 'sin enlaces (relaciones quitadas)'); assert.equal(cfg.map.nombre, 'solicitante'); assert.equal(cfg.map.telefono, 'telefono');
+  assert.ok(!rec.fields.some((f) => f.key === 'cliente_ficha'));
   assert.equal(rec.fields.find((f) => f.key === 'solicitante').label, 'Cliente', 'el solicitante es el cliente');
+  assert.ok(cli.fields.find((f) => f.key === 'dni').unique_value, 'DNI único');
   const mk = (data, extra = {}) => admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Parte', ...data }, ...extra });
   const match = (data) => admin.call('POST', '/apps/recados/client-match', { data, center_id: ids.c1 });
+  const count = async () => (await admin.call('GET', '/apps/clientes/records?size=200')).body.total;
   // antes de guardar: no existe → se pregunta
   assert.deepEqual((await match({ solicitante: 'Pedro Martínez', telefono: '942342525' })).body, { applies: true, exists: false, name: 'Pedro Martínez' });
   assert.equal((await match({ titulo: 'Sin cliente' })).body.applies, false);
   // si dice que no, no se guarda
+  const n0 = await count();
   const p0 = (await mk({ solicitante: 'Pedro Martínez', telefono: '942 34 25 25' })).body;
-  assert.ok(!p0.data.cliente_ficha); assert.equal(p0.client, null);
+  assert.equal(p0.client, null); assert.equal(await count(), n0);
   // si dice que sí, se guarda como cliente con sus datos
   const p1 = (await mk({ solicitante: 'Pedro Martínez', telefono: '942 34 25 25', direccion: 'Barrio Adarzo 26' }, { save_client: true })).body;
-  assert.equal(p1.client.status, 'created'); assert.ok(p1.data.cliente_ficha);
-  const c1 = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente_ficha}`)).body;
+  assert.equal(p1.client.status, 'created'); assert.equal(await count(), n0 + 1);
+  const c1 = (await admin.call('GET', `/apps/clientes/records/${p1.client.id}`)).body;
   assert.equal(c1.data.nombre, 'Pedro Martínez'); assert.equal(c1.data.telefono, '942342525'); assert.equal(c1.data.direccion, 'Barrio Adarzo 26');
-  // ya existe (mismo teléfono): se avisa y al guardar se enlaza solo, completando lo que le falte (sin cambiar lo que tiene)
+  // ya existe (mismo teléfono): no se pregunta y, aunque se pida, no se duplica ni se cambia
   const m2 = (await match({ solicitante: 'P. Martinez', telefono: '942342525' })).body;
   assert.equal(m2.exists, true); assert.equal(m2.by, 'teléfono'); assert.equal(m2.name, 'Pedro Martínez');
-  const p2 = (await mk({ solicitante: 'P. Martinez', telefono: '942342525', email: 'pedro@correo.es', direccion: 'Otra calle' })).body;
-  assert.equal(p2.client.status, 'linked'); assert.equal(p2.data.cliente_ficha, p1.data.cliente_ficha);
-  const c1b = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente_ficha}`)).body.data;
-  assert.equal(c1b.email, 'pedro@correo.es'); assert.equal(c1b.nombre, 'Pedro Martínez'); assert.equal(c1b.direccion, 'Barrio Adarzo 26');
+  const p2 = (await mk({ solicitante: 'P. Martinez', telefono: '942342525', direccion: 'Otra calle' }, { save_client: true })).body;
+  assert.equal(p2.client.status, 'exists'); assert.equal(p2.client.id, p1.client.id); assert.equal(await count(), n0 + 1);
+  assert.equal((await admin.call('GET', `/apps/clientes/records/${p1.client.id}`)).body.data.direccion, 'Barrio Adarzo 26');
   // por nombre (sin tildes ni mayúsculas)
   const p3 = (await mk({ solicitante: 'Lucía Gómez' }, { save_client: true })).body;
-  const p4 = (await mk({ solicitante: 'lucia gomez' })).body;
-  assert.equal(p4.data.cliente_ficha, p3.data.cliente_ficha);
+  const p4 = (await mk({ solicitante: 'lucia gomez' }, { save_client: true })).body;
+  assert.equal(p4.client.status, 'exists'); assert.equal(p4.client.id, p3.client.id);
   // por DNI
   if (cfg.map.dni) {
     const d1 = (await mk({ solicitante: 'Ana Ruiz', [cfg.map.dni]: '12345678Z' }, { save_client: true })).body;
+    assert.equal(d1.client.status, 'created');
     const m3 = (await match({ solicitante: 'Ana R.', [cfg.map.dni]: '12345678z' })).body;
-    assert.equal(m3.by, 'DNI'); assert.equal(m3.id, d1.data.cliente_ficha);
+    assert.equal(m3.by, 'DNI'); assert.equal(m3.id, d1.client.id);
+    const d2 = (await mk({ solicitante: 'Otra persona', telefono: '600111222', [cfg.map.dni]: '12345678Z' }, { save_client: true })).body;
+    assert.equal(d2.client.status, 'exists'); assert.equal(d2.client.by, 'DNI');
   }
+  // alta directa en Clientes con un DNI que ya existe: no se deja
+  const ok = await admin.call('POST', '/apps/clientes/records', { center_id: ids.c1, data: { nombre: 'Juan Pérez', dni: '87654321X' } });
+  assert.equal(ok.status, 201);
+  const dup = await admin.call('POST', '/apps/clientes/records', { center_id: ids.c1, data: { nombre: 'Otro Juan', dni: '87654321x' } });
+  assert.equal(dup.status, 409); assert.match(dup.body.error, /87654321X» ya existe en «Juan Pérez».*No se puede repetir/);
+  const other = (await admin.call('POST', '/apps/clientes/records', { center_id: ids.c1, data: { nombre: 'Marta' } })).body;
+  assert.equal((await admin.call('PUT', `/apps/clientes/records/${other.id}`, { data: { nombre: 'Marta', dni: '87654321X' } })).status, 409);
   // autocompletar: buscar por teléfono o nombre
-  assert.ok((await admin.call('GET', '/apps/clientes/records?q=942342&size=8')).body.rows.some((x) => x.id === p1.data.cliente_ficha));
-  // relacionados: los partes del cliente
-  const rel = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente_ficha}/related`)).body;
-  assert.deepEqual(rel.find((x) => x.app_key === 'recados').items.map((x) => x.id).sort(), [p1.id, p2.id].sort());
-  const h = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente_ficha}/history`)).body;
-  assert.ok(h.some((x) => /Alta desde Recados/.test(x.summary))); assert.ok(h.some((x) => /Datos completados desde Recados: email/.test(x.summary)));
+  assert.ok((await admin.call('GET', '/apps/clientes/records?q=942342&size=8')).body.rows.some((x) => x.id === p1.client.id));
+  // sin pestaña de relacionados
+  assert.equal((await admin.call('GET', `/apps/clientes/records/${p1.client.id}/related`)).status, 404);
+  const h = (await admin.call('GET', `/apps/clientes/records/${p1.client.id}/history`)).body;
+  assert.ok(h.some((x) => /Alta desde Recados/.test(x.summary)));
   assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { client_sync: { app: 'noexiste', map: {} } })).status, 400);
 });
