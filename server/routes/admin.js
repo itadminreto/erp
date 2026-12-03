@@ -732,6 +732,7 @@ function cleanButton(b, byKey) {
     if (Array.isArray(b.fields)) out.fields = b.fields.map(String).filter((k, i, arr) => byKey[k] && !['password', 'signature', 'image', 'file'].includes(byKey[k].type) && arr.indexOf(k) === i).slice(0, 60);
     out.skip_empty = b.skip_empty !== false;
     out.review = b.review !== false;
+    out.sign_name = !!b.sign_name; // firmar con el nombre de quien lo envía (por defecto, solo el centro)
     out.files = (Array.isArray(b.files) ? b.files : []).slice(0, 10).map((x) => ({ id: Number(x.id || x), name: str(x.name, 200) })).filter((x) => x.id);
   }
   return out;

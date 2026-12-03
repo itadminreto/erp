@@ -543,6 +543,18 @@ async function init() {
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_revisiones_v6', '1')");
   }
+  // Botones de correo con el saludo que traía el constructor («… del trabajo Nº {numero}.»): el Nº ya va en el asunto. Una vez.
+  const ml1 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_mail_intro_v1'");
+  if (!ml1.length) {
+    const OLD = 'Buenos días:\n\nLe enviamos los datos del trabajo Nº {numero}.';
+    for (const a of await pool.query("SELECT id, form_layout FROM apps WHERE form_layout LIKE '%Le enviamos los datos del trabajo%'")) {
+      let lay; try { lay = JSON.parse(a.form_layout); } catch { continue; }
+      let changed = false;
+      for (const it of lay.items || []) if (it && it.button && it.button.action === 'email' && it.button.body === OLD) { it.button.body = 'Buenos días:\n\nLe enviamos los datos de su solicitud.'; changed = true; }
+      if (changed) await pool.query('UPDATE apps SET form_layout = ? WHERE id = ?', [JSON.stringify(lay), a.id]);
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_mail_intro_v1', '1')");
+  }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

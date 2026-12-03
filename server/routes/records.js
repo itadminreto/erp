@@ -1113,7 +1113,7 @@ async function buildEmail(req, rec, b, ov = {}) {
   const to = ov.to !== undefined ? ov.to : [b.to_field ? data[b.to_field] : '', b.to_fixed].filter(Boolean).join(', ');
   const cc = ov.cc !== undefined ? ov.cc : (b.cc_fixed || '');
   const subject = ov.subject !== undefined ? String(ov.subject) : await renderTemplate(req, rec, b.subject || '{app} Nº {numero}');
-  const defIntro = b.body !== undefined && b.body !== '' ? b.body : `Buenos días:\n\nLe enviamos los datos de ${req.appDef.name.toLowerCase().replace(/s$/, '')} Nº {numero}.`;
+  const defIntro = b.body !== undefined && b.body !== '' ? b.body : 'Buenos días:\n\nLe enviamos los datos de su solicitud.';
   const message = ov.message !== undefined ? String(ov.message) : await renderTemplate(req, rec, defIntro);
   const outro = await renderTemplate(req, rec, b.outro !== undefined ? b.outro : 'Quedamos a su disposición para cualquier consulta.\n\nUn cordial saludo.');
   // campos: los elegidos (en ese orden); los antiguos botones con texto propio no llevaban tabla
@@ -1124,19 +1124,21 @@ async function buildEmail(req, rec, b, ov = {}) {
   const centers = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
   const links = await resolveLinks(req, [rec]);
   const rows = [];
-  if (b.show_number !== false && keys.length) rows.push(['Nº', String(rec.number)]);
+  if (b.show_number === true && keys.length) rows.push(['Nº', String(rec.number)]); // el Nº ya va en el asunto
   for (const k of keys) {
     const f = usable.find((x) => x.key === k); if (!f) continue;
     const v = toText(f, data[k], users, groups, centers, links);
     if ((v === '' || v === null || v === undefined) && b.skip_empty !== false) continue;
-    rows.push([f.label, f.type === 'date' ? String(v).split('-').reverse().join('/') : f.type === 'datetime' ? String(v).replace(/^(\d{4})-(\d{2})-(\d{2})T?/, '$3/$2/$1 ') : String(v ?? '')]);
+    const money = (n, dec) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: 'always' })}${/€|eur|importe|precio|coste|valor/i.test(f.label) && f.type === 'decimal' ? ' €' : ''}`;
+    rows.push([f.label, f.type === 'date' ? String(v).split('-').reverse().join('/') : f.type === 'datetime' ? String(v).replace(/^(\d{4})-(\d{2})-(\d{2})T?/, '$3/$2/$1 ')
+      : f.type === 'decimal' && v !== '' && !Number.isNaN(Number(v)) ? money(v, 2) : f.type === 'number' && v !== '' && !Number.isNaN(Number(v)) ? money(v, 0) : String(v ?? '')]);
   }
   const color = /^#[0-9a-f]{6}$/i.test(req.appDef.color || '') ? req.appDef.color : '#4f46e5';
   const logo = company && company.logo && company.logo.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/);
   const nl2br = (t) => escH(t).replace(/\r?\n/g, '<br>');
   const center = await senderCenter(req, rec);
   // firma: quien envía, su centro (o la empresa) y sus datos de contacto
-  const sender = [req.user.name, center ? `${center.name}${company ? ` · ${company.name}` : ''}` : (company ? company.name : '')].filter(Boolean);
+  const sender = [b.sign_name ? req.user.name : '', center ? `${center.name}${company ? ` · ${company.name}` : ''}` : (company ? company.name : '')].filter(Boolean);
   const contact = center ? [center.address, ...center.contact.map((x) => x.value)].filter(Boolean).join(' · ')
     : company ? [company.phone, company.email, company.address].filter(Boolean).join(' · ') : '';
   const plain = b.style === 'plain';
@@ -1153,7 +1155,7 @@ async function buildEmail(req, rec, b, ov = {}) {
       : `${escH(req.appDef.name)}<br><b style="font-size:15px;color:#1c2233">Nº ${escH(rec.number)}</b>`}</td>
   </tr></table>
 </td></tr>
-${center ? `<tr><td style="padding:12px 28px 0"><span style="display:inline-block;font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:${color};background:${color}14;border-radius:999px;padding:3px 10px">${escH(req.appDef.name)} · Nº ${escH(rec.number)}</span></td></tr>` : ''}
+
 <tr><td style="padding:10px 28px 0"><h1 style="margin:0;font-size:19px;line-height:1.3;color:#1c2233">${escH(subject)}</h1></td></tr>
 <tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">${nl2br(message)}</td></tr>
 ${rows.length ? `<tr><td style="padding:10px 28px 4px">
@@ -1162,7 +1164,7 @@ ${rows.length ? `<tr><td style="padding:10px 28px 4px">
   </table></td></tr>` : ''}
 ${outro ? `<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">${nl2br(outro)}</td></tr>` : ''}
 <tr><td style="padding:14px 28px 22px;font-size:13px;line-height:1.5;color:#1c2233"><b>${escH(sender[0] || '')}</b>${sender[1] ? `<br><span style="color:#6b7386">${escH(sender[1])}</span>` : ''}${contact ? `<br><span style="color:#6b7386">${escH(contact)}</span>` : ''}</td></tr>
-<tr><td style="padding:12px 28px;background:#f8f9fc;border-top:1px solid #eef0f4;font-size:11px;color:#8a91a3">Mensaje enviado desde ${escH(appName)}${company && company.cif ? ` · ${escH(company.name)} · CIF ${escH(company.cif)}` : ''}.</td></tr>
+<tr><td style="padding:12px 28px;background:#f8f9fc;border-top:1px solid #eef0f4;font-size:11px;color:#8a91a3">${company ? `${escH(company.name)}${company.cif ? ` · CIF ${escH(company.cif)}` : ''}` : `Mensaje enviado desde ${escH(appName)}`}</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [message, rows.length ? rows.map(([l, v]) => `${l}: ${v}`).join('\n') : '', outro, [sender.join(' · '), contact].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
   const files = Array.isArray(b.files) && b.files.length

@@ -1695,3 +1695,21 @@ test('correo: en el encabezado y la firma, el centro de coste de quien lo envía
   void editor;
   await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
 });
+
+test('correo: el Nº una sola vez, firma sin nombre (salvo que se pida) e importes con formato', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const items = rec.fields.map((f) => f.key);
+  await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Valoración €', key: 'valoracion', type: 'decimal' });
+  const btn = (extra = {}) => admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'mailn', label: 'Enviar', action: 'email', to_fixed: 'c@test.com', fields: ['titulo', 'valoracion'], ...extra } }] });
+  await btn();
+  const r = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Recogida de enseres', valoracion: '100' } })).body;
+  const pv = (await admin.call('POST', `/apps/recados/records/${r.id}/action/mailn/preview`, {})).body;
+  const visible = pv.html.replace(/<[^>]+>/g, ' ');
+  assert.equal(visible.split(`Nº ${r.number}`).length - 1, 1, 'el Nº sale una vez (en el título)');
+  assert.match(pv.html, /100,00 €/);
+  assert.ok(!pv.html.includes('Super Administrador'), 'sin el nombre de quien lo envía');
+  await btn({ sign_name: true });
+  assert.ok((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailn/preview`, {})).body.html.includes('Super Administrador'));
+  await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
+});
