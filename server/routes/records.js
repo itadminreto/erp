@@ -567,6 +567,8 @@ router.get('/:appKey', wrap(async (req, res) => {
       const rows = await all(`SELECT list_key, value, parent FROM catalog WHERE active = 1 AND list_key IN (${lists.map(() => '?').join(',')}) ORDER BY value`, ...lists);
       return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l).map((x) => ({ value: x.value, parent: x.parent }))]));
     })(),
+    // aplicaciones que enlazan con esta (para la pestaña «Relacionados» de la ficha)
+    related: (await relatedFields(req)).map((x) => ({ app_key: x.app_key, app_name: x.app_name, icon: x.icon, field: x.key, field_label: x.label })),
     // «Registro de otra aplicación»: app enlazada de cada campo (y si el usuario puede ver registros suyos)
     link_apps: await (async () => {
       const out = {};
@@ -858,6 +860,38 @@ async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
   }
   if (errs.length) throw httpError(400, errs.join(' · '));
 }
+/** Campos «Registro de otra aplicación» de otras apps que apuntan a esta (y que el usuario puede ver). */
+async function relatedFields(req) {
+  const rows = await all(`SELECT f.key, f.label, f.options, a.id app_id, a.\`key\` app_key, a.name app_name, a.icon, a.title_field, a.status_field, a.parent_app_id
+    FROM fields f JOIN apps a ON a.id = f.app_id AND a.active = 1 WHERE f.type = 'link' AND f.active = 1 ORDER BY a.sort, a.name`);
+  const out = [];
+  for (const r of rows) {
+    let o = {}; try { o = JSON.parse(r.options || '{}'); } catch { o = {}; }
+    if (o.app !== req.appDef.key || !KEY_RE.test(r.key)) continue;
+    const g = await grantsFor(req.user, req.companyId, r.parent_app_id || r.app_id);
+    if (g.view.length) out.push({ ...r, grants: g });
+  }
+  return out;
+}
+/** Registros de otras aplicaciones que enlazan con este (p. ej. los partes de un cliente). */
+router.get('/:appKey/records/:id/related', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  const out = [];
+  for (const r of await relatedFields(req)) {
+    const f = sqlFilter(r.grants, 'view', req.user, 'x');
+    const rows = await all(`SELECT x.id, x.number, x.data, x.created_at, x.parent_id, c.name center_name FROM records x LEFT JOIN centers c ON c.id = x.center_id
+      WHERE x.app_id = ? AND x.company_id = ? AND x.deleted_at IS NULL AND JSON_VALUE(x.data, '$.${r.key}') = ? AND ${f.sql}
+      ORDER BY x.created_at DESC LIMIT 100`, r.app_id, req.companyId, String(rec.id), ...f.params);
+    if (!rows.length) continue;
+    const parentApp = r.parent_app_id ? await get('SELECT `key` FROM apps WHERE id = ?', r.parent_app_id) : null;
+    out.push({ app_key: r.app_key, app_name: r.app_name, icon: r.icon, field_label: r.label, items: rows.map((x) => {
+      const d = JSON.parse(x.data || '{}');
+      return { id: x.id, number: x.number, title: String(d[r.title_field] || `Nº ${x.number}`), status: r.status_field ? d[r.status_field] || '' : '', date: x.created_at, center: x.center_name || '',
+        open_app: parentApp ? parentApp.key : r.app_key, open_id: parentApp ? x.parent_id : x.id };
+    }) });
+  }
+  res.json(out);
+}));
 /** Vista previa de un enlace al elegirlo en el formulario. */
 router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
   const f = req.fields.find((x) => x.key === req.params.field && x.type === 'link');
@@ -893,6 +927,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   await checkLookups(req, data, {});
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
+  await require('../clientes').syncClient(req, data, centerId); // guarda el cliente (o lo enlaza si ya existe)
   const id = await tx(async () => {
     await checkUnique(req, data);
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
@@ -922,6 +957,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   await checkLookups(req, data, JSON.parse(rec.data));
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
+  await require('../clientes').syncClient(req, data, centerId);
   await tx(async () => {
     await checkUnique(req, data, rec.id);
     await updateRecord(req, rec, centerId, data);

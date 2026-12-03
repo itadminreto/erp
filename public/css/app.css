@@ -862,3 +862,16 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 @media (max-width: 860px) { .mail-dialog { grid-template-columns: 1fr; } iframe.mail-preview { height: 420px; } }
 .mail-fields .sort-item { padding: 4px 8px; min-height: 0; }
 .mail-fields .sort-item .check { margin: 0; }
+
+/* ---------- clientes: sugerencias y relacionados ---------- */
+.sugg { position: absolute; left: 0; right: 0; top: 100%; z-index: 60; margin-top: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; max-height: 280px; overflow: auto; }
+.sugg-item { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+.sugg-item:hover, .sugg-item.on { background: var(--primary-2); }
+.related { display: flex; flex-direction: column; gap: 18px; padding: 4px 2px; }
+.related-g h3 { margin: 0 0 6px; font-size: 1rem; }
+.related-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.related-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface); text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.related-row:last-child { border-bottom: 0; }
+.related-row:hover { background: var(--surface-2); }
+.related-row .num { font-weight: 700; white-space: nowrap; }
+.related-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

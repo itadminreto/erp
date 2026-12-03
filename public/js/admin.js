@@ -335,6 +335,7 @@ export async function renderAppsAdmin(root, onChange) {
       update: (f, body) => api(`/admin/fields/${f.id}`, { method: 'PUT', body }) };
     const reportsBox = h('div');
     const rulesBox = h('div');
+    const clientBox = a.parent_app_id ? h('div') : clientSyncBox(a);
     const fieldsList = h('div.sort-list', a.fields.map((f) => fieldRow(f, () => editField(target, f),
       a.title_field === f.key ? h('span.chip', { style: { marginLeft: '6px' } }, 'Título') : null)));
     sortable(fieldsList, { handle: '.grip', onEnd: () => api(`/admin/apps/${a.id}/fields-order`, { method: 'PUT', body: { ids: [...fieldsList.children].map((e) => e.dataset.id) } }).then(reload).catch(toastErr) });
@@ -350,6 +351,7 @@ export async function renderAppsAdmin(root, onChange) {
       fieldsList,
       h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'),
       rulesBox,
+      clientBox,
       reportsBox));
     const activeFields = a.fields.filter((f) => f.active);
     // avisos automáticos de la app
@@ -458,6 +460,38 @@ export async function renderAppsAdmin(root, onChange) {
           : h('p.muted', 'Todavía no hay informes.'));
     }
     loadReports();
+  }
+  /**
+   * «Guardar clientes automáticamente»: al guardar un registro de esta app (p. ej. un parte), sus datos (nombre, teléfono…)
+   * se guardan en la ficha del cliente de otra app (Clientes), que luego se autocompleta.
+   */
+  function clientSyncBox(a) {
+    let cfg = null; try { cfg = a.client_sync ? JSON.parse(a.client_sync) : null; } catch { cfg = null; }
+    const others = apps.filter((x) => x.id !== a.id && !x.parent_app_id);
+    const target = h('select', h('option', { value: '' }, '— No guardar clientes —'), others.map((x) => h('option', { value: x.key, selected: cfg && cfg.app === x.key }, `${x.icon || ''} ${x.name}`)));
+    const mapBox = h('div.stack', { style: { gap: '6px' } });
+    const linkSel = h('select');
+    const mine = a.fields.filter((f) => f.active);
+    const draw = () => {
+      const t = others.find((x) => x.key === target.value);
+      clear(linkSel, h('option', { value: '' }, '— Sin enlace —'), mine.filter((f) => f.type === 'link' && f.options && f.options.app === target.value).map((f) => h('option', { value: f.key, selected: cfg && cfg.link === f.key }, f.label)));
+      clear(mapBox, !t ? null : t.fields.filter((f) => f.active && ['text', 'textarea', 'phone', 'email', 'docid', 'iban'].includes(f.type)).map((tf) => h('div.row', { style: { gap: '8px', flexWrap: 'nowrap' } },
+        h('span', { style: { width: '42%' } }, `${tf.label} ←`),
+        h('select.grow', { dataset: { cf: tf.key } }, h('option', { value: '' }, '— No —'), mine.filter((f) => ['text', 'textarea', 'phone', 'email', 'docid', 'iban'].includes(f.type))
+          .map((f) => h('option', { value: f.key, selected: cfg && cfg.app === target.value && cfg.map && cfg.map[tf.key] === f.key }, f.label))))));
+    };
+    target.onchange = () => { cfg = cfg && cfg.app === target.value ? cfg : null; draw(); }; draw();
+    return h('details.card.card-pad.client-sync', { open: !!cfg, style: { marginTop: '14px' } },
+      h('summary', h('strong', '👤 Guardar clientes automáticamente'), cfg ? h('span.chip.ok', { style: { marginLeft: '8px' } }, `en ${(others.find((x) => x.key === cfg.app) || {}).name || cfg.app}`) : null),
+      h('p.muted.small', `Al guardar un registro de ${a.name}, el cliente se busca por teléfono (o nombre) en la app elegida y, si no existe, se crea; si existe, se completan los datos que le falten. En el formulario, al escribir el nombre o el teléfono salen los clientes para rellenarlo de golpe.`),
+      h('div.field', h('label', 'Guardar en'), target),
+      h('div.field', h('label', 'Enlace a la ficha del cliente (campo «Registro de otra aplicación»)'), linkSel),
+      h('div.field', h('label', 'Qué dato va a cada campo del cliente'), mapBox),
+      h('div.row', h('div.spacer'), h('button.btn.primary.sm', { onclick: async () => {
+        const map = Object.fromEntries([...mapBox.querySelectorAll('select[data-cf]')].filter((x) => x.value).map((x) => [x.dataset.cf, x.value]));
+        const body = { client_sync: target.value ? { app: target.value, link: linkSel.value || null, map } : null };
+        try { await api(`/admin/apps/${a.id}`, { method: 'PUT', body }); toast('Guardado', 'ok'); reload(); } catch (e) { toastErr(e); }
+      } }, 'Guardar')));
   }
   /** Importa la estructura de una app desde un fichero exportado (no borra nada: crea o completa). */
   async function importStructureDlg() {

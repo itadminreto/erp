@@ -555,6 +555,13 @@ async function init() {
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_mail_intro_v1', '1')");
   }
+  // Clientes: se guardan solos desde los partes (Recados) y se autocompletan. Una sola vez.
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS client_sync TEXT NULL');
+  const cl1 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_clientes_v1'");
+  if (!cl1.length) {
+    await require('./clientes').ensureClientes();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v1', '1')");
+  }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

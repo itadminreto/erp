@@ -386,9 +386,23 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
+  if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
+    const c = d.client_sync && typeof d.client_sync === 'object' ? d.client_sync : null;
+    if (!c || !c.app) d.client_sync = null;
+    else {
+      const tgt = await get('SELECT id FROM apps WHERE `key` = ?', String(c.app));
+      if (!tgt) throw httpError(400, 'La aplicación de clientes no existe');
+      const mine = Object.fromEntries((await appFields(before.id)).map((f) => [f.key, f]));
+      const theirs = Object.fromEntries((await appFields(tgt.id)).map((f) => [f.key, f]));
+      const map = Object.fromEntries(Object.entries(c.map || {}).filter(([cf, rf]) => theirs[cf] && mine[rf]));
+      if (!map.nombre && !Object.keys(map).length) throw httpError(400, 'Indica qué datos se guardan en la ficha del cliente');
+      const link = c.link && mine[c.link] && mine[c.link].type === 'link' ? c.link : null;
+      d.client_sync = JSON.stringify({ app: String(c.app), link, map });
+    }
+  }
   if ('state_filter' in d) d.state_filter = bool(d.state_filter);
   if ('center_kind' in d && !['', 'coste', 'trabajo'].includes(d.center_kind)) throw httpError(400, 'Tipo de centro no válido');
   const appF = Object.fromEntries((await appFields(before.id)).map((f) => [f.key, f]));

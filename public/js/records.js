@@ -652,6 +652,19 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         } catch (e) { toastErr(e); }
       } }, '⇆ Pasar')] });
   }
+  /** Pestaña «Relacionados»: lo que enlaza con este registro desde otras aplicaciones. */
+  async function loadRelated(rec, pane) {
+    clear(pane, h('p.muted', 'Cargando…'));
+    let groups = [];
+    try { groups = await api(`/apps/${key}/records/${rec.id}/related`); } catch (e) { return clear(pane, h('p.error', e.message)); }
+    const open = (it) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: it.open_app, id: it.open_id })); } catch { /* nada */ } document.querySelectorAll('.modal-bg').forEach((x) => x.remove()); location.hash = '#/app/' + it.open_app; };
+    clear(pane, h('div.related', groups.length ? groups.map((g) => h('section.related-g',
+      h('h3', `${g.icon || ''} ${g.app_name} `, h('span.muted.small', `(${g.items.length}${g.items.length >= 100 ? '+' : ''}) · por «${g.field_label}»`)),
+      h('div.related-list', g.items.map((it) => h('button.related-row', { type: 'button', onclick: () => open(it), title: `Abrir ${g.app_name} Nº ${it.number}` },
+        h('span.num', `Nº ${it.number}`), h('span.grow', it.title), it.status ? h('span.chip', it.status) : null,
+        h('span.muted.small', `${fmtDate(String(it.date).slice(0, 10))}${it.center ? ' · ' + it.center : ''}`))))))
+      : h('p.muted', 'Nada enlaza todavía con este registro.')));
+  }
   async function printRecord(rec) { printDoc(await parteFor(rec)); }
   /** Parte con el membrete (empresa y centro de coste de quien lo imprime). */
   async function parteFor(rec) { return parteDoc(rec, await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null)); }
@@ -1444,6 +1457,60 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         footer: [h('div.muted.small', 'Las respuestas llegarán a tu correo.'), h('div.spacer'), h('button.btn', { onclick: () => dm.close() }, 'Cancelar'), sendBtn] });
     }
 
+    /**
+     * Clientes: al escribir en el nombre (solicitante) o en el teléfono salen los clientes que coinciden; al elegir uno
+     * se rellenan sus datos y se enlaza su ficha. Al guardar, si no existe, se crea solo (en el servidor).
+     */
+    function attachClientSuggest(root) {
+      let cfg = null; try { cfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { cfg = null; }
+      if (!cfg || !cfg.app || !cfg.map) return;
+      const triggers = [cfg.map.nombre, cfg.map.telefono].filter((k) => k && fieldsByKey[k]);
+      let filledAt = 0; // al rellenar con un cliente no se vuelve a buscar
+      for (const k of triggers) {
+        const fieldEl = root.querySelector(`.field[data-key="${k}"]`);
+        const inp = fieldEl && fieldEl.querySelector('input');
+        if (!inp) continue;
+        const list = h('div.sugg', { role: 'listbox', hidden: true, 'aria-label': 'Clientes que coinciden' });
+        fieldEl.style.position = 'relative'; fieldEl.append(list);
+        let items = []; let active = -1;
+        const close = () => { list.hidden = true; active = -1; inp.removeAttribute('aria-activedescendant'); };
+        const choose = (c) => {
+          close(); filledAt = Date.now();
+          for (const [cf, rf] of Object.entries(cfg.map)) {
+            const v = c.data[cf]; const i = inputs[rf];
+            if (v === undefined || v === '' || !i) continue;
+            if (i.tagName === 'INPUT' || i.tagName === 'TEXTAREA' || i.tagName === 'SELECT') { i.value = v; i.dispatchEvent(new Event('input')); } else i.value = v; // campos comprobados (teléfono, DNI…)
+          }
+          if (cfg.link && inputs[cfg.link]) inputs[cfg.link].value = c.id;
+          toast(`Cliente: ${c.data.nombre || 'Nº ' + c.number}`, 'ok');
+          announce(`Datos de ${c.data.nombre || 'el cliente'} rellenados`);
+        };
+        const draw = () => {
+          clear(list, items.map((c, i) => h('div.sugg-item', { role: 'option', id: `sg-${k}-${i}`, class: i === active ? 'on' : '', 'aria-selected': String(i === active),
+            onmousedown: (e) => { e.preventDefault(); choose(c); } },
+          h('strong', c.data.nombre || `Nº ${c.number}`),
+          h('span.muted.small', [c.data.telefono ? V.phoneInfo(c.data.telefono).display : '', c.data.direccion || '', c.data.email || ''].filter(Boolean).join(' · ')))));
+          list.hidden = !items.length;
+          if (active >= 0) inp.setAttribute('aria-activedescendant', `sg-${k}-${active}`);
+        };
+        const search = debounce(async () => {
+          const q = inp.value.trim();
+          if (Date.now() - filledAt < 1500 || q.replace(/\s/g, '').length < 3) { items = []; close(); return; }
+          try { items = (await api(`/apps/${cfg.app}/records?q=${encodeURIComponent(q.replace(/\s+/g, k === cfg.map.telefono ? '' : ' '))}&size=8`)).rows; active = -1; draw(); } catch { items = []; close(); }
+        }, 250);
+        inp.setAttribute('autocomplete', 'off');
+        inp.addEventListener('input', search);
+        inp.addEventListener('blur', () => setTimeout(close, 150));
+        inp.addEventListener('keydown', (e) => {
+          if (list.hidden) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; draw(); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; draw(); }
+          else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(items[active]); }
+          else if (e.key === 'Escape') { e.stopPropagation(); close(); }
+        });
+      }
+    }
+
     function buildActionButton(b) {
       const allowed = { set_fields: editable, open_url: true, email: !!rec && P.email, print: !!rec, duplicate: P.create }[b.action];
       const btn = h('button.btn.act', { type: 'button', class: 'act-' + (b.color || 'primary'), disabled: !allowed,
@@ -1690,7 +1757,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             return r;
           }
           input = { tagName: 'VALIDATED', get value() { if (!touched) return v || ''; const r = validate(); return r && r.ok ? r.value : txt.value.trim(); },
-            set value(x) { txt.value = x || ''; touched = true; check(); } };
+            set value(x) { txt.value = x || ''; touched = true; const r = validate(); if (r && r.ok) txt.value = (isPhone ? V.phoneInfo(r.value) : V.ibanInfo(r.value)).display; check(); } };
           check();
           inputs[f.key] = input;
           const callBtn = isPhone && v && info.ok ? h('a.btn.icon', { href: 'tel:' + v, title: 'Llamar', 'aria-label': `Llamar al ${info.display}` }, '📞') : null;
@@ -1909,6 +1976,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
       }
       if (transfersOn) { const pane = h('div', { hidden: true }); defs.push({ label: '⇄ Traspasos', pane, load: () => loadTransfers(rec, pane) }); }
+      // registros de otras aplicaciones que enlazan con este (p. ej. los partes de un cliente)
+      if ((meta.related || []).length) { const pane = h('div', { hidden: true }); defs.push({ label: '🔗 Relacionados', pane, load: () => loadRelated(rec, pane) }); }
       if (rec.can.view_history) defs.push({ label: '🕘 Historial', pane: historyPane, load: () => loadHistory(rec, historyPane) });
       if (defs.length > 1) {
         const btns = defs.map((d, i) => h('button', { class: i === 0 ? 'active' : '', onclick: () => switchTab(i) }, d.label));
@@ -1929,6 +1998,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const dueChip = dueF ? h('span.chip.head-chip', { class: dueState(rec, dueF) === 'over' ? 'danger' : 'warn' }, `${dueState(rec, dueF) === 'over' ? '⚠ Vencido' : 'Vence'} ${fmtDate(rec.data[dueF.key])}`) : null;
     const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane] });
     m.el.classList.add('rec-modal');
+    if (editable) attachClientSuggest(m.el);
     // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña
     if (tab && typeof switchTab === 'function') { const i = (rec && meta.children || []).findIndex((c) => c.key === tab); if (i >= 0) switchTab(i + 1); }
     const footer = [];

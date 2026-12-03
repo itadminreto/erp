@@ -214,6 +214,22 @@ Dos tipos de campo que no dejan guardar un dato erróneo (se comprueba al escrib
 Se muestran con la **bandera del país**. Al pasar un campo existente a uno de estos tipos (o con «🔍 Revisar los datos que ya hay» en el campo) se revisan sus datos: los correctos se ponen en
 su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuando alguien los cambie).
 
+## Clientes
+
+La aplicación **Clientes** (nombre, teléfonos, email, dirección, DNI/NIE/CIF, notas) se llena sola desde los partes de **Recados**:
+al guardar un parte se busca el cliente por teléfono (o por nombre) y, si no existe, se crea; si existe, se completan los datos
+que le falten (nunca se cambian). En el formulario, al escribir el **solicitante** o el **teléfono** salen los clientes que coinciden y,
+al elegir uno, se rellenan sus datos. En la ficha del cliente, la pestaña **🔗 Relacionados** muestra todos sus partes.
+Se configura en Apps y campos → Recados → «👤 Guardar clientes automáticamente» (vale para cualquier aplicación).
+
+La pestaña **🔗 Relacionados** aparece en cualquier ficha a la que enlacen otras aplicaciones (p. ej. un vehículo y los recados que lo citan).
+
+## Cambios en bloque y cambio de empresa
+
+- **Selección múltiple** en los listados → **«✎ Cambiar un dato»**: pone el mismo valor en todos (operador, tipo de vehículo, estado…).
+  No se ofrecen los datos únicos de cada registro (matrícula, bastidor, nº de línea, SIM) ni el título. Queda en el historial de cada uno.
+- **«⇆ Otra empresa»** en la ficha: pasa el registro (con sus apartados e historial) a otra empresa y centro; allí recibe su Nº.
+
 ## Campos de otras aplicaciones (sin duplicar datos)
 
 En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app
@@ -250,7 +266,7 @@ se marca el número (AMI `Originate`). Cada llamada queda en la auditoría.
 Issabel aplican el DDI configurado en esa extensión (*Outbound CID*). Si una centralita no lo hace, en Ajustes se puede elegir
 «Forzar un DDI por extensión» y escribir `extensión=DDI` (una por línea).
 
-En la centralita: usuario en `manager.conf` (FreePBX: *Asterisk Manager Users*) con permiso de escritura `originate`, y en `permit`
+La extensión se comprueba en la centralita (al entrar y al cambiarla); si la centralita no responde, se deja pasar. En la centralita: usuario en `manager.conf` (FreePBX: *Asterisk Manager Users*) con permiso de escritura `originate`, y en `permit`
 la IP del servidor del ERP.
 
 ## Autenticación RADIUS

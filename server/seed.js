@@ -150,6 +150,9 @@ async function seed() {
     // Vehículos completa (subapartados, traspasos, informes) desde su plantilla
     await require('./structure').importStructure(require('./templates/vehiculos').VEHICULOS);
 
+    // Clientes (se guardan solos desde Recados)
+    await require('./clientes').ensureClientes();
+
     const apps = await all('SELECT id FROM apps WHERE parent_app_id IS NULL');
     const cols = PERMS.map((p) => 'can_' + p);
     for (const [name, desc, perms] of ROLES) {

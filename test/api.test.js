@@ -1778,3 +1778,43 @@ test('pasar un registro a otra empresa: con sus apartados, Nº nuevo, centro, ú
   const d2 = await admin.call('POST', `/apps/vehiculos/records/${dup.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
   assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: ya existe/);
 });
+
+test('clientes: se guardan solos desde los partes, se enlazan por teléfono o nombre, se completan y salen en Relacionados', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const cli = apps.find((a) => a.key === 'clientes'); const rec = apps.find((a) => a.key === 'recados');
+  assert.ok(cli, 'existe Clientes');
+  const cfg = JSON.parse(rec.client_sync);
+  assert.equal(cfg.app, 'clientes'); assert.equal(cfg.link, 'cliente'); assert.equal(cfg.map.nombre, 'solicitante'); assert.equal(cfg.map.telefono, 'telefono');
+  assert.ok(rec.fields.some((f) => f.key === 'cliente' && f.type === 'link'));
+  const mk = (data, c = ids.c1) => admin.call('POST', '/apps/recados/records', { center_id: c, data: { titulo: 'Parte', ...data } });
+  // nuevo: se crea el cliente
+  const p1 = (await mk({ solicitante: 'Pedro Martínez', telefono: '942 34 25 25', direccion: 'Barrio Adarzo 26' })).body;
+  assert.ok(p1.data.cliente);
+  const c1 = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente}`)).body;
+  assert.equal(c1.data.nombre, 'Pedro Martínez'); assert.equal(c1.data.telefono, '942342525'); assert.equal(c1.data.direccion, 'Barrio Adarzo 26');
+  assert.equal(p1.links.cliente.title, 'Pedro Martínez');
+  // mismo teléfono: el mismo cliente; se completa el email que le faltaba (sin cambiar lo que tenía)
+  const p2 = (await mk({ solicitante: 'P. Martinez', telefono: '942342525', email: 'pedro@correo.es', direccion: 'Otra calle' })).body;
+  assert.equal(p2.data.cliente, p1.data.cliente);
+  const c1b = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente}`)).body.data;
+  assert.equal(c1b.email, 'pedro@correo.es'); assert.equal(c1b.nombre, 'Pedro Martínez'); assert.equal(c1b.direccion, 'Barrio Adarzo 26');
+  // por nombre (sin tildes ni mayúsculas) cuando no hay teléfono
+  const p3 = (await mk({ solicitante: 'Lucía Gómez' })).body;
+  const p4 = (await mk({ solicitante: 'lucía gómez' })).body;
+  assert.equal(p4.data.cliente, p3.data.cliente);
+  // sin nombre ni teléfono no se crea nada
+  assert.ok(!(await mk({ titulo: 'Interno' })).body.data.cliente);
+  // buscar clientes (autocompletar)
+  const s = (await admin.call('GET', '/apps/clientes/records?q=942342&size=8')).body;
+  assert.ok(s.rows.some((x) => x.id === p1.data.cliente));
+  // relacionados: los partes del cliente
+  const rel = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente}/related`)).body;
+  const g = rel.find((x) => x.app_key === 'recados');
+  assert.deepEqual(g.items.map((x) => x.id).sort(), [p1.id, p2.id].sort());
+  assert.ok((await admin.call('GET', '/apps/clientes')).body.related.some((x) => x.app_key === 'recados' && x.field === 'cliente'));
+  // en el historial del cliente
+  const h = (await admin.call('GET', `/apps/clientes/records/${p1.data.cliente}/history`)).body;
+  assert.ok(h.some((x) => /Alta automática desde Recados/.test(x.summary))); assert.ok(h.some((x) => /Datos completados desde Recados: email/.test(x.summary)));
+  // configuración: validación
+  assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { client_sync: { app: 'noexiste', map: {} } })).status, 400);
+});
