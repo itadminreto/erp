@@ -853,3 +853,12 @@ img.flag { flex: none; width: 24px; height: 18px; border-radius: 3px; object-fit
 }
 @media (max-width: 900px) { .fold-btn { display: none; } }
 @media (min-width: 901px) { .nav-collapsed .nav a:not([href="#/avisos"]) .count { display: none; } }
+
+/* ---------- constructor y envío de correos ---------- */
+.mail-fields { max-height: 260px; overflow: auto; }
+.mail-dialog { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; align-items: start; }
+.mail-prev-col { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; }
+iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid var(--border); border-radius: 10px; background: #f3f4f8; }
+@media (max-width: 860px) { .mail-dialog { grid-template-columns: 1fr; } iframe.mail-preview { height: 420px; } }
+.mail-fields .sort-item { padding: 4px 8px; min-height: 0; }
+.mail-fields .sort-item .check { margin: 0; }

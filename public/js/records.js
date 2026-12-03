@@ -1294,6 +1294,67 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         return encode ? encodeURIComponent(v) : v;
       });
     }
+    /**
+     * Revisar el correo antes de enviarlo: destinatarios, asunto, mensaje, adjuntos (el parte, PDF fijos y otros que se añadan)
+     * y la vista previa tal como llegará.
+     */
+    async function sendEmailDialog(b) {
+      const url = `/apps/${key}/records/${rec.id}/action/${b.id}`;
+      const pv = await api(url + '/preview', { method: 'POST', body: {} });
+      const to = h('input', { id: 'ml-to', value: pv.to || '', placeholder: 'cliente@correo.com' });
+      const cc = h('input', { id: 'ml-cc', value: pv.cc || '', placeholder: 'Opcional' });
+      const subject = h('input', { id: 'ml-subject', value: pv.subject || '' });
+      const msg = h('textarea', { id: 'ml-msg', rows: 6, value: pv.message || '' });
+      const parte = h('input', { type: 'checkbox', checked: !!pv.parte });
+      const fixed = pv.files.map((f) => ({ f, cb: h('input', { type: 'checkbox', checked: true }) }));
+      const extra = []; // { name, data, size }
+      const extraBox = h('div.stack', { style: { gap: '4px' } });
+      const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+      const drawExtra = () => clear(extraBox, extra.map((x, i) => h('div.row', { style: { gap: '6px', flexWrap: 'nowrap' } },
+        h('span.grow', `📎 ${x.name}`, h('span.muted.small', ` · ${kb(x.size)}`)), h('button.btn.sm.ghost', { type: 'button', 'aria-label': `Quitar ${x.name}`, onclick: () => { extra.splice(i, 1); drawExtra(); } }, '✕'))));
+      const pick = h('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, hidden: true, onchange: async () => {
+        for (const file of [...pick.files]) {
+          if (!/pdf$/i.test(file.type || file.name)) { toast(`«${file.name}» no es un PDF`, 'error'); continue; }
+          if (file.size > 10 * 1024 * 1024) { toast(`«${file.name}» supera 10 MB`, 'error'); continue; }
+          if (extra.length >= 5) { toast('Máximo 5 PDF añadidos', 'error'); break; }
+          extra.push({ name: file.name, size: file.size, data: await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(file); }) });
+        }
+        pick.value = ''; drawExtra();
+      } });
+      const frame = h('iframe.mail-preview', { title: 'Vista previa del correo', sandbox: '' });
+      const showPreview = (p) => { frame.srcdoc = p.html || `<pre style="font:14px/1.5 sans-serif;white-space:pre-wrap;padding:16px">${esc(p.text || '')}</pre>`; };
+      showPreview(pv);
+      const refresh = debounce(async () => {
+        try { showPreview(await api(url + '/preview', { method: 'POST', body: { to: to.value, cc: cc.value, subject: subject.value, message: msg.value } })); } catch { /* se queda la anterior */ }
+      }, 500);
+      [subject, msg].forEach((el) => el.addEventListener('input', refresh));
+      const fld = (l, el) => h('div.field', h('label', { for: el.id }, l), el);
+      const sendBtn = h('button.btn.primary', { onclick: async () => {
+        if (!to.value.trim()) return toast('Indica a quién se envía', 'error');
+        sendBtn.disabled = true;
+        try {
+          const body = { to: to.value, cc: cc.value, subject: subject.value, message: msg.value, include_parte: parte.checked,
+            files: fixed.filter((x) => x.cb.checked).map((x) => x.f.id), extra: extra.map(({ name, data }) => ({ name, data })) };
+          if (pv.parte && parte.checked) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(parteDoc(rec))); }
+          const r = await api(url, { method: 'POST', body });
+          toast(`✉️ Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.length} PDF` : ''}`, 'ok');
+          announce(`Correo enviado a ${r.to}`);
+          dm.close();
+        } catch (e) { toastErr(e); sendBtn.disabled = false; }
+      } }, '✉️ Enviar');
+      const dm = modal({ title: `✉️ ${b.label}`, size: 'lg',
+        content: h('div.mail-dialog',
+          h('div.stack',
+            fld('Para', to), fld('Con copia (CC)', cc), fld('Asunto', subject), fld('Mensaje', msg),
+            h('div.field', h('label', 'Adjuntos'),
+              pv.parte ? h('label.check', parte, `📕 Parte en PDF (${pv.parte})`) : null,
+              fixed.map((x) => h('label.check', x.cb, `📕 ${x.f.name}`)),
+              extraBox,
+              h('div', h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '📎 Añadir PDF'), pick))),
+          h('div.mail-prev-col', h('div.muted.small', 'Así lo recibirá:'), frame)),
+        footer: [h('div.muted.small', 'Las respuestas llegarán a tu correo.'), h('div.spacer'), h('button.btn', { onclick: () => dm.close() }, 'Cancelar'), sendBtn] });
+    }
+
     function buildActionButton(b) {
       const allowed = { set_fields: editable, open_url: true, email: !!rec && P.email, print: !!rec, duplicate: P.create }[b.action];
       const btn = h('button.btn.act', { type: 'button', class: 'act-' + (b.color || 'primary'), disabled: !allowed,
@@ -1312,10 +1373,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (/^https?:/i.test(url)) window.open(url, '_blank', 'noopener'); else location.href = url;
           } else if (b.action === 'email') {
             btn.disabled = true;
+            if (b.review !== false) { await sendEmailDialog(b); return; }
             const body = {};
             if (b.attach_pdf !== false) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(parteDoc(rec))); }
             const r = await api(`/apps/${key}/records/${rec.id}/action/${b.id}`, { method: 'POST', body });
-            toast(`Correo enviado a ${r.to}${body.pdf ? ' con el parte en PDF' : ''}`, 'ok');
+            toast(`Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.join(', ')}` : ''}`, 'ok');
           } else if (b.action === 'print') {
             printRecord(rec);
           } else if (b.action === 'duplicate') {

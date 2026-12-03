@@ -263,6 +263,17 @@ En el servidor RADIUS hay que dar de alta el ERP como cliente (su IP y el mismo 
 Los usuarios siguen existiendo en el ERP (roles, centros); en su ficha se puede indicar un **Usuario RADIUS** distinto
 o **«Siempre contraseña local»**. El **super admin** siempre puede entrar con su contraseña local.
 
+## Enviar por correo (constructor de envío)
+
+En **Apps y campos → 🎨 Diseñar formulario → ＋ Añadir botón → «Enviar por correo»** se monta el correo:
+destinatarios (email de un campo y/o fijos), **copia (CC)**, asunto con `{campos}`, **aspecto** (profesional con el logo de la empresa,
+los datos en una tabla y la firma; o texto sencillo), **saludo**, **qué datos se envían y en qué orden** (arrastrando; los vacíos se pueden
+omitir), **despedida** y **PDF adjuntos**: el parte del registro, y **PDF fijos** subidos en el propio botón (condiciones, folleto…).
+
+Con «Revisar antes de enviar», al pulsar el botón se abre una ventana para cambiar destinatarios, asunto y mensaje, marcar o desmarcar
+adjuntos, **añadir otro PDF** desde el ordenador y ver **la vista previa** tal como llegará. Las respuestas van al correo de quien lo envía,
+y cada envío queda en el historial del registro.
+
 ## Imprimir e informes
 
 **Informes numéricos.** Al crear un informe (Apps y campos → Informes, o «Imprimir → Elegir campos») se elige el tipo:

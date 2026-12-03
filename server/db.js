@@ -511,6 +511,11 @@ async function init() {
   // avisos de vencimiento: de qué regla y fecha son (para poder finalizarlos desde la campana)
   await pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS rule_id INT NULL');
   await pool.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS due VARCHAR(10) NULL');
+  // PDF fijos de cada aplicación (p. ej. condiciones del servicio) para adjuntarlos a los correos
+  await pool.query(`CREATE TABLE IF NOT EXISTS app_files (
+    id INT AUTO_INCREMENT PRIMARY KEY, app_id INT NOT NULL, name VARCHAR(200) NOT NULL, mime VARCHAR(100) NOT NULL, size INT NOT NULL,
+    data LONGBLOB NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, deleted_at DATETIME NULL, KEY ix_app_files_app (app_id)
+  )`);
   // vencimientos marcados como hechos (y avisos anteriores a guardar la regla y la fecha: se completan con lo enviado) (dejan de salir y de avisar; si la fecha cambia, vuelve a contar la nueva)
   await pool.query(`CREATE TABLE IF NOT EXISTS due_done (
     rule_id INT NOT NULL, record_id INT NOT NULL, due VARCHAR(10) NOT NULL,
@@ -680,7 +685,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files'];
 
 const close = () => pool.end();
 

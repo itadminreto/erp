@@ -1608,3 +1608,64 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
     pbx.close();
   }
 });
+
+test('constructor de envío: campos elegidos, correo profesional, CC, PDF fijos y añadidos, revisión', async () => {
+  const { SMTPServer } = require('smtp-server');
+  const { simpleParser } = require('mailparser');
+  const received = [];
+  const smtp = new SMTPServer({ authOptional: true, disabledCommands: ['STARTTLS'], onData(stream, s, cb) { simpleParser(stream).then((m) => { received.push(m); cb(); }, cb); } });
+  await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
+  const pdf = (t) => 'data:application/pdf;base64,' + Buffer.from(`%PDF-1.4\n% ${t}\n%%EOF`).toString('base64');
+  try {
+    await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(smtp.server.address().port), smtp_user: '', smtp_from: 'partes@test.com', smtp_secure: '0' });
+    const apps = (await admin.call('GET', '/admin/apps')).body;
+    const rec = apps.find((a) => a.key === 'recados');
+    // PDF fijo de la aplicación
+    assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/files`, { name: 'x.pdf', data: 'data:text/html;base64,PGI+' })).status, 400);
+    const fx = (await admin.call('POST', `/admin/apps/${rec.id}/files`, { name: 'Condiciones del servicio.pdf', data: pdf('condiciones') })).body;
+    assert.ok(fx.id);
+    const items = rec.fields.map((f) => f.key);
+    const bad = await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'mx', label: 'X', action: 'email', to_fixed: 'a@b.com', cc_fixed: 'no-es-email' } }] });
+    assert.equal(bad.status, 400);
+    const d = await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items,
+      { button: { id: 'mailpro', label: 'Enviar al cliente', action: 'email', to_fixed: 'cliente@test.com', cc_fixed: 'oficina@test.com', subject: 'Trabajo Nº {numero}: {titulo}',
+        body: 'Buenos días:\n\nLe enviamos el trabajo {titulo}.', outro: 'Un saludo.', style: 'pro', fields: ['titulo', 'descripcion', 'password_no', 'estado'], skip_empty: true,
+        attach_pdf: true, files: [{ id: fx.id, name: 'Condiciones del servicio.pdf' }], review: true } }] });
+    assert.equal(d.status, 200, JSON.stringify(d.body));
+    const r = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Cambio de caldera', estado: 'Pendiente' } })).body;
+    // vista previa: lo que se enviará
+    const pv = (await admin.call('POST', `/apps/recados/records/${r.id}/action/mailpro/preview`, {})).body;
+    assert.equal(pv.to, 'cliente@test.com'); assert.equal(pv.cc, 'oficina@test.com'); assert.equal(pv.subject, `Trabajo Nº ${r.number}: Cambio de caldera`);
+    assert.match(pv.html, /<table/); assert.match(pv.html, /Cambio de caldera/); assert.match(pv.html, /Pendiente/);
+    assert.ok(!/Descripci/.test(pv.html), 'los vacíos no salen'); assert.ok(!/Solicitante/.test(pv.html), 'solo los campos elegidos');
+    assert.deepEqual(pv.files.map((f) => f.name), ['Condiciones del servicio.pdf']); assert.equal(pv.parte, `Recados_${r.number}.pdf`);
+    // envío revisado: otro destinatario, mensaje cambiado, sin el parte, con el PDF fijo y uno añadido
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailpro`, { to: 'mal@', include_parte: false })).status, 400);
+    const s = await admin.call('POST', `/apps/recados/records/${r.id}/action/mailpro`, {
+      to: 'otro@test.com', message: 'Hola Ana:\n\nAdjunto el presupuesto.', include_parte: false, files: [fx.id], extra: [{ name: 'Presupuesto.pdf', data: pdf('presupuesto') }] });
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+    assert.deepEqual(s.body.attachments, ['Condiciones del servicio.pdf', 'Presupuesto.pdf']);
+    await new Promise((ok) => setTimeout(ok, 300));
+    const m = received.pop();
+    assert.equal(m.to.text, 'otro@test.com'); assert.equal(m.cc.text, 'oficina@test.com');
+    assert.equal(m.replyTo.value[0].address, 'admin@erp.local', 'las respuestas van a quien lo envía');
+    assert.match(m.html, /Hola Ana:<br><br>Adjunto el presupuesto\./); assert.match(m.html, /Un saludo\./);
+    assert.match(m.text, /Título: Cambio de caldera/);
+    assert.deepEqual(m.attachments.map((a) => a.filename), ['Condiciones del servicio.pdf', 'Presupuesto.pdf']);
+    // con el parte
+    await admin.call('POST', `/apps/recados/records/${r.id}/action/mailpro`, { pdf: Buffer.from('%PDF-1.4\n%%EOF').toString('base64'), files: [] });
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.deepEqual(received.pop().attachments.map((a) => a.filename), [`Recados_${r.number}.pdf`]);
+    // texto sencillo
+    const items2 = [...items, { button: { id: 'mailtxt', label: 'Texto', action: 'email', to_fixed: 'a@test.com', style: 'plain', fields: ['titulo'], attach_pdf: false } }];
+    await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: items2 });
+    await admin.call('POST', `/apps/recados/records/${r.id}/action/mailtxt`, {});
+    await new Promise((ok) => setTimeout(ok, 300));
+    const t = received.pop(); assert.equal(t.html, false); assert.match(t.text, /Título: Cambio de caldera/);
+    await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
+    assert.equal((await admin.call('DELETE', `/admin/app-files/${fx.id}`)).status, 200);
+  } finally {
+    await admin.call('PUT', '/admin/settings', { smtp_host: '' });
+    await new Promise((ok) => smtp.close(ok));
+  }
+});

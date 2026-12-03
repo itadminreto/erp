@@ -571,6 +571,31 @@ router.put('/rules/:id', wrap(async (req, res) => {
   await audit(req, { entity: 'apps', entityId: r.app_id, action: 'update', summary: `Aviso automático «${d.name}» modificado` });
   res.json({ ok: true });
 }));
+// ---------- PDF fijos de una aplicación (para adjuntar en los correos) ----------
+router.get('/apps/:id/files', wrap(async (req, res) => {
+  res.json(await all('SELECT id, name, mime, size, created_at FROM app_files WHERE app_id = ? AND deleted_at IS NULL ORDER BY name', Number(req.params.id)));
+}));
+router.post('/apps/:id/files', wrap(async (req, res) => {
+  const app = await get('SELECT id, name FROM apps WHERE id = ?', Number(req.params.id));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  const b = req.body || {};
+  const m = String(b.data || '').match(/^data:application\/pdf;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw httpError(400, 'Solo se admiten PDF');
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.subarray(0, 5).toString() !== '%PDF-') throw httpError(400, 'El fichero no es un PDF válido');
+  if (buf.length > 10 * 1024 * 1024) throw httpError(400, 'El PDF supera 10 MB');
+  const name = String(b.name || 'documento.pdf').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 200);
+  const id = Number((await run('INSERT INTO app_files (app_id, name, mime, size, data) VALUES (?,?,?,?,?)', app.id, name, 'application/pdf', buf.length, buf)).lastInsertRowid);
+  await audit(req, { entity: 'apps', entityId: app.id, appId: app.id, action: 'update', summary: `PDF para correos subido en ${app.name}: ${name}` });
+  res.status(201).json({ id, name, size: buf.length });
+}));
+router.delete('/app-files/:id', wrap(async (req, res) => {
+  const f = await get('SELECT * FROM app_files WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
+  if (!f) throw httpError(404, 'No encontrado');
+  await run('UPDATE app_files SET deleted_at = UTC_TIMESTAMP() WHERE id = ?', f.id);
+  await audit(req, { entity: 'apps', entityId: f.app_id, appId: f.app_id, action: 'update', summary: `PDF para correos retirado: ${f.name}` });
+  res.json({ ok: true });
+}));
 // revisar ahora los avisos por fecha (también se hace solo cada hora)
 router.post('/date-rules/run', wrap(async (req, res) => res.json({ sent: await require('../notify').runDateRules() })));
 router.delete('/rules/:id', wrap(async (req, res) => {
@@ -699,6 +724,15 @@ function cleanButton(b, byKey) {
     out.subject = str(b.subject, 200) || '{app} Nº {numero}';
     out.body = String(b.body ?? '').slice(0, 4000);
     out.attach_pdf = b.attach_pdf !== false; // adjuntar el parte en PDF (por defecto sí)
+    // constructor del correo
+    out.cc_fixed = str(b.cc_fixed, 300).split(/[,;\s]+/).filter(Boolean).join(', ');
+    if (out.cc_fixed && !out.cc_fixed.split(', ').every((e) => EMAIL_RE.test(e))) throw httpError(400, `Botón «${out.label}»: hay un email de copia no válido`);
+    out.style = b.style === 'plain' ? 'plain' : 'pro';
+    if (b.outro !== undefined) out.outro = String(b.outro ?? '').slice(0, 2000);
+    if (Array.isArray(b.fields)) out.fields = b.fields.map(String).filter((k, i, arr) => byKey[k] && !['password', 'signature', 'image', 'file'].includes(byKey[k].type) && arr.indexOf(k) === i).slice(0, 60);
+    out.skip_empty = b.skip_empty !== false;
+    out.review = b.review !== false;
+    out.files = (Array.isArray(b.files) ? b.files : []).slice(0, 10).map((x) => ({ id: Number(x.id || x), name: str(x.name, 200) })).filter((x) => x.id);
   }
   return out;
 }

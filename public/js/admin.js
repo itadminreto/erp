@@ -1041,7 +1041,38 @@ export async function renderFormDesigner(root, appId) {
       const toFixed = h('input', { value: b.to_fixed || '', placeholder: 'jefe@empresa.com, oficina@empresa.com' });
       const subject = h('input', { value: b.subject || '{app} Nº {numero}' });
       const attachPdf = h('input', { type: 'checkbox', checked: b.attach_pdf !== false });
-      const body = h('textarea', { value: b.body || '', placeholder: 'Vacío = se envían todos los datos del registro.\nEj.: Hola, el trabajo {numero} ({titulo}) está terminado.' });
+      const body = h('textarea', { rows: 4, value: b.body !== undefined ? b.body : 'Buenos días:\n\nLe enviamos los datos del trabajo Nº {numero}.', placeholder: 'Buenos días:\n\nLe enviamos los datos del trabajo Nº {numero}.' });
+      // constructor del correo: estilo, campos que se envían (en orden), despedida, copia, PDF fijos y revisión antes de enviar
+      const style = h('select', h('option', { value: 'pro', selected: b.style !== 'plain' }, 'Profesional (con el logo y los datos en una tabla)'), h('option', { value: 'plain', selected: b.style === 'plain' }, 'Texto sencillo'));
+      const outro = h('textarea', { rows: 3, value: b.outro !== undefined ? b.outro : 'Quedamos a su disposición para cualquier consulta.\n\nUn cordial saludo.' });
+      const ccFixed = h('input', { value: b.cc_fixed || '', placeholder: 'Opcional: oficina@empresa.com' });
+      const usable = fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
+      const chosen = Array.isArray(b.fields) ? b.fields : (b.body ? [] : usable.map((f) => f.key));
+      const order = [...chosen.filter((k) => usable.some((f) => f.key === k)), ...usable.map((f) => f.key).filter((k) => !chosen.includes(k))];
+      const fieldList = h('div.sort-list.mail-fields', order.map((k) => h('div.sort-item', { dataset: { k } }, h('span.grip', '⋮⋮'),
+        h('label.check.grow', h('input', { type: 'checkbox', checked: chosen.includes(k) }), usable.find((f) => f.key === k).label))));
+      sortable(fieldList, { handle: '.grip' });
+      const skipEmpty = h('input', { type: 'checkbox', checked: b.skip_empty !== false });
+      const review = h('input', { type: 'checkbox', checked: b.review !== false });
+      // PDF fijos de la aplicación (se suben aquí una vez y se marcan en cada botón)
+      let appFiles = []; const fileSel = new Set((b.files || []).map((x) => Number(x.id || x)));
+      const filesBox = h('div.stack', { style: { gap: '4px' } });
+      const drawFiles = () => clear(filesBox, appFiles.length ? appFiles.map((x) => h('div.row', { style: { gap: '6px', flexWrap: 'nowrap' } },
+        h('label.check.grow', h('input', { type: 'checkbox', checked: fileSel.has(x.id), onchange: (e) => { e.target.checked ? fileSel.add(x.id) : fileSel.delete(x.id); } }), `📕 ${x.name}`, h('span.muted.small', ` · ${Math.max(1, Math.round(x.size / 1024))} KB`)),
+        h('button.btn.sm.ghost', { type: 'button', title: 'Quitar este PDF de la aplicación', onclick: async () => {
+          if (!(await confirmDlg(`¿Quitar «${x.name}» de los PDF de ${app.name}?`, { danger: true }))) return;
+          await api(`/admin/app-files/${x.id}`, { method: 'DELETE' }).catch(toastErr); fileSel.delete(x.id); loadFiles();
+        } }, '🗑'))) : h('p.muted.small', 'Todavía no hay PDF. Sube, por ejemplo, las condiciones del servicio o el folleto.'));
+      const loadFiles = async () => { appFiles = await api(`/admin/apps/${app.id}/files`).catch(() => []); drawFiles(); };
+      const up = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true, onchange: async () => {
+        for (const file of [...up.files]) {
+          if (file.size > 10 * 1024 * 1024) { toast(`«${file.name}» supera 10 MB`, 'error'); continue; }
+          const data = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(file); });
+          try { const r = await api(`/admin/apps/${app.id}/files`, { method: 'POST', body: { name: file.name, data } }); fileSel.add(r.id); } catch (e) { toastErr(e); }
+        }
+        up.value = ''; loadFiles();
+      } });
+      loadFiles();
       // condición
       const cField = h('select', fieldOpts(() => true, '— Mostrar siempre —')); cField.value = b.condition ? b.condition.field : '';
       const cOp = h('select', [['eq', 'es igual a'], ['ne', 'es distinto de'], ['empty', 'está vacío'], ['filled', 'tiene valor']].map(([k, l]) => h('option', { value: k, selected: b.condition && b.condition.op === k }, l)));
@@ -1051,9 +1082,24 @@ export async function renderFormDesigner(root, appId) {
       const blocks = {
         set_fields: h('div.stack', h('label.small.muted', 'Campos que rellena'), setsBox, h('div', h('button.btn.sm', { type: 'button', onclick: () => addSet() }, '＋ Otro campo')), h('label.check', save, 'Guardar el registro después')),
         open_url: h('div.stack', h('div.field', h('label', 'Enlace'), url), presets),
-        email: h('div.stack', h('div.two-col', h('div.field', h('label', 'Enviar al email del campo'), toField), h('div.field', h('label', 'y/o a estas direcciones'), toFixed)),
-          h('div.field', h('label', 'Asunto'), subject), h('div.field', h('label', 'Texto'), body),
-          h('label.check', attachPdf, 'Adjuntar el parte en PDF (igual que el impreso)'), h('p.help', 'Necesita el correo saliente (SMTP) configurado en Ajustes.')),
+        email: h('div.stack.mail-builder',
+          h('div.two-col', h('div.field', h('label', 'Enviar al email del campo'), toField), h('div.field', h('label', 'y/o a estas direcciones'), toFixed)),
+          h('div.field', h('label', 'Con copia (CC)'), ccFixed),
+          h('div.field', h('label', 'Asunto'), subject),
+          h('div.field', h('label', 'Aspecto del correo'), style),
+          h('div.field', h('label', 'Saludo y presentación'), body),
+          h('div.field', h('label', 'Datos que se envían (marca y ordena arrastrando ⋮⋮)'),
+            h('div.row', { style: { gap: '6px', marginBottom: '4px' } },
+              h('button.btn.sm', { type: 'button', onclick: () => fieldList.querySelectorAll('input').forEach((i) => { i.checked = true; }) }, 'Todos'),
+              h('button.btn.sm', { type: 'button', onclick: () => fieldList.querySelectorAll('input').forEach((i) => { i.checked = false; }) }, 'Ninguno')),
+            fieldList, h('label.check', skipEmpty, 'No incluir los datos que estén vacíos')),
+          h('div.field', h('label', 'Despedida'), outro),
+          h('div.field', h('label', 'PDF adjuntos'),
+            h('label.check', attachPdf, 'El parte del registro en PDF (igual que el impreso)'),
+            h('div.muted.small', { style: { margin: '6px 0 2px' } }, `PDF fijos de ${app.name}:`), filesBox,
+            h('div', h('button.btn.sm', { type: 'button', onclick: () => up.click() }, '📎 Subir PDF'), up)),
+          h('label.check', review, 'Revisar antes de enviar (permite cambiar destinatarios, asunto y texto, ver el correo y añadir otro PDF)'),
+          h('p.help', 'Necesita el correo saliente (SMTP) configurado en Ajustes. Las respuestas llegan al correo de quien lo envía.')),
         print: h('p.muted', 'Imprime el parte del registro (debe estar guardado).'),
         duplicate: h('p.muted', 'Abre un registro nuevo con los mismos datos (sin fotos, firmas ni contraseñas).'),
       };
@@ -1077,6 +1123,9 @@ export async function renderFormDesigner(root, appId) {
           if (action.value === 'email' && !toField.value && !toFixed.value.trim()) return toast('Indica a quién se envía', 'error');
           Object.assign(b, { label: label.value.trim(), icon: icon.value.trim(), color: color.value, action: action.value, confirm: confirmTxt.value.trim(),
             sets, save: save.checked, url: url.value.trim(), to_field: toField.value, to_fixed: toFixed.value.trim(), subject: subject.value, body: body.value, attach_pdf: attachPdf.checked,
+            cc_fixed: ccFixed.value.trim(), style: style.value, outro: outro.value, skip_empty: skipEmpty.checked, review: review.checked,
+            fields: action.value === 'email' ? [...fieldList.children].filter((el) => el.querySelector('input').checked).map((el) => el.dataset.k) : b.fields,
+            files: action.value === 'email' ? [...fileSel].filter((id) => appFiles.some((x) => x.id === id)).map((id) => ({ id, name: appFiles.find((x) => x.id === id).name })) : b.files,
             condition: cField.value ? { field: cField.value, op: cOp.value, value: cVal.value } : undefined });
           accepted = true; m.close();
         } }, 'Aceptar')],

@@ -1070,34 +1070,130 @@ async function renderTemplate(req, rec, tpl) {
   for (const f of req.fields) if (f.type !== 'password') vars[f.key] = toText(f, data[f.key], users, groups, centers, links);
   return String(tpl || '').replace(/\{([a-z0-9_]+)\}/g, (m, k) => (k in vars ? String(vars[k] ?? '') : m));
 }
-router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
-  const rec = await getRecord(req, req.params.id);
+// ---------- correo con diseño profesional (botón «Enviar por correo» del formulario) ----------
+const escH = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+const emailList = (v) => String(v || '').split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+/** Botón de correo del diseño del formulario. */
+function emailButton(req) {
   let layout = {};
   try { layout = req.appDef.form_layout ? JSON.parse(req.appDef.form_layout) : {}; } catch { layout = {}; }
   const item = (layout.items || []).find((x) => x && x.button && x.button.id === req.params.bid);
   if (!item || item.button.action !== 'email') throw httpError(404, 'Acción no encontrada');
-  if (!can(req.grants, 'email', req.user, rec)) throw httpError(403, 'Tu rol no tiene permiso para enviar por correo en esta aplicación');
-  const b = item.button;
+  return item.button;
+}
+/**
+ * Prepara el correo de un registro según el botón: destinatarios, asunto, mensaje, tabla con los campos elegidos,
+ * HTML profesional (logo, datos, firma) y texto alternativo. `ov`: lo que el usuario cambia al revisarlo.
+ */
+async function buildEmail(req, rec, b, ov = {}) {
   const data = JSON.parse(rec.data || '{}');
-  const to = [b.to_field ? data[b.to_field] : '', b.to_fixed].filter(Boolean).join(', ');
-  if (!to) throw httpError(400, 'El registro no tiene email de destino');
-  const subject = await renderTemplate(req, rec, b.subject);
-  const body = (await renderTemplate(req, rec, b.body))
-    || req.fields.filter((f) => !['password', 'signature', 'image'].includes(f.type))
-      .map((f) => `${f.label}: ${toText(f, data[f.key], {}) || '—'}`).join('\n');
-  // PDF del parte generado en el navegador con el mismo diseño que la impresión
-  const attachments = [];
-  const pdf = (req.body || {}).pdf;
-  if (b.attach_pdf !== false && pdf) {
-    const buf = Buffer.from(String(pdf).replace(/^data:application\/pdf;base64,/, ''), 'base64');
-    if (buf.subarray(0, 5).toString() !== '%PDF-' || buf.length > 15 * 1024 * 1024) throw httpError(400, 'El PDF del parte no es válido');
-    const fname = `${req.appDef.name}_${rec.number}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
-    attachments.push({ filename: fname, content: buf, contentType: 'application/pdf' });
+  const company = req.companyId ? await get('SELECT name, cif, address, phone, email, logo FROM companies WHERE id = ?', req.companyId) : null;
+  const appName = await require('../mailer').getSetting('app_name').catch(() => '') || 'Gestión de Aplicaciones';
+  const to = ov.to !== undefined ? ov.to : [b.to_field ? data[b.to_field] : '', b.to_fixed].filter(Boolean).join(', ');
+  const cc = ov.cc !== undefined ? ov.cc : (b.cc_fixed || '');
+  const subject = ov.subject !== undefined ? String(ov.subject) : await renderTemplate(req, rec, b.subject || '{app} Nº {numero}');
+  const defIntro = b.body !== undefined && b.body !== '' ? b.body : `Buenos días:\n\nLe enviamos los datos de ${req.appDef.name.toLowerCase().replace(/s$/, '')} Nº {numero}.`;
+  const message = ov.message !== undefined ? String(ov.message) : await renderTemplate(req, rec, defIntro);
+  const outro = await renderTemplate(req, rec, b.outro !== undefined ? b.outro : 'Quedamos a su disposición para cualquier consulta.\n\nUn cordial saludo.');
+  // campos: los elegidos (en ese orden); los antiguos botones con texto propio no llevaban tabla
+  const usable = req.fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
+  const keys = Array.isArray(b.fields) ? b.fields : (b.body ? [] : usable.map((f) => f.key));
+  const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
+  const groups = await groupsMap(req.companyId);
+  const centers = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
+  const links = await resolveLinks(req, [rec]);
+  const rows = [];
+  if (b.show_number !== false && keys.length) rows.push(['Nº', String(rec.number)]);
+  for (const k of keys) {
+    const f = usable.find((x) => x.key === k); if (!f) continue;
+    const v = toText(f, data[k], users, groups, centers, links);
+    if ((v === '' || v === null || v === undefined) && b.skip_empty !== false) continue;
+    rows.push([f.label, f.type === 'date' ? String(v).split('-').reverse().join('/') : f.type === 'datetime' ? String(v).replace(/^(\d{4})-(\d{2})-(\d{2})T?/, '$3/$2/$1 ') : String(v ?? '')]);
   }
-  await sendMail({ to, subject, text: body, attachments });
+  const color = /^#[0-9a-f]{6}$/i.test(req.appDef.color || '') ? req.appDef.color : '#4f46e5';
+  const logo = company && company.logo && company.logo.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/);
+  const nl2br = (t) => escH(t).replace(/\r?\n/g, '<br>');
+  const sender = [req.user.name, company ? company.name : ''].filter(Boolean);
+  const contact = company ? [company.phone, company.email, company.address].filter(Boolean).join(' · ') : '';
+  const plain = b.style === 'plain';
+  const html = plain ? null : `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
+<body style="margin:0;padding:0;background:#f3f4f8;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#1c2233">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f8;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e3e6ee">
+<tr><td style="height:5px;background:${color}"></td></tr>
+<tr><td style="padding:22px 28px 6px">
+  <table role="presentation" width="100%"><tr>
+    <td style="vertical-align:middle">${logo ? `<img src="cid:logo@erp" alt="${escH(company.name)}" style="max-height:48px;max-width:180px;display:block">` : `<div style="font-size:18px;font-weight:700">${escH(company ? company.name : appName)}</div>`}</td>
+    <td style="text-align:right;vertical-align:middle;font-size:12px;color:#6b7386">${escH(req.appDef.name)}<br><b style="font-size:15px;color:#1c2233">Nº ${escH(rec.number)}</b></td>
+  </tr></table>
+</td></tr>
+<tr><td style="padding:10px 28px 0"><h1 style="margin:0;font-size:19px;line-height:1.3;color:#1c2233">${escH(subject)}</h1></td></tr>
+<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">${nl2br(message)}</td></tr>
+${rows.length ? `<tr><td style="padding:10px 28px 4px">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13.5px;border:1px solid #e3e6ee;border-radius:8px">
+  ${rows.map(([l, v], i) => `<tr style="background:${i % 2 ? '#ffffff' : '#f8f9fc'}"><td style="padding:9px 12px;color:#6b7386;width:38%;vertical-align:top;border-bottom:1px solid #eef0f4">${escH(l)}</td><td style="padding:9px 12px;font-weight:600;vertical-align:top;border-bottom:1px solid #eef0f4">${nl2br(v)}</td></tr>`).join('')}
+  </table></td></tr>` : ''}
+${outro ? `<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">${nl2br(outro)}</td></tr>` : ''}
+<tr><td style="padding:14px 28px 22px;font-size:13px;line-height:1.5;color:#1c2233"><b>${escH(sender[0] || '')}</b>${sender[1] ? `<br><span style="color:#6b7386">${escH(sender[1])}</span>` : ''}${contact ? `<br><span style="color:#6b7386">${escH(contact)}</span>` : ''}</td></tr>
+<tr><td style="padding:12px 28px;background:#f8f9fc;border-top:1px solid #eef0f4;font-size:11px;color:#8a91a3">Mensaje enviado desde ${escH(appName)}${company && company.cif ? ` · ${escH(company.name)} · CIF ${escH(company.cif)}` : ''}.</td></tr>
+</table></td></tr></table></body></html>`;
+  const text = [message, rows.length ? rows.map(([l, v]) => `${l}: ${v}`).join('\n') : '', outro, [sender.join(' · '), contact].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  const files = Array.isArray(b.files) && b.files.length
+    ? await all(`SELECT id, name, size FROM app_files WHERE app_id = ? AND deleted_at IS NULL AND id IN (${b.files.map(() => '?').join(',')})`, req.appDef.id, ...b.files.map((x) => Number(x.id || x)))
+    : [];
+  const parteName = `${req.appDef.name}_${rec.number}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
+  return { to, cc, subject, message, html, text, files, parte: b.attach_pdf !== false ? parteName : null, logo, rows };
+}
+/** Vista previa del correo (para revisarlo antes de enviarlo). */
+router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  const b = emailButton(req);
+  if (!can(req.grants, 'email', req.user, rec)) throw httpError(403, 'Tu rol no tiene permiso para enviar por correo en esta aplicación');
+  const e = await buildEmail(req, rec, b, req.body || {});
+  // en la vista previa el logo va incrustado (en el correo, como imagen adjunta)
+  const html = e.html && e.logo ? e.html.replace('cid:logo@erp', `data:${e.logo[1]};base64,${e.logo[2]}`) : e.html;
+  res.json({ to: e.to, cc: e.cc, subject: e.subject, message: e.message, html, text: e.text, files: e.files, parte: e.parte, review: b.review !== false });
+}));
+router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  const b = emailButton(req);
+  if (!can(req.grants, 'email', req.user, rec)) throw httpError(403, 'Tu rol no tiene permiso para enviar por correo en esta aplicación');
+  const body = req.body || {};
+  const ov = {};
+  // al revisarlo se pueden cambiar destinatarios, asunto y mensaje
+  for (const k of ['to', 'cc', 'subject', 'message']) if (typeof body[k] === 'string') ov[k] = body[k].slice(0, k === 'message' ? 5000 : 500);
+  const e = await buildEmail(req, rec, b, ov);
+  const to = emailList(e.to); const cc = emailList(e.cc);
+  if (!to.length) throw httpError(400, 'El registro no tiene email de destino');
+  const bad = [...to, ...cc].find((x) => !EMAIL_RE.test(x));
+  if (bad) throw httpError(400, `Dirección de correo no válida: ${bad}`);
+  if (to.length + cc.length > 20) throw httpError(400, 'Demasiados destinatarios (máx. 20)');
+  const attachments = [];
+  const pdfOf = (b64, what) => {
+    const buf = Buffer.from(String(b64 || '').replace(/^data:application\/pdf;base64,/, ''), 'base64');
+    if (buf.subarray(0, 5).toString() !== '%PDF-' || buf.length > 15 * 1024 * 1024) throw httpError(400, `${what} no es un PDF válido (o supera 15 MB)`);
+    return buf;
+  };
+  // 1) el parte en PDF (generado en el navegador con el diseño de la impresión)
+  if (e.parte && body.pdf && body.include_parte !== false) attachments.push({ filename: e.parte, content: pdfOf(body.pdf, 'El parte'), contentType: 'application/pdf' });
+  // 2) PDF fijos del botón (los que el usuario deja marcados)
+  const keep = Array.isArray(body.files) ? body.files.map(Number) : e.files.map((f) => f.id);
+  for (const f of e.files.filter((x) => keep.includes(x.id))) {
+    const row = await get('SELECT name, data FROM app_files WHERE id = ?', f.id);
+    attachments.push({ filename: row.name, content: row.data, contentType: 'application/pdf' });
+  }
+  // 3) PDF añadidos en el momento
+  for (const x of (Array.isArray(body.extra) ? body.extra : []).slice(0, 5)) {
+    attachments.push({ filename: String(x.name || 'documento.pdf').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 200), content: pdfOf(x.data, `«${x.name}»`), contentType: 'application/pdf' });
+  }
+  if (attachments.reduce((a, x) => a + x.content.length, 0) > 20 * 1024 * 1024) throw httpError(400, 'Los adjuntos superan 20 MB en total');
+  if (e.html && e.logo) attachments.push({ filename: 'logo', content: Buffer.from(e.logo[2], 'base64'), contentType: e.logo[1], cid: 'logo@erp' });
+  await sendMail({ to: to.join(', '), cc: cc.join(', '), replyTo: req.user.email, subject: e.subject, text: e.text, html: e.html, attachments });
+  const pdfs = attachments.filter((a) => !a.cid).map((a) => a.filename);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'email', appId: req.appDef.id, companyId: req.companyId,
-    summary: `Correo «${b.label}» enviado a ${to}${attachments.length ? ` con el parte en PDF (${attachments[0].filename})` : ''}` });
-  res.json({ ok: true, to });
+    summary: `Correo «${b.label}» enviado a ${to.join(', ')}${cc.length ? ` (CC ${cc.join(', ')})` : ''}${pdfs.length ? ` con ${pdfs.length} PDF (${pdfs.join(', ')})` : ''}` });
+  res.json({ ok: true, to: to.join(', '), attachments: pdfs });
 }));
 
 // ---------- historial ----------
