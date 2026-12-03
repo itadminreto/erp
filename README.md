@@ -216,10 +216,16 @@ su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuand
 
 ## Clientes
 
-La aplicación **Clientes** (nombre, teléfonos, email, dirección, DNI/NIE/CIF, notas) se llena sola desde los partes de **Recados**:
-al guardar un parte se busca el cliente por teléfono (o por nombre) y, si no existe, se crea; si existe, se completan los datos
-que le falten (nunca se cambian). En el formulario, al escribir el **solicitante** o el **teléfono** salen los clientes que coinciden y,
-al elegir uno, se rellenan sus datos. En la ficha del cliente, la pestaña **🔗 Relacionados** muestra todos sus partes.
+El **solicitante es el cliente** (en Recados el campo se llama «Cliente»). La aplicación **Clientes** (nombre, teléfonos, email,
+dirección, DNI/NIE/CIF, notas) guarda sus datos para no tener que escribirlos otra vez:
+
+- Al **guardar un parte nuevo** se comprueba si el cliente ya existe por su **DNI, teléfono o nombre**: si existe, el parte se enlaza
+  con su ficha (y se completan los datos que le falten, sin cambiar los que tiene); si no existe, se pregunta **«¿Guardar como cliente?»**
+  y solo se guarda si se dice que sí.
+- Al **rellenar un parte nuevo**, al escribir el **nombre, el teléfono o el DNI** salen los clientes guardados y, al elegir uno,
+  se rellenan todos sus datos.
+- En la ficha del cliente, la pestaña **🔗 Relacionados** muestra todos sus partes.
+
 Se configura en Apps y campos → Recados → «👤 Guardar clientes automáticamente» (vale para cualquier aplicación).
 
 La pestaña **🔗 Relacionados** aparece en cualquier ficha a la que enlacen otras aplicaciones (p. ej. un vehículo y los recados que lo citan).

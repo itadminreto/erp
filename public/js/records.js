@@ -1254,6 +1254,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       else if (typeof it === 'string' && fieldsByKey[it] && !seen.has(it)) { groups[groups.length - 1].keys.push(it); seen.add(it); }
     }
     groups[groups.length - 1].keys.push(...meta.fields.map((f) => f.key).filter((k) => !seen.has(k))); // campos nuevos, al final
+    const hiddenF = new Set(meta.fields.filter((f) => f.options && f.options.hidden).map((f) => f.key)); // p. ej. el enlace a la ficha del cliente
+    for (const g of groups) g.keys = g.keys.filter((k) => !hiddenF.has(k));
     const uo = meta.layouts.form && meta.layouts.form.order;
     if (Array.isArray(uo)) {
       const idx = Object.fromEntries(uo.map((k, i) => [k, i]));
@@ -1274,6 +1276,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const isNew = !rec;
     const editable = isNew ? P.create : rec.can.edit;
     const inputs = {}; const dirtyPw = new Set();
+    const hiddenVals = {}; // campos que no se ven en el formulario (p. ej. la ficha del cliente elegido)
 
     // subapartado: registro padre (fijo si ya existe o si se abre desde la ficha del padre; si no, se elige)
     let parentRef = rec && rec.parent_id ? { id: rec.parent_id, title: rec.parent_title || `Nº ${rec.parent_number}` }
@@ -1464,7 +1467,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     function attachClientSuggest(root) {
       let cfg = null; try { cfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { cfg = null; }
       if (!cfg || !cfg.app || !cfg.map) return;
-      const triggers = [cfg.map.nombre, cfg.map.telefono].filter((k) => k && fieldsByKey[k]);
+      const triggers = [cfg.map.nombre, cfg.map.telefono, cfg.map.dni].filter((k) => k && fieldsByKey[k]);
       let filledAt = 0; // al rellenar con un cliente no se vuelve a buscar
       for (const k of triggers) {
         const fieldEl = root.querySelector(`.field[data-key="${k}"]`);
@@ -1481,7 +1484,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (v === undefined || v === '' || !i) continue;
             if (i.tagName === 'INPUT' || i.tagName === 'TEXTAREA' || i.tagName === 'SELECT') { i.value = v; i.dispatchEvent(new Event('input')); } else i.value = v; // campos comprobados (teléfono, DNI…)
           }
-          if (cfg.link && inputs[cfg.link]) inputs[cfg.link].value = c.id;
+          if (cfg.link) { if (inputs[cfg.link]) inputs[cfg.link].value = c.id; else hiddenVals[cfg.link] = c.id; }
           toast(`Cliente: ${c.data.nombre || 'Nº ' + c.number}`, 'ok');
           announce(`Datos de ${c.data.nombre || 'el cliente'} rellenados`);
         };
@@ -1489,14 +1492,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           clear(list, items.map((c, i) => h('div.sugg-item', { role: 'option', id: `sg-${k}-${i}`, class: i === active ? 'on' : '', 'aria-selected': String(i === active),
             onmousedown: (e) => { e.preventDefault(); choose(c); } },
           h('strong', c.data.nombre || `Nº ${c.number}`),
-          h('span.muted.small', [c.data.telefono ? V.phoneInfo(c.data.telefono).display : '', c.data.direccion || '', c.data.email || ''].filter(Boolean).join(' · ')))));
+          h('span.muted.small', [c.data.dni ? V.docInfo(c.data.dni).number : '', c.data.telefono ? V.phoneInfo(c.data.telefono).display : '', c.data.direccion || '', c.data.email || ''].filter(Boolean).join(' · ')))));
           list.hidden = !items.length;
           if (active >= 0) inp.setAttribute('aria-activedescendant', `sg-${k}-${active}`);
         };
         const search = debounce(async () => {
           const q = inp.value.trim();
           if (Date.now() - filledAt < 1500 || q.replace(/\s/g, '').length < 3) { items = []; close(); return; }
-          try { items = (await api(`/apps/${cfg.app}/records?q=${encodeURIComponent(q.replace(/\s+/g, k === cfg.map.telefono ? '' : ' '))}&size=8`)).rows; active = -1; draw(); } catch { items = []; close(); }
+          try { items = (await api(`/apps/${cfg.app}/records?q=${encodeURIComponent(k === cfg.map.nombre ? q.replace(/\s+/g, ' ') : q.replace(/[\s-]+/g, ''))}&size=8`)).rows; active = -1; draw(); } catch { items = []; close(); }
         }, 250);
         inp.setAttribute('autocomplete', 'off');
         inp.addEventListener('input', search);
@@ -1900,9 +1903,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
 
     function collect() {
-      const data = {};
+      const data = { ...hiddenVals }; // valores de campos ocultos (el cliente elegido)
       for (const f of meta.fields) {
         const i = inputs[f.key];
+        if (!i) continue;
         if (f.type === 'password') { if (dirtyPw.has(f.key)) data[f.key] = i.value; continue; }
         if (f.type === 'signature' || f.type === 'image' || f.type === 'file') { if (i.changed || (isNew && f.type === 'file')) data[f.key] = i.value; continue; }
         if (f.type === 'checkbox') data[f.key] = i.checked;
@@ -2026,7 +2030,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             transferTo = Number(body.center_id); transferNote = ok.note;
             delete body.center_id; // el centro cambia cuando lo acepte el destino
           }
+          let clientCfg = null; try { clientCfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { clientCfg = null; }
+          if (isNew && clientCfg && body.data && !(clientCfg.link && body.data[clientCfg.link])) {
+            // el cliente (solicitante): si ya existe se enlaza solo; si no, se pregunta si se guarda
+            const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data: body.data, center_id: body.center_id } }).catch(() => ({ applies: false }));
+            if (mt.applies && !mt.exists && !mt.linked) {
+              body.save_client = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente? Así, la próxima vez, al escribir su nombre, teléfono o DNI se rellenarán todos sus datos.`,
+                { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
+            }
+          }
           const res = isNew ? await api(`/apps/${key}/records`, { method: 'POST', body }) : await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
+          if (res && res.client) setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente' : '👤 Enlazado con la ficha del cliente', 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
           for (const n of (res && res.notified) || []) {
             setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`

@@ -892,6 +892,20 @@ router.get('/:appKey/records/:id/related', wrap(async (req, res) => {
   }
   res.json(out);
 }));
+/** Antes de guardar: ¿el cliente (solicitante) ya existe? Para preguntar si se guarda como cliente. */
+router.post('/:appKey/client-match', wrap(async (req, res) => {
+  const b = req.body || {};
+  // solo los datos del cliente (cada uno en su formato; los que no sean válidos no cuentan)
+  let cfg = null; try { cfg = JSON.parse(req.appDef.client_sync || 'null'); } catch { cfg = null; }
+  const data = {};
+  for (const rf of Object.values((cfg && cfg.map) || {})) {
+    const f = req.fields.find((x) => x.key === rf);
+    if (!f || !b.data || b.data[rf] === undefined) continue;
+    try { data[rf] = normalize(f, b.data[rf], {}); } catch { /* no válido: no cuenta */ }
+  }
+  if (cfg && cfg.link && b.data && b.data[cfg.link]) data[cfg.link] = b.data[cfg.link];
+  res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null));
+}));
 /** Vista previa de un enlace al elegirlo en el formulario. */
 router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
   const f = req.fields.find((x) => x.key === req.params.field && x.type === 'link');
@@ -927,7 +941,8 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   await checkLookups(req, data, {});
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
-  await require('../clientes').syncClient(req, data, centerId); // guarda el cliente (o lo enlaza si ya existe)
+  // cliente: se enlaza si ya existe (DNI, teléfono o nombre); solo se crea si el usuario ha dicho que sí
+  const client = await require('../clientes').syncClient(req, data, centerId, { create: body.save_client === true });
   const id = await tx(async () => {
     await checkUnique(req, data);
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
@@ -935,7 +950,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   const saved = await getRecord(req, id);
   const notified = await safeRules(req, 'create', saved, data);
   req.linkInfo = await resolveLinks(req, [saved]);
-  res.status(201).json({ ...serialize(req, saved), notified });
+  res.status(201).json({ ...serialize(req, saved), notified, client });
 }));
 
 router.put('/:appKey/records/:id', wrap(async (req, res) => {
@@ -957,7 +972,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   await checkLookups(req, data, JSON.parse(rec.data));
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
-  await require('../clientes').syncClient(req, data, centerId);
+  const client = await require('../clientes').syncClient(req, data, centerId, { create: body.save_client === true });
   await tx(async () => {
     await checkUnique(req, data, rec.id);
     await updateRecord(req, rec, centerId, data);
@@ -966,7 +981,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   const saved = await getRecord(req, rec.id);
   const notified = await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
   req.linkInfo = await resolveLinks(req, [saved]);
-  res.json({ ...serialize(req, saved), notified });
+  res.json({ ...serialize(req, saved), notified, client });
 }));
 
 // ---------- traspasos entre centros (los solicita el centro de origen y los acepta el de destino) ----------

@@ -562,6 +562,25 @@ async function init() {
     await require('./clientes').ensureClientes();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v1', '1')");
   }
+  // v2: el solicitante es el cliente; el enlace a su ficha queda oculto (no es un campo más del formulario). Una vez.
+  const cl2 = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_clientes_v2'");
+  if (!cl2.length) {
+    for (const a of await pool.query('SELECT id, client_sync, form_layout FROM apps WHERE client_sync IS NOT NULL')) {
+      let cfg; try { cfg = JSON.parse(a.client_sync); } catch { continue; }
+      if (cfg.link) {
+        const [f] = await pool.query('SELECT id, options FROM fields WHERE app_id = ? AND `key` = ?', [a.id, cfg.link]);
+        if (f) {
+          let o = {}; try { o = JSON.parse(f.options || '{}'); } catch { o = {}; }
+          o.hidden = true;
+          await pool.query("UPDATE fields SET options = ?, label = 'Ficha del cliente', help = NULL, show_in_list = 0 WHERE id = ?", [JSON.stringify(o), f.id]);
+        }
+        let lay = null; try { lay = JSON.parse(a.form_layout || 'null'); } catch { lay = null; }
+        if (lay && Array.isArray(lay.items)) { lay.items = lay.items.filter((x) => x !== cfg.link); await pool.query('UPDATE apps SET form_layout = ? WHERE id = ?', [JSON.stringify(lay), a.id]); }
+      }
+      if (cfg.map && cfg.map.nombre) await pool.query("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante'", [a.id, cfg.map.nombre]);
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v2', '1')");
+  }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
   await pool.query(`CREATE TABLE IF NOT EXISTS user_home (
     user_id INT NOT NULL, company_id INT NOT NULL, config MEDIUMTEXT NOT NULL,

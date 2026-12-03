@@ -83,12 +83,12 @@ export function modal({ title, size = '', content, footer, onClose, tabs } = {})
   return { el: box, body, foot, close };
 }
 
-export function confirmDlg(message, { ok = 'Aceptar', danger = false, title = 'Confirmar' } = {}) {
+export function confirmDlg(message, { ok = 'Aceptar', danger = false, title = 'Confirmar', cancel = 'Cancelar' } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
       title, size: 'sm', content: h('p', message),
-      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, cancel),
         h('button.btn', { class: danger ? 'danger solid' : 'primary', onclick: () => { done = true; m.close(); } }, ok)],
       onClose: () => resolve(done),
     });
