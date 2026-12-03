@@ -1033,8 +1033,32 @@ router.delete('/:appKey/records/:id', wrap(async (req, res) => { const r = await
 router.post('/:appKey/records/:id/restore', wrap(async (req, res) => { const r = await getRecord(req, req.params.id); await tx(() => restore(req, r)); res.json({ ok: true }); }));
 router.delete('/:appKey/records/:id/purge', wrap(async (req, res) => { const r = await getRecord(req, req.params.id); await tx(() => purge(req, r)); res.json({ ok: true }); }));
 
+/** Campos que se pueden cambiar en bloque: los comunes (no únicos ni identificadores de cada registro). */
+const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
+const bulkable = (req, f) => f && BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== req.appDef.title_field;
 router.post('/:appKey/bulk', wrap(async (req, res) => {
   const { action, ids = [] } = req.body || {};
+  if (action === 'set') { // cambiar un dato en varios registros a la vez (p. ej. el operador, el tipo de vehículo)
+    const f = req.fields.find((x) => x.key === (req.body || {}).field);
+    if (!bulkable(req, f)) throw httpError(400, 'Ese dato no se puede cambiar en bloque (es único o propio de cada registro)');
+    const value = (req.body || {}).value;
+    const groups = await companyGroups(req.companyId); const users = await activeUsers(); const centers = await companyCenters(req.companyId);
+    let changed = 0, same = 0; const errors = [];
+    for (const id of ids.slice(0, 1000)) {
+      try {
+        const rec = await getRecord(req, id);
+        if (rec.deleted_at) throw new Error('está en la papelera');
+        if (!can(req.grants, 'edit', req.user, rec)) throw new Error('sin permiso de edición');
+        const before = JSON.parse(rec.data);
+        const data = buildData(req, { [f.key]: value }, before, { users, groups, centerId: rec.center_id, centers });
+        await checkLookups(req, data, before);
+        checkGroups(req, data, rec.center_id, groups);
+        const did = await tx(() => updateRecord(req, rec, rec.center_id, data, `Cambio en bloque: ${f.label}`));
+        if (did) { changed++; await safeRules(req, 'update', await getRecord(req, id), data, before); } else same++;
+      } catch (e) { errors.push(`#${id}: ${e.message}`); }
+    }
+    return res.json({ ok: changed, same, errors });
+  }
   const fn = { delete: softDelete, restore, purge }[action];
   if (!fn) throw httpError(400, 'Acción no válida');
   let ok = 0; const errors = [];

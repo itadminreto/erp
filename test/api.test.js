@@ -1720,3 +1720,29 @@ test('correo: el Nº una sola vez, firma sin nombre (salvo que se pida) e import
   assert.ok((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailn/preview`, {})).body.html.includes('Super Administrador'));
   await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
 });
+
+test('cambios en bloque: un dato común en varios registros, sin únicos ni el título, con permisos e historial', async () => {
+  const mk = (t, c = ids.c1) => admin.call('POST', '/apps/recados/records', { center_id: c, data: { titulo: t, estado: 'Pendiente' } });
+  const a = (await mk('Bloque A')).body, b = (await mk('Bloque B')).body, c = (await mk('Bloque C', ids.c2)).body;
+  const set = (cl, field, value, list = [a.id, b.id, c.id]) => cl.call('POST', '/apps/recados/bulk', { action: 'set', ids: list, field, value });
+  // el título y los únicos no se cambian en bloque
+  assert.equal((await set(admin, 'titulo', 'X')).status, 400);
+  const v1 = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '1111 BBB', estado: 'Activo' } })).body;
+  assert.equal((await admin.call('POST', '/apps/vehiculos/bulk', { action: 'set', ids: [v1.id], field: 'matricula', value: '2222 CCC' })).status, 400);
+  // valor no válido para una lista
+  const bad = (await set(admin, 'estado', 'Inventado')).body;
+  assert.equal(bad.ok, 0); assert.equal(bad.errors.length, 3);
+  const r = (await set(admin, 'estado', 'En curso')).body;
+  assert.equal(r.ok, 3);
+  for (const x of [a, b, c]) assert.equal((await admin.call('GET', `/apps/recados/records/${x.id}`)).body.data.estado, 'En curso');
+  assert.equal((await set(admin, 'estado', 'En curso')).body.same, 3, 'ya lo tenían');
+  const hist = (await admin.call('GET', `/apps/recados/records/${a.id}/history`)).body;
+  assert.ok(hist.some((x) => x.summary === 'Cambio en bloque: Estado'));
+  // un usuario solo cambia los de sus centros
+  const lk = client(); await lk.login('lk@test.com', 'lkpass1234'); // centro 1
+  const r2 = (await set(lk, 'estado', 'Hecho')).body;
+  assert.equal(r2.ok, 2); assert.equal(r2.errors.length, 1);
+  // vaciar
+  assert.equal((await set(admin, 'estado', '', [a.id])).body.ok, 1);
+  assert.equal((await admin.call('GET', `/apps/recados/records/${a.id}`)).body.data.estado, '');
+});

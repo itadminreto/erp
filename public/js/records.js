@@ -1072,8 +1072,66 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       P.delete && selRows.some((r) => !r.deleted_at) ? h('button.btn.sm.danger', { onclick: () => bulk('delete') }, '🗑️ A la papelera') : null,
       P.restore && selRows.some((r) => r.deleted_at) ? h('button.btn.sm.ok', { onclick: () => bulk('restore') }, '↩ Restaurar') : null,
       P.purge && selRows.some((r) => r.deleted_at) ? h('button.btn.sm.danger', { onclick: () => bulk('purge') }, '✕ Eliminar definitivamente') : null,
+      P.edit && selRows.some((r) => !r.deleted_at) && bulkFields().length ? h('button.btn.sm.primary', { onclick: () => bulkSet() }, '✎ Cambiar un dato') : null,
       P.export ? h('button.btn.sm', { onclick: () => doExport('xlsx', false, ids) }, '⬇ Exportar selección') : null,
       h('button.btn.sm.ghost', { onclick: () => { st.selected.clear(); draw(); } }, 'Quitar selección'));
+  }
+
+  // ----- cambiar un dato en varios registros a la vez -----
+  const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
+  const bulkFields = () => meta.fields.filter((f) => BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== meta.app.title_field);
+  function bulkSet() {
+    const ids = [...st.selected];
+    const fsel = h('select', { id: 'bk-field' }, h('option', { value: '' }, '— Elige el dato —'), bulkFields().map((f) => h('option', { value: f.key }, f.label)));
+    const valBox = h('div');
+    const empty = h('input', { type: 'checkbox' });
+    const emptyLbl = h('label.check', empty, 'Dejarlo vacío');
+    let get = () => '';
+    const draw = () => {
+      const f = fieldsByKey[fsel.value];
+      emptyLbl.hidden = !f || f.type === 'checkbox';
+      if (!f) { clear(valBox); return; }
+      const opt = (list, cur) => [h('option', { value: '' }, '—'), ...list.map(([v, l]) => h('option', { value: v }, l))];
+      let el;
+      switch (f.type) {
+        case 'select': el = h('select', opt((f.options.choices || []).map((c) => [c, c]))); break;
+        case 'multiselect': el = h('select', { multiple: true, size: Math.min(8, (f.options.choices || []).length || 3) }, (f.options.choices || []).map((c) => h('option', { value: c }, c))); break;
+        case 'lookup': el = h('select', opt(((meta.lookups || {})[f.options.list] || []).map((x) => [x.value, x.parent ? `${x.value} (${x.parent})` : x.value]))); break;
+        case 'user': el = h('select', opt(meta.users.map((u) => [u.id, u.name]))); break;
+        case 'group': el = h('select', opt((meta.groups || []).filter((g) => g.active).map((g) => [g.id, groupLabel(g)]))); break;
+        case 'center': el = h('select', opt((meta.company_centers || []).filter((c) => !f.options.kind || c.kind === f.options.kind || c.kind === 'ambos').map((c) => [c.id, `${c.code ? c.code + ' · ' : ''}${c.name}`]))); break;
+        case 'checkbox': el = h('select', h('option', { value: 'true' }, 'Sí'), h('option', { value: 'false' }, 'No')); break;
+        case 'textarea': el = h('textarea', { rows: 3 }); break;
+        case 'date': el = h('input', { type: 'date' }); break;
+        case 'datetime': el = h('input', { type: 'datetime-local' }); break;
+        case 'number': case 'decimal': el = h('input', { type: 'number', step: f.type === 'decimal' ? 'any' : '1' }); break;
+        default: el = h('input', { type: 'text' });
+      }
+      el.id = 'bk-val';
+      get = () => (f.type === 'multiselect' ? [...el.selectedOptions].map((o) => o.value) : f.type === 'checkbox' ? el.value === 'true' : el.value);
+      clear(valBox, h('div.field', h('label', { for: 'bk-val' }, 'Nuevo valor'), el));
+      empty.onchange = () => { el.disabled = empty.checked; };
+    };
+    fsel.onchange = draw;
+    const m = modal({ title: `✎ Cambiar un dato en ${ids.length} registro${ids.length > 1 ? 's' : ''}`, size: 'sm',
+      content: h('div.stack',
+        h('div.field', h('label', { for: 'bk-field' }, 'Dato'), fsel, h('div.help', 'Solo los datos comunes: no salen los únicos de cada registro (matrícula, bastidor, nº de línea, SIM…).')),
+        valBox, emptyLbl,
+        h('p.muted.small', 'Cada cambio queda en el historial de su registro.')),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+        const f = fieldsByKey[fsel.value];
+        if (!f) return toast('Elige qué dato cambiar', 'error');
+        const value = empty.checked ? '' : get();
+        if (!empty.checked && (value === '' || (Array.isArray(value) && !value.length)) && f.type !== 'checkbox') return toast('Elige el nuevo valor (o marca «Dejarlo vacío»)', 'error');
+        const shown = empty.checked ? 'vacío' : f.type === 'checkbox' ? (value ? 'Sí' : 'No') : Array.isArray(value) ? value.join(', ') : (valBox.querySelector('select') ? valBox.querySelector('select').selectedOptions[0].textContent : value);
+        if (!(await confirmDlg(`¿Poner «${f.label}» = «${shown}» en ${ids.length} registro${ids.length > 1 ? 's' : ''}?`, { ok: 'Cambiar' }))) return;
+        try {
+          const r = await api(`/apps/${key}/bulk`, { method: 'POST', body: { action: 'set', ids, field: f.key, value } });
+          m.close();
+          toast(`${r.ok} registro${r.ok === 1 ? '' : 's'} cambiado${r.ok === 1 ? '' : 's'}${r.same ? ` · ${r.same} ya lo tenía${r.same === 1 ? '' : 'n'}` : ''}${r.errors.length ? ` · ${r.errors.length} con error: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'error' : 'ok');
+          st.selected.clear(); load();
+        } catch (e) { toastErr(e); }
+      } }, 'Cambiar')] });
   }
 
   async function bulk(action) {
