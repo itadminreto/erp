@@ -114,6 +114,27 @@ async function originate(cfg, extension, phone) {
   return { dial, display, channel, callerid: ddi ? `DDI ${ddi} (forzado en el ERP)` : `el de la extensión ${extension} en la centralita`, message: r && r.Message };
 }
 
+/**
+ * ¿Existe la extensión en la centralita? true / false, o null si no se puede saber (centralita caída o sin permiso
+ * para consultarlo): en ese caso no se bloquea al usuario.
+ */
+async function extensionExists(cfg, ext) {
+  if (!EXT_RE.test(String(ext || ''))) return false;
+  const action = cfg.tech === 'PJSIP' ? { Action: 'PJSIPShowEndpoint', Endpoint: ext }
+    : cfg.tech === 'SIP' ? { Action: 'SIPshowpeer', Peer: ext }
+      : { Action: 'ExtensionState', Exten: ext, Context: cfg.context };
+  try {
+    const [r] = await amiRun(cfg, [action], { timeoutMs: 5000 });
+    if (action.Action === 'ExtensionState') return !(r && String(r.Status) === '-1'); // -1: no existe (sin «hint»)
+    return true;
+  } catch (e) {
+    const m = String(e.message || '');
+    if (/permission denied|privilege/i.test(m)) return null; // el usuario AMI no puede consultarlo
+    if (/no ha podido hacerlo/.test(m)) return false; // la centralita responde «Error»: no existe
+    return null; // caída, tiempo agotado…
+  }
+}
+
 /** Prueba de conexión: entra y hace «Ping». */
 async function testConnection(cfg) {
   const t0 = Date.now();
@@ -121,4 +142,4 @@ async function testConnection(cfg) {
   return { ok: true, ms: Date.now() - t0, ping: r && (r.Ping || r.Response) };
 }
 
-module.exports = { amiConfig, amiRun, originate, testConnection, dialString, TECHS, EXT_RE };
+module.exports = { amiConfig, amiRun, originate, testConnection, dialString, extensionExists, TECHS, EXT_RE };

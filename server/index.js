@@ -78,6 +78,9 @@ app.post('/api/login', wrap(async (req, res) => {
   } else ok = verify(password, u.password_hash);
   if (!ok) await failed();
   attempts.delete(k);
+  // extensión indicada al entrar: tiene que existir en la centralita
+  const ext = String((req.body || {}).extension || '').trim();
+  if (ext) await checkExtension(ext);
   await createSession(res, u.id, req);
   await run(`UPDATE users SET last_login = UTC_TIMESTAMP() WHERE id = ?`, u.id);
   await run('DELETE FROM sessions WHERE expires_at < UTC_TIMESTAMP()');
@@ -117,10 +120,18 @@ app.put('/api/me', requireAuth, wrap(async (req, res) => {
 }));
 
 // ---------- llamadas con la centralita (AMI) ----------
+/** La extensión tiene que existir en la centralita (si no se puede comprobar, se deja pasar). */
+async function checkExtension(ext) {
+  const ami = require('./ami');
+  const cfg = await ami.amiConfig();
+  if (!cfg.enabled) return;
+  if ((await ami.extensionExists(cfg, ext)) === false) throw httpError(400, `La extensión ${ext} no existe en la centralita`);
+}
 /** Cambiar o quitar la extensión de esta sesión. */
 app.put('/api/me/extension', requireAuth, wrap(async (req, res) => {
   const ext = String((req.body || {}).extension || '').trim();
   if (ext && !require('./ami').EXT_RE.test(ext)) throw httpError(400, 'Extensión no válida (números o letras, sin espacios)');
+  if (ext) await checkExtension(ext);
   await run('UPDATE sessions SET extension = ? WHERE token = ?', ext || null, req.user.session_token);
   res.json({ extension: ext });
 }));

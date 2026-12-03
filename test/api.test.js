@@ -1536,6 +1536,8 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
         if (msg.Action === 'Login') sock.write(msg.Secret === 'buena' ? `Response: Success\r\nActionID: ${id}\r\nMessage: Authentication accepted\r\n\r\n` : `Response: Error\r\nActionID: ${id}\r\nMessage: Authentication failed\r\n\r\n`);
         else if (msg.Action === 'Originate') sock.write(`Event: Newchannel\r\nChannel: x\r\n\r\nResponse: Success\r\nActionID: ${id}\r\nMessage: Originate successfully queued\r\n\r\n`);
         else if (msg.Action === 'Ping') sock.write(`Response: Success\r\nActionID: ${id}\r\nPing: Pong\r\n\r\n`);
+        else if (msg.Action === 'PJSIPShowEndpoint') sock.write(['201', '305'].includes(msg.Endpoint) ? `Response: Success\r\nActionID: ${id}\r\nEventList: start\r\n\r\nEvent: EndpointDetail\r\nObjectName: ${msg.Endpoint}\r\n\r\n` : `Response: Error\r\nActionID: ${id}\r\nMessage: Unable to retrieve endpoint ${msg.Endpoint}\r\n\r\n`);
+        else if (msg.Action === 'ExtensionState') sock.write(`Response: Success\r\nActionID: ${id}\r\nStatus: ${['201', '305'].includes(msg.Exten) ? 0 : -1}\r\n\r\n`);
         else if (msg.Action === 'Logoff') { sock.write(`Response: Goodbye\r\nActionID: ${id}\r\n\r\n`); sock.end(); }
       }
     });
@@ -1557,6 +1559,10 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
     assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.ping, 'Pong');
     assert.ok(seen.some((m) => m.Action === 'Login' && m.Username === 'erp' && m.Secret === 'buena'));
     assert.equal((await admin.call('GET', '/login-options')).body.ami, true);
+    // la extensión tiene que existir en la centralita
+    const nope = client();
+    const bad1 = await nope.call('POST', '/login', { email: 'av1@test.com', password: 'av1pass123', extension: '999' });
+    assert.equal(bad1.status, 400); assert.match(bad1.body.error, /La extensión 999 no existe en la centralita/);
     // usuario que entra con su extensión
     const u = client();
     await u.call('POST', '/login', { email: 'av1@test.com', password: 'av1pass123', extension: '201' });
@@ -1579,6 +1585,7 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
     // prefijo de línea exterior, Local y extensión cambiada
     await admin.call('PUT', '/admin/settings', { ami_prefix: '0', ami_tech: 'Local', ami_intl: '1' });
     assert.equal((await u.call('PUT', '/me/extension', { extension: '20 1' })).status, 400);
+    assert.match((await u.call('PUT', '/me/extension', { extension: '777' })).body.error, /no existe/);
     await u.call('PUT', '/me/extension', { extension: '305' });
     await new Promise((r) => setTimeout(r, 4100));
     seen.length = 0;
