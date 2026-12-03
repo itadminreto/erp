@@ -1529,7 +1529,8 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
       buf += d.toString();
       let i;
       while ((i = buf.indexOf('\r\n\r\n')) >= 0) {
-        const msg = Object.fromEntries(buf.slice(0, i).split('\r\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+        const lines = buf.slice(0, i).split('\r\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]);
+        const msg = Object.fromEntries(lines); msg.Variables = lines.filter(([k]) => k === 'Variable').map(([, v]) => v);
         buf = buf.slice(i + 4); seen.push(msg);
         const id = msg.ActionID;
         if (msg.Action === 'Login') sock.write(msg.Secret === 'buena' ? `Response: Success\r\nActionID: ${id}\r\nMessage: Authentication accepted\r\n\r\n` : `Response: Error\r\nActionID: ${id}\r\nMessage: Authentication failed\r\n\r\n`);
@@ -1567,6 +1568,8 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
     const o = seen.find((m) => m.Action === 'Originate');
     assert.equal(o.Channel, 'PJSIP/201'); assert.equal(o.Context, 'from-internal'); assert.equal(o.Exten, '942123456'); assert.equal(o.Priority, '1');
     assert.equal(o.Async, 'true'); assert.match(o.CallerID, /^"942 123 456" <201>$/);
+    // la centralita reconoce la extensión y aplica su DDI (FreePBX / Issabel)
+    assert.deepEqual(o.Variables, ['AMPUSER=201', 'REALCALLERIDNUM=201', '__AMPUSER=201']);
     // seguidas: se frena; número no válido; internacional desactivado
     assert.equal((await u.call('POST', '/call', { number: '942123456' })).status, 429);
     await new Promise((r) => setTimeout(r, 4100));
@@ -1582,6 +1585,15 @@ test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y er
     assert.equal((await u.call('POST', '/call', { number: '+33 6 12 34 56 78' })).status, 200);
     const o2 = seen.find((m) => m.Action === 'Originate');
     assert.equal(o2.Channel, 'Local/305@from-internal'); assert.equal(o2.Exten, '00033612345678', 'prefijo de línea exterior 0 + 0033…');
+    // DDI forzado por extensión
+    assert.equal((await admin.call('PUT', '/admin/settings', { ami_cid_mode: 'ddi', ami_ddis: '305=942999888\nmal' })).status, 400);
+    await admin.call('PUT', '/admin/settings', { ami_cid_mode: 'ddi', ami_ddis: '305=942999888\n201 = 942000111' });
+    await new Promise((r) => setTimeout(r, 4100));
+    seen.length = 0;
+    assert.equal((await u.call('POST', '/call', { number: '612345678' })).status, 200);
+    const o3 = seen.find((m) => m.Action === 'Originate');
+    assert.match(o3.CallerID, /<942999888>$/); assert.deepEqual(o3.Variables, []);
+    await admin.call('PUT', '/admin/settings', { ami_cid_mode: 'ext', ami_ddis: '' });
     // sin extensión no se llama
     await u.call('PUT', '/me/extension', { extension: '' });
     assert.match((await u.call('POST', '/call', { number: '612345678' })).body.error, /extensión/);

@@ -658,6 +658,10 @@ function amiCard(s) {
     ami_prefix: inp('ami_prefix', { placeholder: 'Ninguno', inputmode: 'numeric' }),
     ami_timeout: inp('ami_timeout', { type: 'number', min: 5, max: 120, placeholder: '30' }),
     ami_intl: h('input', { type: 'checkbox', checked: s.ami_intl === '1' }),
+    ami_cid_mode: h('select', { id: 'ami-ami_cid_mode' },
+      h('option', { value: 'ext', selected: s.ami_cid_mode !== 'ddi' }, 'El DDI de cada extensión configurado en la centralita (recomendado)'),
+      h('option', { value: 'ddi', selected: s.ami_cid_mode === 'ddi' }, 'Forzar un DDI por extensión desde aquí')),
+    ami_ddis: h('textarea', { id: 'ami-ami_ddis', rows: 4, value: s.ami_ddis || '', placeholder: '201=942123456\n202=942123457' }),
   };
   const fld = (l, el, help) => h('div.field', h('label', { for: el.id }, l), el, help ? h('div.help', help) : null);
   const tExt = h('input', { id: 'ami-text', inputmode: 'numeric', placeholder: '201', style: { maxWidth: '110px' } });
@@ -667,7 +671,7 @@ function amiCard(s) {
     clear(result, 'Probando…');
     try {
       const r = await api('/admin/settings/test-ami', { method: 'POST', body: withCall ? { extension: tExt.value.trim(), number: tNum.value.trim() } : {} });
-      clear(result, h('span.chip.ok', '✔ Conectado'), ` ${r.ms} ms`, r.call ? h('div', `📞 Sonará la extensión ${tExt.value.trim()} (${r.call.channel}); al descolgar marcará ${r.call.dial}.`) : null);
+      clear(result, h('span.chip.ok', '✔ Conectado'), ` ${r.ms} ms`, r.call ? h('div', `📞 Sonará la extensión ${tExt.value.trim()} (${r.call.channel}); al descolgar marcará ${r.call.dial}. Identificador de salida: ${r.call.callerid}.`) : null);
     } catch (e) {
       clear(result, h('span.chip.danger', '✕ No funciona'), ' ', e.message,
         h('ul.small', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
@@ -687,6 +691,10 @@ function amiCard(s) {
       fld('Prefijo de línea exterior (opcional)', f.ami_prefix, 'Si para llamar fuera se marca antes un número (p. ej. 0). Normalmente vacío.'),
       fld('Segundos que suena la extensión', f.ami_timeout, 'Si no se descuelga en ese tiempo, no se llama.')),
     h('label.check', f.ami_intl, 'Permitir llamadas internacionales (números con + o 00)'),
+    h('h3', 'Número que ve el cliente (identificador de llamada)'),
+    fld('Con qué número sale la llamada', f.ami_cid_mode, 'Recomendado: la llamada sale como la extensión y la centralita pone su DDI (el que tiene en «Outbound CID» de la extensión). Si aun así sale el número general, usa «Forzar» y pon aquí el DDI de cada extensión.'),
+    (() => { const box = fld('DDI de cada extensión (solo con «Forzar»)', f.ami_ddis, 'Una por línea: extensión=DDI. Las extensiones que no estén salen como en la opción recomendada. La troncal tiene que permitir ese número como identificador.');
+      const sync = () => { box.hidden = f.ami_cid_mode.value !== 'ddi'; }; f.ami_cid_mode.addEventListener('change', sync); sync(); return box; })(),
     h('div.row', h('div.spacer'), h('button.btn.primary', { onclick: async () => {
       const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim()]));
       try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes de la centralita guardados', 'ok'); } catch (e) { toastErr(e); }

@@ -246,6 +246,10 @@ En la pantalla de acceso aparece **«📞 Usar mi extensión de la centralita»*
 abajo en el menú («📞 Ext. 201»). Con extensión, **cualquier teléfono del ERP llama por la centralita**: suena la extensión y, al descolgar,
 se marca el número (AMI `Originate`). Cada llamada queda en la auditoría.
 
+**Número que ve el cliente**: por defecto la llamada sale *como la extensión* (se envían `AMPUSER` y `REALCALLERIDNUM`), y FreePBX /
+Issabel aplican el DDI configurado en esa extensión (*Outbound CID*). Si una centralita no lo hace, en Ajustes se puede elegir
+«Forzar un DDI por extensión» y escribir `extensión=DDI` (una por línea).
+
 En la centralita: usuario en `manager.conf` (FreePBX: *Asterisk Manager Users*) con permiso de escritura `originate`, y en `permit`
 la IP del servidor del ERP.
 

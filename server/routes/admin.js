@@ -820,7 +820,7 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 router.get('/settings', wrap(async (req, res) => {
@@ -848,6 +848,11 @@ router.put('/settings', wrap(async (req, res) => {
     if (k === 'ami_context' && v && !/^[A-Za-z0-9_.-]{1,60}$/.test(v)) throw httpError(400, 'Contexto no válido (p. ej. from-internal)');
     if (k === 'ami_tech' && v && !require('../ami').TECHS.includes(v)) throw httpError(400, 'Tecnología no válida');
     if (k === 'ami_prefix' && v && !/^[0-9*#]{1,5}$/.test(v)) throw httpError(400, 'Prefijo de línea exterior no válido (solo números, * o #)');
+    if (k === 'ami_cid_mode' && v && !['ext', 'ddi'].includes(v)) throw httpError(400, 'Modo de identificador no válido');
+    if (k === 'ami_ddis' && v) {
+      const bad = v.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/^[A-Za-z0-9_-]{1,20}\s*[=:]\s*\+?[0-9]{3,15}$/.test(l));
+      if (bad.length) throw httpError(400, `DDI por extensión: «${bad[0]}» no es válido (una por línea: 201=942123456)`);
+    }
     if (k === 'ami_timeout' && v && !(Number(v) >= 5 && Number(v) <= 120)) throw httpError(400, 'Tiempo de llamada a la extensión: entre 5 y 120 segundos');
     if (k === 'session_hours' && v && !(Number(v) >= 1 && Number(v) <= 2160)) throw httpError(400, 'Duración de sesión: entre 1 y 2160 horas');
     if (k === 'session_idle_minutes' && v && !(Number(v) >= 0 && Number(v) <= 1440)) throw httpError(400, 'Inactividad: entre 0 (sin límite) y 1440 minutos');

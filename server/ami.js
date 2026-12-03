@@ -11,7 +11,7 @@ const EXT_RE = /^[A-Za-z0-9_-]{1,20}$/;
 
 /** Ajustes de la centralita (la contraseña, descifrada). */
 async function amiConfig() {
-  const rows = Object.fromEntries((await Promise.all(['ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout']
+  const rows = Object.fromEntries((await Promise.all(['ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis']
     .map(async (k) => [k, ((await get('SELECT value FROM settings WHERE `key` = ?', k)) || {}).value || '']))));
   let secret = '';
   try { secret = rows.ami_secret ? decrypt(rows.ami_secret) : ''; } catch { secret = ''; }
@@ -20,11 +20,22 @@ async function amiConfig() {
     host: rows.ami_host, port: Number(rows.ami_port) || 5038, user: rows.ami_user, secret,
     context: rows.ami_context || 'from-internal', tech: TECHS.includes(rows.ami_tech) ? rows.ami_tech : 'PJSIP',
     prefix: rows.ami_prefix || '', intl: rows.ami_intl === '1', timeout: Math.min(Math.max(Number(rows.ami_timeout) || 30, 5), 120),
+    // identificador de llamada saliente: el de cada extensión en la centralita ('ext') o un DDI por extensión fijado aquí ('ddi')
+    cidMode: rows.ami_cid_mode === 'ddi' ? 'ddi' : 'ext', ddis: parseDdis(rows.ami_ddis),
   };
 }
+/** «201=942123456» por línea → { '201': '942123456' }. */
+function parseDdis(txt) {
+  const out = {};
+  for (const line of String(txt || '').split(/[\r\n;,]+/)) {
+    const m = line.trim().match(/^([A-Za-z0-9_-]{1,20})\s*[=:]\s*\+?([0-9]{3,15})$/);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
 
-/** Paquete AMI (líneas «Clave: valor» y una línea en blanco). Sin saltos de línea dentro de los valores. */
-const packet = (o) => Object.entries(o).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]+/g, ' ')}`).join('\r\n') + '\r\n\r\n';
+/** Paquete AMI (líneas «Clave: valor» y una línea en blanco; un valor lista = varias líneas, p. ej. Variable). */
+const packet = (o) => Object.entries(o).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k}: ${String(x).replace(/[\r\n]+/g, ' ')}`)).join('\r\n') + '\r\n\r\n';
 const parse = (block) => Object.fromEntries(block.split('\r\n').map((l) => { const i = l.indexOf(':'); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
 
 /**
@@ -88,12 +99,19 @@ async function originate(cfg, extension, phone) {
   if (!EXT_RE.test(String(extension || ''))) throw Object.assign(new Error('Extensión no válida'), { status: 400 });
   const { dial, display } = dialString(cfg, phone);
   const channel = cfg.tech === 'Local' ? `Local/${extension}@${cfg.context}` : `${cfg.tech}/${extension}`;
+  // Identificador de llamada saliente:
+  //  · 'ext': la llamada sale «como la extensión», y la centralita aplica el DDI que tiene configurado para ella
+  //    (FreePBX / Issabel lo buscan con AMPUSER y REALCALLERIDNUM; sin ellas usan el de la troncal).
+  //  · 'ddi': se fuerza el DDI de la tabla de Ajustes (si la extensión no está en la tabla, como 'ext').
+  const ddi = cfg.cidMode === 'ddi' ? cfg.ddis[extension] : null;
+  const cidNum = ddi || extension;
+  const vars = ddi ? [] : [`AMPUSER=${extension}`, `REALCALLERIDNUM=${extension}`, `__AMPUSER=${extension}`];
   const [r] = await amiRun(cfg, [{
     Action: 'Originate', Channel: channel, Context: cfg.context, Exten: dial, Priority: 1,
     // en el teléfono del usuario se ve a quién va a llamar
-    CallerID: `"${display}" <${extension}>`, Timeout: cfg.timeout * 1000, Async: 'true', Account: 'ERP',
+    CallerID: `"${display}" <${cidNum}>`, ...(vars.length ? { Variable: vars } : {}), Timeout: cfg.timeout * 1000, Async: 'true', Account: 'ERP',
   }]);
-  return { dial, display, channel, message: r && r.Message };
+  return { dial, display, channel, callerid: ddi ? `DDI ${ddi} (forzado en el ERP)` : `el de la extensión ${extension} en la centralita`, message: r && r.Message };
 }
 
 /** Prueba de conexión: entra y hace «Ping». */
