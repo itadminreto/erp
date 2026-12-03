@@ -196,6 +196,19 @@ En cada aviso: «✔ Hecho» (solo vencimientos: lo finaliza para todos), «✓ 
 Arriba, «Marcar todo como leído» y «Borrar los leídos». Los leídos se borran solos a los 6 meses.
 Las reglas (qué avisa y a quién) se configuran en Apps y campos → la aplicación → Avisos automáticos.
 
+## Campos comprobados: DNI / NIE / pasaporte y matrícula
+
+Dos tipos de campo que no dejan guardar un dato erróneo (se comprueba al escribir y otra vez en el servidor, también al importar):
+
+- **DNI / NIE / pasaporte**: letra del DNI y del NIE, dígito de control del **CIF** (si se admite) y formato del **pasaporte** según su país
+  (España, Francia, Italia, Portugal, Alemania, Reino Unido, EE. UU., Marruecos, Rumanía; el resto, de 5 a 12 letras y números).
+  En cada campo se eligen los documentos que se admiten. Si la letra no corresponde, ofrece la correcta («Usar 12345678Z»).
+- **Matrícula**: España (1234 BCD sin vocales, Ñ ni Q; provinciales antiguas M-1234-AB con su provincia; ciclomotor, remolque…)
+  o extranjera eligiendo el país (Francia, Portugal, Italia, Alemania, Reino Unido, Bélgica, Andorra y genérica para el resto).
+
+Se muestran con la **bandera del país**. Al pasar un campo existente a uno de estos tipos se revisan sus datos: los correctos se ponen en
+su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuando alguien los cambie).
+
 ## Campos de otras aplicaciones (sin duplicar datos)
 
 En **Apps y campos → Nuevo campo**, el tipo **«Registro de otra aplicación»** enlaza con un registro de otra app

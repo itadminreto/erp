@@ -1438,3 +1438,51 @@ test('paneles del inicio: comparación con el periodo anterior y evolución de 6
   const all = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos_revisiones', metric: 'sum', field: 'importe', filter_field: 'descripcion', filter_value: 'kpi' })).body;
   assert.equal(all.value, 175); assert.equal(all.prev, undefined);
 });
+
+test('campos DNI/NIE/pasaporte y matrícula: comprobación, país, datos antiguos y revisión al convertir', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const fd = await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'DNI cliente', key: 'dni_cliente', type: 'docid' });
+  assert.equal(fd.status, 201);
+  const fp = await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Matrícula cliente', key: 'mat_cliente', type: 'plate' });
+  const mk = (data) => admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Doc', ...data } });
+  // DNI: letra comprobada y normalizada
+  let r = await mk({ dni_cliente: '12345678-z', mat_cliente: '1234bcd' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.data.dni_cliente, '12345678Z'); assert.equal(r.body.data.mat_cliente, '1234 BCD');
+  r = await mk({ dni_cliente: '12345678A' });
+  assert.equal(r.status, 400); assert.match(r.body.error, /DNI cliente: La letra del DNI no es correcta: con 12345678 corresponde la Z/);
+  assert.match((await mk({ dni_cliente: 'X1234567A' })).body.error, /NIE/);
+  assert.equal((await mk({ dni_cliente: 'X1234567L' })).body.data.dni_cliente, 'X1234567L');
+  // pasaporte con país; CIF no admitido por defecto
+  assert.equal((await mk({ dni_cliente: 'FR:12AB34567' })).body.data.dni_cliente, 'FR:12AB34567');
+  assert.match((await mk({ dni_cliente: 'FR:ABC' })).body.error, /Pasaporte de Francia no válido/);
+  assert.equal((await mk({ dni_cliente: 'B12345674' })).status, 400);
+  // matrículas: vocales, provincias antiguas, extranjeras
+  assert.match((await mk({ mat_cliente: '1234 NEW' })).body.error, /no llevan vocales/);
+  assert.equal((await mk({ mat_cliente: 'za-8244-f' })).body.data.mat_cliente, 'ZA-8244-F');
+  assert.equal((await mk({ mat_cliente: 'FR:ab123cd' })).body.data.mat_cliente, 'FR:AB-123-CD');
+  assert.equal((await mk({ mat_cliente: 'XX-1234-AB' })).status, 400);
+  // CIF solo si se admite
+  const f = (await admin.call('GET', '/admin/apps')).body.find((a) => a.id === rec.id).fields.find((x) => x.key === 'dni_cliente');
+  assert.equal((await admin.call('PUT', `/admin/fields/${f.id}`, { allowed: [] })).status, 400);
+  await admin.call('PUT', `/admin/fields/${f.id}`, { allowed: ['cif'] });
+  assert.equal((await mk({ dni_cliente: 'b12345674' })).body.data.dni_cliente, 'B12345674');
+  assert.match((await mk({ dni_cliente: 'B12345675' })).body.error, /control del CIF/);
+  // exportación con el texto legible
+  const csv = (await admin.call('GET', '/apps/recados/export?format=csv')).body.toString('utf8');
+  assert.match(csv, /Pasaporte FR 12AB34567/); assert.match(csv, /AB-123-CD \(FR\)/);
+  // convertir un campo de texto con datos: los correctos se formatean, los erróneos se avisan y se respetan
+  const ft = await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Mat vieja', key: 'mat_vieja', type: 'text' });
+  const a = (await mk({ mat_vieja: '1234bcd' })).body; const b = (await mk({ mat_vieja: '9999 AEI' })).body;
+  const fv = (await admin.call('GET', '/admin/apps')).body.find((x) => x.id === rec.id).fields.find((x) => x.key === 'mat_vieja');
+  const conv = (await admin.call('PUT', `/admin/fields/${fv.id}`, { type: 'plate' })).body;
+  assert.equal(conv.review.converted, 1); assert.equal(conv.review.invalid_count, 1); assert.equal(conv.review.invalid[0].number, b.number);
+  assert.equal((await admin.call('GET', `/apps/recados/records/${a.id}`)).body.data.mat_vieja, '1234 BCD');
+  // el registro con el valor antiguo erróneo se puede seguir modificando sin tocarlo…
+  const up = await admin.call('PUT', `/apps/recados/records/${b.id}`, { data: { titulo: 'Otro', mat_vieja: '9999 AEI' } });
+  assert.equal(up.status, 200); assert.equal(up.body.data.mat_vieja, '9999 AEI');
+  // …pero si se cambia, se comprueba
+  assert.equal((await admin.call('PUT', `/apps/recados/records/${b.id}`, { data: { mat_vieja: '9999 AEO' } })).status, 400);
+  void fp; void ft;
+});

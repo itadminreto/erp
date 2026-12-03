@@ -258,6 +258,17 @@ export async function renderRoles(root) {
   draw();
 }
 
+/** Resultado de revisar los datos existentes al pasar un campo a DNI / matrícula. */
+function showReview(label, rv) {
+  const m = modal({ title: `Revisión de «${label}»`, size: 'sm',
+    content: h('div.stack',
+      h('p', `Se han revisado ${rv.checked} registros con valor: ${rv.converted} se han puesto en su formato correcto${rv.invalid_count ? ` y ${rv.invalid_count} no son válidos` : ' y todos son válidos'}.`),
+      rv.invalid_count ? [h('p.muted.small', 'Los no válidos no se han tocado: siguen como estaban y se pedirá corregirlos cuando alguien los modifique. Puedes buscarlos por su Nº.'),
+        h('div.review-list', rv.invalid.map((x) => h('div', h('strong', `Nº ${x.number}`), ` «${x.value}» — `, h('span.muted', x.msg)))),
+        rv.invalid_count > rv.invalid.length ? h('p.muted.small', `… y ${rv.invalid_count - rv.invalid.length} más.`) : null] : null),
+    footer: [h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Entendido')] });
+}
+
 // ---------- aplicaciones y campos dinámicos ----------
 export async function renderAppsAdmin(root, onChange) {
   const types = await api('/admin/field-types');
@@ -562,7 +573,15 @@ export async function renderAppsAdmin(root, onChange) {
     const linkBox = h('div.stack', { style: { gap: '8px' } },
       h('div.field', h('label', 'Aplicación de la que se elige el registro'), linkSel, h('div.help', 'P. ej. en Recados, un campo «Vehículo» que apunta a Vehículos. Se guarda solo la referencia: los datos no se duplican.')),
       h('div.field', h('label', 'Datos suyos que se muestran en el formulario'), showBox, h('div.help', 'Se ven en solo lectura y siempre actualizados. Quien no tenga acceso a esa aplicación solo verá el Nº.')));
+    // documento de identidad: tipos admitidos
+    const DOCS = [['dni', 'DNI (8 números y letra)'], ['nie', 'NIE (extranjeros: X/Y/Z, 7 números y letra)'], ['cif', 'CIF / NIF de empresa'], ['pas', 'Pasaporte (de cualquier país)']];
+    const curAllowed = (f && f.options && f.options.allowed && f.options.allowed.length) ? f.options.allowed : ['dni', 'nie', 'pas'];
+    const docBox = h('div.field', h('label', 'Documentos que se admiten'), h('div.stack', { style: { gap: '4px' } },
+      DOCS.map(([k, l]) => h('label.check', h('input', { type: 'checkbox', value: k, checked: curAllowed.includes(k) }), l))),
+      h('div.help', 'Se comprueba la letra del DNI y del NIE, el control del CIF y el formato del pasaporte según su país. Se ve con su bandera.'));
+    const plateHelp = h('div.help', 'Se comprueba el formato: 1234 BCD, antiguas (M-1234-AB), ciclomotores (C 1234 BCD) o extranjeras eligiendo el país (Francia, Portugal, Alemania…). Se ve con su bandera.');
     const sync = () => {
+      docBox.hidden = type.value !== 'docid'; plateHelp.hidden = type.value !== 'plate';
       linkBox.hidden = type.value !== 'link';
       lookupBox.hidden = type.value !== 'lookup';
       kindBox.hidden = type.value !== 'center';
@@ -575,16 +594,21 @@ export async function renderAppsAdmin(root, onChange) {
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
-        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
+        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
         h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked } : {}),
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
-          ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
+          ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
+          ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
         if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');
         if (f) body.active = active.checked; else if (key.value) body.key = key.value;
-        try { if (f) await target.update(f, body); else await target.create(body); toast('Campo guardado', 'ok'); m.close(); reload(); } catch (e) { toastErr(e); }
+        try {
+          const res = f ? await target.update(f, body) : await target.create(body);
+          toast('Campo guardado', 'ok'); m.close(); reload();
+          if (res && res.review) showReview(body.label || (f && f.label), res.review);
+        } catch (e) { toastErr(e); }
       } }, 'Guardar')],
     });
   }

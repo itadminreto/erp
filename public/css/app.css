@@ -797,3 +797,18 @@ iframe.rep-view { width: 100%; height: min(70vh, 720px); border: 1px solid var(-
 @container (max-width: 220px) { .kpi2-value { font-size: 1.3rem; } }
 .kpi2-spark { position: relative; }
 .kpi2-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px var(--surface); }
+
+/* ---------- DNI / matrícula comprobados ---------- */
+.v-field { display: flex; align-items: center; gap: 6px; }
+.v-field input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.v-field input.valid { border-color: var(--ok); }
+.v-field select { width: auto; max-width: 46%; }
+img.flag { flex: none; width: 24px; height: 18px; border-radius: 3px; object-fit: cover; box-shadow: 0 0 0 1px rgba(0,0,0,.12); }
+.v-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.v-cell img.flag { width: 18px; height: 13px; border-radius: 2px; }
+.v-cell .plate { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88rem; letter-spacing: .03em; }
+.vstatus { min-height: 1.2em; font-size: .8rem; margin-top: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vstatus .ok { color: var(--ok); font-weight: 600; }
+.vstatus .bad { color: var(--danger); font-weight: 600; }
+.vstatus .warn { color: var(--warn); }
+.review-list { max-height: 260px; overflow: auto; font-size: .85rem; display: flex; flex-direction: column; gap: 4px; }

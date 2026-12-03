@@ -9,7 +9,9 @@ const FIELD_TYPES = {
   password: 'Contraseña (cifrada)', user: 'Usuario', color: 'Color', iban: 'Cuenta bancaria (IBAN)', ip: 'Dirección IP', signature: 'Firma (en pantalla)', image: 'Imagen / foto', group: 'Grupo de trabajo',
   file: 'Documentos (PDF, Office…)', center: 'Centro (de trabajo o de coste)', lookup: 'Lista maestra (marcas, modelos…)',
   link: 'Registro de otra aplicación (sin duplicar datos)',
+  docid: 'DNI / NIE / pasaporte (comprobado)', plate: 'Matrícula (comprobada, con país)',
 };
+const V = require('./validators');
 
 function parseField(f) {
   let options = {};
@@ -130,6 +132,16 @@ function normalize(field, raw, ctx = {}) {
     case 'lookup': return String(raw).trim().slice(0, 150); // se comprueba contra la lista maestra al guardar
     case 'link': return typeof raw === 'number' ? raw : String(raw).trim().slice(0, 150); // se resuelve al guardar (id, Nº o título)
     case 'iban': return normIban(raw, L);
+    case 'docid': { // DNI, NIE, CIF o pasaporte: letra / control comprobados
+      const r = V.checkDoc(raw, { allowed: field.options.allowed });
+      if (!r.ok) throw new Error(`${L}: ${r.msg}`);
+      return r.value;
+    }
+    case 'plate': { // matrícula española o extranjera (con su país)
+      const r = V.checkPlate(raw);
+      if (!r.ok) throw new Error(`${L}: ${r.msg}`);
+      return r.value;
+    }
     case 'ip': return normIp(raw, L);
     case 'signature': {
       // imagen PNG dibujada en pantalla; se guarda como { img, at }
@@ -195,6 +207,8 @@ function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, lin
     case 'center': return centersById[v] ? centersById[v].name : String(v);
     case 'file': return Array.isArray(v) && v.length ? v.map((x) => x.name).join(', ') : '';
     case 'iban': return fmtIban(v);
+    case 'docid': { const d = V.docInfo(v); return d.kind === 'pas' ? `Pasaporte ${d.country} ${d.number}` : d.number; }
+    case 'plate': { const p = V.plateInfo(v); return p.country && p.country !== 'ES' ? `${p.number} (${p.country})` : p.number; }
     case 'signature': return v && v.img ? `Firmado ${String(v.at || '').slice(0, 10)}` : '';
     case 'image': return Array.isArray(v) && v.length ? `${v.length} imagen${v.length > 1 ? 'es' : ''}` : '';
     default: return v;

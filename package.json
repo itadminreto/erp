@@ -21,6 +21,7 @@
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "express": "^4.22.3",
+    "flag-icons": "^7.5.0",
     "html2pdf.js": "^0.14.0",
     "mariadb": "^3.5.5",
     "multer": "^2.5.0",

@@ -723,7 +723,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -734,6 +734,8 @@ function fieldData(b, isNew, prevOptions = {}) {
     if ('kind' in b) o.kind = ['trabajo', 'coste'].includes(b.kind) ? b.kind : undefined;
     // «Registro de otra aplicación»: app enlazada y campos suyos que se muestran (sin copiarlos)
     if ('link_app' in b) o.app = KEY_RE.test(String(b.link_app || '')) ? b.link_app : undefined;
+    // DNI / NIE / CIF / pasaporte: qué documentos se admiten
+    if ('allowed' in b) { o.allowed = (Array.isArray(b.allowed) ? b.allowed : []).filter((k) => ['dni', 'nie', 'cif', 'pas'].includes(k)); if (!o.allowed.length) throw httpError(400, 'Marca al menos un tipo de documento'); }
     if ('show' in b) o.show = (Array.isArray(b.show) ? b.show : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 12);
     d.options = JSON.stringify(o);
   }
@@ -778,8 +780,26 @@ router.put('/fields/:id', wrap(async (req, res) => {
   if (keys.length) await run(`UPDATE fields SET ${keys.map((k) => q(k) + ' = ?').join(',')} WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
   const changes = diff(pick(before, keys), d);
   if (changes.length) await audit(req, { entity: 'fields', entityId: before.id, appId: before.app_id, action: 'update', summary: `Campo "${before.label}"`, changes });
+  // al pasar a DNI / matrícula se revisan los datos que ya hay: los correctos se ponen en su formato; los erróneos se avisan (no se tocan)
+  const nowType = d.type || before.type;
+  if (['docid', 'plate'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
+    res.json({ ok: true, review: await reviewValues(before.app_id, before.key, parseField({ ...before, ...d })) });
+    return;
+  }
   res.json({ ok: true });
 }));
+/** Revisa los valores de un campo DNI / matrícula en todos los registros. */
+async function reviewValues(appId, key, field) {
+  const V = require('../validators');
+  const rows = await all(`SELECT id, number, JSON_VALUE(data, '$.${key}') v FROM records WHERE app_id = ? AND deleted_at IS NULL AND JSON_VALUE(data, '$.${key}') <> ''`, appId);
+  let converted = 0; const invalid = [];
+  for (const r of rows) {
+    const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : V.checkPlate(r.v);
+    if (!c.ok) { invalid.push({ number: r.number, value: r.v, msg: c.msg }); continue; }
+    if (c.value !== r.v) { await run(`UPDATE records SET data = JSON_SET(data, '$.${key}', ?) WHERE id = ?`, c.value, r.id); converted++; }
+  }
+  return { checked: rows.length, converted, invalid_count: invalid.length, invalid: invalid.slice(0, 50) };
+}
 router.put('/apps/:id/fields-order', wrap(async (req, res) => {
   await tx(async () => { for (const [i, id] of (req.body.ids || []).entries()) await run('UPDATE fields SET sort = ? WHERE id = ? AND app_id = ?', i, Number(id), Number(req.params.id)); });
   await audit(req, { entity: 'apps', entityId: Number(req.params.id), appId: Number(req.params.id), action: 'update', summary: 'Reordenación de campos por defecto' });

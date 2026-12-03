@@ -6,6 +6,7 @@ import {
 } from './core.js';
 import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
+import V from './validators.js';
 
 const MASK = '••••••••';
 const META_COLS = {
@@ -920,6 +921,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'file': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', { title: Array.isArray(v) ? v.map((x) => x.name).join(', ') : '' }, `📎 ${n}`) : ''; }
       case 'center': return companyCenterName(v);
       case 'link': { const l = r.links && r.links[c]; return l ? l.title : `#${v}`; }
+      case 'docid': { const d = V.docInfo(v); return h('span.v-cell', d.country ? h('img.flag', { src: `/vendor/flags/${d.country.toLowerCase()}.svg`, alt: d.country, title: V.COUNTRIES[d.country] || d.country, width: 18, height: 13 }) : null, d.number, d.label ? h('span.muted.small', ` ${d.label}`) : null); }
+      case 'plate': { const p = V.plateInfo(v); return h('span.v-cell', p.country ? h('img.flag', { src: `/vendor/flags/${p.country.toLowerCase()}.svg`, alt: p.country, title: V.COUNTRIES[p.country] || p.country, width: 18, height: 13 }) : null, h('span.plate', p.number)); }
       default: return String(v);
     }
   }
@@ -1494,6 +1497,54 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('label', f.label, f.required ? h('span.req', '*') : null), zone, f.help ? h('div.help', f.help) : null);
         }
         case 'group': input = h('select', { disabled: dis }); input.dataset.current = v || ''; groupSelects.push(input); break;
+        case 'docid': case 'plate': { // DNI / NIE / pasaporte o matrícula: comprobados al escribir, con la bandera del país
+          const isDoc = f.type === 'docid';
+          const allowed = (f.options.allowed && f.options.allowed.length) ? f.options.allowed : ['dni', 'nie', 'pas'];
+          const info = isDoc ? V.docInfo(v) : V.plateInfo(v);
+          let country = info.country || 'ES';
+          let kind = isDoc && info.kind === 'pas' ? 'pas' : isDoc && !allowed.some((k) => k !== 'pas') ? 'pas' : 'auto';
+          let touched = false;
+          const sid = 'vs-' + f.key;
+          const flag = h('img.flag', { alt: '', width: 24, height: 18, 'aria-hidden': 'true' });
+          const txt = h('input', { id: 'f-' + f.key, type: 'text', value: info.number || '', disabled: dis, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': sid,
+            placeholder: isDoc ? (allowed.includes('dni') ? '12345678Z' : allowed.includes('cif') ? 'B12345674' : '') : '1234 BCD',
+            oninput: () => { touched = true; check(); },
+            onblur: () => { const r = validate(); if (r && r.ok && touched) { txt.value = String(r.value).replace(/^[A-Z]{2}:/, ''); check(); } } }); // al salir, en su formato
+          const ctry = (sel) => Object.entries(V.COUNTRIES).map(([c, n]) => h('option', { value: c, selected: c === sel }, n));
+          const countrySel = h('select.v-country', { disabled: dis, 'aria-label': isDoc ? 'País del pasaporte' : 'País de la matrícula', onchange: () => { country = countrySel.value; touched = true; check(); } }, ctry(country));
+          const nonPas = allowed.filter((k) => k !== 'pas').map((k) => V.KINDS[k]).join(' / ');
+          const kindSel = isDoc && allowed.includes('pas') && nonPas ? h('select.v-kind', { disabled: dis, 'aria-label': 'Tipo de documento', onchange: () => { kind = kindSel.value; touched = true; sync(); check(); } },
+            h('option', { value: 'auto', selected: kind === 'auto' }, nonPas), h('option', { value: 'pas', selected: kind === 'pas' }, 'Pasaporte')) : null;
+          const status = h('div.vstatus', { id: sid, role: 'status', 'aria-live': 'polite' });
+          const sync = () => { countrySel.hidden = isDoc && kind !== 'pas'; };
+          const composed = () => { const raw = txt.value.trim(); if (!raw) return ''; return (isDoc ? kind === 'pas' : country !== 'ES') ? `${country}:${raw}` : raw; };
+          function setFlag(c) { flag.hidden = !c; if (c) { flag.src = `/vendor/flags/${c.toLowerCase()}.svg`; flag.title = V.COUNTRIES[c] || c; } }
+          const validate = () => { const raw = composed(); return raw ? (isDoc ? V.checkDoc(raw, { allowed }) : V.checkPlate(raw)) : null; };
+          function check() {
+            const raw = composed();
+            txt.classList.remove('invalid', 'valid');
+            if (!raw) { clear(status); setFlag(isDoc && kind !== 'pas' ? '' : country); return null; }
+            const r = isDoc ? V.checkDoc(raw, { allowed }) : V.checkPlate(raw);
+            setFlag(r.country || (isDoc && kind !== 'pas' ? '' : country));
+            if (r.ok) {
+              txt.classList.add('valid');
+              clear(status, h('span.ok', '✔ ', isDoc ? `${V.KINDS[r.kind]} válido${r.kind === 'pas' ? ` (${V.COUNTRIES[r.country]})` : ''}` : `Matrícula ${r.country === 'ES' ? 'española' : `de ${V.COUNTRIES[r.country]}`} válida`));
+            } else if (!touched && v) {
+              clear(status, h('span.warn', '⚠ Valor antiguo sin comprobar: ', r.msg, '. Se comprobará si lo cambias.'));
+            } else {
+              txt.classList.add('invalid');
+              clear(status, h('span.bad', '✖ ', r.msg), r.hint && !dis ? h('button.btn.sm.ghost', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { txt.value = r.hint; touched = true; check(); txt.focus(); } }, `Usar ${r.hint}`) : null);
+            }
+            return r;
+          }
+          input = { tagName: 'VALIDATED', get value() { return touched ? composed() : (v || ''); },
+            set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
+          sync(); check();
+          inputs[f.key] = input;
+          return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
+            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null),
+            h('div.v-field', flag, txt, kindSel, countrySel), status, f.help ? h('div.help', f.help) : null);
+        }
         case 'link': { // registro de otra aplicación: se guarda solo la referencia y se muestran sus datos (sin copiarlos)
           const la = (meta.link_apps || {})[f.key];
           let cur = v ? ((rec && rec.links && rec.links[f.key]) || { id: Number(v), title: `#${v}`, show: [] }) : null;
