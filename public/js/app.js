@@ -36,19 +36,68 @@ function renderLogin() {
   const pass = h('input', { id: 'login-pass', type: 'password', autocomplete: 'current-password', required: true });
   const err = h('p.error', { hidden: true, role: 'alert' });
   const btn = h('button.btn.primary.block', { type: 'submit' }, 'Entrar');
+  // extensión telefónica (si hay centralita): se recuerda en este ordenador
+  const mem = (k, d = '') => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+  const extOn = h('input', { type: 'checkbox', checked: mem('loginExtOn') === '1' });
+  const ext = h('input', { id: 'login-ext', inputmode: 'numeric', autocomplete: 'off', placeholder: 'p. ej. 201', value: mem('loginExt'), maxLength: 20 });
+  const extField = h('div.field', { hidden: true }, h('label', { for: 'login-ext' }, 'Extensión'), ext, h('div.help', 'Al pulsar un teléfono en el ERP, sonará esta extensión y, al descolgar, se marcará el número.'));
+  const extBox = h('div.stack.login-ext', { hidden: true, style: { gap: '6px' } }, h('label.check', extOn, '📞 Usar mi extensión de la centralita'), extField);
+  const syncExt = () => { extField.hidden = !extOn.checked; if (extOn.checked && !ext.value) ext.focus(); };
+  extOn.addEventListener('change', syncExt); syncExt();
+  api('/login-options').then((o) => { extBox.hidden = !o.ami; }).catch(() => {});
   document.body.classList.add('center-page');
   clear(root, h('form.card.login-card', {
     onsubmit: async (e) => {
       e.preventDefault(); btn.disabled = true; err.hidden = true;
-      try { await api('/login', { method: 'POST', body: { email: email.value, password: pass.value } }); document.body.classList.remove('center-page'); location.hash = '#/'; boot(); }
+      const useExt = !extBox.hidden && extOn.checked && ext.value.trim();
+      if (!extBox.hidden && extOn.checked && !/^[A-Za-z0-9_-]{1,20}$/.test(ext.value.trim())) { err.textContent = 'Escribe tu extensión (números, sin espacios) o desmarca la casilla'; err.hidden = false; btn.disabled = false; ext.focus(); return; }
+      try { localStorage.setItem('loginExtOn', extOn.checked ? '1' : '0'); if (useExt) localStorage.setItem('loginExt', ext.value.trim()); } catch { /* nada */ }
+      try { await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } }); document.body.classList.remove('center-page'); location.hash = '#/'; boot(); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     },
   }, h('h1.brand', { style: { padding: 0 } }, h('div.logo', 'G'), 'Gestión de Aplicaciones'),
   h('p.muted', 'Accede con tu usuario corporativo.'),
-  h('div.field', h('label', { for: 'login-email' }, 'Email o usuario'), email), h('div.field', h('label', { for: 'login-pass' }, 'Contraseña'), pass), err, btn));
+  h('div.field', h('label', { for: 'login-email' }, 'Email o usuario'), email), h('div.field', h('label', { for: 'login-pass' }, 'Contraseña'), pass), extBox, err, btn));
   document.title = 'Iniciar sesión · Gestión de Aplicaciones';
   setTimeout(() => email.focus(), 0);
 }
+
+/** Cambiar o quitar la extensión de esta sesión. */
+function changeExtension() {
+  const ext = h('input', { id: 'ext-new', inputmode: 'numeric', autocomplete: 'off', value: state.me.extension || '', placeholder: 'p. ej. 201', maxLength: 20 });
+  const save = async (val) => {
+    try {
+      const r = await api('/me/extension', { method: 'PUT', body: { extension: val } });
+      state.me.extension = r.extension; try { if (r.extension) localStorage.setItem('loginExt', r.extension); } catch { /* nada */ }
+      toast(r.extension ? `Llamarás desde la extensión ${r.extension}` : 'Sin extensión: los teléfonos se abren en el ordenador', 'ok'); m.close(); buildShell(); route();
+    } catch (e) { toastErr(e); }
+  };
+  const m = modal({ title: '📞 Mi extensión', size: 'sm',
+    content: h('div.stack', h('div.field', h('label', { for: 'ext-new' }, 'Extensión de la centralita'), ext,
+      h('div.help', 'Al pulsar un teléfono, sonará esta extensión y, al descolgar, se marcará el número. Vale para esta sesión.'))),
+    footer: [state.me.extension ? h('button.btn.ghost', { onclick: () => save('') }, 'Quitar') : null, h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+      h('button.btn.primary', { onclick: () => save(ext.value.trim()) }, 'Guardar')] });
+}
+
+/**
+ * Click-to-call: con centralita y extensión, cualquier enlace de teléfono (tel:) del ERP llama por la centralita:
+ * suena tu extensión y, al descolgar, marca el número.
+ */
+let calling = false;
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="tel:"]');
+  if (!a || !state.me || !state.me.ami) return;
+  e.preventDefault(); e.stopPropagation();
+  const number = decodeURIComponent(a.getAttribute('href').slice(4));
+  if (!state.me.extension) { toast('Indica tu extensión (abajo, «📞 Extensión») para llamar con la centralita', 'error'); changeExtension(); return; }
+  if (calling) return;
+  calling = true;
+  try {
+    const r = await api('/call', { method: 'POST', body: { number } });
+    toast(`📞 Llamando a ${r.number}: descuelga tu extensión ${r.extension}`, 'ok');
+    announce(`Llamando a ${r.number}. Descuelga tu extensión ${r.extension}.`);
+  } catch (ex) { toastErr(ex); } finally { setTimeout(() => { calling = false; }, 1500); }
+}, true);
 
 function buildShell() {
   document.body.classList.remove('center-page');
@@ -66,6 +115,7 @@ function buildShell() {
     h('div.acts',
       h('button.btn.sm.ghost', { title: 'Mi perfil', onclick: () => changePassword(false) }, '⚙ Perfil'),
       h('button.btn.sm.ghost', { title: 'Cambiar tema claro/oscuro', onclick: toggleTheme }, '◐ Tema'),
+      state.me.ami ? h('button.btn.sm.ghost', { title: 'Extensión con la que llamas desde el ERP', onclick: changeExtension }, state.me.extension ? `📞 Ext. ${state.me.extension}` : '📞 Extensión') : null,
       state.me.accessible ? h('button.btn.sm.ghost', { title: 'Accesibilidad: tamaño de letra, contraste, lector de pantalla', onclick: openA11y }, '♿ Accesibilidad') : null,
       h('button.btn.sm.ghost', { title: 'Cerrar sesión', onclick: async () => { await api('/logout', { method: 'POST' }); location.reload(); } }, '⎋ Salir')));
   const company = state.me.companies.find((c) => c.id === state.companyId);

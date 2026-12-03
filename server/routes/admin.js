@@ -819,8 +819,9 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 // ---------- ajustes ----------
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
-  'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes'];
-const SECRET_SETTINGS = ['smtp_pass', 'radius_secret'];
+  'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout'];
+const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 router.get('/settings', wrap(async (req, res) => {
   const out = Object.fromEntries(SETTINGS.map((k) => [k, '']));
@@ -840,6 +841,14 @@ router.put('/settings', wrap(async (req, res) => {
     if (['radius_port', 'radius_port2'].includes(k) && v && !(Number(v) >= 1 && Number(v) <= 65535)) throw httpError(400, 'Puerto RADIUS no válido');
     if (k === 'radius_nas_ip' && v && !require('net').isIPv4(v)) throw httpError(400, 'NAS-IP-Address debe ser una IPv4 (la del servidor del ERP)');
     if (k === 'radius_domain' && v && !/^[A-Za-z0-9._-]{1,64}$/.test(v)) throw httpError(400, 'Dominio no válido (ej. ASOCIACION)');
+    // centralita (AMI)
+    if (k === 'ami_host' && v && !/^[A-Za-z0-9.:\-]+$/.test(v)) throw httpError(400, 'IP o nombre de la centralita no válido');
+    if (k === 'ami_port' && v && !(Number(v) >= 1 && Number(v) <= 65535)) throw httpError(400, 'Puerto AMI no válido (normalmente 5038)');
+    if (k === 'ami_user' && v && !/^[A-Za-z0-9_.@-]{1,60}$/.test(v)) throw httpError(400, 'Usuario AMI no válido');
+    if (k === 'ami_context' && v && !/^[A-Za-z0-9_.-]{1,60}$/.test(v)) throw httpError(400, 'Contexto no válido (p. ej. from-internal)');
+    if (k === 'ami_tech' && v && !require('../ami').TECHS.includes(v)) throw httpError(400, 'Tecnología no válida');
+    if (k === 'ami_prefix' && v && !/^[0-9*#]{1,5}$/.test(v)) throw httpError(400, 'Prefijo de línea exterior no válido (solo números, * o #)');
+    if (k === 'ami_timeout' && v && !(Number(v) >= 5 && Number(v) <= 120)) throw httpError(400, 'Tiempo de llamada a la extensión: entre 5 y 120 segundos');
     if (k === 'session_hours' && v && !(Number(v) >= 1 && Number(v) <= 2160)) throw httpError(400, 'Duración de sesión: entre 1 y 2160 horas');
     if (k === 'session_idle_minutes' && v && !(Number(v) >= 0 && Number(v) <= 1440)) throw httpError(400, 'Inactividad: entre 0 (sin límite) y 1440 minutos');
     await run('INSERT INTO settings (`key`, value) VALUES (?,?) ON DUPLICATE KEY UPDATE value = VALUES(value)', k, v);
@@ -891,6 +900,17 @@ router.delete('/users/:id/sessions', wrap(async (req, res) => {
 }));
 
 // prueba de RADIUS con los ajustes guardados
+// probar la centralita: entra por AMI y hace «Ping»; con extensión y número, además llama de prueba
+router.post('/settings/test-ami', wrap(async (req, res) => {
+  const ami = require('../ami');
+  const cfg = await ami.amiConfig();
+  if (!cfg.host || !cfg.user) throw httpError(400, 'Guarda primero la IP, el usuario y la contraseña de la centralita');
+  const b = req.body || {};
+  const out = await ami.testConnection(cfg);
+  if (b.extension && b.number) out.call = await ami.originate(cfg, String(b.extension).trim(), b.number);
+  await audit(req, { entity: 'settings', action: 'test', summary: `Prueba de la centralita ${cfg.host}:${cfg.port}${out.call ? ` con llamada desde ${b.extension}` : ''}` });
+  res.json(out);
+}));
 router.post('/settings/test-radius', wrap(async (req, res) => {
   const cfg = await radius.radiusConfig();
   const { username = '', password = '' } = req.body || {};

@@ -41,6 +41,8 @@ app.get('/api/health', wrap(async (req, res) => { await get('SELECT 1 ok'); res.
 
 // ---------- autenticación ----------
 const attempts = new Map();
+// opciones de la pantalla de acceso (sin sesión): si hay centralita, se puede indicar la extensión
+app.get('/api/login-options', wrap(async (req, res) => { res.json({ ami: (await require('./ami').amiConfig()).enabled }); }));
 app.post('/api/login', wrap(async (req, res) => {
   const { email = '', password = '' } = req.body || {};
   const ident = String(email).trim();
@@ -93,6 +95,7 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       return { must_change_password: !!u.must_change_password && !managed, password_managed: managed ? 'radius' : '' };
     })()),
     accessible: !!u.is_accessible,
+    extension: u.session_extension || '', ami: (await require('./ami').amiConfig()).enabled,
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
   });
@@ -109,6 +112,30 @@ app.put('/api/me', requireAuth, wrap(async (req, res) => {
     await audit(req, { entity: 'users', entityId: req.user.id, action: 'password', summary: 'Cambio de contraseña propia' });
   }
   res.json({ ok: true });
+}));
+
+// ---------- llamadas con la centralita (AMI) ----------
+/** Cambiar o quitar la extensión de esta sesión. */
+app.put('/api/me/extension', requireAuth, wrap(async (req, res) => {
+  const ext = String((req.body || {}).extension || '').trim();
+  if (ext && !require('./ami').EXT_RE.test(ext)) throw httpError(400, 'Extensión no válida (números o letras, sin espacios)');
+  await run('UPDATE sessions SET extension = ? WHERE token = ?', ext || null, req.user.session_token);
+  res.json({ extension: ext });
+}));
+const lastCall = new Map(); // usuario → última llamada (para no lanzar varias seguidas por error)
+/** Llamar: suena la extensión del usuario y, al descolgar, la centralita marca el número. */
+app.post('/api/call', requireAuth, wrap(async (req, res) => {
+  const ami = require('./ami');
+  const cfg = await ami.amiConfig();
+  if (!cfg.enabled) throw httpError(400, 'La centralita no está configurada (Ajustes → Centralita)');
+  const ext = req.user.session_extension;
+  if (!ext) throw httpError(400, 'Indica tu extensión para poder llamar');
+  const now = Date.now();
+  if (now - (lastCall.get(req.user.id) || 0) < 4000) throw httpError(429, 'Espera unos segundos entre llamadas');
+  lastCall.set(req.user.id, now);
+  const r = await ami.originate(cfg, ext, (req.body || {}).number);
+  await audit(req, { entity: 'call', action: 'call', summary: `Llamada desde la extensión ${ext} a ${r.display}` });
+  res.json({ ok: true, extension: ext, number: r.display });
 }));
 
 // ---------- avisos del usuario (campana) ----------

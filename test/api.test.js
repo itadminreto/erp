@@ -1518,3 +1518,81 @@ test('teléfono y cuenta bancaria comprobados: país, móvil/fijo con provincia,
   // el antiguo erróneo se respeta mientras no se cambie
   assert.equal((await admin.call('PUT', `/apps/recados/records/${b.id}`, { data: { titulo: 'Sigue', [ph.key]: 'llamar tarde' } })).status, 200);
 });
+
+test('centralita por AMI: ajustes, extensión al entrar, llamar (Originate) y errores', async () => {
+  const net = require('net');
+  const seen = [];
+  const pbx = net.createServer((sock) => {
+    sock.write('Asterisk Call Manager/9.0.0\r\n');
+    let buf = '';
+    sock.on('data', (d) => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf('\r\n\r\n')) >= 0) {
+        const msg = Object.fromEntries(buf.slice(0, i).split('\r\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+        buf = buf.slice(i + 4); seen.push(msg);
+        const id = msg.ActionID;
+        if (msg.Action === 'Login') sock.write(msg.Secret === 'buena' ? `Response: Success\r\nActionID: ${id}\r\nMessage: Authentication accepted\r\n\r\n` : `Response: Error\r\nActionID: ${id}\r\nMessage: Authentication failed\r\n\r\n`);
+        else if (msg.Action === 'Originate') sock.write(`Event: Newchannel\r\nChannel: x\r\n\r\nResponse: Success\r\nActionID: ${id}\r\nMessage: Originate successfully queued\r\n\r\n`);
+        else if (msg.Action === 'Ping') sock.write(`Response: Success\r\nActionID: ${id}\r\nPing: Pong\r\n\r\n`);
+        else if (msg.Action === 'Logoff') { sock.write(`Response: Goodbye\r\nActionID: ${id}\r\n\r\n`); sock.end(); }
+      }
+    });
+  });
+  await new Promise((r) => pbx.listen(0, '127.0.0.1', r));
+  const port = pbx.address().port;
+  try {
+    // sin configurar: no se ofrece la extensión
+    assert.equal((await admin.call('GET', '/login-options')).body.ami, false);
+    // validación de ajustes
+    assert.equal((await admin.call('PUT', '/admin/settings', { ami_context: 'from internal' })).status, 400);
+    assert.equal((await admin.call('PUT', '/admin/settings', { ami_prefix: '0a' })).status, 400);
+    await admin.call('PUT', '/admin/settings', { ami_enabled: '1', ami_host: '127.0.0.1', ami_port: String(port), ami_user: 'erp', ami_secret: 'mala', ami_context: 'from-internal', ami_tech: 'PJSIP', ami_prefix: '', ami_intl: '0' });
+    assert.equal((await admin.call('GET', '/admin/settings')).body.ami_secret, '••••••••', 'la contraseña no se devuelve');
+    const bad = await admin.call('POST', '/admin/settings/test-ami', {});
+    assert.equal(bad.status, 502); assert.match(bad.body.error, /rechaza el usuario o la contraseña AMI/);
+    await admin.call('PUT', '/admin/settings', { ami_secret: 'buena' });
+    const ok = await admin.call('POST', '/admin/settings/test-ami', {});
+    assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.ping, 'Pong');
+    assert.ok(seen.some((m) => m.Action === 'Login' && m.Username === 'erp' && m.Secret === 'buena'));
+    assert.equal((await admin.call('GET', '/login-options')).body.ami, true);
+    // usuario que entra con su extensión
+    const u = client();
+    await u.call('POST', '/login', { email: 'av1@test.com', password: 'av1pass123', extension: '201' });
+    const me = (await u.call('GET', '/me')).body;
+    assert.equal(me.extension, '201'); assert.equal(me.ami, true);
+    seen.length = 0;
+    const c = await u.call('POST', '/call', { number: '942 12 34 56' });
+    assert.equal(c.status, 200, JSON.stringify(c.body)); assert.equal(c.body.number, '942 123 456');
+    const o = seen.find((m) => m.Action === 'Originate');
+    assert.equal(o.Channel, 'PJSIP/201'); assert.equal(o.Context, 'from-internal'); assert.equal(o.Exten, '942123456'); assert.equal(o.Priority, '1');
+    assert.equal(o.Async, 'true'); assert.match(o.CallerID, /^"942 123 456" <201>$/);
+    // seguidas: se frena; número no válido; internacional desactivado
+    assert.equal((await u.call('POST', '/call', { number: '942123456' })).status, 429);
+    await new Promise((r) => setTimeout(r, 4100));
+    assert.equal((await u.call('POST', '/call', { number: '1234' })).status, 400);
+    await new Promise((r) => setTimeout(r, 4100));
+    assert.equal((await u.call('POST', '/call', { number: '+33612345678' })).status, 403);
+    // prefijo de línea exterior, Local y extensión cambiada
+    await admin.call('PUT', '/admin/settings', { ami_prefix: '0', ami_tech: 'Local', ami_intl: '1' });
+    assert.equal((await u.call('PUT', '/me/extension', { extension: '20 1' })).status, 400);
+    await u.call('PUT', '/me/extension', { extension: '305' });
+    await new Promise((r) => setTimeout(r, 4100));
+    seen.length = 0;
+    assert.equal((await u.call('POST', '/call', { number: '+33 6 12 34 56 78' })).status, 200);
+    const o2 = seen.find((m) => m.Action === 'Originate');
+    assert.equal(o2.Channel, 'Local/305@from-internal'); assert.equal(o2.Exten, '00033612345678', 'prefijo de línea exterior 0 + 0033…');
+    // sin extensión no se llama
+    await u.call('PUT', '/me/extension', { extension: '' });
+    assert.match((await u.call('POST', '/call', { number: '612345678' })).body.error, /extensión/);
+    // queda en la auditoría
+    const aud = (await admin.call('GET', '/admin/audit?q=Llamada')).body;
+    assert.ok(JSON.stringify(aud).includes('Llamada desde la extensión 201 a 942 123 456'));
+    // centralita caída
+    await admin.call('PUT', '/admin/settings', { ami_port: '1' });
+    assert.equal((await admin.call('POST', '/admin/settings/test-ami', {})).status, 502);
+  } finally {
+    await admin.call('PUT', '/admin/settings', { ami_enabled: '0' });
+    pbx.close();
+  }
+});

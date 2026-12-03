@@ -38,8 +38,10 @@ async function createSession(res, userId, req) {
   const t = token();
   const { hours } = await sessionConfig();
   const exp = sqlDate(Date.now() + hours * 3600e3);
-  await run(`INSERT INTO sessions (token, user_id, expires_at, created_at, last_seen, ip, user_agent) VALUES (?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP(),?,?)`,
-    t, userId, exp, req ? req.ip : null, req ? String(req.headers['user-agent'] || '').slice(0, 300) : null);
+  // extensión telefónica elegida al entrar (para llamar con la centralita)
+  const ext = req && req.body && /^[A-Za-z0-9_-]{1,20}$/.test(String(req.body.extension || '').trim()) ? String(req.body.extension).trim() : null;
+  await run(`INSERT INTO sessions (token, user_id, expires_at, created_at, last_seen, ip, user_agent, extension) VALUES (?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP(),?,?,?)`,
+    t, userId, exp, req ? req.ip : null, req ? String(req.headers['user-agent'] || '').slice(0, 300) : null, ext);
   res.setHeader('Set-Cookie', `${COOKIE}=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${hours * 3600}${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
 }
 async function destroySession(req, res) {
@@ -54,7 +56,7 @@ async function loadUser(req, _res, next) {
     const t = parseCookies(req.headers.cookie)[COOKIE];
     if (t) {
       let row = await get(
-        `SELECT u.*, s.id session_id, TIMESTAMPDIFF(SECOND, COALESCE(s.last_seen, s.created_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()) session_idle_s
+        `SELECT u.*, s.id session_id, s.token session_token, s.extension session_extension, TIMESTAMPDIFF(SECOND, COALESCE(s.last_seen, s.created_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()) session_idle_s
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1 AND u.deleted_at IS NULL`, t);
       if (row) {

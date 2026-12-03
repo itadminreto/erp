@@ -639,10 +639,67 @@ export async function renderSettings(root) {
           try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes guardados', 'ok'); } catch (e) { toastErr(e); }
         } }, 'Guardar'))),
     radiusCard(s),
+    amiCard(s),
     backupCard(s));
 }
 
 // ---------- autenticación RADIUS (dentro de Ajustes) ----------
+/** Centralita telefónica (Asterisk / FreePBX / Issabel) por AMI: llamar desde el ERP con la extensión del usuario. */
+function amiCard(s) {
+  const inp = (k, attrs = {}) => h('input', { id: 'ami-' + k, value: s[k] || '', ...attrs });
+  const f = {
+    ami_enabled: h('input', { type: 'checkbox', checked: s.ami_enabled === '1' }),
+    ami_host: inp('ami_host', { placeholder: '192.168.0.5' }), ami_port: inp('ami_port', { placeholder: '5038', inputmode: 'numeric' }),
+    ami_user: inp('ami_user', { placeholder: 'erp', autocomplete: 'off' }),
+    ami_secret: inp('ami_secret', { type: 'password', autocomplete: 'new-password', placeholder: 'Contraseña del usuario AMI' }),
+    ami_context: inp('ami_context', { placeholder: 'from-internal' }),
+    ami_tech: h('select', { id: 'ami-ami_tech' }, [['PJSIP', 'PJSIP (FreePBX 14+, Asterisk 13+)'], ['SIP', 'SIP (chan_sip, centralitas antiguas)'], ['IAX2', 'IAX2'], ['Local', 'Local (extensión@contexto)']]
+      .map(([v, l]) => h('option', { value: v, selected: (s.ami_tech || 'PJSIP') === v }, l))),
+    ami_prefix: inp('ami_prefix', { placeholder: 'Ninguno', inputmode: 'numeric' }),
+    ami_timeout: inp('ami_timeout', { type: 'number', min: 5, max: 120, placeholder: '30' }),
+    ami_intl: h('input', { type: 'checkbox', checked: s.ami_intl === '1' }),
+  };
+  const fld = (l, el, help) => h('div.field', h('label', { for: el.id }, l), el, help ? h('div.help', help) : null);
+  const tExt = h('input', { id: 'ami-text', inputmode: 'numeric', placeholder: '201', style: { maxWidth: '110px' } });
+  const tNum = h('input', { id: 'ami-tnum', type: 'tel', placeholder: '612 345 678' });
+  const result = h('div.small', { role: 'status' });
+  const test = async (withCall) => {
+    clear(result, 'Probando…');
+    try {
+      const r = await api('/admin/settings/test-ami', { method: 'POST', body: withCall ? { extension: tExt.value.trim(), number: tNum.value.trim() } : {} });
+      clear(result, h('span.chip.ok', '✔ Conectado'), ` ${r.ms} ms`, r.call ? h('div', `📞 Sonará la extensión ${tExt.value.trim()} (${r.call.channel}); al descolgar marcará ${r.call.dial}.`) : null);
+    } catch (e) {
+      clear(result, h('span.chip.danger', '✕ No funciona'), ' ', e.message,
+        h('ul.small', { style: { margin: '6px 0 0', paddingLeft: '18px' } },
+          h('li', 'En la centralita, el usuario AMI se da de alta en /etc/asterisk/manager.conf (en FreePBX: Ajustes → Asterisk Manager Users) con permisos «originate» (y «system, call» para probar).'),
+          h('li', `En «permit» de ese usuario tiene que estar la IP de este servidor (no la de tu ordenador).`),
+          h('li', 'El puerto AMI (5038 por defecto) tiene que estar abierto entre el ERP y la centralita.')));
+    }
+  };
+  return h('div.card.card-pad.stack', { style: { maxWidth: '760px', marginTop: '16px' } },
+    h('h2', '📞 Centralita (llamar desde el ERP)'),
+    h('p.muted.small', 'Con Asterisk, FreePBX, Issabel o similares, por AMI. Cada usuario indica su extensión al entrar (o abajo en el menú, «📞 Extensión»). Al pulsar un teléfono en el ERP, la centralita hace sonar su extensión y, al descolgar, marca el número.'),
+    h('label.check', f.ami_enabled, h('strong', 'Activar llamadas con la centralita')),
+    h('div.two-col', fld('IP de la centralita', f.ami_host), fld('Puerto AMI', f.ami_port, 'Normalmente 5038.'),
+      fld('Usuario AMI', f.ami_user), fld('Contraseña AMI', f.ami_secret, 'Se guarda cifrada.'),
+      fld('Contexto', f.ami_context, 'Contexto de marcación de las extensiones (FreePBX: from-internal).'),
+      fld('Tipo de extensión', f.ami_tech),
+      fld('Prefijo de línea exterior (opcional)', f.ami_prefix, 'Si para llamar fuera se marca antes un número (p. ej. 0). Normalmente vacío.'),
+      fld('Segundos que suena la extensión', f.ami_timeout, 'Si no se descuelga en ese tiempo, no se llama.')),
+    h('label.check', f.ami_intl, 'Permitir llamadas internacionales (números con + o 00)'),
+    h('div.row', h('div.spacer'), h('button.btn.primary', { onclick: async () => {
+      const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim()]));
+      try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes de la centralita guardados', 'ok'); } catch (e) { toastErr(e); }
+    } }, 'Guardar centralita')),
+    h('h3', 'Probar'),
+    h('p.muted.small', 'Con los ajustes guardados. «Probar conexión» solo entra en la centralita; con extensión y número, hace una llamada de prueba de verdad.'),
+    h('div.row', { style: { alignItems: 'flex-end', flexWrap: 'wrap' } },
+      h('button.btn', { onclick: () => test(false) }, '🔌 Probar conexión'),
+      fld('Extensión', tExt), fld('Número', tNum),
+      h('button.btn', { onclick: () => { if (!tExt.value.trim() || !tNum.value.trim()) return toast('Pon una extensión y un número', 'error'); test(true); } }, '📞 Llamada de prueba')),
+    result);
+}
+
 function radiusCard(s) {
   const inp = (k, attrs = {}) => h('input', { id: 'rad-' + k, value: s[k] || '', ...attrs });
   const f = {

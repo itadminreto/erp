@@ -236,6 +236,19 @@ navegador, inicio, última actividad y caducidad; **Desconectar** una sesión o 
 las inactivas de más de 24 h), **duración máxima de la sesión y cierre por inactividad**, **actividad de 24 h**
 (accesos, fallidos, altas, cambios…) y **copias de seguridad** (última, avisos y «Hacer copia ahora»).
 
+## Llamar con la centralita (Asterisk / FreePBX por AMI)
+
+**Ajustes → 📞 Centralita**: IP, puerto AMI (5038), usuario y contraseña AMI (cifrada), contexto (FreePBX: `from-internal`), tipo de
+extensión (PJSIP, SIP, IAX2 o Local), prefijo de línea exterior opcional, segundos que suena la extensión y si se permiten internacionales.
+«Probar conexión» y «Llamada de prueba».
+
+En la pantalla de acceso aparece **«📞 Usar mi extensión de la centralita»** (se recuerda en ese ordenador); también se puede cambiar
+abajo en el menú («📞 Ext. 201»). Con extensión, **cualquier teléfono del ERP llama por la centralita**: suena la extensión y, al descolgar,
+se marca el número (AMI `Originate`). Cada llamada queda en la auditoría.
+
+En la centralita: usuario en `manager.conf` (FreePBX: *Asterisk Manager Users*) con permiso de escritura `originate`, y en `permit`
+la IP del servidor del ERP.
+
 ## Autenticación RADIUS
 
 En **Ajustes → Autenticación RADIUS**: servidor principal y secundario, puerto (1812), secreto compartido (cifrado),

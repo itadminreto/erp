@@ -390,6 +390,7 @@ async function init() {
   await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen DATETIME NULL');
   await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip VARCHAR(64) NULL');
   await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent VARCHAR(300) NULL');
+  await pool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS extension VARCHAR(20) NULL'); // extensión telefónica (centralita)
   // Autenticación por usuario: '' = según Ajustes (RADIUS si está activado), 'local' = siempre contraseña del ERP
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_method VARCHAR(10) NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS radius_username VARCHAR(200) NULL');
