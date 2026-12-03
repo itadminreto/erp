@@ -135,7 +135,17 @@ function buildShell() {
     userDrop));
   const company = state.me.companies.find((c) => c.id === state.companyId);
   const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' }) : h('div.logo', 'G');
-  const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span', state.me.app_name)), companySel, nav, userMenu);
+  // plegar el menú (en pantallas anchas): solo iconos; se recuerda en este ordenador
+  const collapsed = (() => { try { return localStorage.getItem('navCollapsed') === '1'; } catch { return false; } })();
+  const foldBtn = h('button.btn.ghost.icon.fold-btn', { type: 'button', onclick: () => setCollapsed(!shell.classList.contains('nav-collapsed')) });
+  function setCollapsed(on) {
+    shell.classList.toggle('nav-collapsed', on);
+    foldBtn.textContent = on ? '»' : '«';
+    foldBtn.title = on ? 'Mostrar el menú' : 'Ocultar el menú';
+    foldBtn.setAttribute('aria-label', foldBtn.title); foldBtn.setAttribute('aria-expanded', String(!on));
+    try { localStorage.setItem('navCollapsed', on ? '1' : '0'); } catch { /* nada */ }
+  }
+  const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, nav, userMenu);
   const menuBtn = h('button.btn.ghost.icon', { 'aria-label': 'Abrir menú', 'aria-expanded': 'false', 'aria-controls': 'sidebar', onclick: () => {
     const open = shell.classList.toggle('nav-open'); menuBtn.setAttribute('aria-expanded', open);
     if (open) { const a = nav.querySelector('a'); a && a.focus(); }
@@ -145,6 +155,7 @@ function buildShell() {
   const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name));
   const skip = h('a.skip-link', { href: '#main', onclick: (e) => { e.preventDefault(); content.focus(); } }, 'Saltar al contenido');
   shell = h('div.shell', sidebar, h('div.backdrop', { onclick: () => shell.classList.remove('nav-open') }), h('div.main', topbar, content));
+  setCollapsed(collapsed);
   clear(root, state.me.accessible ? skip : null, shell);
 }
 
@@ -167,9 +178,9 @@ function drawNav() {
   const cur = (location.hash || '#/').split('?')[0];
   const link = (href, ico, label, extra, color) => {
     const on = cur === href || (href !== '#/' && cur.startsWith(href + '/'));
-    return h('a', { href, class: on ? 'active' : '', 'aria-current': on ? 'page' : null, 'aria-label': extra != null ? `${label}, ${extra} ${href === '#/avisos' ? 'pendiente' : 'registro'}${extra === 1 ? '' : 's'}` : null,
+    return h('a', { href, class: on ? 'active' : '', title: extra != null ? `${label} (${extra})` : label, 'aria-current': on ? 'page' : null, 'aria-label': extra != null ? `${label}, ${extra} ${href === '#/avisos' ? 'pendiente' : 'registro'}${extra === 1 ? '' : 's'}` : label,
       onclick: () => shell.classList.remove('nav-open') },
-    h('span.ico', { style: color ? { background: color + '22' } : {} }, ico), h('span', label), extra != null ? h('span.count', extra) : null);
+    h('span.ico', { style: color ? { background: color + '22' } : {} }, ico), h('span.lbl', label), extra != null ? h('span.count', extra) : null);
   };
   clear(nav,
     link('#/', '🏠', 'Inicio'),
