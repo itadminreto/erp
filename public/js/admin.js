@@ -1,6 +1,7 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
 import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn } from './core.js';
 import { editReport } from './reports.js';
+import { migrationCard, uploadChunked } from './migration.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -674,7 +675,8 @@ export async function renderSettings(root) {
         } }, 'Guardar'))),
     radiusCard(s),
     amiCard(s),
-    backupCard(s));
+    backupCard(s),
+    migrationCard());
 }
 
 // ---------- autenticación RADIUS (dentro de Ajustes) ----------
@@ -842,6 +844,7 @@ function backupCard(s) {
   }
 
   async function restore(url, form, label, force = false) {
+    if (form === 'file') return restoreFile(label, force);
     if (!force && !(await confirmDlg(
       `Se sustituirán TODOS los datos actuales por los de la copia (${label}). Antes se guardará automáticamente una copia del estado actual. Todos los usuarios tendrán que volver a iniciar sesión.`,
       { ok: 'Restaurar', danger: true, title: 'Restaurar copia de seguridad' }))) return;
@@ -854,10 +857,40 @@ function backupCard(s) {
       if (/otra clave APP_SECRET/.test(e.message)) {
         const again = await confirmDlg(`${e.message} Solo continúa si sabes lo que haces (por ejemplo, si vas a poner después la misma APP_SECRET del servidor de origen).`,
           { ok: 'Restaurar igualmente', danger: true, title: 'Clave de cifrado distinta' });
-        if (again) restore(url, form && (() => { const fd = new FormData(); fd.append('file', fileInp.files[0]); return fd; })(), label, true);
+        if (again) restore(url, form, label, true);
       } else toastErr(e);
     }
   }
+
+  // restaurar un archivo del ordenador: se sube por trozos (puede ocupar más de lo que admite el proxy en una petición)
+  let uploaded = null;
+  async function restoreFile(label, force) {
+    const f = fileInp.files[0];
+    if (!force && !(await confirmDlg(
+      `Se sustituirán TODOS los datos actuales por los de la copia (${label}). Antes se guardará automáticamente una copia del estado actual. Todos los usuarios tendrán que volver a iniciar sesión.`,
+      { ok: 'Restaurar', danger: true, title: 'Restaurar copia de seguridad' }))) return;
+    try {
+      if (!uploaded || uploaded.file !== f) {
+        upState.textContent = 'Subiendo…';
+        uploaded = { file: f, id: await uploadChunked(f, (d, t) => { upState.textContent = `Subiendo ${Math.round((d / t) * 100)} %`; }) };
+      }
+      upState.textContent = 'Restaurando…';
+      const r = await api('/admin/backups-upload-file', { method: 'POST', body: { upload: uploaded.id, restore: true, name: label, force } });
+      uploaded = null; upState.textContent = '';
+      const n = Object.values(r.counts).reduce((a, b) => a + b, 0);
+      toast(`Copia restaurada (${n} filas). Vuelve a iniciar sesión.`, 'ok');
+      setTimeout(() => location.reload(), 1500);
+    } catch (e) {
+      upState.textContent = '';
+      if (/otra clave APP_SECRET/.test(e.message)) {
+        uploaded = null; // el servidor ya la guardó como copia «subida»: se vuelve a subir para restaurar con force
+        const again = await confirmDlg(`${e.message} Solo continúa si sabes lo que haces (por ejemplo, si vas a poner después la misma APP_SECRET del servidor de origen).`,
+          { ok: 'Restaurar igualmente', danger: true, title: 'Clave de cifrado distinta' });
+        if (again) restoreFile(label, true);
+      } else toastErr(e);
+    }
+  }
+  const upState = h('span.muted.small');
 
   load();
   return h('div.card.card-pad.stack', { style: { maxWidth: '760px', marginTop: '16px' } },
@@ -876,9 +909,8 @@ function backupCard(s) {
     h('h3', 'Restaurar desde un archivo'),
     h('div.row', fileInp, h('button.btn.danger', { onclick: () => {
       if (!fileInp.files[0]) return toast('Selecciona un archivo .json.gz', 'error');
-      const fd = new FormData(); fd.append('file', fileInp.files[0]);
-      restore('/admin/backups-upload?restore=1', fd, fileInp.files[0].name);
-    } }, '↩ Restaurar archivo')));
+      restore(null, 'file', fileInp.files[0].name);
+    } }, '↩ Restaurar archivo'), upState));
 }
 
 // ---------- auditoría ----------

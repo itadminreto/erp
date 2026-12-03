@@ -875,3 +875,24 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .related-row:hover { background: var(--surface-2); }
 .related-row .num { font-weight: 700; white-space: nowrap; }
 .related-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* llevar a otro servidor */
+.mig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.mig-col { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.mig-col h3 { margin: 0 0 2px; }
+.mig-col p { margin: 4px 0 0; }
+.mig-col .table-wrap { width: 100%; }
+.mig-active { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+.mig-opts { display: grid; gap: 8px; }
+.mig-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.mig-opt:has(input:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 7%, transparent); }
+.mig-opt:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.mig-opt input { margin-top: 3px; width: auto; height: auto; padding: 0; flex: none; box-shadow: none; }
+.mig-opt-t { font-weight: 600; }
+.mig-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }
+.mig-sum > div { display: flex; flex-direction: column; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.mig-code { font: 700 1.25rem/1.4 ui-monospace, monospace; letter-spacing: .06em; text-align: center; padding: 12px; border: 2px dashed var(--primary); border-radius: 10px; word-break: break-all; user-select: all; }
+.mig-progress { display: grid; gap: 4px; }
+.mig-track { height: 10px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.mig-fill { height: 100%; width: 2%; background: var(--primary); border-radius: 99px; transition: width .4s; }
+.mig-warn { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, #f59e0b 15%, transparent); }

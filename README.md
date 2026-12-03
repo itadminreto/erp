@@ -75,6 +75,33 @@ mariadb-dump --single-transaction erp > erp_$(date +%F).sql
 
 Guarda también `APP_SECRET` o `data/secret.key`.
 
+Las copias de *Ajustes* se hacen **por flujo** (fila a fila, comprimidas): no cargan la base de datos en memoria, así que
+sirven igual con cientos de miles de registros (700.000 filas: unos 40 s y menos de 100 MB de memoria). Incluyen la
+numeración de cada aplicación. Las copias antiguas se siguen pudiendo restaurar. Los archivos grandes se suben por trozos
+(el proxy Nginx/Apache admite 25 MB por petición).
+
+### Llevar la aplicación a otro servidor
+
+*Ajustes → 🚚 Llevar a otro servidor*. Primero se instala el servidor nuevo con `instalar.sh`; luego, en cualquiera de los dos modos,
+**se pregunta qué pasar**:
+
+- **🧩 Solo la estructura**: empresas, centros, usuarios, roles y permisos, aplicaciones, campos, formularios, listas maestras,
+  avisos, informes y ajustes. Sin registros: el servidor nuevo empieza de cero.
+- **📦 Todos los datos**: además, registros, fotos y documentos, papelera, historial y auditoría.
+
+Dos formas:
+
+1. **Directo** (los servidores se ven por la red): en el **origen**, «🔑 Preparar traslado directo» da un código (caduca en 1–24 h;
+   10 intentos fallidos lo anulan). En el **nuevo**, «🌐 Traer de otro servidor» con la dirección del origen y el código: muestra
+   lo que hay (empresas, registros, archivos…) y pregunta qué traer. Los datos viajan según se leen, sin archivos intermedios.
+2. **Por archivo**: en el origen, «📦 Crear paquete» con una **clave del traslado**; en el nuevo, «📦 Traer desde un paquete».
+   Los paquetes se borran solos a las 48 h.
+
+Las contraseñas guardadas (y las de correo, RADIUS y centralita) viajan cifradas con el código o la clave, y el servidor nuevo
+las vuelve a cifrar con la suya (no hace falta copiar `APP_SECRET`). Antes de aplicar se hace una copia de seguridad del
+servidor nuevo; se conserva su dirección pública y se cierran las sesiones (se entra con los usuarios del origen). Si el
+origen tiene una versión más nueva, hay que actualizar antes el servidor nuevo.
+
 ## Cómo cubre cada requisito
 
 | Requisito | Implementación |

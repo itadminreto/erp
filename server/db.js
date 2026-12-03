@@ -732,6 +732,12 @@ async function assignMissingNumbers() {
 }
 
 /** Siguiente número de la app en la empresa (llamar dentro de tx: bloquea el contador). */
+/** La numeración de cada app y empresa sigue después del último Nº que hay (tras restaurar o traer datos de otro servidor). */
+async function syncCounters() {
+  await query(`INSERT INTO record_counters (app_id, company_id, next_number)
+    SELECT app_id, company_id, MAX(number) + 1 FROM records WHERE number IS NOT NULL GROUP BY app_id, company_id
+    ON DUPLICATE KEY UPDATE next_number = GREATEST(next_number, VALUES(next_number))`);
+}
 async function nextNumber(appId, companyId) {
   const app = (await query('SELECT number_start FROM apps WHERE id = ?', [appId]))[0];
   const start = app ? app.number_start : 1000;
@@ -744,8 +750,8 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters'];
 
 const close = () => pool.end();
 
-module.exports = { recadosLayout, pool, all, get, run, tx, init, close, sqlDate, DATA_DIR, DB_NAME, BACKUP_TABLES, nextNumber, assignMissingNumbers };
+module.exports = { recadosLayout, pool, all, get, run, tx, init, close, sqlDate, DATA_DIR, DB_NAME, BACKUP_TABLES, nextNumber, assignMissingNumbers, syncCounters };

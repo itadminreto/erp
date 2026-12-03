@@ -95,16 +95,36 @@ const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.i
  * Registros de una regla por fecha cuya fecha cae entre `from` y `to` (sin borrar, sin cerrar —p. ej. vehículos de baja— y que cumplen la condición).
  * `extraSql`/`params` permiten limitar por empresa y permisos.
  */
+/**
+ * Columna virtual indexada con la fecha de un campo (p. ej. dx_itv_proxima): así buscar lo que vence no tiene que
+ * leer el JSON de todos los registros. MariaDB la calcula sola; no ocupa datos, solo el índice. null si no se puede.
+ */
+const dueCols = new Set(); let dueColsLoaded = false;
+async function dueColumn(key) {
+  if (!KEY_RE.test(key) || key.length > 50) return null;
+  const col = `dx_${key}`;
+  try {
+    if (!dueColsLoaded) { for (const c of await all("SHOW COLUMNS FROM records LIKE 'dx\\_%'")) dueCols.add(c.Field); dueColsLoaded = true; }
+    if (!dueCols.has(col)) {
+      await run(`ALTER TABLE records ADD COLUMN IF NOT EXISTS \`${col}\` VARCHAR(10) AS (LEFT(JSON_VALUE(data, '$.${key}'), 10)) VIRTUAL`);
+      await run(`ALTER TABLE records ADD INDEX IF NOT EXISTS \`ix_${col}\` (app_id, \`${col}\`)`);
+      dueCols.add(col);
+    }
+    return col;
+  } catch (e) { console.error('Índice de vencimientos:', e.message); return null; }
+}
+
 async function dueRecords(rule, from, to, extraSql = '1', extraParams = []) {
   if (!KEY_RE.test(rule.date_field)) return [];
-  const dj = (a) => `LEFT(JSON_VALUE(${a}.data, '$.${rule.date_field}'), 10)`;
+  const col = await dueColumn(rule.date_field);
+  const dj = (a) => (col ? `${a}.\`${col}\`` : `LEFT(JSON_VALUE(${a}.data, '$.${rule.date_field}'), 10)`);
   // «solo el más reciente de cada vehículo»: se descartan los que tienen otro hermano con una fecha posterior
   const latest = rule.latest_only && rule.parent_app_id ? `AND NOT EXISTS (SELECT 1 FROM records s WHERE s.app_id = r.app_id AND s.parent_id = r.parent_id
       AND s.deleted_at IS NULL AND s.id <> r.id AND (${dj('s')} > ${dj('r')} OR (${dj('s')} = ${dj('r')} AND s.id > r.id)))` : '';
   const rows = await all(`SELECT r.id, r.number, r.company_id, r.center_id, r.parent_id, r.created_by, r.data, c.name center_name,
-      LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) due
+      ${dj('r')} due
     FROM records r LEFT JOIN centers c ON c.id = r.center_id
-    WHERE r.app_id = ? AND r.deleted_at IS NULL AND LEFT(JSON_VALUE(r.data, '$.${rule.date_field}'), 10) BETWEEN ? AND ? AND ${extraSql} ${latest}
+    WHERE r.app_id = ? AND r.deleted_at IS NULL AND ${dj('r')} BETWEEN ? AND ? AND ${extraSql} ${latest}
       AND NOT EXISTS (SELECT 1 FROM due_done x WHERE x.rule_id = ? AND x.record_id = r.id AND x.due = ${dj('r')})
     ORDER BY due, r.id LIMIT 2000`, rule.app_id, from, to, ...extraParams, rule.id);
   const closed = closedOf(rule);

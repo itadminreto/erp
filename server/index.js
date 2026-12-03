@@ -246,6 +246,26 @@ app.post('/api/share/:code', wrap(async (req, res) => {
 }));
 app.get('/s/:code', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'share.html')));
 
+// ---------- traslado directo a otro servidor (sin sesión: con el código de traslado del origen) ----------
+const migrate = require('./migrate');
+app.get('/api/migration/info', wrap(async (req, res) => {
+  await migrate.verifyCode(req.headers['x-migration-code']);
+  res.json(await migrate.sourceInfo());
+}));
+app.get('/api/migration/pull', wrap(async (req, res) => {
+  const code = req.headers['x-migration-code'];
+  await migrate.verifyCode(code);
+  const mode = migrate.MODES.includes(req.query.mode) ? req.query.mode : 'full';
+  await migrate.markUsed();
+  await audit(req, { entity: 'backup', action: 'export', summary: `Traslado directo: ${mode === 'full' ? 'todos los datos' : 'la estructura'} enviados a ${req.ip}` });
+  await migrate.streamTo(res, mode, code);
+}));
+// estado de un traslado en marcha (sin sesión: al aplicarlo se cierran todas las sesiones; el id es aleatorio)
+app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
+  const j = migrate.jobStatus(req.params.id);
+  res.json({ id: j.id, kind: j.kind, state: j.state, step: j.step, done: j.done, total: j.total, bytes: j.bytes || 0, error: j.error, code: j.code, result: j.result });
+}));
+
 // ---------- API ----------
 app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin', requireSuper, adminRouter);

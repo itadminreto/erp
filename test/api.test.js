@@ -26,11 +26,11 @@ after(async () => { server.close(); await db.close(); fs.rmSync(process.env.DATA
 
 function client() {
   let cookie = '';
-  const call = async (method, url, body, { form, company } = {}) => {
+  const call = async (method, url, body, { form, company, raw } = {}) => {
     const headers = { 'X-Requested-With': 'erp', cookie };
     if (company) headers['X-Company-Id'] = company;
     let payload;
-    if (form) payload = form; else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+    if (raw) { payload = raw; headers['Content-Type'] = 'application/octet-stream'; } else if (form) payload = form; else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
     const res = await fetch(base + '/api' + url, { method, headers, body: payload });
     const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
     const ct = res.headers.get('content-type') || '';
@@ -237,13 +237,43 @@ test('copia de seguridad y restauración', async () => {
   assert.ok(list.body.list.some((x) => x.kind === 'antes-restaurar'));
   // subir un archivo de otra instalación (otra APP_SECRET): avisa y solo restaura con force
   const zlib = require('zlib');
-  const doc = JSON.parse(zlib.gunzipSync(file.body)); doc.canary = 'enc:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-  const fd = new FormData(); fd.append('file', new Blob([zlib.gzipSync(JSON.stringify(doc))]), 'otra.json.gz');
+  const lines = zlib.gunzipSync(file.body).toString('utf8').trim().split('\n');
+  const head = JSON.parse(lines[0]);
+  assert.equal(head.format, 'erp-dump'); assert.ok(head.tables.includes('record_counters'), 'la numeración va en la copia');
+  const other = { ...head, canary: 'enc:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' };
+  const fd = new FormData(); fd.append('file', new Blob([zlib.gzipSync([JSON.stringify(other), ...lines.slice(1)].join('\n') + '\n')]), 'otra.json.gz');
   const up = await admin.call('POST', '/admin/backups-upload?restore=1', undefined, { form: fd });
   assert.equal(up.status, 409); assert.equal(up.body.code, 'secret_mismatch');
   const bad = new FormData(); bad.append('file', new Blob(['hola']), 'x.json.gz');
   assert.equal((await admin.call('POST', '/admin/backups-upload', undefined, { form: bad })).status, 400);
   assert.equal((await admin.call('GET', '/admin/backups/..%2F..%2Fetc%2Fpasswd')).status, 400);
+});
+
+test('copias: las antiguas (un único JSON) se siguen restaurando; los PDF fijos y la numeración sobreviven', async () => {
+  const zlib = require('zlib');
+  const b = (await admin.call('POST', '/admin/backups')).body;
+  const lines = zlib.gunzipSync((await admin.call('GET', `/admin/backups/${b.name}`)).body).toString('utf8').trim().split('\n');
+  const head = JSON.parse(lines[0]);
+  // copia antigua: { format: 'erp-backup', tables: { t: [filas] } }, sin contadores y con los binarios como { type: 'Buffer' }
+  const tables = {};
+  for (const l of lines.slice(1)) { const { t, r } = JSON.parse(l); if (t === 'record_counters') continue; (tables[t] = tables[t] || []).push(r); }
+  const pdf = Buffer.from('%PDF-1.4 fijo');
+  tables.app_files = [{ id: 900, app_id: 1, name: 'condiciones.pdf', mime: 'application/pdf', size: pdf.length, data: JSON.parse(JSON.stringify(pdf)), created_at: '2026-01-01 00:00:00', deleted_at: null }];
+  const legacy = { format: 'erp-backup', version: 1, created_at: head.created_at, canary: head.canary, tables };
+  const fd = new FormData(); fd.append('file', new Blob([zlib.gzipSync(JSON.stringify(legacy))]), 'antigua.json.gz');
+  const up = await admin.call('POST', '/admin/backups-upload?restore=1', undefined, { form: fd });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  await admin.login('admin@erp.local', 'superadmin123');
+  const { get } = db;
+  const f = await get('SELECT data FROM app_files WHERE id = 900');
+  assert.equal(Buffer.from(f.data).toString(), '%PDF-1.4 fijo', 'el PDF vuelve intacto');
+  // la numeración sigue después del último Nº (antes, en un servidor nuevo, repetía números y fallaba)
+  await db.run('DELETE FROM record_counters');
+  await db.syncCounters();
+  const last = (await get("SELECT MAX(number) n FROM records r JOIN apps a ON a.id = r.app_id AND a.`key` = 'vehiculos' WHERE r.company_id = (SELECT company_id FROM records WHERE id = ?)", ids.v1)).n;
+  const nv = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: 'NUM-SIGUE' } });
+  assert.equal(nv.status, 201); assert.equal(nv.body.number, last + 1);
+  await db.run('DELETE FROM app_files WHERE id = 900');
 });
 
 test('cada usuario solo ve los centros que tiene asignados', async () => {
@@ -1865,4 +1895,68 @@ test('clientes: el solicitante es el cliente; solo se guarda si no existe (DNI, 
   const h = (await admin.call('GET', `/apps/clientes/records/${p1.client.id}/history`)).body;
   assert.ok(h.some((x) => /Alta desde Recados/.test(x.summary)));
   assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { client_sync: { app: 'noexiste', map: {} } })).status, 400);
+});
+
+// (al final: sustituye los datos de la base de pruebas)
+test('llevar a otro servidor: directo con código y por archivo con clave; estructura o todos los datos', async () => {
+  const zlib = require('zlib');
+  const wait = async (job) => {
+    for (let i = 0; i < 200; i++) {
+      const r = await fetch(`${base}/api/migration/jobs/${job}`); const j = await r.json();
+      if (j.state !== 'running') return j;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    throw new Error('tarea sin terminar');
+  };
+  const pinOf = async () => (await admin.call('GET', `/apps/vehiculos/records/${ids.v1}/password/pin_tarjeta`)).body.value;
+  const nRecords = async () => Number((await db.get('SELECT COUNT(*) n FROM records')).n);
+  const before = await nRecords();
+  assert.equal(await pinOf(), '9876');
+  // --- directo: el origen prepara un código; sin él (o con otro) no se entrega nada
+  assert.equal((await fetch(`${base}/api/migration/info`, { headers: { 'X-Migration-Code': 'AAAA' } })).status, 403);
+  const { code } = (await admin.call('POST', '/admin/migration/code', { hours: 1 })).body;
+  assert.match(code, /^[A-Z0-9]{4}(-[A-Z0-9]{4}){4}$/);
+  assert.equal((await admin.call('GET', '/admin/migration')).body.code.active, true);
+  assert.equal((await admin.call('POST', '/admin/migration/remote-info', { url: base, code: 'MAL0-MAL0-MAL0-MAL0-MAL0' })).status, 403);
+  const info = (await admin.call('POST', '/admin/migration/remote-info', { url: base, code })).body;
+  assert.equal(info.summary.registros, before); assert.equal(info.newer, false);
+  // lo que viaja por la red: contraseñas recifradas con el código (no con la clave del origen)
+  const raw = await fetch(`${base}/api/migration/pull?mode=full`, { headers: { 'X-Migration-Code': code } });
+  const txt = zlib.gunzipSync(Buffer.from(await raw.arrayBuffer())).toString('utf8');
+  assert.ok(txt.includes('mig:v1:') && !txt.includes('enc:v1:" '), 'secretos con la clave del traslado');
+  assert.ok(!/"pin_tarjeta":"enc:v1:/.test(txt));
+  // traer todo
+  const p = await admin.call('POST', '/admin/migration/pull', { url: base, code, mode: 'full' });
+  assert.equal(p.status, 202);
+  const pj = await wait(p.body.job);
+  assert.equal(pj.state, 'done', pj.error); assert.match(pj.result.safety, /antes-restaurar/);
+  await admin.login('admin@erp.local', 'superadmin123');
+  assert.equal(await nRecords(), before); assert.equal(await pinOf(), '9876', 'las contraseñas se recuperan');
+  assert.equal((await admin.call('GET', '/admin/migration')).body.code.active, false, 'el código no se copia');
+  // --- por archivo: paquete con clave; la clave es obligatoria (o sin contraseñas)
+  assert.equal((await admin.call('POST', '/admin/migration/export', { mode: 'full', pass: 'corta' })).status, 400);
+  const ex = await admin.call('POST', '/admin/migration/export', { mode: 'full', pass: 'clave-larga-1' });
+  const ej = await wait(ex.body.job);
+  assert.equal(ej.state, 'done', ej.error); assert.match(ej.result.name, /_todo\.json\.gz$/);
+  const pkg = Buffer.from((await admin.call('GET', `/admin/migration/packages/${ej.result.name}`)).body);
+  // subida por trozos
+  const up = 'abcdef0123456789'; const half = Math.ceil(pkg.length / 2);
+  for (const [i, part] of [pkg.subarray(0, half), pkg.subarray(half)].entries()) {
+    assert.equal((await admin.call('POST', `/admin/uploads/${up}/chunk?index=${i}`, undefined, { raw: part })).status, 200);
+  }
+  const pi = (await admin.call('POST', '/admin/migration/upload-info', { upload: up })).body;
+  assert.equal(pi.mode, 'full'); assert.equal(pi.has_pass, true); assert.equal(pi.summary.registros, before);
+  const badJob = await wait((await admin.call('POST', '/admin/migration/import', { upload: up, mode: 'full', pass: 'otra-clave-1' })).body.job);
+  assert.equal(badJob.state, 'error'); assert.equal(badJob.code, 'bad_pass');
+  // solo la estructura: apps, campos, usuarios… pero sin registros
+  for (const [i, part] of [pkg.subarray(0, half), pkg.subarray(half)].entries()) {
+    await admin.call('POST', `/admin/uploads/${up}/chunk?index=${i}`, undefined, { raw: part });
+  }
+  const sj = await wait((await admin.call('POST', '/admin/migration/import', { upload: up, mode: 'structure', pass: 'clave-larga-1' })).body.job);
+  assert.equal(sj.state, 'done', sj.error);
+  await admin.login('admin@erp.local', 'superadmin123');
+  assert.equal(await nRecords(), 0, 'sin registros');
+  assert.ok((await admin.call('GET', '/admin/apps')).body.some((a) => a.key === 'vehiculos'), 'con las aplicaciones');
+  const nv = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: 'NUEVO 1' } });
+  assert.equal(nv.status, 201, JSON.stringify(nv.body));
 });

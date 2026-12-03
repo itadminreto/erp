@@ -273,8 +273,17 @@ const auditView = (req, data) => {
 };
 
 // ---------- catálogo de apps ----------
+// Menú con contadores: se pide en cada navegación y, con cientos de miles de registros, contar cuesta.
+// Se guarda 30 s por usuario y empresa; cualquier cambio de datos (petición que no sea GET) lo invalida al momento.
+const menuCache = new Map(); let dataVersion = 0;
+const bumpData = () => { dataVersion++; };
+router.use((req, res, next) => { if (req.method !== 'GET') bumpData(); next(); });
 router.get('/', wrap(async (req, res) => {
   if (!req.companyId) return res.json([]);
+  const ck = `${req.user.id}|${req.companyId}`;
+  const hit = menuCache.get(ck);
+  if (hit && hit.v === dataVersion && Date.now() - hit.t < 30e3) return res.json(hit.out);
+  const v0 = dataVersion;
   const apps = await all('SELECT * FROM apps WHERE active = 1 ORDER BY sort, name');
   const out = [];
   for (const a of apps.filter((x) => !x.parent_app_id)) {
@@ -283,22 +292,29 @@ router.get('/', wrap(async (req, res) => {
     const f = sqlFilter(g, 'view', req.user);
     const base = `FROM records r WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND ${f.sql}`;
     const bp = [a.id, req.companyId, ...f.params];
-    const n = (await get(`SELECT COUNT(*) n ${base}`, ...bp)).n;
-    const stats = {};
     const fields = await appFields(a.id);
     const closed = closedValues(a);
-    const openSql = a.status_field && closed.length && fields.some((x) => x.key === a.status_field)
-      ? ` AND COALESCE(${jv(a.status_field)}, '') NOT IN (${closed.map(() => '?').join(',')})` : '';
-    if (openSql && a.state_filter !== 0) stats.open = (await get(`SELECT COUNT(*) n ${base}${openSql}`, ...bp, ...closed)).n;
+    const openCond = a.status_field && closed.length && fields.some((x) => x.key === a.status_field)
+      ? `COALESCE(${jv(a.status_field)}, '') NOT IN (${closed.map(() => '?').join(',')})` : '';
     const dueF = fields.filter((x) => x.type === 'date' && x.options.due_alert);
-    if (dueF.length) {
-      stats.overdue = (await get(`SELECT COUNT(*) n ${base}${openSql} AND (${dueF.map((x) => `${jv(x.key)} < CURDATE()`).join(' OR ')})`, ...bp, ...(openSql ? closed : []))).n;
-    }
     const mc = await mineCondition(a, fields, req.user);
-    if (mc) stats.mine = (await get(`SELECT COUNT(*) n ${base}${openSql} AND ${mc.sql}`, ...bp, ...(openSql ? closed : []), ...mc.params)).n;
+    // un único recorrido de la tabla para todos los contadores (con muchos registros, cada recorrido cuesta)
+    const cols = ['COUNT(*) n'], cp = [];
+    const and = (...c) => c.filter(Boolean).join(' AND ') || '1';
+    if (openCond && a.state_filter !== 0) { cols.push(`SUM(${openCond}) open_n`); cp.push(...closed); }
+    if (dueF.length) { cols.push(`SUM(${and(openCond, `(${dueF.map((x) => `${jv(x.key)} < CURDATE()`).join(' OR ')})`)}) overdue`); if (openCond) cp.push(...closed); }
+    if (mc) { cols.push(`SUM(${and(openCond, mc.sql)}) mine`); if (openCond) cp.push(...closed); cp.push(...mc.params); }
+    const row = await get(`SELECT ${cols.join(', ')} ${base}`, ...cp, ...bp);
+    const n = Number(row.n);
+    const stats = {};
+    if ('open_n' in row) stats.open = Number(row.open_n || 0);
+    if ('overdue' in row) stats.overdue = Number(row.overdue || 0);
+    if ('mine' in row) stats.mine = Number(row.mine || 0);
     delete a.form_layout; // no hace falta en el menú
     out.push({ ...a, count: n, stats, perms: summary(g) });
   }
+  if (menuCache.size > 5000) menuCache.clear();
+  menuCache.set(ck, { v: v0, t: Date.now(), out });
   res.json(out);
 }));
 
@@ -1595,4 +1611,4 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
   res.json(result);
 }));
 
-module.exports = { router, wrap, httpError, fail, sendSheet };
+module.exports = { router, wrap, httpError, fail, sendSheet, bumpData };

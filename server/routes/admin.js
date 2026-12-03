@@ -7,15 +7,18 @@ const { FIELD_TYPES, appFields, parseField, normalize } = require('../fields');
 const { encrypt } = require('../crypto');
 const { audit, diff } = require('../audit');
 const { sendMail } = require('../mailer');
-const { wrap, httpError, sendSheet } = require('./records');
+const { wrap, httpError, sendSheet, bumpData } = require('./records');
 const multer = require('multer');
 const backup = require('../backup');
 
 const uploadLogo = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
-const uploadBackup = multer({ storage: multer.memoryStorage(), limits: { fileSize: 500 * 1024 * 1024 } });
+// las copias subidas van a disco (pueden ocupar varios GB)
+const uploadBackup = multer({ dest: require('path').join(require('../db').DATA_DIR, 'traslados'), limits: { fileSize: 20 * 1024 ** 3 } });
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 const router = express.Router();
+// cualquier cambio de administración (permisos, apps, campos…) refresca el menú con contadores
+router.use((req, res, next) => { if (req.method !== 'GET') bumpData(); next(); });
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj && k in obj).map((k) => [k, obj[k]]));
@@ -1008,20 +1011,75 @@ router.delete('/backups/:name', wrap(async (req, res) => {
   await audit(req, { entity: 'backup', action: 'delete', summary: `Copia de seguridad borrada: ${req.params.name}` });
   res.json({ ok: true });
 }));
-async function doRestore(req, res, buf, label) {
-  const r = await backup.restoreBackup(buf, { force: req.query.force === '1' });
+async function doRestore(req, res, file, label) {
+  const r = await backup.restoreBackup(file, { force: req.query.force === '1' || (req.body && req.body.force === true) });
   await audit(req, { entity: 'backup', action: 'restore', summary: `Restaurada la copia ${label} (del ${r.created_at}). Copia previa: ${r.safety}`, changes: Object.entries(r.counts).map(([k, v]) => ({ field: k, from: '', to: `${v} filas` })) });
   res.json(r);
 }
 router.post('/backups/:name/restore', wrap(async (req, res) => {
-  const fsMod = require('fs');
-  await doRestore(req, res, fsMod.readFileSync(backup.backupPath(req.params.name)), req.params.name);
+  await doRestore(req, res, backup.backupPath(req.params.name), req.params.name);
 }));
 router.post('/backups-upload', uploadBackup.single('file'), wrap(async (req, res) => {
   if (!req.file) throw httpError(400, 'Adjunta el archivo de copia (.json.gz)');
-  const name = backup.saveUploaded(req.file.buffer);
-  if (req.query.restore === '1') return doRestore(req, res, req.file.buffer, req.file.originalname);
+  const name = await backup.saveUploaded(req.file.path);
+  if (req.query.restore === '1') return doRestore(req, res, backup.backupPath(name), req.file.originalname);
   res.status(201).json({ name });
+}));
+// subida por trozos (archivos grandes: el proxy del servidor admite como mucho 25 MB por petición)
+router.post('/uploads/:id/chunk', express.raw({ type: () => true, limit: '12mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw httpError(400, 'Trozo vacío');
+  res.json(migrate.uploadChunk(req.params.id, Number(req.query.index) || 0, req.body));
+}));
+router.post('/backups-upload-file', wrap(async (req, res) => {
+  const { upload, restore, name: label } = req.body || {};
+  const name = await backup.saveUploaded(migrate.uploadedFile(upload));
+  if (restore) return doRestore(req, res, backup.backupPath(name), String(label || name).slice(0, 100));
+  res.status(201).json({ name });
+}));
+
+// ---------- llevar la aplicación a otro servidor ----------
+const migrate = require('../migrate');
+router.get('/migration', wrap(async (req, res) => res.json({ packages: migrate.listPackages(), code: await migrate.codeStatus(), version: require('../../package.json').version })));
+router.post('/migration/export', wrap(async (req, res) => {
+  const { mode, pass } = req.body || {};
+  const job = migrate.exportPackage({ mode, pass });
+  await audit(req, { entity: 'backup', action: 'export', summary: `Paquete de traslado: ${mode === 'full' ? 'todos los datos' : 'solo la estructura'}` });
+  res.status(202).json({ job: job.id });
+}));
+router.get('/migration/packages/:name', wrap(async (req, res) => {
+  const f = migrate.packagePath(req.params.name);
+  await audit(req, { entity: 'backup', action: 'export', summary: `Paquete de traslado descargado: ${req.params.name}` });
+  res.download(f, req.params.name);
+}));
+router.delete('/migration/packages/:name', wrap(async (req, res) => { require('fs').unlinkSync(migrate.packagePath(req.params.name)); res.json({ ok: true }); }));
+router.post('/migration/code', wrap(async (req, res) => {
+  const c = await migrate.createCode(req.user, (req.body || {}).hours);
+  await audit(req, { entity: 'backup', action: 'export', summary: `Traslado directo preparado (código válido hasta ${c.expires_at.slice(0, 16).replace('T', ' ')} UTC)` });
+  res.json(c);
+}));
+router.delete('/migration/code', wrap(async (req, res) => {
+  await migrate.revokeCode();
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Traslado directo anulado' });
+  res.json({ ok: true });
+}));
+router.post('/migration/upload-info', wrap(async (req, res) => res.json(await migrate.describeFile(migrate.uploadedFile((req.body || {}).upload)))));
+router.post('/migration/import', wrap(async (req, res) => {
+  const { upload, mode, pass, drop_secrets } = req.body || {};
+  const file = migrate.uploadedFile(upload);
+  const job = migrate.importFile(file, { mode, pass, dropSecrets: !!drop_secrets, removeAfter: true });
+  await audit(req, { entity: 'backup', action: 'restore', summary: `Traslado desde un paquete: ${mode === 'full' ? 'todos los datos' : 'solo la estructura'}` });
+  res.status(202).json({ job: job.id });
+}));
+router.post('/migration/remote-info', wrap(async (req, res) => {
+  const { url, code } = req.body || {};
+  res.json(await migrate.remoteInfo(url, code));
+}));
+router.post('/migration/pull', wrap(async (req, res) => {
+  const { url, code, mode } = req.body || {};
+  await migrate.remoteInfo(url, code); // comprueba antes la dirección y el código
+  const job = migrate.pullFrom(url, code, mode);
+  await audit(req, { entity: 'backup', action: 'restore', summary: `Traslado directo desde ${url}: ${mode === 'full' ? 'todos los datos' : 'solo la estructura'}` });
+  res.status(202).json({ job: job.id });
 }));
 
 // ---------- auditoría global ----------
