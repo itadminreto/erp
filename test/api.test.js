@@ -1669,3 +1669,29 @@ test('constructor de envío: campos elegidos, correo profesional, CC, PDF fijos 
     await new Promise((ok) => smtp.close(ok));
   }
 });
+
+test('correo: en el encabezado y la firma, el centro de coste de quien lo envía', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const items = rec.fields.map((f) => f.key);
+  const centers = (await admin.call('GET', '/admin/centers')).body;
+  const c1 = centers.find((c) => c.id === ids.c1); const c2 = centers.find((c) => c.id === ids.c2);
+  // datos del centro 2: dirección y teléfono (campo propio de los centros)
+  await admin.call('POST', '/admin/entity-fields/centers', { label: 'Teléfono del centro', key: 'tel_centro', type: 'phone' });
+  await admin.call('PUT', `/admin/centers/${ids.c2}`, { address: 'C/ Alta 5, Santander', extra: { tel_centro: '942 11 22 33' } });
+  await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'mailctr', label: 'Enviar', action: 'email', to_fixed: 'c@test.com', fields: ['titulo'] } }] });
+  // av2: editor del centro 2 → su centro
+  const editor = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'Editor');
+  const r2 = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c2, data: { titulo: 'Desde el centro 2' } })).body;
+  const av2 = client(); await av2.login('av2@test.com', 'av2pass123');
+  const p2 = (await av2.call('POST', `/apps/recados/records/${r2.id}/action/mailctr/preview`, {})).body;
+  assert.ok(p2.html, JSON.stringify(p2).slice(0, 200));
+  assert.ok(p2.html.includes(c2.name)); assert.match(p2.html, /C\/ Alta 5, Santander/); assert.match(p2.html, /942 112 233/);
+  assert.match(p2.text, new RegExp(c2.name)); // firma
+  // super admin sin centro asignado → el centro del trabajo
+  const r1 = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Desde el centro 1' } })).body;
+  const p1 = (await admin.call('POST', `/apps/recados/records/${r1.id}/action/mailctr/preview`, {})).body;
+  assert.ok(p1.html.includes(c1.name)); assert.ok(!p1.html.includes('C/ Alta 5'));
+  void editor;
+  await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
+});

@@ -271,7 +271,7 @@ los datos en una tabla y la firma; o texto sencillo), **saludo**, **qué datos s
 omitir), **despedida** y **PDF adjuntos**: el parte del registro, y **PDF fijos** subidos en el propio botón (condiciones, folleto…).
 
 Con «Revisar antes de enviar», al pulsar el botón se abre una ventana para cambiar destinatarios, asunto y mensaje, marcar o desmarcar
-adjuntos, **añadir otro PDF** desde el ordenador y ver **la vista previa** tal como llegará. Las respuestas van al correo de quien lo envía,
+adjuntos, **añadir otro PDF** desde el ordenador y ver **la vista previa** tal como llegará. El encabezado y la firma llevan **el centro de coste de quien lo envía** (nombre, código, dirección y los teléfonos, emails o webs que tenga el centro en sus campos); si no tiene centro asignado, el del registro. Las respuestas van al correo de quien lo envía,
 y cada envío queda en el historial del registro.
 
 ## Imprimir e informes

@@ -1083,6 +1083,26 @@ function emailButton(req) {
   return item.button;
 }
 /**
+ * Centro desde el que se envía (cabecera y firma del correo): el centro de coste del usuario. Si tiene varios, el del
+ * propio registro si es uno de ellos (si no, el primero de coste); si no tiene ninguno asignado, el centro del registro.
+ * Con su dirección y los datos de contacto que tenga (teléfono, email, web…).
+ */
+async function senderCenter(req, rec) {
+  const mine = await all(`SELECT DISTINCT c.* FROM user_assignments a JOIN centers c ON c.id = a.center_id AND c.deleted_at IS NULL AND c.active = 1
+    WHERE a.user_id = ? AND a.company_id = ? ORDER BY c.code, c.name`, req.user.id, req.companyId || 0);
+  const coste = mine.filter((c) => ['coste', 'ambos'].includes(c.kind));
+  const pool = coste.length ? coste : mine;
+  let c = pool.find((x) => x.id === rec.center_id) || pool[0];
+  if (!c && rec.center_id) c = await get('SELECT * FROM centers WHERE id = ? AND deleted_at IS NULL', rec.center_id);
+  if (!c) return null;
+  // datos de contacto de los campos propios de los centros (teléfono, email, web)
+  let extra = {}; try { extra = JSON.parse(c.extra || '{}'); } catch { extra = {}; }
+  const ef = await all("SELECT `key`, label, type FROM entity_fields WHERE entity = 'centers' AND active = 1 AND type IN ('phone', 'email', 'url') ORDER BY sort, id");
+  const V = require('../validators');
+  const contact = ef.filter((f) => extra[f.key]).map((f) => ({ type: f.type, label: f.label, value: f.type === 'phone' ? V.phoneInfo(extra[f.key]).display : String(extra[f.key]) }));
+  return { name: c.name, code: c.code || '', address: c.address || '', contact };
+}
+/**
  * Prepara el correo de un registro según el botón: destinatarios, asunto, mensaje, tabla con los campos elegidos,
  * HTML profesional (logo, datos, firma) y texto alternativo. `ov`: lo que el usuario cambia al revisarlo.
  */
@@ -1114,8 +1134,11 @@ async function buildEmail(req, rec, b, ov = {}) {
   const color = /^#[0-9a-f]{6}$/i.test(req.appDef.color || '') ? req.appDef.color : '#4f46e5';
   const logo = company && company.logo && company.logo.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/);
   const nl2br = (t) => escH(t).replace(/\r?\n/g, '<br>');
-  const sender = [req.user.name, company ? company.name : ''].filter(Boolean);
-  const contact = company ? [company.phone, company.email, company.address].filter(Boolean).join(' · ') : '';
+  const center = await senderCenter(req, rec);
+  // firma: quien envía, su centro (o la empresa) y sus datos de contacto
+  const sender = [req.user.name, center ? `${center.name}${company ? ` · ${company.name}` : ''}` : (company ? company.name : '')].filter(Boolean);
+  const contact = center ? [center.address, ...center.contact.map((x) => x.value)].filter(Boolean).join(' · ')
+    : company ? [company.phone, company.email, company.address].filter(Boolean).join(' · ') : '';
   const plain = b.style === 'plain';
   const html = plain ? null : `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
 <body style="margin:0;padding:0;background:#f3f4f8;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#1c2233">
@@ -1125,9 +1148,12 @@ async function buildEmail(req, rec, b, ov = {}) {
 <tr><td style="padding:22px 28px 6px">
   <table role="presentation" width="100%"><tr>
     <td style="vertical-align:middle">${logo ? `<img src="cid:logo@erp" alt="${escH(company.name)}" style="max-height:48px;max-width:180px;display:block">` : `<div style="font-size:18px;font-weight:700">${escH(company ? company.name : appName)}</div>`}</td>
-    <td style="text-align:right;vertical-align:middle;font-size:12px;color:#6b7386">${escH(req.appDef.name)}<br><b style="font-size:15px;color:#1c2233">Nº ${escH(rec.number)}</b></td>
+    <td style="text-align:right;vertical-align:middle;font-size:12px;line-height:1.5;color:#6b7386">${center
+      ? `<b style="font-size:14px;color:#1c2233">${escH(center.name)}</b>${center.code ? ` <span style="color:#8a91a3">(${escH(center.code)})</span>` : ''}${center.address ? `<br>${escH(center.address)}` : ''}${center.contact.length ? `<br>${center.contact.map((x) => escH(x.value)).join(' · ')}` : ''}`
+      : `${escH(req.appDef.name)}<br><b style="font-size:15px;color:#1c2233">Nº ${escH(rec.number)}</b>`}</td>
   </tr></table>
 </td></tr>
+${center ? `<tr><td style="padding:12px 28px 0"><span style="display:inline-block;font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:${color};background:${color}14;border-radius:999px;padding:3px 10px">${escH(req.appDef.name)} · Nº ${escH(rec.number)}</span></td></tr>` : ''}
 <tr><td style="padding:10px 28px 0"><h1 style="margin:0;font-size:19px;line-height:1.3;color:#1c2233">${escH(subject)}</h1></td></tr>
 <tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">${nl2br(message)}</td></tr>
 ${rows.length ? `<tr><td style="padding:10px 28px 4px">
