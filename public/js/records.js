@@ -626,19 +626,22 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     } catch (e) { toastErr(e); }
   }
   /** Parte / ficha imprimible: cabecera con empresa y Nº, campos en recuadros según el diseño y casillas de firma. */
-  function printRecord(rec) { printDoc(parteDoc(rec)); }
+  async function printRecord(rec) { printDoc(await parteFor(rec)); }
+  /** Parte con el membrete (empresa y centro de coste de quien lo imprime). */
+  async function parteFor(rec) { return parteDoc(rec, await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null)); }
   const parteFilename = (rec) => `${meta.app.name}_${rec.number}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
   /** Descarga el parte en PDF (idéntico al impreso). */
   async function downloadPdf(rec) {
     toast('Generando PDF…');
     try {
-      const blob = await docPdf(parteDoc(rec));
+      const blob = await docPdf(await parteFor(rec));
       const a = h('a', { href: URL.createObjectURL(blob), download: parteFilename(rec) });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (e) { toastErr(e); }
   }
-  function parteDoc(rec) {
-    const company = (state.me.companies || []).find((c) => c.id === state.companyId) || {};
+  function parteDoc(rec, lh = null) {
+    const company = (lh && lh.company) || (state.me.companies || []).find((c) => c.id === state.companyId) || {};
+    const center = lh && lh.center;
     const SPAN = { xs: 2, sm: 3, md: 4, lg: 6, xl: 8, full: 12, half: 4, third: 3 };
     const sigFields = meta.fields.filter((f) => f.type === 'signature');
     const box = (label, value, span, rows = 1) => `<div class="box s${span}"${rows > 1 ? ` style="min-height:${11 * rows}mm"` : ''}>
@@ -676,7 +679,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       <div class="doc-head">
         <div class="doc-company">${company.has_logo ? `<img src="/api/companies/${company.id}/logo" alt="">` : ''}
           <div><div class="nm">${esc(company.name || '')}</div>
-          <div class="dt">${[company.cif ? 'CIF ' + company.cif : '', company.address, [company.phone, company.email].filter(Boolean).join(' · ')].filter(Boolean).map(esc).join('<br>')}</div></div></div>
+          <div class="dt">${(center
+    // membrete: el centro de coste (nombre, dirección y contacto) con el CIF de la empresa
+    ? [`${center.name}${company.cif ? ` · CIF ${company.cif}` : ''}`, center.address, center.contact.map((x) => x.value).join(' · ')]
+    : [company.cif ? 'CIF ' + company.cif : '', company.address, [company.phone, company.email].filter(Boolean).join(' · ')]).filter(Boolean).map(esc).join('<br>')}</div></div></div>
         <div class="doc-id"><div class="ty">${esc(meta.app.name)}</div><div class="no">Nº ${esc(rec.number)}</div>
           <div class="dd">Fecha: ${esc(fmtDate(String(rec.created_at).slice(0, 10)))}</div></div>
       </div>
@@ -684,7 +690,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       <div class="doc-sub">Creado el ${esc(fmtDateTime(rec.created_at))}${rec.created_by_name ? ' por ' + esc(rec.created_by_name) : ''}${rec.updated_at !== rec.created_at ? ` · Última modificación ${esc(fmtDateTime(rec.updated_at))}` : ''}</div>
       ${html}
       ${sigs ? `<div class="sigs">${sigs}</div>` : ''}
-      <div class="doc-foot"><span>${esc(company.name || '')} · ${esc(meta.app.name)} Nº ${esc(rec.number)}</span><span>Impreso el ${esc(fmtDateTime(new Date().toISOString()))} por ${esc(state.me.name)}</span></div>
     </div>`;
     return { title: `${meta.app.name} Nº ${rec.number}`, bodyHtml: body, bare: true };
   }
@@ -1335,7 +1340,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         try {
           const body = { to: to.value, cc: cc.value, subject: subject.value, message: msg.value, include_parte: parte.checked,
             files: fixed.filter((x) => x.cb.checked).map((x) => x.f.id), extra: extra.map(({ name, data }) => ({ name, data })) };
-          if (pv.parte && parte.checked) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(parteDoc(rec))); }
+          if (pv.parte && parte.checked) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(rec))); }
           const r = await api(url, { method: 'POST', body });
           toast(`✉️ Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.length} PDF` : ''}`, 'ok');
           announce(`Correo enviado a ${r.to}`);
@@ -1375,7 +1380,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             btn.disabled = true;
             if (b.review !== false) { await sendEmailDialog(b); return; }
             const body = {};
-            if (b.attach_pdf !== false) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(parteDoc(rec))); }
+            if (b.attach_pdf !== false) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(rec))); }
             const r = await api(`/apps/${key}/records/${rec.id}/action/${b.id}`, { method: 'POST', body });
             toast(`Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.join(', ')}` : ''}`, 'ok');
           } else if (b.action === 'print') {

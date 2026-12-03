@@ -98,9 +98,14 @@ function docInner({ title, subtitle = '', bodyHtml, bare = false }) {
 }
 
 /** HTML completo del documento, el mismo para imprimir y (con los estilos aislados) para PDF. */
-export function docHtml(opts) {
+export function docHtml(opts, { print = false } = {}) {
+  // Al imprimir, la página no tiene margen arriba ni abajo: así el navegador no añade su cabecera y pie (fecha, título,
+  // dirección de la aplicación, nº de página). El margen lo ponen una cabecera y un pie vacíos que se repiten en cada hoja.
+  const css = CSS.replace('PORTRAIT', opts.landscape ? 'landscape' : 'portrait')
+    + (print ? '\n@page { margin: 0 12mm; } table.pg { width: 100%; border-collapse: collapse; } table.pg > thead td, table.pg > tfoot td { height: 13mm; padding: 0; border: 0; } table.pg > tbody > tr > td { padding: 0; border: 0; font-size: inherit; vertical-align: top; }' : '');
+  const inner = docInner(opts);
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(opts.title)}</title>
-    <style>${CSS.replace('PORTRAIT', opts.landscape ? 'landscape' : 'portrait')}</style></head><body>${docInner(opts)}</body></html>`;
+    <style>${css}</style></head><body>${print ? `<table class="pg"><thead><tr><td></td></tr></thead><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>${inner}</td></tr></tbody></table>` : inner}</body></html>`;
 }
 
 /**
@@ -141,7 +146,7 @@ function loadFrame(html) {
 }
 
 export async function printDoc(opts) {
-  const frame = await loadFrame(docHtml(opts));
+  const frame = await loadFrame(docHtml(opts, { print: true }));
   frame.contentWindow.focus();
   frame.contentWindow.print();
   setTimeout(() => frame.remove(), 60e3);

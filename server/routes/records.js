@@ -1173,6 +1173,12 @@ ${outro ? `<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">
   const parteName = `${req.appDef.name}_${rec.number}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
   return { to, cc, subject, message, html, text, files, parte: b.attach_pdf !== false ? parteName : null, logo, rows };
 }
+/** Membrete del parte (impresión y PDF): empresa con su CIF y el centro de coste de quien lo imprime (como en el correo). */
+router.get('/:appKey/records/:id/letterhead', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  const company = req.companyId ? await get('SELECT id, name, cif, address, phone, email, (logo IS NOT NULL) has_logo FROM companies WHERE id = ?', req.companyId) : null;
+  res.json({ company, center: await senderCenter(req, rec) });
+}));
 /** Vista previa del correo (para revisarlo antes de enviarlo). */
 router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
