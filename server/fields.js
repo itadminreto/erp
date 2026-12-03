@@ -131,7 +131,16 @@ function normalize(field, raw, ctx = {}) {
     }
     case 'lookup': return String(raw).trim().slice(0, 150); // se comprueba contra la lista maestra al guardar
     case 'link': return typeof raw === 'number' ? raw : String(raw).trim().slice(0, 150); // se resuelve al guardar (id, Nº o título)
-    case 'iban': return normIban(raw, L);
+    case 'iban': { // IBAN con su control; en las españolas, también el control interno de la cuenta
+      const r = V.checkIban(raw);
+      if (!r.ok) throw new Error(`${L}: ${r.msg}${r.hint ? ` (sería ${r.hint.replace(/(.{4})/g, '$1 ').trim()})` : ''}`);
+      return r.value;
+    }
+    case 'phone': { // España (móvil, fijo de su provincia, 900…) o de otro país con su prefijo
+      const r = V.checkPhone(raw);
+      if (!r.ok) throw new Error(`${L}: ${r.msg}`);
+      return r.value;
+    }
     case 'docid': { // DNI, NIE, CIF o pasaporte: letra / control comprobados
       const r = V.checkDoc(raw, { allowed: field.options.allowed });
       if (!r.ok) throw new Error(`${L}: ${r.msg}`);
@@ -207,6 +216,7 @@ function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, lin
     case 'center': return centersById[v] ? centersById[v].name : String(v);
     case 'file': return Array.isArray(v) && v.length ? v.map((x) => x.name).join(', ') : '';
     case 'iban': return fmtIban(v);
+    case 'phone': return V.phoneInfo(v).display;
     case 'docid': { const d = V.docInfo(v); return d.kind === 'pas' ? `Pasaporte ${d.country} ${d.number}` : d.number; }
     case 'plate': { const p = V.plateInfo(v); return p.country && p.country !== 'ES' ? `${p.number} (${p.country})` : p.number; }
     case 'signature': return v && v.img ? `Firmado ${String(v.at || '').slice(0, 10)}` : '';

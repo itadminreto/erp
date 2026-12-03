@@ -198,7 +198,7 @@ function buildData(req, input, existing, ctx) {
       continue;
     }
     // DNI / matrícula: si no cambia, se respeta el valor que ya tenía (datos antiguos sin comprobar)
-    if (['docid', 'plate'].includes(f.type) && existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v ?? '')) continue;
+    if (['docid', 'plate', 'phone', 'iban'].includes(f.type) && existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v ?? '')) continue;
     try { data[f.key] = normalize(f, v, ctx); } catch (e) { errors.push(e.message); }
   }
   for (const f of req.fields) {

@@ -167,4 +167,143 @@ function plateInfo(v) {
   return m ? { country: m[1], number: m[2] } : { country: s ? 'ES' : '', number: s };
 }
 
-module.exports = { COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, dniLetter, PASSPORT, PLATES };
+// ---------- teléfonos ----------
+/** Prefijo internacional → país (los más habituales; el resto se acepta con su prefijo). */
+const DIAL = { 34: 'ES', 351: 'PT', 33: 'FR', 376: 'AD', 49: 'DE', 39: 'IT', 44: 'GB', 353: 'IE', 31: 'NL', 32: 'BE', 352: 'LU', 41: 'CH', 43: 'AT', 48: 'PL',
+  420: 'CZ', 421: 'SK', 36: 'HU', 40: 'RO', 359: 'BG', 30: 'GR', 385: 'HR', 386: 'SI', 46: 'SE', 47: 'NO', 45: 'DK', 358: 'FI', 370: 'LT', 371: 'LV', 372: 'EE',
+  380: 'UA', 373: 'MD', 7: 'RU', 995: 'GE', 374: 'AM', 90: 'TR', 212: 'MA', 213: 'DZ', 216: 'TN', 221: 'SN', 223: 'ML', 220: 'GM', 224: 'GN', 233: 'GH',
+  234: 'NG', 222: 'MR', 237: 'CM', 240: 'GQ', 20: 'EG', 86: 'CN', 91: 'IN', 92: 'PK', 880: 'BD', 63: 'PH', 963: 'SY', 93: 'AF', 1: 'US', 52: 'MX', 53: 'CU',
+  504: 'HN', 505: 'NI', 503: 'SV', 502: 'GT', 506: 'CR', 507: 'PA', 57: 'CO', 58: 'VE', 593: 'EC', 51: 'PE', 591: 'BO', 595: 'PY', 598: 'UY', 54: 'AR', 56: 'CL', 55: 'BR' };
+/** Longitud (sin el prefijo del país) de los más comunes. */
+const DIAL_LEN = { PT: [9], FR: [9], IT: [6, 11], DE: [6, 13], GB: [10], MA: [9], RO: [9], US: [10], AD: [6], BE: [8, 9], NL: [9], DZ: [9], CO: [10], EC: [9], PE: [9], BO: [8], AR: [10, 11], VE: [10], MX: [10], UA: [9], BG: [8, 9], PL: [9] };
+/** Prefijos de fijos españoles (9xx; los 8xx son la misma provincia) → provincia y comunidad autónoma. */
+const AREAS = {
+  91: ['Madrid', 'Comunidad de Madrid'], 93: ['Barcelona', 'Cataluña'], 920: ['Ávila', 'Castilla y León'], 921: ['Segovia', 'Castilla y León'],
+  922: ['Santa Cruz de Tenerife', 'Canarias'], 923: ['Salamanca', 'Castilla y León'], 924: ['Badajoz', 'Extremadura'], 925: ['Toledo', 'Castilla-La Mancha'],
+  926: ['Ciudad Real', 'Castilla-La Mancha'], 927: ['Cáceres', 'Extremadura'], 928: ['Las Palmas', 'Canarias'], 941: ['La Rioja', 'La Rioja'],
+  942: ['Cantabria', 'Cantabria'], 943: ['Gipuzkoa', 'País Vasco'], 944: ['Bizkaia', 'País Vasco'], 945: ['Álava', 'País Vasco'], 946: ['Bizkaia', 'País Vasco'],
+  947: ['Burgos', 'Castilla y León'], 948: ['Navarra', 'Navarra'], 949: ['Guadalajara', 'Castilla-La Mancha'], 950: ['Almería', 'Andalucía'],
+  951: ['Málaga', 'Andalucía'], 952: ['Málaga', 'Andalucía'], 953: ['Jaén', 'Andalucía'], 954: ['Sevilla', 'Andalucía'], 955: ['Sevilla', 'Andalucía'],
+  956: ['Cádiz', 'Andalucía'], 957: ['Córdoba', 'Andalucía'], 958: ['Granada', 'Andalucía'], 959: ['Huelva', 'Andalucía'], 960: ['Valencia', 'Comunidad Valenciana'],
+  961: ['Valencia', 'Comunidad Valenciana'], 962: ['Valencia', 'Comunidad Valenciana'], 963: ['Valencia', 'Comunidad Valenciana'], 964: ['Castellón', 'Comunidad Valenciana'],
+  965: ['Alicante', 'Comunidad Valenciana'], 966: ['Alicante', 'Comunidad Valenciana'], 967: ['Albacete', 'Castilla-La Mancha'], 968: ['Murcia', 'Región de Murcia'],
+  969: ['Cuenca', 'Castilla-La Mancha'], 971: ['Illes Balears', 'Illes Balears'], 972: ['Girona', 'Cataluña'], 973: ['Lleida', 'Cataluña'], 974: ['Huesca', 'Aragón'],
+  975: ['Soria', 'Castilla y León'], 976: ['Zaragoza', 'Aragón'], 977: ['Tarragona', 'Cataluña'], 978: ['Teruel', 'Aragón'], 979: ['Palencia', 'Castilla y León'],
+  980: ['Zamora', 'Castilla y León'], 981: ['A Coruña', 'Galicia'], 982: ['Lugo', 'Galicia'], 983: ['Valladolid', 'Castilla y León'], 984: ['Asturias', 'Principado de Asturias'],
+  985: ['Asturias', 'Principado de Asturias'], 986: ['Pontevedra', 'Galicia'], 987: ['León', 'Castilla y León'], 988: ['Ourense', 'Galicia'],
+};
+/** Tipo de un número español de 9 cifras (móvil, fijo con su provincia, gratuito, tarificación especial…). */
+function esPhone(n) {
+  if (/^(6\d|7[1-9])/.test(n)) return { kind: 'movil', label: 'Móvil' };
+  if (/^(900|800)/.test(n)) return { kind: 'gratuito', label: 'Gratuito' };
+  if (/^(901|902|905|803|806|807|70)/.test(n)) return { kind: 'especial', label: 'Tarificación especial' };
+  if (/^[89]/.test(n)) {
+    const k = n[0] === '8' ? '9' + n.slice(1) : n; // los 8xx son de la misma provincia que los 9xx
+    const a = AREAS[k.slice(0, 2)] || AREAS[k.slice(0, 3)];
+    if (a) return { kind: 'fijo', label: 'Fijo', province: a[0], region: a[1] };
+  }
+  return null;
+}
+/**
+ * Comprueba un teléfono. Sin prefijo, español (9 cifras: móvil, fijo, 900…). Con +XX o 00XX, del país de ese prefijo.
+ * Valor guardado: «612345678» (España) o «+33612345678».
+ */
+function checkPhone(raw) {
+  let s = String(raw ?? '').trim();
+  if (!s) return { ok: false, msg: 'Vacío' };
+  if (/[^\d\s+().\-/]/.test(s)) return { ok: false, msg: 'Solo números (y + para el prefijo de otro país)' };
+  s = s.replace(/[\s().\-/]/g, '');
+  let intl = false;
+  if (s.startsWith('+')) { intl = true; s = s.slice(1); } else if (s.startsWith('00')) { intl = true; s = s.slice(2); }
+  if (/\D/.test(s)) return { ok: false, msg: 'Solo números (y + para el prefijo de otro país)' };
+  if (intl && s.startsWith('34')) { intl = false; s = s.slice(2); }
+  if (!intl) {
+    if (s.length !== 9) return { ok: false, country: 'ES', msg: `Un teléfono español tiene 9 cifras (tiene ${s.length}). Si es de otro país, empieza por + y su prefijo` };
+    const t = esPhone(s);
+    if (!t) return { ok: false, country: 'ES', msg: 'No es un teléfono español válido (móviles 6 o 7, fijos 8 o 9 con prefijo de provincia)' };
+    return { ok: true, country: 'ES', value: s, ...t };
+  }
+  let code = null;
+  for (const len of [3, 2, 1]) if (DIAL[s.slice(0, len)]) { code = s.slice(0, len); break; }
+  if (!code) return { ok: false, msg: `Prefijo internacional +${s.slice(0, 3)} desconocido` };
+  const country = DIAL[code];
+  let rest = s.slice(code.length);
+  if (['FR', 'IT', 'DE', 'GB', 'NL', 'BE'].includes(country) && rest.startsWith('0') && country !== 'IT') rest = rest.slice(1); // el 0 nacional no se marca desde fuera
+  const L = DIAL_LEN[country];
+  if (L ? (L.length === 1 ? rest.length !== L[0] : rest.length < L[0] || rest.length > L[1]) : rest.length < 6 || rest.length > 13) {
+    return { ok: false, country, msg: `Teléfono de ${COUNTRIES[country] || country} no válido: ${L ? (L.length === 1 ? `${L[0]} cifras` : `de ${L[0]} a ${L[1]} cifras`) : 'de 6 a 13 cifras'} después del +${code}` };
+  }
+  return { ok: true, country, kind: 'intl', label: COUNTRIES[country] || country, dial: code, value: `+${code}${rest}` };
+}
+/** Datos de un teléfono guardado: país, tipo, provincia y comunidad, y cómo se escribe agrupado. */
+function phoneInfo(v) {
+  const s = String(v || '');
+  const r = s ? checkPhone(s) : null;
+  if (!r || !r.ok) return { ok: false, number: s, display: s, country: '' };
+  const digits = r.country === 'ES' ? r.value : r.value.slice(1 + r.dial.length);
+  const grouped = r.country === 'ES' ? digits.replace(/^(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3') : digits.replace(/(\d{3})(?=\d)/g, '$1 ');
+  return { ...r, number: s, display: r.country === 'ES' ? grouped : `+${r.dial} ${grouped}` };
+}
+
+// ---------- cuentas bancarias (IBAN) ----------
+/** Bancos españoles por su código de entidad: nombre, sigla y color de marca (para el distintivo). */
+const BANKS = {
+  '0049': ['Banco Santander', 'S', '#EC0000'], '0075': ['Banco Santander (Popular)', 'S', '#EC0000'], '0030': ['Banco Santander (Banesto)', 'S', '#EC0000'],
+  '0073': ['Openbank', 'OB', '#E6001F'], '0182': ['BBVA', 'BBVA', '#004481'], '0057': ['BBVA (Depositario)', 'BBVA', '#004481'],
+  '2100': ['CaixaBank', 'CX', '#007EAE'], '2038': ['CaixaBank (Bankia)', 'CX', '#007EAE'], '2077': ['CaixaBank (Bancaja)', 'CX', '#007EAE'], '2090': ['Banco Sabadell (CAM)', 'BS', '#006DFF'], '0133': ['MicroBank', 'MB', '#007EAE'],
+  '0081': ['Banco Sabadell', 'BS', '#006DFF'], '0128': ['Bankinter', 'BK', '#FF6600'], '2080': ['Abanca', 'AB', '#0C2D83'],
+  '2085': ['Ibercaja', 'IC', '#004B95'], '2095': ['Kutxabank', 'KB', '#E2001A'], '0237': ['Cajasur', 'CS', '#00A651'],
+  '2103': ['Unicaja', 'UC', '#00A04A'], '2048': ['Unicaja (Liberbank)', 'UC', '#00A04A'], '1465': ['ING', 'ING', '#FF6200'],
+  '0239': ['EVO Banco', 'EVO', '#00B0B9'], '3058': ['Cajamar', 'CM', '#00843D'], '3035': ['Laboral Kutxa', 'LK', '#E30613'],
+  '0186': ['Banco Mediolanum', 'MD', '#0066B3'], '0019': ['Deutsche Bank', 'DB', '#0018A8'], '0061': ['Banca March', 'BM', '#00205B'],
+  '0216': ['Targobank', 'TB', '#00296B'], '1491': ['Triodos Bank', 'TR', '#00A19A'], '0078': ['Banca Pueyo', 'BP', '#00508C'],
+  '0083': ['Renta 4 Banco', 'R4', '#0B3B6B'], '0234': ['Banco Caminos', 'BC', '#003B71'], '0131': ['Novo Banco', 'NB', '#00A99D'],
+  '0198': ['Banco Cooperativo Español', 'BCE', '#00843D'], '1544': ['Andbank', 'AN', '#004B87'], '0149': ['BNP Paribas', 'BNP', '#00915A'],
+  '0108': ['Société Générale', 'SG', '#E9041E'], '0225': ['Banco Cetelem', 'CT', '#3DAE2B'], '0138': ['Bankoa', 'BKO', '#0D3D6B'],
+  '3081': ['Eurocaja Rural', 'ER', '#009639'], '3187': ['Caja Rural del Sur', 'CR', '#009639'], '3023': ['Caja Rural de Granada', 'CR', '#009639'],
+  '3008': ['Caja Rural de Navarra', 'CR', '#009639'], '3060': ['Caja Rural de Burgos, Fuentepelayo, Segovia y Castelldans', 'CR', '#009639'],
+  '3076': ['Cajasiete', 'C7', '#009639'], '3159': ['Caixa Popular', 'CP', '#E2231A'], '3183': ['Arquia Bank', 'AQ', '#1D1D1B'],
+  '2045': ['Caixa Ontinyent', 'CO', '#C8102E'], '2056': ['Colonya Caixa Pollença', 'CL', '#004F9F'], '0487': ['Banco Mare Nostrum', 'BMN', '#00A3AD'],
+};
+/** Dígitos de control de una cuenta española (CCC): entidad y oficina → 1.º; número de cuenta → 2.º. */
+function cccDc(ent, ofi, cta) {
+  const W = [1, 2, 4, 8, 5, 10, 9, 7, 3, 6];
+  const dc = (digits) => { const r = 11 - ([...digits].reduce((a, d, i) => a + Number(d) * W[i], 0) % 11); return r === 11 ? 0 : r === 10 ? 1 : r; };
+  return `${dc('00' + ent + ofi)}${dc(cta)}`;
+}
+const mod97 = (s) => { const num = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55)); let r = 0; for (const d of num) r = (r * 10 + Number(d)) % 97; return r; };
+const IBAN_LEN = { ES: 24, PT: 25, FR: 27, DE: 22, IT: 27, AD: 24, GB: 22, NL: 18, BE: 16, IE: 22, LU: 20, CH: 21, AT: 20, PL: 28, RO: 24, MA: 28 };
+/** IBAN de una cuenta española de 20 cifras (para proponerlo). */
+function ibanFromCcc(ccc) { const c = 98 - mod97(`ES00${ccc}`); return `ES${String(c).padStart(2, '0')}${ccc}`; }
+/**
+ * Comprueba un IBAN (formato, longitud del país y control). En las españolas, también el control interno de la cuenta,
+ * y se reconoce el banco. Si se escribe la cuenta de 20 cifras sin IBAN, se propone. Valor guardado: sin espacios.
+ */
+function checkIban(raw) {
+  const s = String(raw ?? '').replace(/[\s.\-]/g, '').toUpperCase();
+  if (!s) return { ok: false, msg: 'Vacío' };
+  if (/^\d{20}$/.test(s)) { // cuenta española sin IBAN
+    const hint = cccDc(s.slice(0, 4), s.slice(4, 8), s.slice(10)) === s.slice(8, 10) ? ibanFromCcc(s) : null;
+    return { ok: false, country: 'ES', msg: hint ? 'Falta el IBAN delante de la cuenta' : 'Los dígitos de control de la cuenta no son correctos', hint };
+  }
+  const country = s.slice(0, 2);
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return { ok: false, msg: 'El IBAN no tiene un formato válido (ej. ES91 2100 0418 4502 0005 1332)' };
+  if (IBAN_LEN[country] && s.length !== IBAN_LEN[country]) return { ok: false, country, msg: `Un IBAN de ${COUNTRIES[country] || country} tiene ${IBAN_LEN[country]} caracteres (tiene ${s.length})` };
+  if (mod97(s) !== 1) return { ok: false, country, msg: 'Los dígitos de control del IBAN no son correctos: revisa el número' };
+  const out = { ok: true, country, value: s };
+  if (country === 'ES') {
+    const ent = s.slice(4, 8), ofi = s.slice(8, 12), dc = s.slice(12, 14), cta = s.slice(14);
+    if (cccDc(ent, ofi, cta) !== dc) return { ok: false, country, msg: 'Los dígitos de control internos de la cuenta no son correctos' };
+    const b = BANKS[ent];
+    out.bank = b ? { code: ent, name: b[0], abbr: b[1], color: b[2] } : { code: ent, name: `Entidad ${ent}`, abbr: ent, color: '#64748b' };
+  }
+  return out;
+}
+/** Datos de un IBAN guardado: país, banco y cómo se escribe (en grupos de 4). */
+function ibanInfo(v) {
+  const s = String(v || '');
+  const r = s ? checkIban(s) : null;
+  return { ...(r && r.ok ? r : { ok: false, country: /^[A-Z]{2}/.test(s) ? s.slice(0, 2) : '' }), display: s.replace(/(.{4})/g, '$1 ').trim() };
+}
+
+module.exports = { COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };

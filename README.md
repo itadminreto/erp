@@ -206,7 +206,12 @@ Dos tipos de campo que no dejan guardar un dato erróneo (se comprueba al escrib
 - **Matrícula**: España (1234 BCD sin vocales, Ñ ni Q; provinciales antiguas M-1234-AB con su provincia; ciclomotor, remolque…)
   o extranjera eligiendo el país (Francia, Portugal, Italia, Alemania, Reino Unido, Bélgica, Andorra y genérica para el resto).
 
-Se muestran con la **bandera del país**. Al pasar un campo existente a uno de estos tipos se revisan sus datos: los correctos se ponen en
+- **Teléfono**: español de 9 cifras (móvil 6/7, fijo 8/9 con su **provincia y comunidad autónoma** por el prefijo, 900, 902…) o de otro país
+  con su prefijo (+33, 0044…), comprobando la longitud de los más habituales. Se guarda sin espacios y se ve agrupado, con bandera.
+- **Cuenta bancaria (IBAN)**: longitud del país y dígitos de control; en las españolas, también el control interno de la cuenta y el
+  **banco** (distintivo con sus siglas y color). Si se escribe la cuenta de 20 cifras sin IBAN, propone el IBAN completo.
+
+Se muestran con la **bandera del país**. Al pasar un campo existente a uno de estos tipos (o con «🔍 Revisar los datos que ya hay» en el campo) se revisan sus datos: los correctos se ponen en
 su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuando alguien los cambie).
 
 ## Campos de otras aplicaciones (sin duplicar datos)

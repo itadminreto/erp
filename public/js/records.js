@@ -320,6 +320,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (f && f.type === 'password') return r.data[c] ? '••••••' : '';
     if (f && f.type === 'signature') return r.data[c] && (r.data[c].signed || r.data[c].img) ? `Firmado ${fmtDateTime(r.data[c].at)}` : '';
     if (f && f.type === 'image') { const n = Array.isArray(r.data[c]) ? r.data[c].length : (r.data[c] && r.data[c].count) || 0; return n ? `${n} imagen${n > 1 ? 'es' : ''}` : ''; }
+    if (f && f.type === 'phone') return r.data[c] ? V.phoneInfo(r.data[c]).display : '';
+    if (f && f.type === 'iban') return r.data[c] ? V.ibanInfo(r.data[c]).display : '';
     if (f && f.type === 'select') return r.data[c] || '';
     if (f && f.type === 'url') return r.data[c] || '';
     if (f && f.type === 'textarea') return r.data[c] || '';
@@ -911,10 +913,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'select': return h('span.chip.opt', { style: { '--c': choiceColor(f, v) } }, v);
       case 'url': return h('a', { href: v, target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, v.replace(/^https?:\/\//, ''));
       case 'email': return h('a', { href: 'mailto:' + v, onclick: (e) => e.stopPropagation() }, v);
-      case 'phone': return h('a', { href: 'tel:' + v, onclick: (e) => e.stopPropagation() }, v);
+      case 'phone': { const p = V.phoneInfo(v); return h('span.v-cell', p.country ? h('img.flag', { src: `/vendor/flags/${p.country.toLowerCase()}.svg`, alt: p.country, title: p.kind === 'fijo' ? `Fijo · ${p.province} (${p.region})` : p.label || '', width: 18, height: 13 }) : null,
+        h('a', { href: 'tel:' + v, onclick: (e) => e.stopPropagation() }, p.display), p.kind === 'fijo' ? h('span.muted.small', p.province) : null); }
       case 'color': return h('span.chip', h('span', { style: { width: '12px', height: '12px', borderRadius: '3px', background: v, display: 'inline-block' } }), v);
       case 'decimal': return Number(v).toLocaleString('es-ES', { maximumFractionDigits: 2 });
-      case 'iban': return h('span.mono', String(v).replace(/(.{4})/g, '$1 ').trim());
+      case 'iban': { const b = V.ibanInfo(v); return h('span.v-cell', b.bank ? h('span.v-badge.bank.sm', { style: { '--bk': b.bank.color }, title: b.bank.name }, b.bank.abbr)
+        : b.country ? h('img.flag', { src: `/vendor/flags/${b.country.toLowerCase()}.svg`, alt: b.country, width: 18, height: 13 }) : null, h('span.mono', b.display)); }
       case 'ip': return h('span.mono', v);
       case 'signature': return v && (v.signed || v.img) ? h('span.chip.ok', '✍ Firmado') : '';
       case 'image': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', `🖼 ${n}`) : ''; }
@@ -1365,7 +1369,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'date': input = h('input', { type: 'date', value: v || '', disabled: dis }); break;
         case 'datetime': input = h('input', { type: 'datetime-local', value: v || '', disabled: dis }); break;
         case 'email': input = h('input', { type: 'email', value: v || '', disabled: dis }); break;
-        case 'phone': input = h('input', { type: 'tel', value: v || '', disabled: dis }); break;
+
         case 'url': input = h('input', { type: 'url', value: v || '', placeholder: 'https://', disabled: dis });
           extra = v ? h('a.btn.icon', { href: v, target: '_blank', rel: 'noopener', title: 'Abrir' }, '↗') : null; break;
         case 'color': input = h('input', { type: 'color', value: v || '#4f46e5', disabled: dis }); break;
@@ -1432,7 +1436,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } }, lbl, box, meta2, f.help ? h('div.help', f.help) : null);
         }
         case 'ip': input = ipMask(h('input', { type: 'text', value: v || '', disabled: dis })); break;
-        case 'iban': input = h('input', { type: 'text', value: v ? String(v).replace(/(.{4})/g, '$1 ').trim() : '', placeholder: 'ES00 0000 0000 0000 0000 0000', autocomplete: 'off', disabled: dis }); break;
+
         case 'checkbox': input = h('input', { type: 'checkbox', checked: !!v, disabled: dis }); break;
         case 'select': input = h('select', { disabled: dis }, h('option', { value: '' }, '—'), (f.options.choices || []).map((c) => h('option', { value: c, selected: c === v }, c)),
           v && !(f.options.choices || []).includes(v) ? h('option', { value: v, selected: true }, v) : null); break;
@@ -1497,6 +1501,52 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('label', f.label, f.required ? h('span.req', '*') : null), zone, f.help ? h('div.help', f.help) : null);
         }
         case 'group': input = h('select', { disabled: dis }); input.dataset.current = v || ''; groupSelects.push(input); break;
+        case 'phone': case 'iban': { // teléfono (país, móvil o fijo con su provincia) y cuenta (banco): comprobados al escribir
+          const isPhone = f.type === 'phone';
+          const info = isPhone ? V.phoneInfo(v) : V.ibanInfo(v);
+          let touched = false;
+          const sid = 'vs-' + f.key;
+          const badge = h('span.v-badge', { 'aria-hidden': 'true' });
+          const txt = h('input', { id: 'f-' + f.key, type: isPhone ? 'tel' : 'text', value: v ? info.display : '', disabled: dis, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': sid,
+            inputmode: isPhone ? 'tel' : null, placeholder: isPhone ? '612 345 678 · +33 6 12 34 56 78' : 'ES91 2100 0418 4502 0005 1332',
+            oninput: () => { touched = true; check(); },
+            onblur: () => { const r = validate(); if (r && r.ok && touched) { txt.value = (isPhone ? V.phoneInfo(r.value) : V.ibanInfo(r.value)).display; check(); } } });
+          const status = h('div.vstatus', { id: sid, role: 'status', 'aria-live': 'polite' });
+          const validate = () => { const raw = txt.value.trim(); return raw ? (isPhone ? V.checkPhone(raw) : V.checkIban(raw)) : null; };
+          function setBadge(r) {
+            clear(badge); badge.className = 'v-badge';
+            if (!r) return;
+            if (!isPhone && r.bank) { badge.classList.add('bank'); badge.style.setProperty('--bk', r.bank.color); badge.title = r.bank.name; badge.append(r.bank.abbr); return; }
+            if (r.country) { badge.title = V.COUNTRIES[r.country] || r.country; badge.append(h('img.flag', { src: `/vendor/flags/${r.country.toLowerCase()}.svg`, alt: '' })); }
+          }
+          function okText(r) {
+            if (!isPhone) return r.bank ? `${r.bank.name} · cuenta válida` : `Cuenta válida (${V.COUNTRIES[r.country] || r.country})`;
+            if (r.country !== 'ES') return `${V.COUNTRIES[r.country] || r.country} (+${r.dial})`;
+            return r.kind === 'fijo' ? `Fijo · ${r.province}${r.region !== r.province ? ` (${r.region})` : ''}` : `${r.label} · España`;
+          }
+          function check() {
+            const r = validate();
+            txt.classList.remove('invalid', 'valid');
+            if (!r) { clear(status); setBadge(null); return null; }
+            setBadge(r.ok ? r : (r.country ? { country: r.country } : null));
+            if (r.ok) { txt.classList.add('valid'); clear(status, h('span.ok', isPhone ? (r.kind === 'fijo' ? '☎ ' : r.kind === 'movil' ? '📱 ' : '✔ ') : '✔ ', okText(r))); }
+            else if (!touched && v) clear(status, h('span.warn', '⚠ Valor antiguo sin comprobar: ', r.msg, '. Se comprobará si lo cambias.'));
+            else {
+              txt.classList.add('invalid');
+              clear(status, h('span.bad', '✖ ', r.msg), r.hint && !dis ? h('button.btn.sm.ghost', { type: 'button', onmousedown: (e) => e.preventDefault(),
+                onclick: () => { txt.value = r.hint.replace(/(.{4})/g, '$1 ').trim(); touched = true; check(); txt.focus(); } }, `Usar ${r.hint.replace(/(.{4})/g, '$1 ').trim()}`) : null);
+            }
+            return r;
+          }
+          input = { tagName: 'VALIDATED', get value() { if (!touched) return v || ''; const r = validate(); return r && r.ok ? r.value : txt.value.trim(); },
+            set value(x) { txt.value = x || ''; touched = true; check(); } };
+          check();
+          inputs[f.key] = input;
+          const callBtn = isPhone && v && info.ok ? h('a.btn.icon', { href: 'tel:' + v, title: 'Llamar', 'aria-label': `Llamar al ${info.display}` }, '📞') : null;
+          return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
+            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null),
+            h('div.v-field', badge, txt, callBtn), status, f.help ? h('div.help', f.help) : null);
+        }
         case 'docid': case 'plate': { // DNI / NIE / pasaporte o matrícula: comprobados al escribir, con la bandera del país
           const isDoc = f.type === 'docid';
           const allowed = (f.options.allowed && f.options.allowed.length) ? f.options.allowed : ['dni', 'nie', 'pas'];

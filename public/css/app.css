@@ -812,3 +812,8 @@ img.flag { flex: none; width: 24px; height: 18px; border-radius: 3px; object-fit
 .vstatus .bad { color: var(--danger); font-weight: 600; }
 .vstatus .warn { color: var(--warn); }
 .review-list { max-height: 260px; overflow: auto; font-size: .85rem; display: flex; flex-direction: column; gap: 4px; }
+.v-badge { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; }
+.v-badge:empty { display: none; }
+.v-badge img.flag { width: 24px; height: 18px; }
+.v-badge.bank { --bk: #64748b; min-width: 34px; height: 26px; padding: 0 6px; border-radius: 6px; background: var(--bk); color: #fff; font-size: .72rem; font-weight: 800; letter-spacing: .02em; }
+.v-badge.bank.sm { min-width: 26px; height: 18px; padding: 0 4px; font-size: .62rem; border-radius: 4px; }

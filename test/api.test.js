@@ -695,7 +695,7 @@ test('auditoría: buscar por número de línea, matrícula, correo o Nº del reg
   assert.ok(l.rows.some((r) => r.action === 'reveal' && r.entity_id === lin.body.id), 'encuentra la consulta del PIN por el número de línea');
   const ev = l.rows.find((r) => r.entity_id === lin.body.id && r.action === 'reveal');
   assert.equal(ev.rec_number, lin.body.number);
-  assert.equal(ev.rec_title, '612 34 56 78');
+  assert.equal(ev.rec_title, '612345678'); // el teléfono se guarda normalizado
   const v = await find('9999xyz'); // sin guion y en minúsculas
   assert.ok(v.rows.some((r) => r.action === 'update' && r.entity_id === veh.body.id));
   const c = await find('buzon.auditoria');
@@ -1485,4 +1485,36 @@ test('campos DNI/NIE/pasaporte y matrícula: comprobación, país, datos antiguo
   // …pero si se cambia, se comprueba
   assert.equal((await admin.call('PUT', `/apps/recados/records/${b.id}`, { data: { mat_vieja: '9999 AEO' } })).status, 400);
   void fp; void ft;
+});
+
+test('teléfono y cuenta bancaria comprobados: país, móvil/fijo con provincia, banco y revisión', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const ph = rec.fields.find((f) => f.type === 'phone');
+  assert.ok(ph, 'Recados tiene teléfono');
+  await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'Cuenta cliente', key: 'iban_cliente', type: 'iban' });
+  const mk = (data) => admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Tel', ...data } });
+  let r = await mk({ [ph.key]: '942 12 34 56', iban_cliente: 'es91 2100 0418 4502 0005 1332' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.data[ph.key], '942123456'); assert.equal(r.body.data.iban_cliente, 'ES9121000418450200051332');
+  assert.equal((await mk({ [ph.key]: '+34 699-11-22-33' })).body.data[ph.key], '699112233');
+  assert.equal((await mk({ [ph.key]: '0033 6 12 34 56 78' })).body.data[ph.key], '+33612345678');
+  assert.match((await mk({ [ph.key]: '61234567' })).body.error, /9 cifras/);
+  assert.match((await mk({ [ph.key]: '123456789' })).body.error, /no es un teléfono español válido/i);
+  assert.match((await mk({ [ph.key]: '+999 1234567' })).body.error, /Prefijo internacional/);
+  // IBAN: control, control interno de la cuenta española, cuenta sin IBAN (propone el IBAN)
+  assert.match((await mk({ iban_cliente: 'ES9121000418450200051333' })).body.error, /dígitos de control del IBAN/);
+  assert.match((await mk({ iban_cliente: '21000418450200051332' })).body.error, /sería ES91 2100 0418 4502 0005 1332/);
+  // exportación legible
+  const csv = (await admin.call('GET', '/apps/recados/export?format=csv')).body.toString('utf8');
+  assert.match(csv, /942 123 456/); assert.match(csv, /\+33 612 345 678/); assert.match(csv, /ES91 2100 0418 4502 0005 1332/);
+  // revisión a petición: formatea los válidos y lista los erróneos (datos antiguos metidos sin comprobar)
+  const a = (await mk({ titulo: 'Viejo' })).body; const b = (await mk({ titulo: 'Viejo2' })).body;
+  await db.run(`UPDATE records SET data = JSON_SET(data, '$.${ph.key}', '915 55 12 34') WHERE id = ?`, a.id);
+  await db.run(`UPDATE records SET data = JSON_SET(data, '$.${ph.key}', 'llamar tarde') WHERE id = ?`, b.id);
+  const rv = (await admin.call('POST', `/admin/fields/${ph.id}/review`)).body.review;
+  assert.ok(rv.converted >= 1); assert.ok(rv.invalid.some((x) => x.number === b.number && x.value === 'llamar tarde'));
+  assert.equal((await admin.call('GET', `/apps/recados/records/${a.id}`)).body.data[ph.key], '915551234');
+  // el antiguo erróneo se respeta mientras no se cambie
+  assert.equal((await admin.call('PUT', `/apps/recados/records/${b.id}`, { data: { titulo: 'Sigue', [ph.key]: 'llamar tarde' } })).status, 200);
 });

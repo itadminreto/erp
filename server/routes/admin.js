@@ -782,19 +782,29 @@ router.put('/fields/:id', wrap(async (req, res) => {
   if (changes.length) await audit(req, { entity: 'fields', entityId: before.id, appId: before.app_id, action: 'update', summary: `Campo "${before.label}"`, changes });
   // al pasar a DNI / matrícula se revisan los datos que ya hay: los correctos se ponen en su formato; los erróneos se avisan (no se tocan)
   const nowType = d.type || before.type;
-  if (['docid', 'plate'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
+  if (['docid', 'plate', 'phone', 'iban'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
     res.json({ ok: true, review: await reviewValues(before.app_id, before.key, parseField({ ...before, ...d })) });
     return;
   }
   res.json({ ok: true });
 }));
-/** Revisa los valores de un campo DNI / matrícula en todos los registros. */
+/** Revisar a petición los datos de un campo comprobado (teléfono, IBAN, DNI, matrícula). */
+router.post('/fields/:id/review', wrap(async (req, res) => {
+  const f = await get('SELECT * FROM fields WHERE id = ?', Number(req.params.id));
+  if (!f) throw httpError(404, 'Campo no encontrado');
+  if (!['docid', 'plate', 'phone', 'iban'].includes(f.type)) throw httpError(400, 'Este tipo de campo no se comprueba');
+  const review = await reviewValues(f.app_id, f.key, parseField(f));
+  await audit(req, { entity: 'fields', entityId: f.id, appId: f.app_id, action: 'update', summary: `Revisión de «${f.label}»: ${review.converted} formateados, ${review.invalid_count} no válidos` });
+  res.json({ review });
+}));
+/** Revisa los valores de un campo comprobado (DNI, matrícula, teléfono, IBAN) en todos los registros. */
 async function reviewValues(appId, key, field) {
   const V = require('../validators');
   const rows = await all(`SELECT id, number, JSON_VALUE(data, '$.${key}') v FROM records WHERE app_id = ? AND deleted_at IS NULL AND JSON_VALUE(data, '$.${key}') <> ''`, appId);
   let converted = 0; const invalid = [];
   for (const r of rows) {
-    const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : V.checkPlate(r.v);
+    const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : field.type === 'plate' ? V.checkPlate(r.v)
+      : field.type === 'phone' ? V.checkPhone(r.v) : V.checkIban(r.v);
     if (!c.ok) { invalid.push({ number: r.number, value: r.v, msg: c.msg }); continue; }
     if (c.value !== r.v) { await run(`UPDATE records SET data = JSON_SET(data, '$.${key}', ?) WHERE id = ?`, c.value, r.id); converted++; }
   }
