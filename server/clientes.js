@@ -117,4 +117,29 @@ async function clientMatch(req, data, centerId) {
   return { applies: true, exists: true, by: f.by, id: f.client.id, number: f.client.number, name: d.nombre || '' };
 }
 
-module.exports = { CLIENTES, ensureClientes, syncClient, clientMatch };
+/**
+ * Sugerencias de clientes al escribir en el formulario de la app (nombre, teléfono o DNI). Se usa con los permisos de
+ * la app que guarda clientes (p. ej. Recados): quien crea partes ve los datos de contacto de los clientes de su empresa
+ * aunque no tenga acceso a la aplicación Clientes. Solo devuelve los campos de la correspondencia.
+ */
+async function clientSearch(req, q) {
+  const cfg = parse(req.appDef.client_sync, null);
+  if (!cfg || !cfg.app || !cfg.map) return [];
+  const app = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', cfg.app);
+  if (!app) return [];
+  const term = String(q || '').trim().slice(0, 100);
+  if (term.replace(/\s/g, '').length < 3) return [];
+  const d = digits(term);
+  const conds = ["LOWER(JSON_VALUE(data, '$.nombre')) LIKE ?"], params = [`%${term.toLowerCase().replace(/\s+/g, ' ')}%`];
+  if (d.length >= 3) {
+    conds.push("REGEXP_REPLACE(COALESCE(JSON_VALUE(data, '$.telefono'), ''), '[^0-9]', '') LIKE ?", "REGEXP_REPLACE(COALESCE(JSON_VALUE(data, '$.telefono2'), ''), '[^0-9]', '') LIKE ?");
+    params.push(`%${d}%`, `%${d}%`);
+  }
+  conds.push("UPPER(REPLACE(REPLACE(COALESCE(JSON_VALUE(data, '$.dni'), ''), '-', ''), ' ', '')) LIKE ?"); params.push(`${term.toUpperCase().replace(/[\s-]/g, '')}%`);
+  const rows = await all(`SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND (${conds.join(' OR ')})
+    ORDER BY updated_at DESC LIMIT 8`, app.id, req.companyId, ...params);
+  const keys = Object.keys(cfg.map);
+  return rows.map((r) => { const dd = parse(r.data, {}); return { id: r.id, number: r.number, data: Object.fromEntries(keys.filter((k) => dd[k] !== undefined).map((k) => [k, dd[k]])) }; });
+}
+
+module.exports = { CLIENTES, ensureClientes, syncClient, clientMatch, clientSearch };

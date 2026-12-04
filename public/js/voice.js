@@ -1,7 +1,7 @@
 // Asistente de recogida por voz para usuarios invidentes: una pregunta cada vez, leída en voz alta.
 // Se contesta escribiendo (o con el dictado del sistema), Intro para seguir, Esc para volver atrás.
 // Al final lee un resumen y guarda el registro con la misma API (y permisos) que el formulario normal.
-import { api, h, clear, toastErr, announce } from './core.js';
+import { api, h, clear, toastErr, announce, confirmDlg } from './core.js';
 import { norm, parseDate } from './voice-parse.js';
 
 // ---------- voz ----------
@@ -270,7 +270,16 @@ export async function renderVoice(root, key) {
     }
     const center = centerStep ? answers._center && answers._center.value : (meta.centers[0] ? meta.centers[0].id : null);
     try {
-      const r = await api(`/apps/${key}/records`, { method: 'POST', body: { center_id: center || null, data } });
+      // si el cliente no existe, se pregunta si se guarda como cliente (como en el formulario)
+      let saveClient = false;
+      if (meta.app.client_sync) {
+        const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data, center_id: center || null } }).catch(() => ({ applies: false }));
+        if (mt.applies && !mt.exists) {
+          speak(`${mt.name} no está entre los clientes. ¿Guardarlo como cliente?`);
+          saveClient = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente?`, { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
+        }
+      }
+      const r = await api(`/apps/${key}/records`, { method: 'POST', body: { center_id: center || null, data, save_client: saveClient || undefined } });
       const again = h('button.btn.primary.voice-start', { type: 'button', onclick: () => { for (const k of Object.keys(answers)) delete answers[k]; i = 0; draw(); } }, '＋ Recoger otro (Intro)');
       progress.textContent = '';
       clear(stage, h('p.voice-q.voice-ok', `✔ Guardado con el número ${r.number}.`), h('div.voice-btns', again, h('a.btn', { href: `#/app/${key}` }, 'Ver la lista')));

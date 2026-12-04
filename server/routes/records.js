@@ -887,6 +887,8 @@ async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
 /** Antes de guardar: ¿el cliente (solicitante) ya existe? Para preguntar si se guarda como cliente. */
 router.post('/:appKey/client-match', wrap(async (req, res) => {
   const b = req.body || {};
+  const g = summary(req.grants);
+  if (!g.create && !g.edit) throw httpError(403, 'Sin permiso');
   // solo los datos del cliente (cada uno en su formato; los que no sean válidos no cuentan)
   let cfg = null; try { cfg = JSON.parse(req.appDef.client_sync || 'null'); } catch { cfg = null; }
   const data = {};
@@ -896,6 +898,12 @@ router.post('/:appKey/client-match', wrap(async (req, res) => {
     try { data[rf] = normalize(f, b.data[rf], {}); } catch { /* no válido: no cuenta */ }
   }
   res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null));
+}));
+/** Sugerencias de clientes al escribir (con los permisos de esta app: no hace falta acceso a Clientes). */
+router.get('/:appKey/client-search', wrap(async (req, res) => {
+  const g = summary(req.grants);
+  if (!g.create && !g.edit) throw httpError(403, 'Sin permiso');
+  res.json({ rows: await require('../clientes').clientSearch(req, req.query.q) });
 }));
 /** Vista previa de un enlace al elegirlo en el formulario. */
 router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {

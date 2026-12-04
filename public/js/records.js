@@ -1486,7 +1486,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         const search = debounce(async () => {
           const q = inp.value.trim();
           if (Date.now() - filledAt < 1500 || q.replace(/\s/g, '').length < 3) { items = []; close(); return; }
-          try { items = (await api(`/apps/${cfg.app}/records?q=${encodeURIComponent(k === cfg.map.nombre ? q.replace(/\s+/g, ' ') : q.replace(/[\s-]+/g, ''))}&size=8`)).rows; active = -1; draw(); } catch { items = []; close(); }
+          // con los permisos de esta app: quien crea partes ve los clientes aunque no tenga acceso a la app Clientes
+          try { items = (await api(`/apps/${key}/client-search?q=${encodeURIComponent(k === cfg.map.nombre ? q.replace(/\s+/g, ' ') : q.replace(/[\s-]+/g, ''))}`)).rows; active = -1; draw(); } catch { items = []; close(); }
         }, 250);
         inp.setAttribute('autocomplete', 'off');
         inp.addEventListener('input', search);
@@ -2019,6 +2020,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           if (isNew && clientCfg && body.data) {
             // trabajo nuevo: si el cliente no existe, se pregunta si se guarda como cliente
             const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data: body.data, center_id: body.center_id } }).catch(() => ({ applies: false }));
+            if (mt.applies && mt.exists) toast(`👤 «${mt.name}» ya es cliente (mismo ${mt.by}${mt.number ? `, Nº ${mt.number}` : ''}): no hace falta guardarlo`, 'ok');
             if (mt.applies && !mt.exists && !mt.linked) {
               body.save_client = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente? Así, la próxima vez, al escribir su nombre, teléfono o DNI se rellenarán todos sus datos.`,
                 { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });

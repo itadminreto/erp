@@ -1897,6 +1897,25 @@ test('clientes: el solicitante es el cliente; solo se guarda si no existe (DNI, 
   const h = (await admin.call('GET', `/apps/clientes/records/${p1.client.id}/history`)).body;
   assert.ok(h.some((x) => /Alta desde Recados/.test(x.summary)));
   assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { client_sync: { app: 'noexiste', map: {} } })).status, 400);
+  // usuario con permisos solo en Recados (sin la app Clientes): también se le pregunta y se guarda el cliente
+  const role = (await admin.call('POST', '/admin/roles', { name: 'Creador de recados', permissions: [{ app_id: rec.id, can_view: 1, can_create: 1, can_edit: 1, can_delete: 1 }] })).body;
+  await admin.call('POST', '/admin/users', { name: 'Creador', email: 'creador@test.com', password: 'creador1234', must_change_password: false, assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: role.id }] });
+  const cr = client(); await cr.login('creador@test.com', 'creador1234');
+  const meta = (await cr.call('GET', '/apps/recados')).body;
+  assert.ok(meta.app && meta.app.client_sync, 'el formulario sabe que Recados guarda clientes: ' + JSON.stringify(Object.keys(meta.app || {})));
+  const cm = await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa Nueva', telefono: '600999888' }, center_id: ids.c1 });
+  assert.equal(cm.status, 200, JSON.stringify(cm.body)); assert.deepEqual(cm.body, { applies: true, exists: false, name: 'Rosa Nueva' });
+  const pr = await cr.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Parte', solicitante: 'Rosa Nueva', telefono: '600999888' }, save_client: true });
+  assert.equal(pr.status, 201, JSON.stringify(pr.body)); assert.equal(pr.body.client.status, 'created');
+  // sugerencias al escribir, sin acceso a la app Clientes (solo los datos de contacto)
+  assert.equal((await cr.call('GET', '/apps/clientes/records?q=Rosa')).status, 403, 'no ve la app Clientes');
+  const sg = await cr.call('GET', '/apps/recados/client-search?q=rosa nu');
+  assert.equal(sg.status, 200); assert.equal(sg.body.rows[0].data.nombre, 'Rosa Nueva'); assert.equal(sg.body.rows[0].data.telefono, '600999888');
+  assert.equal((await cr.call('GET', '/apps/recados/client-search?q=600 999')).body.rows[0].id, pr.body.client.id, 'por teléfono');
+  assert.deepEqual((await cr.call('GET', '/apps/recados/client-search?q=ro')).body.rows, [], 'mínimo 3 letras');
+  // ya existe: se le dice (no se pregunta)
+  const ex = (await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa N.', telefono: '600 999 888' }, center_id: ids.c1 })).body;
+  assert.equal(ex.exists, true); assert.equal(ex.by, 'teléfono');
 });
 
 // (al final: sustituye los datos de la base de pruebas)
