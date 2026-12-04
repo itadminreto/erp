@@ -19,6 +19,13 @@ INSTALAR EL ERP EN UN SERVIDOR NUEVO (Ubuntu 24.04) — DESDE CERO
        https://github.com/itadminreto/erp/settings/keys/new  → pega la línea «ssh-ed25519 …»,
        NO marques «Allow write access», «Add key», y pulsa Intro en el servidor: comprueba que funciona.
 
+SI SE PARA EN «Node.js»
+  El instalador prueba solo, por este orden: un paquete de Node.js copiado a mano, el repositorio NodeSource y los
+  binarios oficiales de nodejs.org (con tiempo máximo y por IPv4 si IPv6 no va). Si el servidor no tiene salida a
+  Internet: descarga en otro equipo node-v22.x.x-linux-x64.tar.gz de https://nodejs.org/dist/latest-v22.x/ ,
+  cópialo a /root del servidor y vuelve a ejecutar el instalador (se puede repetir sin problema).
+  Si algo falla, el instalador dice en qué línea y con qué orden.
+
 COPIAS
   Hacer una copia completa (base de datos + claves + escaneos/PDF/fotos) en el servidor actual:
      sudo bash /opt/erp/deploy/actualizar.sh          (primero, para tener estos scripts)

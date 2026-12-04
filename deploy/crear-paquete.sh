@@ -3,6 +3,7 @@
 # para poder actualizar después con deploy/actualizar.sh) de la rama actual, sin archivos sueltos fuera de git.
 # Uso: bash deploy/crear-paquete.sh [carpeta-destino]      → erp-instalacion-FECHA-COMMIT.tar.gz
 set -euo pipefail
+trap 'echo "[error] crear-paquete.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="${1:-$PWD}"

@@ -4,6 +4,7 @@
 #   sudo bash deploy/github-clave.sh            (lo ejecuta instalar.sh al terminar)
 #   sudo bash deploy/github-clave.sh --nueva    (otra clave, p. ej. si se ha perdido)
 set -euo pipefail
+trap 'echo "[error] github-clave.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo bash deploy/github-clave.sh" >&2; exit 1; }
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

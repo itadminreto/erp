@@ -2,6 +2,7 @@
 # Copia de seguridad de la base de datos y de la configuración (incluye APP_SECRET). Conserva 14 días.
 # Uso: sudo bash deploy/backup.sh
 set -euo pipefail
+trap 'echo "[error] backup.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 # con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/erp}"

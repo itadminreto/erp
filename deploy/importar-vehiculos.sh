@@ -3,6 +3,7 @@
 # Por defecto SOLO SIMULA. Uso:
 #   sudo bash /opt/erp/deploy/importar-vehiculos.sh /ruta/vehiculos.xls [--empresa "Nombre"] [--crear-centros] [--ejecutar]
 set -euo pipefail
+trap 'echo "[error] importar-vehiculos.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 # con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

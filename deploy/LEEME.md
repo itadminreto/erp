@@ -6,6 +6,13 @@ el código se descarga con **git** y se actualiza con **git pull**.
 Lo que se instala: Node.js 22, MariaDB, la aplicación como servicio (`erp`, arranca sola al reiniciar),
 un virtual host en Nginx (o en Apache si ya está funcionando en el servidor) y una copia de seguridad diaria.
 
+Node.js se instala con `deploy/node-instalar.sh`, que prueba por orden: un `node-v22.x.x-linux-*.tar.gz` copiado a mano
+en `/root` (servidores sin Internet), el repositorio NodeSource y los binarios oficiales de nodejs.org (comprobados con
+su SHA-256). Todas las descargas tienen tiempo máximo y, si IPv6 no funciona, se usa IPv4. Si algún paso falla, los
+scripts dicen la línea y la orden que ha fallado.
+
+Para crear el paquete de instalación de un servidor nuevo: `bash deploy/crear-paquete.sh` (copia limpia con `.git`).
+
 ---
 
 ## 1. Dar acceso al servidor al repositorio (una sola vez por servidor)

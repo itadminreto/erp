@@ -9,6 +9,7 @@
 # Se recupera en un servidor recién instalado con:  sudo bash deploy/restaurar.sh erp-copia-completa_FECHA.tar
 # ¡Lleva las claves de la aplicación! Guárdala en un sitio seguro.
 set -euo pipefail
+trap 'echo "[error] copia-completa.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo bash deploy/copia-completa.sh" >&2; exit 1; }
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

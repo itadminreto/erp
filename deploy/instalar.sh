@@ -12,6 +12,7 @@
 # Si no se indica y se ejecuta a mano, pregunta al final si se quiere recuperar una copia.
 # Al terminar prepara el acceso a GitHub para actualizar (clave de despliegue): GITHUB=0 para saltarlo.
 set -euo pipefail
+trap 'echo "[error] instalar.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 # con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
@@ -50,41 +51,28 @@ esac
 [[ "${ID:-}" == "ubuntu" ]] || warn "Probado en Ubuntu 24.04; detectado: ${PRETTY_NAME:-desconocido}"
 
 export DEBIAN_FRONTEND=noninteractive
+# apt con tiempos máximos (con la red mal, nunca se queda colgado sin decir nada)
+apt_q() { timeout 1800 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y -q "$@"; }
 
 # ---------- paquetes del sistema ----------
 log "Instalando paquetes base y MariaDB"
-apt-get update -q
-apt-get install -y -q ca-certificates curl gnupg git rsync openssh-client mariadb-server mariadb-client
+if ! apt_q update; then
+  # un intento anterior pudo dejar el repositorio de NodeSource y que ahora no se pueda llegar a él: se quita y se reintenta
+  if [[ -f /etc/apt/sources.list.d/nodesource.list ]]; then
+    warn "Quitando el repositorio de NodeSource (no responde); Node.js se instalará de otra forma"
+    rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/preferences.d/nodesource
+  fi
+  apt_q update || die "apt-get update ha fallado o ha tardado demasiado: revisa la conexión a Internet (o el proxy) del servidor"
+fi
+apt_q install ca-certificates curl gnupg git rsync openssh-client xz-utils mariadb-server mariadb-client
 systemctl enable --now mariadb
 log "Ajustando MariaDB a este servidor (memoria, paquetes grandes, consultas lentas)"
 bash "$APP_DIR/deploy/mariadb-ajustes.sh" || warn "No se ha podido ajustar MariaDB: funciona con su configuración de serie"
 
 # ---------- Node.js 22 ----------
-node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
-NODE_MAJOR=0
-command -v node >/dev/null 2>&1 && NODE_MAJOR="$(node_major)"
-if (( NODE_MAJOR < 20 )); then
-  log "Instalando Node.js 22 (repositorio oficial NodeSource)"
-  # el Node de Ubuntu (18) y sus paquetes chocan con el de NodeSource («trying to overwrite … libnode-dev»): se quitan
-  OLD_PKGS="$(dpkg-query -W -f='${Package} ${Status}\n' nodejs libnode-dev libnode72 libnode109 npm nodejs-doc 2>/dev/null | awk '/ installed$/ {print $1}' | tr '\n' ' ')"
-  if [[ -n "$OLD_PKGS" ]] && ! apt-cache policy nodejs 2>/dev/null | grep -q '\*\*\*.*nodesource'; then
-    warn "Quitando el Node.js antiguo del sistema: $OLD_PKGS"
-    apt-get remove -y -q $OLD_PKGS || true
-    apt-get autoremove -y -q || true
-  fi
-  install -d -m 0755 /etc/apt/keyrings
-  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg \
-    || die "No se puede descargar la clave de NodeSource (¿sin Internet o un proxy?). Prueba: curl -I https://deb.nodesource.com"
-  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-  # que apt prefiera siempre el de NodeSource al de Ubuntu
-  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/nodesource
-  apt-get update -q
-  apt-get install -y -q nodejs || { apt-get -f install -y -q || true; apt-get install -y -q nodejs; }
-  hash -r
-fi
-NODE_MAJOR="$(node_major)"
-(( NODE_MAJOR >= 20 )) || die "Node.js $(node -v 2>/dev/null || echo 'no instalado') no vale: hace falta la versión 20 o superior. Revisa: apt-cache policy nodejs"
-command -v npm >/dev/null 2>&1 || die "Falta npm (viene con el Node.js de NodeSource). Revisa: apt-cache policy nodejs"
+log "Node.js (22; vale 20 o superior)"
+bash "$APP_DIR/deploy/node-instalar.sh" || die "Sin Node.js no se puede seguir: mira el mensaje de arriba"
+hash -r
 log "Node.js $(node -v) · npm $(npm -v)"
 
 # ---------- usuario del servicio ----------
@@ -252,7 +240,7 @@ EOF
   systemctl reload apache2
 else
   log "Instalando Nginx y creando virtual host"
-  apt-get install -y -q nginx
+  apt_q install nginx
   LISTEN6=""
   [[ -s /proc/net/if_inet6 ]] && LISTEN6="listen [::]:80;"   # solo si el servidor tiene IPv6
   cat > /etc/nginx/sites-available/$SERVICE <<EOF
