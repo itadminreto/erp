@@ -51,8 +51,10 @@ esac
 [[ "${ID:-}" == "ubuntu" ]] || warn "Probado en Ubuntu 24.04; detectado: ${PRETTY_NAME:-desconocido}"
 
 export DEBIAN_FRONTEND=noninteractive
+# sin preguntas al terminar apt (needrestart de Ubuntu: «¿qué servicios reinicio?») ni con los ficheros de configuración
+export NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 UCF_FORCE_CONFOLD=1
 # apt con tiempos máximos (con la red mal, nunca se queda colgado sin decir nada)
-apt_q() { timeout 1800 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y -q "$@"; }
+apt_q() { timeout --foreground 1800 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y -q "$@" </dev/null; }
 
 # ---------- paquetes del sistema ----------
 log "Instalando paquetes base y MariaDB"

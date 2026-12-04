@@ -14,7 +14,7 @@ SSH_URL="git@github.com:$OWNER/$REPO.git"
 KEY=/root/.ssh/erp_deploy
 BRANCH="$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)"
 
-command -v ssh-keygen >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-client >/dev/null; }
+command -v ssh-keygen >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-client </dev/null >/dev/null; }
 install -d -m 0700 /root/.ssh
 if [[ "${1:-}" == "--nueva" ]]; then rm -f "$KEY" "$KEY.pub"; fi
 [[ -f "$KEY" ]] || ssh-keygen -q -t ed25519 -N "" -C "erp-$(hostname)" -f "$KEY"

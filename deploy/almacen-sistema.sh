@@ -25,7 +25,7 @@ command -v mount.cifs >/dev/null 2>&1 || [[ -x /sbin/mount.cifs ]] || NEED+=(cif
 command -v mount.nfs >/dev/null 2>&1 || [[ -x /sbin/mount.nfs ]] || NEED+=(nfs-common)
 if (( ${#NEED[@]} )); then
   echo "Instalando ${NEED[*]} (carpetas de red SMB/NFS)"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${NEED[@]}" >/dev/null || echo "[aviso] No se ha podido instalar ${NEED[*]}: las carpetas de red no se podrán montar" >&2
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${NEED[@]}" </dev/null >/dev/null || echo "[aviso] No se ha podido instalar ${NEED[*]}: las carpetas de red no se podrán montar" >&2
 fi
 
 # ---------- cola de peticiones de montaje ----------

@@ -10,6 +10,8 @@ set -euo pipefail
 trap 'echo "[error] node-instalar.sh: falló la línea $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 export DEBIAN_FRONTEND=noninteractive
+# sin preguntas al terminar apt (needrestart de Ubuntu: «¿qué servicios reinicio?») ni con los ficheros de configuración
+export NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 UCF_FORCE_CONFOLD=1
 [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo bash deploy/node-instalar.sh" >&2; exit 1; }
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NODE_WANT="${NODE_WANT:-22}"
@@ -32,7 +34,7 @@ fi
 fetch() { curl ${CURL_IP[@]+"${CURL_IP[@]}"} -fsSL --connect-timeout 15 --max-time "${FETCH_MAX:-600}" --retry 2 --retry-delay 3 "$@"; }
 APT_OPTS=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=2 -o Dpkg::Options::=--force-confold)
 [[ ${#CURL_IP[@]} -gt 0 ]] && APT_OPTS+=(-o Acquire::ForceIPv4=true)
-apt_q() { timeout 900 apt-get "${APT_OPTS[@]}" -y -q "$@"; }
+apt_q() { timeout --foreground 900 apt-get "${APT_OPTS[@]}" -y -q "$@" </dev/null; }
 
 # ---------- binarios oficiales (tarball) en /usr/local ----------
 ARCH="$(uname -m)"
@@ -117,9 +119,9 @@ fi
 
 # 4) el Node.js de la distribución, si es lo bastante nuevo
 if command -v apt-get >/dev/null 2>&1; then apt_q install nodejs npm >/dev/null 2>&1 || true
-elif command -v dnf >/dev/null 2>&1; then timeout 900 dnf -y module install "nodejs:${NODE_WANT}" >/dev/null 2>&1 || timeout 900 dnf -y install nodejs npm >/dev/null 2>&1 || true
-elif command -v yum >/dev/null 2>&1; then timeout 900 yum -y install nodejs npm >/dev/null 2>&1 || true
-elif command -v zypper >/dev/null 2>&1; then timeout 900 zypper -n install nodejs22 npm22 >/dev/null 2>&1 || true
+elif command -v dnf >/dev/null 2>&1; then timeout --foreground 900 dnf -y module install "nodejs:${NODE_WANT}" >/dev/null 2>&1 || timeout --foreground 900 dnf -y install nodejs npm >/dev/null 2>&1 || true
+elif command -v yum >/dev/null 2>&1; then timeout --foreground 900 yum -y install nodejs npm >/dev/null 2>&1 || true
+elif command -v zypper >/dev/null 2>&1; then timeout --foreground 900 zypper -n install nodejs22 npm22 >/dev/null 2>&1 || true
 fi
 have_node && exit 0
 
