@@ -52,17 +52,32 @@ log "Ajustando MariaDB a este servidor (memoria, paquetes grandes, consultas len
 bash "$APP_DIR/deploy/mariadb-ajustes.sh" || warn "No se ha podido ajustar MariaDB: funciona con su configuración de serie"
 
 # ---------- Node.js 22 ----------
+node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 NODE_MAJOR=0
-command -v node >/dev/null && NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+command -v node >/dev/null 2>&1 && NODE_MAJOR="$(node_major)"
 if (( NODE_MAJOR < 20 )); then
   log "Instalando Node.js 22 (repositorio oficial NodeSource)"
+  # el Node de Ubuntu (18) y sus paquetes chocan con el de NodeSource («trying to overwrite … libnode-dev»): se quitan
+  OLD_PKGS="$(dpkg-query -W -f='${Package} ${Status}\n' nodejs libnode-dev libnode72 libnode109 npm nodejs-doc 2>/dev/null | awk '/ installed$/ {print $1}' | tr '\n' ' ')"
+  if [[ -n "$OLD_PKGS" ]] && ! apt-cache policy nodejs 2>/dev/null | grep -q '\*\*\*.*nodesource'; then
+    warn "Quitando el Node.js antiguo del sistema: $OLD_PKGS"
+    apt-get remove -y -q $OLD_PKGS || true
+    apt-get autoremove -y -q || true
+  fi
   install -d -m 0755 /etc/apt/keyrings
-  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg \
+    || die "No se puede descargar la clave de NodeSource (¿sin Internet o un proxy?). Prueba: curl -I https://deb.nodesource.com"
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  # que apt prefiera siempre el de NodeSource al de Ubuntu
+  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/nodesource
   apt-get update -q
-  apt-get install -y -q nodejs
+  apt-get install -y -q nodejs || { apt-get -f install -y -q || true; apt-get install -y -q nodejs; }
+  hash -r
 fi
-log "Node.js $(node -v)"
+NODE_MAJOR="$(node_major)"
+(( NODE_MAJOR >= 20 )) || die "Node.js $(node -v 2>/dev/null || echo 'no instalado') no vale: hace falta la versión 20 o superior. Revisa: apt-cache policy nodejs"
+command -v npm >/dev/null 2>&1 || die "Falta npm (viene con el Node.js de NodeSource). Revisa: apt-cache policy nodejs"
+log "Node.js $(node -v) · npm $(npm -v)"
 
 # ---------- usuario del servicio ----------
 id -u "$SVC_USER" >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"
@@ -123,7 +138,12 @@ SQL
 # ---------- dependencias de la aplicación ----------
 log "Instalando dependencias de la aplicación"
 cd "$APP_DIR"
-npm ci --omit=dev --no-audit --no-fund
+npm ci --omit=dev --no-audit --no-fund || {
+  warn "npm ci ha fallado; se reintenta limpiando la caché"
+  npm cache clean --force >/dev/null 2>&1 || true
+  rm -rf "$APP_DIR/node_modules"
+  npm ci --omit=dev --no-audit --no-fund || die "No se han podido instalar las dependencias (¿sin acceso a registry.npmjs.org?). Copia el error de arriba."
+}
 chmod -R o+rX "$APP_DIR"   # el usuario del servicio solo necesita leer el código
 
 # ---------- servicio systemd ----------
