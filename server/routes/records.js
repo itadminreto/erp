@@ -897,7 +897,13 @@ router.post('/:appKey/client-match', wrap(async (req, res) => {
     if (!f || !b.data || b.data[rf] === undefined) continue;
     try { data[rf] = normalize(f, b.data[rf], {}); } catch { /* no válido: no cuenta */ }
   }
-  res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null));
+  // al modificar un trabajo, su cliente es el de los datos que tenía antes
+  let before = null;
+  if (b.record_id) {
+    const r = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ?', Number(b.record_id) || 0, req.appDef.id, req.companyId);
+    if (r && can(req.grants, 'view', req.user, r)) before = JSON.parse(r.data || '{}');
+  }
+  res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null, { clientId: b.client_id || null, before }));
 }));
 /** Sugerencias de clientes al escribir (con los permisos de esta app: no hace falta acceso a Clientes). */
 router.get('/:appKey/client-search', wrap(async (req, res) => {
@@ -941,11 +947,13 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
   // cliente nuevo: se guarda solo si el usuario ha dicho que sí (y si no existe ya)
-  const client = body.save_client === true ? await require('../clientes').syncClient(req, data, centerId, { create: true }) : null;
+  // cliente que ya existe y cuyo nombre, teléfono o DNI ha cambiado: se cambia en su ficha si el usuario ha dicho que sí
+  let client = body.save_client === true ? await require('../clientes').syncClient(req, data, centerId, { create: true }) : null;
   const id = await tx(async () => {
     await checkUnique(req, data);
     return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
   });
+  if (!client && body.update_client) client = await require('../clientes').updateClient(req, data, body.update_client);
   const saved = await getRecord(req, id);
   const notified = await safeRules(req, 'create', saved, data);
   req.linkInfo = await resolveLinks(req, [saved]);
@@ -971,12 +979,13 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   await checkLookups(req, data, JSON.parse(rec.data));
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
-  const client = null; // en las modificaciones no se toca el cliente
   await tx(async () => {
     await checkUnique(req, data, rec.id);
     await updateRecord(req, rec, centerId, data);
     if (centerId !== rec.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', centerId, rec.id); // sus subapartados le siguen
   });
+  // en las modificaciones solo se cambia la ficha del cliente si el usuario lo ha confirmado
+  const client = body.update_client ? await require('../clientes').updateClient(req, data, body.update_client) : null;
   const saved = await getRecord(req, rec.id);
   const notified = await safeRules(req, 'update', saved, data, JSON.parse(rec.data));
   req.linkInfo = await resolveLinks(req, [saved]);

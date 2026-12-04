@@ -554,6 +554,10 @@ export async function renderAppsAdmin(root, onChange) {
         { key: 'transfers', label: 'Traspasos entre centros (los acepta el centro de destino)', type: 'checkbox', value: !!a.transfers }]),
       { key: 'state_filter', label: 'Mostrar el filtro «Abiertos / Cerrados / Todos» en la lista', type: 'checkbox', value: a.state_filter !== 0 },
       { key: 'calendar', label: 'Vista calendario (necesita algún campo de fecha)', type: 'checkbox', value: !!a.calendar },
+      { key: 'calendar_fields', label: 'Datos que se ven en cada trabajo del calendario', type: 'multiselect',
+        value: (() => { try { return JSON.parse(a.calendar_fields || '[]'); } catch { return []; } })(),
+        options: [{ value: '_center', label: 'Centro' }, ...a.fields.filter((f) => f.active !== 0 && !['password', 'signature', 'image', 'file'].includes(f.type)).map((f) => ({ value: f.key, label: f.label }))],
+        help: 'Ctrl+clic para marcar varios. Sin ninguno, se ven las columnas del listado. Cada usuario puede cambiarlos para él en el calendario (botón «Datos»).' },
       { key: 'timeline', label: 'Vista historial: tarjetas por fecha con lo que se hizo, costes y lo próximo (p. ej. revisiones)', type: 'checkbox', value: !!a.timeline },
       { key: 'active', label: 'Aplicación activa', type: 'checkbox', value: !!a.active }]);
     if (!v) return;

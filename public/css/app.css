@@ -718,6 +718,9 @@ iframe.rep-view { width: 100%; height: min(70vh, 720px); border: 1px solid var(-
 .cal-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cal-det { display: block; width: 100%; font-size: .75rem; color: var(--muted); white-space: normal; }
 .cal-agenda .cal-ev, .modal .cal-ev, .tg-dates .cal-ev { flex-wrap: wrap; white-space: normal; padding: 6px 9px; }
+.cal-day .cal-ev:has(.cal-det) { flex-wrap: wrap; row-gap: 0; }
+.cal-day .cal-det { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .7rem; padding-left: 13px; }
+.cal-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px 12px; max-height: 50vh; overflow: auto; }
 .cal-agenda-day { grid-template-columns: 58px 1fr; }
 .cal-agenda-date { display: flex; flex-direction: column; align-items: center; }
 .cal-agenda-date strong { font-size: 1.4rem; line-height: 1; color: var(--text); }
@@ -867,6 +870,7 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .sugg { position: absolute; left: 0; right: 0; top: 100%; z-index: 60; margin-top: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; max-height: 280px; overflow: auto; }
 .sugg-item { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
 .sugg-item:hover, .sugg-item.on { background: var(--primary-2); }
+.client-chg { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .related { display: flex; flex-direction: column; gap: 18px; padding: 4px 2px; }
 .related-g h3 { margin: 0 0 6px; font-size: 1rem; }
 .related-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }

@@ -107,14 +107,73 @@ async function syncClient(req, data, centerId) {
   return { id, status: 'created' };
 }
 
-/** Antes de guardar: ¿este cliente ya existe? (para preguntar si se guarda como cliente). */
-async function clientMatch(req, data, centerId) {
+/** Datos principales del cliente: si cambian en el trabajo se pregunta si se cambian también en su ficha. */
+const PRIMARY = { nombre: 'Nombre', telefono: 'Teléfono', dni: 'DNI / NIE / CIF' };
+const docKey = (s) => String(s || '').toUpperCase().replace(/[\s.-]/g, '');
+const sameVal = (k, a, b) => (k === 'telefono' ? digits(a) === digits(b) : k === 'dni' ? docKey(a) === docKey(b) : plain(a) === plain(b));
+
+/** Ficha de cliente por su id (de la app de clientes y de la empresa). */
+async function clientById(req, app, id) {
+  return get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(id) || 0, app.id, req.companyId);
+}
+
+/**
+ * Qué datos principales (nombre, teléfono, DNI) del trabajo son distintos de los de la ficha del cliente. Solo cuentan los
+ * que se han escrito (un dato vacío no borra el de la ficha). Si el nuevo teléfono o DNI ya es de otro cliente, no se
+ * propone (iría a parar a dos fichas): se devuelve en «conflicts».
+ */
+async function primaryChanges(req, ctx, client) {
+  const cd = parse(client.data, {});
+  const changes = [], conflicts = [];
+  for (const k of Object.keys(PRIMARY)) {
+    if (!ctx.cfg.map[k]) continue;
+    const to = ctx.vals[k];
+    if (to === undefined || to === null || String(to).trim() === '') continue;
+    if (sameVal(k, cd[k], to) || (k === 'telefono' && cd.telefono2 && sameVal(k, cd.telefono2, to))) continue;
+    if (k !== 'nombre') {
+      const other = await findClient(req, { app: ctx.app, vals: { [k]: to } }, null);
+      if (other && other.client.id !== client.id) { conflicts.push({ field: k, label: PRIMARY[k], to: String(to), number: other.client.number, name: parse(other.client.data, {}).nombre || '' }); continue; }
+    }
+    changes.push({ field: k, label: PRIMARY[k], from: cd[k] === undefined || cd[k] === null ? '' : String(cd[k]), to: String(to) });
+  }
+  return { changes, conflicts };
+}
+
+/**
+ * Antes de guardar: ¿este cliente ya existe? (para preguntar si se guarda como cliente) y, si existe, ¿han cambiado
+ * su nombre, teléfono o DNI? (para preguntar si se cambian en su ficha). El cliente es el elegido en las sugerencias
+ * (clientId), el del trabajo antes de modificarlo (before) o, si no, el que coincide con los datos escritos.
+ */
+async function clientMatch(req, data, centerId, { clientId = null, before = null } = {}) {
   const ctx = await clientCtx(req, data);
   if (!ctx || (!ctx.vals.nombre && !ctx.vals.telefono && !ctx.vals.dni)) return { applies: false };
-  const f = await findClient(req, ctx, centerId);
+  let f = null;
+  if (clientId) { const c = await clientById(req, ctx.app, clientId); if (c) f = { client: c, by: 'cliente elegido' }; }
+  if (!f && before) { const bctx = await clientCtx(req, before); if (bctx && (bctx.vals.nombre || bctx.vals.telefono || bctx.vals.dni)) f = await findClient(req, bctx, centerId); }
+  if (!f) f = await findClient(req, ctx, centerId);
   if (!f) return { applies: true, exists: false, name: ctx.vals.nombre || ctx.vals.telefono || ctx.vals.dni };
   const d = parse(f.client.data, {});
-  return { applies: true, exists: true, by: f.by, id: f.client.id, number: f.client.number, name: d.nombre || '' };
+  const { changes, conflicts } = await primaryChanges(req, ctx, f.client);
+  return { applies: true, exists: true, by: f.by, id: f.client.id, number: f.client.number, name: d.nombre || '', changes, conflicts };
+}
+
+/**
+ * Cambiar en la ficha del cliente los datos principales que han cambiado en el trabajo (el usuario ha dicho que sí).
+ * Solo nombre, teléfono y DNI, y nunca un teléfono o DNI que ya sea de otro cliente. Devuelve { id, status, fields } o null.
+ */
+async function updateClient(req, data, clientId) {
+  const ctx = await clientCtx(req, data);
+  if (!ctx) return null;
+  const client = await clientById(req, ctx.app, clientId);
+  if (!client) return null;
+  const { changes } = await primaryChanges(req, ctx, client);
+  if (!changes.length) return { id: client.id, status: 'same', fields: [] };
+  const cd = parse(client.data, {});
+  for (const c of changes) cd[c.field] = ctx.vals[c.field];
+  await run('UPDATE records SET data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', JSON.stringify(cd), req.user.id, client.id);
+  await require('./audit').audit(req, { entity: 'record', entityId: client.id, action: 'update', appId: ctx.app.id, companyId: req.companyId,
+    summary: `Datos cambiados desde ${req.appDef.name}`, changes: changes.map((c) => ({ field: c.field, from: c.from, to: c.to })) });
+  return { id: client.id, number: client.number, status: 'updated', fields: changes.map((c) => c.label) };
 }
 
 /**
@@ -142,4 +201,4 @@ async function clientSearch(req, q) {
   return rows.map((r) => { const dd = parse(r.data, {}); return { id: r.id, number: r.number, data: Object.fromEntries(keys.filter((k) => dd[k] !== undefined).map((k) => [k, dd[k]])) }; });
 }
 
-module.exports = { CLIENTES, ensureClientes, syncClient, clientMatch, clientSearch };
+module.exports = { CLIENTES, ensureClientes, syncClient, clientMatch, clientSearch, updateClient };

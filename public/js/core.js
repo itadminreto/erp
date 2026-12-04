@@ -87,7 +87,7 @@ export function confirmDlg(message, { ok = 'Aceptar', danger = false, title = 'C
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
-      title, size: 'sm', content: h('p', message),
+      title, size: 'sm', content: message instanceof Node ? message : h('p', message),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, cancel),
         h('button.btn', { class: danger ? 'danger solid' : 'primary', onclick: () => { done = true; m.close(); } }, ok)],
       onClose: () => resolve(done),

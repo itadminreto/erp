@@ -422,6 +422,8 @@ async function init() {
   }
   // Asistente por voz (usuarios invidentes): campos que pregunta, en orden
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS voice_fields TEXT NULL');
+  // datos que se ven en cada trabajo del calendario (vacío = las columnas del listado)
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS calendar_fields TEXT NULL');
   // Recogida de recados: dirección, teléfono y email; el solicitante pasa a texto libre (persona de fuera),
   // conservando como nombre los usuarios que ya estuvieran puestos. Una sola vez.
   const rcDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_recados_contact_v1'");

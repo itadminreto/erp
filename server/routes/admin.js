@@ -390,7 +390,7 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
   if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
@@ -422,6 +422,11 @@ router.put('/apps/:id', wrap(async (req, res) => {
     if (list.includes('*')) list = ['*']; // todos los campos que se pueden contestar hablando
     for (const k of list.filter((x) => x !== '*')) if (!appF[k] || !VOICE_TYPES.includes(appF[k].type)) throw httpError(400, `El campo «${k}» no se puede preguntar por voz`);
     d.voice_fields = list.length ? JSON.stringify(list.slice(0, 30)) : null;
+  }
+  if ('calendar_fields' in d) {
+    const list = (Array.isArray(d.calendar_fields) ? d.calendar_fields : []).map(String).filter((k, i, a) => a.indexOf(k) === i);
+    for (const k of list) if (!['_center', '_num'].includes(k) && !appF[k]) throw httpError(400, `El campo «${k}» no existe en la aplicación`);
+    d.calendar_fields = list.length ? JSON.stringify(list.slice(0, 12)) : null;
   }
   if ('number_start' in d) { d.number_start = Math.round(Number(d.number_start)); if (!Number.isFinite(d.number_start) || d.number_start < 0 || d.number_start > 1e9) throw httpError(400, 'Inicio de numeración no válido'); }
   if ('active' in d) d.active = bool(d.active);

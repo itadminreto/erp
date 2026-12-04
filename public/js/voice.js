@@ -271,15 +271,21 @@ export async function renderVoice(root, key) {
     const center = centerStep ? answers._center && answers._center.value : (meta.centers[0] ? meta.centers[0].id : null);
     try {
       // si el cliente no existe, se pregunta si se guarda como cliente (como en el formulario)
-      let saveClient = false;
+      let saveClient = false, updateClient = null;
       if (meta.app.client_sync) {
         const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data, center_id: center || null } }).catch(() => ({ applies: false }));
         if (mt.applies && !mt.exists) {
           speak(`${mt.name} no está entre los clientes. ¿Guardarlo como cliente?`);
           saveClient = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente?`, { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
         }
+        // ya es cliente pero ha cambiado su nombre, teléfono o DNI: ¿se cambia también en su ficha?
+        if (mt.applies && mt.exists && (mt.changes || []).length) {
+          const list = mt.changes.map((c) => `${c.label}: ${c.from || '(vacío)'} → ${c.to}`).join('. ');
+          speak(`${mt.name} ya es cliente con otros datos. ${list}. ¿Cambiarlos también en su ficha?`);
+          if (await confirmDlg(`«${mt.name}» (cliente Nº ${mt.number}) tiene otros datos en su ficha. ${list}. ¿Cambiarlos también en su ficha?`, { title: '👤 ¿Cambiar los datos del cliente?', ok: 'Sí, cambiar en su ficha', cancel: 'No' })) updateClient = mt.id;
+        }
       }
-      const r = await api(`/apps/${key}/records`, { method: 'POST', body: { center_id: center || null, data, save_client: saveClient || undefined } });
+      const r = await api(`/apps/${key}/records`, { method: 'POST', body: { center_id: center || null, data, save_client: saveClient || undefined, update_client: updateClient || undefined } });
       const again = h('button.btn.primary.voice-start', { type: 'button', onclick: () => { for (const k of Object.keys(answers)) delete answers[k]; i = 0; draw(); } }, '＋ Recoger otro (Intro)');
       progress.textContent = '';
       clear(stage, h('p.voice-q.voice-ok', `✔ Guardado con el número ${r.number}.`), h('div.voice-btns', again, h('a.btn', { href: `#/app/${key}` }, 'Ver la lista')));

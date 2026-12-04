@@ -1916,6 +1916,42 @@ test('clientes: el solicitante es el cliente; solo se guarda si no existe (DNI, 
   // ya existe: se le dice (no se pregunta)
   const ex = (await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa N.', telefono: '600 999 888' }, center_id: ids.c1 })).body;
   assert.equal(ex.exists, true); assert.equal(ex.by, 'teléfono');
+  assert.deepEqual(ex.changes.map((c) => [c.field, c.from, c.to]), [['nombre', 'Rosa Nueva', 'Rosa N.']], 'el nombre es distinto: se pregunta si se cambia');
+  // modificar el trabajo: el cliente es el de los datos de antes; cambian teléfono y nombre → se pregunta
+  const upd = { titulo: 'Parte', solicitante: 'Rosa Nueva García', telefono: '611 222 333' };
+  const em = (await cr.call('POST', '/apps/recados/client-match', { data: upd, record_id: pr.body.id, center_id: ids.c1 })).body;
+  assert.equal(em.id, pr.body.client.id); assert.deepEqual(em.changes.map((c) => c.field).sort(), ['nombre', 'telefono']);
+  // si dice que no, la ficha no cambia
+  const pn = await cr.call('PUT', `/apps/recados/records/${pr.body.id}`, { data: upd });
+  assert.equal(pn.status, 200); assert.equal(pn.body.client, null);
+  assert.equal((await admin.call('GET', `/apps/clientes/records/${pr.body.client.id}`)).body.data.telefono, '600999888');
+  // si dice que sí, se cambian en la ficha (aunque no tenga acceso a Clientes)
+  const py = await cr.call('PUT', `/apps/recados/records/${pr.body.id}`, { data: upd, update_client: em.id });
+  assert.equal(py.body.client.status, 'updated'); assert.deepEqual(py.body.client.fields.sort(), ['Nombre', 'Teléfono']);
+  const cc = (await admin.call('GET', `/apps/clientes/records/${pr.body.client.id}`)).body.data;
+  assert.equal(cc.nombre, 'Rosa Nueva García'); assert.equal(cc.telefono, '611222333');
+  assert.ok((await admin.call('GET', `/apps/clientes/records/${pr.body.client.id}/history`)).body.some((x) => /Datos cambiados desde Recados/.test(x.summary)));
+  // cliente elegido en las sugerencias + teléfono de otro cliente: no se propone (iría a dos fichas) y no se cambia
+  const cf = (await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa Nueva García', telefono: '942342525' }, client_id: em.id, center_id: ids.c1 })).body;
+  assert.equal(cf.id, em.id); assert.deepEqual(cf.changes, []); assert.equal(cf.conflicts[0].field, 'telefono'); assert.equal(cf.conflicts[0].name, 'Pedro Martínez');
+  const pc = await cr.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Parte', solicitante: 'Rosa Nueva García', telefono: '942342525' }, update_client: em.id });
+  assert.equal(pc.body.client.status, 'same'); assert.equal((await admin.call('GET', `/apps/clientes/records/${em.id}`)).body.data.telefono, '611222333');
+  // un dato vacío no borra el de la ficha; el otro teléfono de la ficha cuenta como el mismo
+  await admin.call('PUT', `/apps/clientes/records/${em.id}`, { data: { ...cc, telefono2: '699000111' } });
+  assert.deepEqual((await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa Nueva García', telefono: '699000111' }, client_id: em.id })).body.changes, []);
+  assert.deepEqual((await cr.call('POST', '/apps/recados/client-match', { data: { solicitante: 'Rosa Nueva García', telefono: '' }, client_id: em.id })).body.changes, []);
+});
+
+test('calendario: datos que se ven en cada trabajo, por aplicación', async () => {
+  const rec = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'recados');
+  const f = rec.fields.find((x) => x.key === 'telefono') || rec.fields[1];
+  assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { calendar_fields: ['_center', f.key] })).status, 200);
+  assert.deepEqual(JSON.parse((await admin.call('GET', '/apps/recados')).body.app.calendar_fields), ['_center', f.key]);
+  assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { calendar_fields: ['noexiste'] })).status, 400);
+  const st = (await admin.call('GET', `/admin/apps/${rec.id}/structure`)).body;
+  assert.deepEqual(st.app.calendar_fields, ['_center', f.key], 'se exporta con la estructura');
+  assert.equal((await admin.call('PUT', `/admin/apps/${rec.id}`, { calendar_fields: [] })).status, 200);
+  assert.equal((await admin.call('GET', '/apps/recados')).body.app.calendar_fields, null, 'vacío = columnas de la lista');
 });
 
 // (al final: sustituye los datos de la base de pruebas)

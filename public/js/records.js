@@ -753,9 +753,33 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     return choiceColor(fieldsByKey[st.colorField], r.data[st.colorField]);
   }
   const titleOf = (r) => String(r.data[meta.app.title_field] || `Nº ${r.number}`);
-  /** Datos que acompañan al trabajo (las columnas del listado, sin repetir título ni fecha). */
-  const detailsOf = (r) => columns.filter((c) => c !== meta.app.title_field && c !== st.calField && c !== '_num' && (c === '_center' || fieldsByKey[c]))
-    .map((c) => [colDef(c).label, cellText(r, c)]).filter(([, v]) => v).slice(0, 5);
+  /**
+   * Datos que se ven en cada trabajo del calendario: los que elige el usuario (botón «Datos»), si no los de la app
+   * (Apps y campos) y, si no hay, las columnas del listado. Así cada app enseña el dato que le piden (matrícula, dirección…).
+   */
+  const calColsKey = `calf:${key}`;
+  const appCalCols = (() => { try { return JSON.parse(meta.app.calendar_fields || 'null'); } catch { return null; } })();
+  const calColOk = (c) => c === '_center' || c === '_num' || (fieldsByKey[c] && !['password', 'signature', 'image', 'file'].includes(fieldsByKey[c].type));
+  let myCalCols = null; try { myCalCols = JSON.parse(localStorage.getItem(calColsKey) || 'null'); } catch { myCalCols = null; }
+  /** Lista elegida (del usuario o de la app) o null si se usan las columnas del listado. */
+  const chosenCalCols = () => { const l = Array.isArray(myCalCols) ? myCalCols : Array.isArray(appCalCols) && appCalCols.length ? appCalCols : null; return l ? l.filter(calColOk) : null; };
+  const detailsOf = (r) => {
+    const chosen = chosenCalCols();
+    const cols = chosen || columns.filter((c) => c !== meta.app.title_field && c !== st.calField && c !== '_num' && (c === '_center' || fieldsByKey[c]));
+    return cols.map((c) => [c === '_num' ? 'Nº' : colDef(c).label, c === '_num' ? String(r.number ?? '') : cellText(r, c)]).filter(([, v]) => v).slice(0, chosen ? 12 : 5);
+  };
+  /** Elegir qué datos se ven en el calendario (solo para este usuario, en este navegador). */
+  function pickCalCols() {
+    const cur = new Set(chosenCalCols() || columns.filter((c) => c !== meta.app.title_field && c !== st.calField && c !== '_num' && calColOk(c)).slice(0, 5)); // lo que se ve ahora
+    const opts = [['_num', 'Nº'], ['_center', 'Centro'], ...meta.fields.filter((f) => calColOk(f.key) && f.key !== meta.app.title_field).map((f) => [f.key, f.label])];
+    const boxes = opts.map(([k, l]) => { const cb = h('input', { type: 'checkbox', value: k, checked: cur.has(k) }); return h('label.check', cb, l); });
+    const store = (v) => { myCalCols = v; try { if (v) localStorage.setItem(calColsKey, JSON.stringify(v)); else localStorage.removeItem(calColsKey); } catch { /* solo esta sesión */ } m.close(); drawCalendar(); };
+    const m = modal({ title: '🏷 Datos que se ven en el calendario', size: 'sm',
+      content: h('div.stack', { style: { gap: '6px' } }, h('p.muted.small', 'Marca los datos que quieres ver en cada trabajo (además del título). Se guarda para ti en este navegador.'), h('div.cal-cols', boxes)),
+      footer: [h('button.btn', { onclick: () => store(null) }, Array.isArray(appCalCols) && appCalCols.length ? 'Los de la aplicación' : 'Las columnas de la lista'), h('div.spacer'),
+        h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+        h('button.btn.primary', { onclick: () => store(boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value)) }, 'Aplicar')] });
+  }
   /** Texto del aviso flotante: fecha y hora, Nº y detalles. */
   const tipOf = (r) => [`${titleOf(r)} (Nº ${r.number})`, `${fmtDate(r.data[st.calField])}${timeOf(r) ? ' · ' + timeOf(r) : ''}`, ...detailsOf(r).map(([l, v]) => `${l}: ${v}`)].join('\n');
   let calRows = [];
@@ -779,7 +803,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     style: { '--c': colorOf(r) }, title: tipOf(r), 'aria-label': `${timeOf(r) ? timeOf(r) + ', ' : ''}${titleOf(r)}`,
     onclick: (e) => { e.stopPropagation(); openRecord(r); } },
   h('span.cal-dot', { 'aria-hidden': 'true' }), timeOf(r) ? h('span.cal-time', timeOf(r)) : null, h('span.cal-t', titleOf(r)),
-  detail ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
+  detail || chosenCalCols() ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
 
   function drawCalendar() {
     const today = iso(new Date());
@@ -835,7 +859,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           h('h2.cal-title', { 'aria-live': 'polite' }, title), h('span.cal-count', `${count} ${count === 1 ? 'trabajo' : 'trabajos'}`)),
         h('div.cal-tools', modeSeg,
           dateFields.length > 1 ? h('label.cal-opt', h('span', 'Fecha'), dateSel) : null,
-          colorFields.length ? h('label.cal-opt', h('span', 'Color'), colorSel) : null)),
+          colorFields.length ? h('label.cal-opt', h('span', 'Color'), colorSel) : null,
+          h('button.btn.sm', { type: 'button', title: 'Elegir qué datos se ven en cada trabajo', onclick: pickCalCols }, '🏷 Datos'))),
       h('div.desktop-only', body), h('div.mobile-only', agenda), legend,
       h('div.cal-foot', P.create ? (hasTime() && st.calMode !== 'month' ? 'Doble clic en una hora para crear un trabajo a esa hora' : 'Doble clic en un día para crear') : ''));
     if (st.calMode !== 'month') { const sc = calCard.querySelector('.tg-scroll'); if (sc) sc.scrollTop = sc.dataset.start ? Number(sc.dataset.start) : 0; }
@@ -874,7 +899,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         return h('button.tg-ev', { class: [isClosed(r) ? 'closed' : '', calF() && dueState(r, calF()) === 'over' ? 'over' : ''].join(' '),
           style: { '--c': colorOf(r), top: `${(s / 60 - first) * HOUR}px`, height: `${HOUR - 3}px`, left: `calc(${(li / n) * 100}% + 2px)`, width: `calc(${100 / n}% - 4px)` },
           title: tipOf(r), 'aria-label': `${timeOf(r)}, ${titleOf(r)}`, onclick: (e) => { e.stopPropagation(); openRecord(r); } },
-        h('span.tg-ev-h', h('span.cal-time', timeOf(r)), h('span.cal-t', titleOf(r))), days.length === 1 || n === 1 ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
+        h('span.tg-ev-h', h('span.cal-time', timeOf(r)), h('span.cal-t', titleOf(r))), days.length === 1 || n === 1 || chosenCalCols() ? h('span.cal-det', detailsOf(r).map(([, v]) => v).join(' · ')) : null);
       }));
     };
     const untimed = days.map((d) => (map[iso(d)] || []).filter((r) => !timeOf(r)));
@@ -897,7 +922,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   function printCalendar() {
     const map = byDay();
     const days = calDays();
-    const line = (r) => `<div class="ev" style="border-color:${esc(colorOf(r))}">${timeOf(r) ? `<b>${esc(timeOf(r))}</b> ` : ''}${esc(titleOf(r))}</div>`;
+    const line = (r) => `<div class="ev" style="border-color:${esc(colorOf(r))}">${timeOf(r) ? `<b>${esc(timeOf(r))}</b> ` : ''}${esc(titleOf(r))}${chosenCalCols() ? `<br><small>${esc(detailsOf(r).map(([, v]) => v).join(' · '))}</small>` : ''}</div>`;
     let body; let title;
     if (st.calMode === 'month') {
       const { y, m } = monthGrid();
@@ -1264,6 +1289,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const editable = isNew ? P.create : rec.can.edit;
     const inputs = {}; const dirtyPw = new Set();
     const hiddenVals = {}; // campos que no se ven en el formulario (p. ej. la ficha del cliente elegido)
+    let pickedClient = null; // cliente elegido en las sugerencias (para saber qué ficha cambiar si se cambian sus datos)
 
     // subapartado: registro padre (fijo si ya existe o si se abre desde la ficha del padre; si no, se elige)
     let parentRef = rec && rec.parent_id ? { id: rec.parent_id, title: rec.parent_title || `Nº ${rec.parent_number}` }
@@ -1471,6 +1497,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (v === undefined || v === '' || !i) continue;
             if (i.tagName === 'INPUT' || i.tagName === 'TEXTAREA' || i.tagName === 'SELECT') { i.value = v; i.dispatchEvent(new Event('input')); } else i.value = v; // campos comprobados (teléfono, DNI…)
           }
+          pickedClient = c.id;
           if (cfg.link) { if (inputs[cfg.link]) inputs[cfg.link].value = c.id; else hiddenVals[cfg.link] = c.id; }
           toast(`Cliente: ${c.data.nombre || 'Nº ' + c.number}`, 'ok');
           announce(`Datos de ${c.data.nombre || 'el cliente'} rellenados`);
@@ -2017,17 +2044,33 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             delete body.center_id; // el centro cambia cuando lo acepte el destino
           }
           let clientCfg = null; try { clientCfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { clientCfg = null; }
-          if (isNew && clientCfg && body.data) {
-            // trabajo nuevo: si el cliente no existe, se pregunta si se guarda como cliente
-            const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data: body.data, center_id: body.center_id } }).catch(() => ({ applies: false }));
-            if (mt.applies && mt.exists) toast(`👤 «${mt.name}» ya es cliente (mismo ${mt.by}${mt.number ? `, Nº ${mt.number}` : ''}): no hace falta guardarlo`, 'ok');
-            if (mt.applies && !mt.exists && !mt.linked) {
+          // al modificar, solo se mira el cliente si ha cambiado alguno de sus datos principales (nombre, teléfono, DNI)
+          const primaryKeys = clientCfg && clientCfg.map ? ['nombre', 'telefono', 'dni'].map((k) => clientCfg.map[k]).filter(Boolean) : [];
+          const primaryTouched = !isNew && body.data && primaryKeys.some((k) => k in body.data && String(body.data[k] ?? '') !== String(rec.data[k] ?? ''));
+          if (clientCfg && body.data && (isNew || primaryTouched || pickedClient)) {
+            const mt = await api(`/apps/${key}/client-match`, { method: 'POST', body: { data: body.data, center_id: body.center_id, client_id: pickedClient, record_id: isNew ? null : rec.id } }).catch(() => ({ applies: false }));
+            if (mt.applies && mt.exists && (mt.changes || []).length) {
+              // ya es cliente, pero ha cambiado su nombre, teléfono o DNI: ¿se cambia también en su ficha?
+              const ok = await confirmDlg(h('div.stack', { style: { gap: '8px' } },
+                h('p', `En la ficha del cliente «${mt.name}» (Nº ${mt.number}) estos datos son distintos:`),
+                h('ul.client-chg', mt.changes.map((c) => h('li', h('strong', c.label + ': '), h('s.muted', c.from || '(vacío)'), ' → ', h('strong', c.to)))),
+                (mt.conflicts || []).length ? h('p.muted.small', mt.conflicts.map((c) => `${c.label} ${c.to} ya es de otro cliente («${c.name}», Nº ${c.number}): ese no se cambia.`).join(' ')) : null,
+                h('p', '¿Cambiarlos también en su ficha? Si dices que no, solo se guardan en este trabajo.')),
+              { title: '👤 ¿Cambiar los datos del cliente?', ok: 'Sí, cambiar en su ficha', cancel: 'No, solo en este trabajo' });
+              if (ok) body.update_client = mt.id;
+            } else if (mt.applies && mt.exists && isNew) {
+              toast(`👤 «${mt.name}» ya es cliente (mismo ${mt.by}${mt.number ? `, Nº ${mt.number}` : ''}): no hace falta guardarlo`, 'ok');
+              if ((mt.conflicts || []).length) toast(mt.conflicts.map((c) => `${c.label} ${c.to} es de otro cliente («${c.name}», Nº ${c.number})`).join(' · '), 'error');
+            }
+            if (isNew && mt.applies && !mt.exists && !mt.linked) {
+              // trabajo nuevo: si el cliente no existe, se pregunta si se guarda como cliente
               body.save_client = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente? Así, la próxima vez, al escribir su nombre, teléfono o DNI se rellenarán todos sus datos.`,
                 { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
             }
           }
           const res = isNew ? await api(`/apps/${key}/records`, { method: 'POST', body }) : await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
-          if (res && res.client) setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente' : `👤 Ya era cliente (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
+          if (res && res.client && res.client.status !== 'same') setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente'
+            : res.client.status === 'updated' ? `👤 Ficha del cliente actualizada (${res.client.fields.join(', ')})` : `👤 Ya era cliente (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
           for (const n of (res && res.notified) || []) {
             setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`
