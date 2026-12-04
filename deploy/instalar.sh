@@ -124,6 +124,12 @@ EOF
   chown root:"$SVC_USER" "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
 fi
+# una instalación anterior que no llegó a terminar: se sigue con la misma contraseña inicial (aún no se ha mostrado)
+FIRST_CONF=/etc/systemd/system/$SERVICE.service.d/primer-arranque.conf
+if (( ! FIRST_INSTALL )) && [[ -f "$FIRST_CONF" ]]; then
+  ADMIN_PASSWORD="$(sed -n 's/^Environment=ADMIN_PASSWORD=//p' "$FIRST_CONF")"
+  if [[ -n "$ADMIN_PASSWORD" ]]; then FIRST_INSTALL=1; log "Continuando la instalación anterior (no llegó a terminar)"; fi
+fi
 set -a
 # shellcheck source=/dev/null
 . "$ENV_FILE"
@@ -196,11 +202,22 @@ systemctl enable "$SERVICE" >/dev/null
 systemctl restart "$SERVICE"
 
 log "Esperando a que la aplicación arranque"
-for _ in $(seq 1 30); do
+for _ in $(seq 1 120); do
   curl -fsS "http://127.0.0.1:$APP_PORT/api/health" >/dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS "http://127.0.0.1:$APP_PORT/api/health" >/dev/null || { journalctl -u "$SERVICE" -n 40 --no-pager; die "La aplicación no responde"; }
+if ! curl -fsS "http://127.0.0.1:$APP_PORT/api/health" >/dev/null 2>&1; then
+  echo; echo "----- Estado del servicio -----"
+  systemctl status "$SERVICE" --no-pager -l 2>&1 | head -20 || true
+  echo; echo "----- Registro de la aplicación (últimas 60 líneas) -----"
+  journalctl -u "$SERVICE" -n 60 --no-pager -o cat 2>&1 || true
+  echo; echo "----- Comprobaciones -----"
+  systemctl is-active --quiet mariadb && echo "MariaDB: en marcha" || echo "MariaDB: PARADO (systemctl status mariadb)"
+  if mariadb -h 127.0.0.1 -P "${DB_PORT:-3306}" -u "$DB_USER" -p"$DB_PASSWORD" -e 'SELECT 1' "$DB_NAME" >/dev/null 2>&1; then echo "Conexión a MariaDB por 127.0.0.1:${DB_PORT:-3306} con el usuario $DB_USER: correcta"
+  else echo "Conexión a MariaDB por 127.0.0.1:${DB_PORT:-3306} con el usuario $DB_USER: FALLA ($(mariadb -h 127.0.0.1 -P "${DB_PORT:-3306}" -u "$DB_USER" -p"$DB_PASSWORD" -e 'SELECT 1' "$DB_NAME" 2>&1 | tail -1))"; fi
+  echo "Escuchando en el puerto $APP_PORT: $(ss -ltnp 2>/dev/null | awk -v p=":$APP_PORT" '$4 ~ p"$" {print $NF}' | head -1 || true)"
+  die "La aplicación no responde. Copia todo lo que aparece desde «Estado del servicio»."
+fi
 if (( FIRST_INSTALL )); then
   rm -f /etc/systemd/system/$SERVICE.service.d/primer-arranque.conf
   systemctl daemon-reload

@@ -18,6 +18,7 @@ const pool = mariadb.createPool({
   password: process.env.DB_PASSWORD ?? 'erp',
   database: DB_NAME,
   connectionLimit: Number(process.env.DB_POOL) || 10,
+  connectTimeout: 15000,
   charset: 'utf8mb4',
   dateStrings: true,
   bigIntAsNumber: true,
@@ -324,7 +325,7 @@ async function init() {
   if (process.env.DB_CREATE !== '0') {
     const c = await mariadb.createConnection({
       host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT) || 3306,
-      user: process.env.DB_USER || 'erp', password: process.env.DB_PASSWORD ?? 'erp',
+      user: process.env.DB_USER || 'erp', password: process.env.DB_PASSWORD ?? 'erp', connectTimeout: 15000,
     });
     try { await c.query(`CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`); }
     catch { /* sin permiso para crear BD: se asume que ya existe */ }

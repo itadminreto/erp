@@ -25,7 +25,12 @@ app.use((req, res, next) => {
 });
 
 // La base de datos debe estar lista antes de atender peticiones.
-app.ready = (async () => { await db.init(); await seed(); })();
+app.ready = (async () => {
+  if (require.main === module) console.log(`Arrancando: conectando con MariaDB en ${process.env.DB_HOST || '127.0.0.1'}:${process.env.DB_PORT || 3306} (base de datos ${db.DB_NAME})…`);
+  await db.init();
+  if (require.main === module) console.log('Base de datos preparada; cargando los datos iniciales…');
+  await seed();
+})();
 app.use((req, res, next) => app.ready.then(() => next(), next));
 app.use(loadUser);
 
