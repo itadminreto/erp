@@ -6,6 +6,8 @@
 #
 # Se puede volver a ejecutar sin problema: no regenera claves ni borra datos.
 set -euo pipefail
+# con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 # ---------- parámetros ----------
 SERVER_NAME="${SERVER_NAME:-192.168.0.201}"   # IP o dominio del virtual host (varios separados por espacio)
@@ -80,7 +82,12 @@ command -v npm >/dev/null 2>&1 || die "Falta npm (viene con el Node.js de NodeSo
 log "Node.js $(node -v) · npm $(npm -v)"
 
 # ---------- usuario del servicio ----------
-id -u "$SVC_USER" >/dev/null 2>&1 || useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"
+if ! id -u "$SVC_USER" >/dev/null 2>&1; then
+  NOLOGIN="$(command -v nologin || echo /usr/sbin/nologin)"
+  if command -v useradd >/dev/null 2>&1; then useradd --system --home "$DATA_DIR" --shell "$NOLOGIN" "$SVC_USER"
+  elif command -v adduser >/dev/null 2>&1; then adduser --system --group --home "$DATA_DIR" --shell "$NOLOGIN" "$SVC_USER"
+  else die "No encuentro useradd ni adduser: instala el paquete passwd (apt-get install passwd)"; fi
+fi
 install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA_DIR"
 
 # ---------- configuración y claves (solo la primera vez) ----------

@@ -6,6 +6,8 @@
 #     /var/lib/erp-montaje/peticiones y la unidad erp-almacen.path lanza deploy/almacen-montar.js como root
 #   - el servicio erp puede escribir en /mnt, /srv y /media (discos y carpetas de red de los almacenes)
 set -euo pipefail
+# con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo bash deploy/almacen-sistema.sh" >&2; exit 1; }
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SVC_USER="${SVC_USER:-erp}"

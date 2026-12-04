@@ -6,6 +6,8 @@
 # Para fijar la memoria a mano:   sudo ERP_DB_POOL=8G bash deploy/mariadb-ajustes.sh
 # Cambios propios que no se toquen: /etc/mysql/mariadb.conf.d/91-erp-local.cnf (se lee después de este).
 set -euo pipefail
+# con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 [[ $EUID -eq 0 ]] || { echo "Ejecuta como root: sudo bash deploy/mariadb-ajustes.sh" >&2; exit 1; }
 
 DRY=0; [[ "${1:-}" == "--ver" ]] && DRY=1
