@@ -5,6 +5,12 @@
 #   sudo SERVER_NAME=192.168.0.201 ADMIN_EMAIL=admin@empresa.com bash deploy/instalar.sh
 #
 # Se puede volver a ejecutar sin problema: no regenera claves ni borra datos.
+#
+# Servidor nuevo recuperando una copia (copia completa .tar, copia diaria .sql.gz o copia de la aplicación .json.gz):
+#   sudo SERVER_NAME=192.168.0.201 RESTAURAR=/root/erp-copia-completa_2026-12-04_0315.tar bash deploy/instalar.sh
+#   (opcionales: RESTAURAR_CLAVE=/ruta/erp.env del servidor antiguo · RESTAURAR_ARCHIVOS=/ruta/archivos)
+# Si no se indica y se ejecuta a mano, pregunta al final si se quiere recuperar una copia.
+# Al terminar prepara el acceso a GitHub para actualizar (clave de despliegue): GITHUB=0 para saltarlo.
 set -euo pipefail
 # con «su» (sin el guion) o algunos «sudo», PATH no trae /usr/sbin (useradd, visudo…): se completa
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
@@ -48,7 +54,7 @@ export DEBIAN_FRONTEND=noninteractive
 # ---------- paquetes del sistema ----------
 log "Instalando paquetes base y MariaDB"
 apt-get update -q
-apt-get install -y -q ca-certificates curl gnupg git mariadb-server mariadb-client
+apt-get install -y -q ca-certificates curl gnupg git rsync openssh-client mariadb-server mariadb-client
 systemctl enable --now mariadb
 log "Ajustando MariaDB a este servidor (memoria, paquetes grandes, consultas lentas)"
 bash "$APP_DIR/deploy/mariadb-ajustes.sh" || warn "No se ha podido ajustar MariaDB: funciona con su configuración de serie"
@@ -289,14 +295,39 @@ cat > /etc/cron.d/$SERVICE-backup <<EOF
 EOF
 chmod 0644 /etc/cron.d/$SERVICE-backup
 
+# ---------- recuperar una copia (opcional) ----------
+RESTORED=0
+if [[ -z "${RESTAURAR:-}" && -t 0 ]]; then
+  echo
+  read -r -p "¿Recuperar ahora una copia de seguridad? Escribe la ruta del archivo (Intro = no, empezar de cero): " RESTAURAR || true
+fi
+if [[ -n "${RESTAURAR:-}" ]]; then
+  [[ -f "$RESTAURAR" ]] || die "No encuentro la copia $RESTAURAR"
+  log "Recuperando la copia $RESTAURAR"
+  ARGS=("$RESTAURAR" --si)
+  [[ -n "${RESTAURAR_CLAVE:-}" ]] && ARGS+=(--clave "$RESTAURAR_CLAVE")
+  [[ -n "${RESTAURAR_ARCHIVOS:-}" ]] && ARGS+=(--archivos "$RESTAURAR_ARCHIVOS")
+  if bash "$APP_DIR/deploy/restaurar.sh" "${ARGS[@]}"; then RESTORED=1
+  else warn "No se ha podido recuperar la copia: la aplicación queda instalada vacía. Reinténtalo con: sudo bash $APP_DIR/deploy/restaurar.sh <copia>"; fi
+fi
+
 # ---------- resumen ----------
 URL="http://${SERVER_NAME%% *}"
 printf '\n\033[1;32m✔ Instalación completada\033[0m\n'
 echo "  Dirección:      $URL"
-if (( FIRST_INSTALL )); then
+if (( RESTORED )); then
+  echo "  Usuarios:       los de la copia recuperada (con sus contraseñas)"
+elif (( FIRST_INSTALL )); then
   echo "  Usuario:        $ADMIN_EMAIL"
   echo "  Contraseña:     $ADMIN_PASSWORD   (temporal: te pedirá cambiarla al entrar; no se volverá a mostrar)"
 fi
 echo "  Configuración:  $ENV_FILE  (contiene APP_SECRET: haz copia de seguridad)"
 echo "  Registros:      journalctl -u $SERVICE -f"
 echo "  Actualizar:     sudo bash $APP_DIR/deploy/actualizar.sh"
+echo "  Copia completa: sudo bash $APP_DIR/deploy/copia-completa.sh   (base de datos + claves + archivos, para otro servidor)"
+echo "  Recuperar:      sudo bash $APP_DIR/deploy/restaurar.sh <copia>"
+
+# ---------- acceso a GitHub para actualizar ----------
+if [[ "${GITHUB:-1}" != "0" ]]; then
+  bash "$APP_DIR/deploy/github-clave.sh" || warn "No se ha podido preparar el acceso a GitHub: sudo bash $APP_DIR/deploy/github-clave.sh"
+fi

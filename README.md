@@ -112,6 +112,12 @@ así que las copias incrementales del almacén son triviales.
 - **Copias**: las copias del ERP guardan la lista de archivos, no los archivos. Haz copia del almacén con sus herramientas
   (instantáneas del NAS, versionado de S3, `rsync` de la carpeta).
 
+### Servidor nuevo desde cero
+
+`deploy/instalar.sh` instala todo y al final pregunta si se recupera una copia (`deploy/restaurar.sh`: copia completa
+`.tar` de `deploy/copia-completa.sh`, copia diaria `.sql.gz` o copia de la aplicación `.json.gz`) y prepara la clave de
+GitHub para actualizar (`deploy/github-clave.sh`). Detalle en `deploy/LEEME.md`.
+
 ### Llevar la aplicación a otro servidor
 
 *Ajustes → 🚚 Llevar a otro servidor*. Primero se instala el servidor nuevo con `instalar.sh`; luego, en cualquiera de los dos modos,
@@ -430,6 +436,10 @@ deploy/
   mariadb-ajustes.sh           MariaDB según la RAM y el disco
   almacen-sistema.sh           montaje de carpetas de red (cola + erp-almacen.path)
   almacen-montar.js            ayudante de montaje (root, valida cada dato)
+  copia-completa.sh            base de datos + claves + archivos en un .tar
+  restaurar.sh                 recuperar una copia (.tar, .sql.gz o .json.gz)
+  github-clave.sh              clave de despliegue para actualizar desde GitHub
+scripts/restaurar.js           restaura una copia de la aplicación desde la consola
 public/           frontend (HTML + JS sin compilación)
 test/api.test.js  pruebas de integración (contra MariaDB)
 docker-compose.yml  MariaDB + aplicación

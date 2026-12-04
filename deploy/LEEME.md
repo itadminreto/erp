@@ -71,6 +71,46 @@ Abre `http://192.168.0.201` desde cualquier equipo de la red.
 
 ---
 
+## Servidor nuevo desde cero (y recuperar una copia)
+
+Todo con el paquete de instalación (`erp-instalacion-….tar.gz`), sin necesitar antes la clave de GitHub:
+
+```bash
+sudo tar xzf erp-instalacion-*.tar.gz -C /opt && sudo chown -R root:root /opt/erp
+```
+```bash
+sudo -i SERVER_NAME=192.168.0.201 ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/deploy/instalar.sh
+```
+
+Al terminar, el instalador:
+
+1. **Pregunta si quieres recuperar una copia** (escribe la ruta del archivo, o Intro para empezar de cero).
+   También se puede indicar de antemano: `RESTAURAR=/root/erp-copia-completa_….tar`.
+2. Muestra la dirección y el usuario.
+3. **Genera la clave de GitHub** de este servidor, muestra los datos del repositorio y el enlace directo para darla de alta
+   (*itadminreto/erp → Settings → Deploy keys*), espera a que la añadas y comprueba que funciona. Si lo dejas para luego:
+   `sudo bash /opt/erp/deploy/github-clave.sh`.
+
+### Copias para llevar a otro servidor
+
+| Copia | Cómo se hace | Qué lleva |
+|---|---|---|
+| **Copia completa** (recomendada) | `sudo bash /opt/erp/deploy/copia-completa.sh [/carpeta/destino]` | Base de datos, claves (`erp.env`) y archivos del almacén en disco. Un solo `.tar` |
+| Copia diaria del sistema | Automática a las 03:15 en `/var/backups/erp` | Base de datos (`.sql.gz`) y `erp.env_FECHA` al lado |
+| Copia de la aplicación | *Ajustes → Copias de seguridad* | Base de datos (`.json.gz`), sin claves ni archivos |
+
+Recuperar cualquiera en un servidor ya instalado (sustituye todos sus datos; antes hace una copia de lo que hay):
+
+```bash
+sudo bash /opt/erp/deploy/restaurar.sh /ruta/erp-copia-completa_2026-12-04_0315.tar
+```
+
+- La copia completa y la diaria traen las **claves del servidor antiguo** (`APP_SECRET`), así se siguen leyendo las
+  contraseñas guardadas. Para una copia `.json.gz` de otro servidor: `--clave /ruta/erp.env` (el de aquel servidor).
+- Archivos del almacén aparte: `--archivos /ruta/carpeta` o `--archivos archivos.tar`.
+- La copia completa lleva las claves: **guárdala en un sitio seguro** (solo root puede leerla).
+- Si los archivos están en un NAS o S3, la copia completa no los lleva (`--sin-archivos`): el servidor nuevo los lee de allí.
+
 ## Actualizar a una versión nueva
 
 ```bash

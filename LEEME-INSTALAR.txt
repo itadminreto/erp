@@ -1,0 +1,34 @@
+INSTALAR EL ERP EN UN SERVIDOR NUEVO (Ubuntu 24.04) — DESDE CERO
+================================================================
+
+1) Copia este paquete al servidor nuevo (y, si vas a recuperar datos, también la copia):
+
+     scp erp-instalacion-*.tar.gz root@IP-DEL-NUEVO:/root/
+     scp erp-copia-completa_*.tar  root@IP-DEL-NUEVO:/root/        (opcional)
+
+2) En el servidor nuevo:
+
+     sudo tar xzf /root/erp-instalacion-*.tar.gz -C /opt
+     sudo chown -R root:root /opt/erp
+     sudo -i SERVER_NAME=IP-DEL-NUEVO ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/deploy/instalar.sh
+
+   Necesita Internet. Al final:
+     · pregunta si quieres RECUPERAR UNA COPIA: escribe la ruta (p. ej. /root/erp-copia-completa_2026-12-04_0315.tar)
+       o pulsa Intro para empezar de cero (te dará usuario y contraseña temporal);
+     · genera la CLAVE DE GITHUB y te muestra la cuenta (itadminreto), el repositorio y el enlace
+       https://github.com/itadminreto/erp/settings/keys/new  → pega la línea «ssh-ed25519 …»,
+       NO marques «Allow write access», «Add key», y pulsa Intro en el servidor: comprueba que funciona.
+
+COPIAS
+  Hacer una copia completa (base de datos + claves + escaneos/PDF/fotos) en el servidor actual:
+     sudo bash /opt/erp/deploy/actualizar.sh          (primero, para tener estos scripts)
+     sudo bash /opt/erp/deploy/copia-completa.sh       → /var/backups/erp/erp-copia-completa_FECHA.tar
+  Recuperarla en un servidor ya instalado:
+     sudo bash /opt/erp/deploy/restaurar.sh /root/erp-copia-completa_FECHA.tar
+  También admite la copia diaria (/var/backups/erp/erp_FECHA.sql.gz) y las de Ajustes (.json.gz).
+  ¡La copia completa lleva las claves de la aplicación! Guárdala en un sitio seguro.
+
+  Otra forma (servidores en la misma red): Ajustes → 🚚 Llevar a otro servidor → traslado directo con código.
+
+ACTUALIZAR después:   sudo bash /opt/erp/deploy/actualizar.sh
+Más detalle:          /opt/erp/deploy/LEEME.md
