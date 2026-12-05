@@ -575,7 +575,7 @@ export async function renderAppsAdmin(root, onChange) {
   function editField(target, f) {
     const label = h('input', { value: f ? f.label : '' });
     const key = h('input', { value: f ? f.key : '', disabled: !!f, placeholder: 'automática' });
-    const type = h('select', Object.entries(types).filter(([k]) => !(target.noPassword && ['password', 'link'].includes(k))).map(([k, l]) => h('option', { value: k, selected: f ? f.type === k : k === 'text' }, l)));
+    const type = h('select', Object.entries(types).filter(([k]) => !(target.noPassword && ['password', 'link', 'qr'].includes(k))).map(([k, l]) => h('option', { value: k, selected: f ? f.type === k : k === 'text' }, l)));
     const choices = h('textarea', { value: f && f.options.choices ? f.options.choices.join('\n') : '', placeholder: 'Una opción por línea' });
     const choicesField = h('div.field', h('label', 'Opciones'), choices);
     // Ancho visual: proporción de la fila (se adapta a cada pantalla)
@@ -628,9 +628,18 @@ export async function renderAppsAdmin(root, onChange) {
       try { reviewBtn.disabled = true; const r = await api(`/admin/fields/${f.id}/review`, { method: 'POST' }); showReview(f.label, r.review); } catch (e) { toastErr(e); } finally { reviewBtn.disabled = false; }
     } }, '🔍 Revisar los datos que ya hay') : null;
     const reviewBox = reviewBtn ? h('div.field', reviewBtn, h('div.help', 'Pone en su formato los correctos y lista los que no son válidos (no borra nada).')) : h('span');
+    // Código QR: proteger con código de 6 cifras y qué datos ve el cliente al escanearlo
+    const qrProtect = h('input', { type: 'checkbox', checked: !!(f && f.options && f.options.protect) });
+    const qrSel = new Set((f && f.options && f.options.public_fields) || []);
+    const qrFields = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => x.active !== 0 && !['password', 'signature', 'image', 'file', 'qr', 'iban', 'docid'].includes(x.type));
+    const qrPub = h('div.stack', { style: { gap: '4px', maxHeight: '200px', overflow: 'auto' } }, qrFields.map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: qrSel.has(x.key) }), x.label)));
+    const qrBox = h('div.stack', { style: { gap: '8px' } },
+      h('label.check', qrProtect, h('span', h('strong', '🔒 Proteger con código'), h('span.muted.small', ' — además del QR, el cliente tiene que escribir un código de 6 cifras que va impreso a su lado'))),
+      h('div.field', h('label', 'Datos que ve el cliente al escanearlo'), qrPub, h('div.help', 'Sin marcar ninguno: el título, el estado y las fechas. Nunca se enseñan contraseñas, firmas, fotos, documentos, DNI ni cuentas.')),
+      h('div.help', 'Cada registro tiene su propio QR (se genera solo al guardarlo) y sale en el parte impreso y en el PDF. Dirección que lleva el QR: «URL pública» de Ajustes (o la de este servidor).'));
     const plateHelp = h('div.help', 'Se comprueba el formato: 1234 BCD, antiguas (M-1234-AB), ciclomotores (C 1234 BCD) o extranjeras eligiendo el país (Francia, Portugal, Alemania…). Se ve con su bandera.');
     const sync = () => {
-      docBox.hidden = type.value !== 'docid'; plateHelp.hidden = type.value !== 'plate';
+      docBox.hidden = type.value !== 'docid'; plateHelp.hidden = type.value !== 'plate'; qrBox.hidden = type.value !== 'qr';
       reviewBox.hidden = !(f && f.type === type.value && ['docid', 'plate', 'phone', 'iban'].includes(type.value));
       linkBox.hidden = type.value !== 'link';
       lookupBox.hidden = type.value !== 'lookup';
@@ -644,13 +653,14 @@ export async function renderAppsAdmin(root, onChange) {
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
-        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, reviewBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
+        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
         h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked } : {}),
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
           ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
-          ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
+          ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
+          ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
         if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');
         if (f) body.active = active.checked; else if (key.value) body.key = key.value;

@@ -74,6 +74,10 @@ const CSS = `
   .box .v { font-size: 10pt; white-space: pre-wrap; word-break: break-word; min-height: 12pt; }
   .box .v.nil { color: #c0c4cc; }
   .s2 { grid-column: span 2; } .s3 { grid-column: span 3; } .s4 { grid-column: span 4; } .s6 { grid-column: span 6; } .s8 { grid-column: span 8; } .s12 { grid-column: span 12; }
+  .qr-in { display: flex; align-items: center; gap: 4mm; margin-top: 2px; }
+  .qr-in img { width: 28mm; height: 28mm; image-rendering: pixelated; }
+  .qr-t { font-size: 8.5pt; color: #374151; }
+  .qr-c { font-size: 11pt; margin-top: 2mm; letter-spacing: .08em; }
   .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(38mm, 1fr)); gap: 4px; margin-top: 3px; }
   .pics img { width: 100%; max-height: 60mm; object-fit: contain; border: 1px solid #e5e7eb; border-radius: 3px; background: #fafafa; }
   .sigs { display: grid; grid-template-columns: repeat(auto-fit, minmax(55mm, 1fr)); gap: 10px; margin-top: 14px; page-break-inside: avoid; }

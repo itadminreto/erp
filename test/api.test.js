@@ -1994,6 +1994,43 @@ test('seguridad: bloqueo por intentos fallidos; el admin de centro desbloquea a 
   await db.run('DELETE FROM security_blocks');
 });
 
+test('código QR: se genera solo, con código si está protegido, y el cliente ve su encargo al escanearlo', async () => {
+  const rec = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'recados');
+  const fr = await admin.call('POST', `/admin/apps/${rec.id}/fields`, { label: 'QR cliente', type: 'qr', protect: true, public_fields: ['titulo', 'estado'] });
+  assert.equal(fr.status, 201, JSON.stringify(fr.body));
+  const fk = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'recados').fields.find((f) => f.type === 'qr').key;
+  const r = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Reparar portátil', estado: 'Pendiente', [fk]: { token: 'inventado-por-el-cliente-123' } } })).body;
+  const v = r.data[fk];
+  assert.match(v.token, /^[A-Za-z0-9_-]{22}$/); assert.notEqual(v.token, 'inventado-por-el-cliente-123', 'lo genera el servidor'); assert.match(v.pin, /^\d{6}$/);
+  const q = (await admin.call('GET', `/apps/recados/records/${r.id}/qr/${fk}`)).body;
+  assert.ok(q.url.endsWith(`/qr/${v.token}`)); assert.equal(q.pin, v.pin);
+  const img = await admin.call('GET', `/apps/recados/records/${r.id}/qr/${fk}?img=1`);
+  assert.equal(img.body.slice(1, 4).toString(), 'PNG');
+  // al guardar otra vez, se conserva
+  const u = (await admin.call('PUT', `/apps/recados/records/${r.id}`, { data: { titulo: 'Reparar portátil HP', [fk]: '' } })).body;
+  assert.deepEqual(u.data[fk], v);
+  // público: pide el código; con el malo no; con el bueno, solo los datos elegidos
+  const pub = (path, body) => fetch(`${base}/api/public/qr/${path}`, body ? { method: 'POST', headers: { 'X-Requested-With': 'erp', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then(async (x) => ({ status: x.status, body: await x.json() }));
+  const g = await pub(v.token);
+  assert.equal(g.status, 200); assert.equal(g.body.protected, true); assert.equal(g.body.fields, undefined, 'sin código no se ve nada');
+  assert.equal((await pub(v.token, { pin: '000000' === v.pin ? '111111' : '000000' })).status, 401);
+  const ok = await pub(v.token, { pin: v.pin });
+  assert.equal(ok.status, 200); assert.equal(ok.body.number, r.number); assert.equal(ok.body.title, 'Reparar portátil HP'); assert.equal(ok.body.status, 'Pendiente');
+  assert.deepEqual(ok.body.fields, [], 'el estado va aparte (no repetido)');
+  assert.equal((await pub('no-existe-este-codigo-xx')).status, 404);
+  const page = await fetch(`${base}/qr/${v.token}`); assert.equal(page.status, 200); assert.match(await page.text(), /Estado de su encargo/);
+  // nuevo código: el anterior deja de valer
+  const n = (await admin.call('PUT', `/apps/recados/records/${r.id}`, { data: { [fk]: { regenerate: true } } })).body;
+  assert.notEqual(n.data[fk].token, v.token);
+  assert.equal((await pub(v.token)).status, 404);
+  assert.equal((await pub(n.data[fk].token, { pin: n.data[fk].pin })).status, 200);
+  // a la papelera: deja de verse
+  await admin.call('DELETE', `/apps/recados/records/${r.id}`);
+  assert.equal((await pub(n.data[fk].token)).status, 404);
+  await db.run('DELETE FROM security_blocks');
+  await admin.call('PUT', `/admin/fields/${fr.body.id}`, { active: false });
+});
+
 // (al final: sustituye los datos de la base de pruebas)
 test('llevar a otro servidor: directo con código y por archivo con clave; estructura o todos los datos', async () => {
   const zlib = require('zlib');

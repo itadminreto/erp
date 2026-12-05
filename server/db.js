@@ -413,6 +413,14 @@ async function init() {
     UNIQUE KEY uq_sec_block (kind, target),
     KEY idx_sec_user (user_id)
   )`);
+  // Campo «Código QR»: índice de códigos para encontrar el registro al escanear
+  await pool.query(`CREATE TABLE IF NOT EXISTS qr_tokens (
+    token VARCHAR(64) NOT NULL PRIMARY KEY,
+    record_id INT NOT NULL,
+    field_key VARCHAR(64) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_qr_rec (record_id)
+  )`);
   // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');
   // Modo accesible (lector de pantalla) solo para los usuarios marcados
@@ -794,7 +802,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens'];
 
 const close = () => pool.end();
 

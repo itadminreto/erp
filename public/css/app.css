@@ -909,3 +909,8 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .store-head, .store-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .store-where { word-break: break-all; }
 .store-head .spacer, .store-actions .spacer { flex: 1; }
+
+/* campo Código QR */
+.qr-field { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.qr-img { width: 120px; height: 120px; image-rendering: pixelated; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.qr-pin { font-size: 1.15rem; letter-spacing: .12em; font-variant-numeric: tabular-nums; }

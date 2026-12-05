@@ -149,9 +149,11 @@ function buildData(req, input, existing, ctx) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpError(400, 'Datos no válidos');
   const data = { ...(existing || {}) };
   const errors = [];
+  const regenQr = new Set();
   for (const f of req.fields) {
     if (!(f.key in input)) continue;
     const v = input[f.key];
+    if (f.type === 'qr') { if (v && typeof v === 'object' && v.regenerate === true) regenQr.add(f.key); continue; } // lo genera el servidor
     if (f.type === 'password') {
       if (v === MASK) continue; // sin cambios
       if (v && f.max_length && String(v).length > f.max_length) { errors.push(`${f.label}: máximo ${f.max_length} caracteres`); continue; }
@@ -204,6 +206,8 @@ function buildData(req, input, existing, ctx) {
     if (['docid', 'plate', 'phone', 'iban'].includes(f.type) && existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v ?? '')) continue;
     try { data[f.key] = normalize(f, v, ctx); } catch (e) { errors.push(e.message); }
   }
+  // códigos QR: cada registro tiene el suyo (y su código de 6 cifras si el campo está protegido)
+  for (const f of req.fields.filter((x) => x.type === 'qr')) data[f.key] = require('../qr').fill(f, data[f.key], regenQr.has(f.key));
   for (const f of req.fields) {
     const v = data[f.key];
     if (f.required && (v === undefined || v === '' || v === null || (Array.isArray(v) && !v.length))) errors.push(`${f.label}: obligatorio`);
@@ -778,6 +782,7 @@ async function insertRecord(req, centerId, data, summaryText, parentId = null) {
   const id = Number((await run(`INSERT INTO records (app_id, company_id, number, center_id, parent_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?,?)`,
     req.appDef.id, req.companyId, number, centerId, parentId, JSON.stringify(data), req.user.id, req.user.id)).lastInsertRowid);
   await storeImages(req, id, data);
+  await require('../qr').index(id, req.fields, data);
   await audit(req, { entity: 'record', entityId: id, action: 'create', appId: req.appDef.id, companyId: req.companyId,
     summary: `${summaryText} · Nº ${number}`, changes: diff({}, { ...auditView(req, data), _centro: centerId }, pwKeysOf(req)) });
   return id;
@@ -788,6 +793,7 @@ async function updateRecord(req, rec, centerId, data, summaryText) {
   await run(`UPDATE records SET data = ?, center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
     JSON.stringify(data), centerId, req.user.id, rec.id);
   await storeImages(req, rec.id, data);
+  await require('../qr').index(rec.id, req.fields, data);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
     summary: summaryText || `Modificación (${changes.length} campo/s)`, changes });
   return true;
@@ -1317,6 +1323,26 @@ ${outro ? `<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">
   return { to, cc, subject, message, html, text, files, parte: b.attach_pdf !== false ? parteName : null, logo, rows };
 }
 /** Membrete del parte (impresión y PDF): empresa con su CIF y el centro de coste de quien lo imprime (como en el correo). */
+/**
+ * Código QR de un registro: { url, pin } o la imagen (?img=1). Si el registro aún no tiene (el campo se añadió después),
+ * se le genera ahora.
+ */
+router.get('/:appKey/records/:id/qr/:field', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  const f = req.fields.find((x) => x.key === req.params.field && x.type === 'qr');
+  if (!f) throw httpError(404, 'Campo no encontrado');
+  const qr = require('../qr');
+  const data = JSON.parse(rec.data || '{}');
+  const v = qr.fill(f, data[f.key]);
+  if (JSON.stringify(v) !== JSON.stringify(data[f.key])) {
+    data[f.key] = v;
+    await run('UPDATE records SET data = ? WHERE id = ?', JSON.stringify(data), rec.id);
+    await qr.index(rec.id, req.fields, data);
+  }
+  const url = await qr.urlFor(req, v.token);
+  if (req.query.img) { res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'private, max-age=300'); return res.send(await qr.png(url)); }
+  res.json({ url, pin: v.pin || '', protect: !!f.options.protect });
+}));
 router.get('/:appKey/records/:id/letterhead', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   const company = req.companyId ? await get('SELECT id, name, cif, address, phone, email, (logo IS NOT NULL) has_logo FROM companies WHERE id = ?', req.companyId) : null;

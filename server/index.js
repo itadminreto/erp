@@ -323,6 +323,40 @@ app.get('/api/companies/:id/logo', requireAuth, wrap(async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-cache');
   res.send(Buffer.from(m[2], 'base64'));
 }));
+// ---------- código QR (público): lo que ve el cliente al escanear el QR de su parte ----------
+async function qrHit(req) {
+  const ip = security.ipOf(req);
+  if (await security.blocked(ip, null)) throw httpError(429, 'Demasiados intentos desde esta conexión. Inténtalo más tarde.');
+  const hit = await require('./qr').lookup(req.params.token);
+  if (!hit) { await security.failure(ip, null, 'QR'); throw httpError(404, 'Código no válido o el documento ya no existe'); }
+  return hit;
+}
+app.get('/api/public/qr/:token', wrap(async (req, res) => {
+  const hit = await qrHit(req);
+  const pin = hit.data[hit.field.key].pin;
+  if (hit.field.options.protect && pin) {
+    const co = await get('SELECT name FROM companies WHERE id = ?', hit.rec.company_id);
+    return res.json({ protected: true, company: co ? { name: co.name } : null, app: { name: hit.app.name, icon: hit.app.icon, color: hit.app.color } });
+  }
+  res.json(await require('./qr').publicView(hit));
+}));
+app.post('/api/public/qr/:token', wrap(async (req, res) => {
+  const hit = await qrHit(req);
+  const pin = hit.data[hit.field.key].pin;
+  if (hit.field.options.protect && pin && String((req.body || {}).pin || '').replace(/\D/g, '') !== pin) {
+    await security.failure(security.ipOf(req), null, 'código QR');
+    throw httpError(401, 'El código no es correcto. Lo tienes impreso junto al QR.');
+  }
+  res.json(await require('./qr').publicView(hit));
+}));
+app.get('/api/public/qr/:token/logo', wrap(async (req, res) => {
+  const hit = await require('./qr').lookup(req.params.token);
+  const row = hit && await get('SELECT logo FROM companies WHERE id = ?', hit.rec.company_id);
+  const m = row && row.logo && row.logo.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/);
+  if (!m) throw httpError(404, 'Sin logo');
+  res.setHeader('Content-Type', m[1]); res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(Buffer.from(m[2], 'base64'));
+}));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
 
 // ---------- frontend ----------
@@ -333,6 +367,7 @@ app.use('/vendor/flags', express.static(path.join(path.dirname(require.resolve('
 const validatorsJs = `const module = { exports: {} };\n${require('fs').readFileSync(path.join(__dirname, 'validators.js'), 'utf8').replace("'use strict';", '')}\nexport default module.exports;\n`;
 app.get('/js/validators.js', (req, res) => { res.type('application/javascript').send(validatorsJs); });
 app.use('/vendor/html2pdf.bundle.min.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('html2pdf.js/package.json')), 'dist', 'html2pdf.bundle.min.js')));
+app.get('/qr/:token', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'qr.html')));
 app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html' }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 

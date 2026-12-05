@@ -10,6 +10,7 @@ const FIELD_TYPES = {
   file: 'Documentos (PDF, Office…)', center: 'Centro (de trabajo o de coste)', lookup: 'Lista maestra (marcas, modelos…)',
   link: 'Registro de otra aplicación (sin duplicar datos)',
   docid: 'DNI / NIE / pasaporte (comprobado)', plate: 'Matrícula (comprobada, con país)',
+  qr: 'Código QR (se genera solo; el cliente lo escanea)',
 };
 const V = require('./validators');
 
@@ -221,6 +222,7 @@ function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, lin
     case 'plate': { const p = V.plateInfo(v); return p.country && p.country !== 'ES' ? `${p.number} (${p.country})` : p.number; }
     case 'signature': return v && v.img ? `Firmado ${String(v.at || '').slice(0, 10)}` : '';
     case 'image': return Array.isArray(v) && v.length ? `${v.length} imagen${v.length > 1 ? 'es' : ''}` : '';
+    case 'qr': return v && v.token ? (v.pin ? `QR · código ${v.pin}` : 'QR') : '';
     default: return v;
   }
 }

@@ -682,6 +682,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       for (const k of keys) {
         const f = fieldsByKey[k];
         const span = f.type === 'textarea' && !SPAN[f.width] ? 12 : (SPAN[f.width] || 4);
+        if (f.type === 'qr') { // el QR y su código, para que el cliente consulte su encargo
+          const q = rec.data[k];
+          inner += `<div class="box s${Math.max(span, 4)} qr-box"><div class="l">${esc(f.label)}</div><div class="qr-in">
+            <img src="/api/apps/${esc(key)}/records/${rec.id}/qr/${esc(k)}?img=1" alt="">
+            <div><div class="qr-t">Escanee el código para ver el estado de su encargo</div>${q && q.pin ? `<div class="qr-c">Código: <b>${esc(q.pin)}</b></div>` : ''}</div></div></div>`;
+          continue;
+        }
         if (f.type === 'image') {
           const imgs = Array.isArray(rec.data[k]) ? rec.data[k] : [];
           inner += `<div class="box s${span}"><div class="l">${esc(f.label)}</div>${imgs.length
@@ -977,6 +984,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         : b.country ? h('img.flag', { src: `/vendor/flags/${b.country.toLowerCase()}.svg`, alt: b.country, width: 18, height: 13 }) : null, h('span.mono', b.display)); }
       case 'ip': return h('span.mono', v);
       case 'signature': return v && (v.signed || v.img) ? h('span.chip.ok', '✍ Firmado') : '';
+      case 'qr': return v && v.token ? h('span.chip', { title: 'Tiene código QR' }, v.pin ? `▦ QR · ${v.pin}` : '▦ QR') : '';
       case 'image': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', `🖼 ${n}`) : ''; }
       case 'file': { const n = Array.isArray(v) ? v.length : (v && v.count) || 0; return n ? h('span.chip', { title: Array.isArray(v) ? v.map((x) => x.name).join(', ') : '' }, `📎 ${n}`) : ''; }
       case 'center': return companyCenterName(v);
@@ -1671,6 +1679,31 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const lbl = h('label', f.label, f.required ? h('span.req', '*') : null);
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } }, lbl, box, meta2, f.help ? h('div.help', f.help) : null);
         }
+        case 'qr': {
+          // código QR del registro: lo genera el servidor; aquí se ve, se abre, se imprime y se puede cambiar
+          let regen = false;
+          input = { tagName: 'QR', get value() { return regen ? { regenerate: true } : undefined; }, changed: false };
+          inputs[f.key] = input;
+          const box = h('div.qr-field');
+          const draw = async () => {
+            if (!rec) { clear(box, h('span.muted', f.options.protect ? 'Se genera al guardar, con su código de 6 cifras' : 'Se genera al guardar')); return; }
+            try {
+              const q = await api(`/apps/${key}/records/${rec.id}/qr/${f.key}`);
+              clear(box, h('img.qr-img', { src: `/api/apps/${key}/records/${rec.id}/qr/${f.key}?img=1&t=${encodeURIComponent(q.pin || '')}${regen ? '&r=1' : ''}`, alt: `Código QR de ${meta.app.name} Nº ${rec.number}`, width: 120, height: 120 }),
+                h('div.stack', { style: { gap: '6px' } },
+                  q.pin ? h('div', h('span.muted.small', 'Código: '), h('strong.qr-pin', q.pin)) : h('span.muted.small', 'Sin código (se ve con solo escanearlo)'),
+                  h('a.small', { href: q.url, target: '_blank', rel: 'noopener' }, 'Abrir lo que ve el cliente ↗'),
+                  h('div.row', { style: { gap: '6px' } },
+                    h('button.btn.sm', { type: 'button', onclick: () => copy(q.url) }, '📋 Copiar enlace'),
+                    !dis ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
+                      if (!(await confirmDlg('¿Cambiar el código QR? El que tiene impreso el cliente dejará de funcionar. Se aplica al guardar.', { title: '🔄 Nuevo código QR', ok: 'Cambiar al guardar' }))) return;
+                      regen = true; input.changed = true; clear(box, h('span.muted', 'Se generará un QR nuevo al guardar'));
+                    } }, '🔄 Nuevo código') : null)));
+            } catch (e) { clear(box, h('span.muted', e.message)); }
+          };
+          draw();
+          return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } }, h('label', f.label), box, f.help ? h('div.help', f.help) : null);
+        }
         case 'ip': input = ipMask(h('input', { type: 'text', value: v || '', disabled: dis })); break;
 
         case 'checkbox': input = h('input', { type: 'checkbox', checked: !!v, disabled: dis }); break;
@@ -1924,6 +1957,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         if (!i) continue;
         if (f.type === 'password') { if (dirtyPw.has(f.key)) data[f.key] = i.value; continue; }
         if (f.type === 'signature' || f.type === 'image' || f.type === 'file') { if (i.changed || (isNew && f.type === 'file')) data[f.key] = i.value; continue; }
+        if (f.type === 'qr') { if (i.changed) data[f.key] = i.value; continue; }
         if (f.type === 'checkbox') data[f.key] = i.checked;
         else if (f.type === 'multiselect') data[f.key] = [...i.selectedOptions].map((o) => o.value);
         else data[f.key] = i.value;

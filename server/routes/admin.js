@@ -787,7 +787,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -800,6 +800,9 @@ function fieldData(b, isNew, prevOptions = {}) {
     if ('link_app' in b) o.app = KEY_RE.test(String(b.link_app || '')) ? b.link_app : undefined;
     // DNI / NIE / CIF / pasaporte: qué documentos se admiten
     if ('allowed' in b) { o.allowed = (Array.isArray(b.allowed) ? b.allowed : []).filter((k) => ['dni', 'nie', 'cif', 'pas'].includes(k)); if (!o.allowed.length) throw httpError(400, 'Marca al menos un tipo de documento'); }
+    // Código QR: protegido con código de 6 cifras y datos que ve el cliente al escanearlo
+    if ('protect' in b) o.protect = bool(b.protect) === 1;
+    if ('public_fields' in b) o.public_fields = (Array.isArray(b.public_fields) ? b.public_fields : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 20);
     if ('show' in b) o.show = (Array.isArray(b.show) ? b.show : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 12);
     d.options = JSON.stringify(o);
   }
