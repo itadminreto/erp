@@ -7,6 +7,7 @@ import { renderSecurity } from './security.js';
 import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
+import { openSearch, installSearchShortcut } from './search.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -29,6 +30,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   startChatPolling();
+  if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); }
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   if (state.me.must_change_password) changePassword(true);
   else if (state.me.must_setup_totp) totpSettings({ forced: true });
@@ -167,14 +169,16 @@ function buildShell() {
     foldBtn.setAttribute('aria-label', foldBtn.title); foldBtn.setAttribute('aria-expanded', String(!on));
     try { localStorage.setItem('navCollapsed', on ? '1' : '0'); } catch { /* nada */ }
   }
-  const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, nav, userMenu);
+  const searchBtn = h('button.nav-search', { type: 'button', onclick: () => { shell.classList.remove('nav-open'); openSearch(); }, title: 'Buscar en todas las aplicaciones (Ctrl+K)', 'aria-keyshortcuts': 'Control+K' },
+    h('span.ico', { 'aria-hidden': 'true' }, '🔍'), h('span.lbl', 'Buscar…'), h('kbd.lbl', 'Ctrl K'));
+  const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, searchBtn, nav, userMenu);
   const menuBtn = h('button.btn.ghost.icon', { 'aria-label': 'Abrir menú', 'aria-expanded': 'false', 'aria-controls': 'sidebar', onclick: () => {
     const open = shell.classList.toggle('nav-open'); menuBtn.setAttribute('aria-expanded', open);
     if (open) { const a = nav.querySelector('a'); a && a.focus(); }
   } }, '☰');
   sidebar.id = 'sidebar';
   sidebar.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shell.classList.contains('nav-open')) { shell.classList.remove('nav-open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.focus(); } });
-  const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name));
+  const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name), h('div.spacer'), h('button.btn.ghost.icon', { 'aria-label': 'Buscar en todas las aplicaciones', onclick: () => openSearch() }, '🔍'));
   const skip = h('a.skip-link', { href: '#main', onclick: (e) => { e.preventDefault(); content.focus(); } }, 'Saltar al contenido');
   // servidor réplica: aviso fijo de que lo que se cambie aquí se pierde en la próxima sincronización
   const rp = state.me.replica;

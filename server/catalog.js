@@ -63,7 +63,7 @@ async function unknownValues(list) {
 async function replaceInRecords(list, from, to, parent = '') {
   let n = 0;
   for (const f of await fieldsUsing(list)) {
-    const r = await run(`UPDATE records SET data = JSON_SET(data, '$.${f.key}', ?) WHERE app_id = ? AND JSON_VALUE(data, '$.${f.key}') = ?
+    const r = await run(`UPDATE records SET search_text = NULL, data = JSON_SET(data, '$.${f.key}', ?) WHERE app_id = ? AND JSON_VALUE(data, '$.${f.key}') = ?
       ${f.depends_on && parent !== null ? `AND COALESCE(JSON_VALUE(data, '$.${f.depends_on}'), '') = ?` : ''}`, to, f.app_id, from, ...(f.depends_on && parent !== null ? [parent] : []));
     n += Number(r.changes || 0);
   }

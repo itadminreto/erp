@@ -170,7 +170,7 @@ async function updateClient(req, data, clientId) {
   if (!changes.length) return { id: client.id, status: 'same', fields: [] };
   const cd = parse(client.data, {});
   for (const c of changes) cd[c.field] = ctx.vals[c.field];
-  await run('UPDATE records SET data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', JSON.stringify(cd), req.user.id, client.id);
+  await run('UPDATE records SET data = ?, search_text = NULL, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', JSON.stringify(cd), req.user.id, client.id);
   await require('./audit').audit(req, { entity: 'record', entityId: client.id, action: 'update', appId: ctx.app.id, companyId: req.companyId,
     summary: `Datos cambiados desde ${req.appDef.name}`, changes: changes.map((c) => ({ field: c.field, from: c.from, to: c.to })) });
   return { id: client.id, number: client.number, status: 'updated', fields: changes.map((c) => c.label) };

@@ -5,6 +5,7 @@ const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
 const { grantsFor, can, summary, sqlFilter } = require('../auth');
 const { appFields, normalize, toText } = require('../fields');
+const { searchText } = require('../search');
 const { encrypt, decrypt, shortCode } = require('../crypto');
 const { audit, diff } = require('../audit');
 const { parseCSV, toCSV } = require('../csv');
@@ -357,6 +358,43 @@ const transferOut = (t) => {
  * Traspasos pendientes del usuario en todas las apps: «incoming» = puedo aceptarlos (soy del centro de destino),
  * «outgoing» = los ha pedido mi centro y esperan respuesta. Para el menú principal y el inicio.
  */
+// ---------- búsqueda global: en todas las apps y empresas del usuario, con sus permisos ----------
+router.get('/_search', wrap(async (req, res) => {
+  const qs = String(req.query.q || '').trim();
+  if (qs.length < 2) return res.json({ results: [] });
+  const terms = qs.split(/\s+/).slice(0, 5);
+  const per = Math.min(Math.max(Number(req.query.per) || 6, 1), 20);
+  const apps = (await all('SELECT * FROM apps WHERE active = 1 AND parent_app_id IS NULL ORDER BY sort, name'));
+  const out = [];
+  for (const co of req.companies || []) {
+    for (const a of apps) {
+      const g = co.id === req.companyId && req.grants && req.appDef && req.appDef.id === a.id ? req.grants : await grantsFor(req.user, co.id, a.id);
+      if (!g.view.length) continue;
+      const fields = await appFields(a.id);
+      const f = sqlFilter(g, 'view', req.user);
+      const text = fields.filter((x) => !['password', 'signature', 'image', 'user'].includes(x.type)).map((x) => (x.type === 'multiselect' ? `JSON_EXTRACT(r.data, '$.${x.key}')` : jv(x.key)));
+      const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql];
+      const params = [a.id, co.id, ...f.params];
+      for (const t of terms) {
+        where.push(`(r.search_text LIKE ? OR (r.search_text IS NULL AND CONCAT_WS(' ', ${text.length ? text.join(', ') : "''"}) LIKE ?) OR CAST(r.number AS CHAR) = ? OR c.code LIKE ? OR c.name LIKE ?)`);
+        params.push(`%${t}%`, `%${t}%`, t, `%${t}%`, `%${t}%`);
+      }
+      const rows = await all(`SELECT r.id, r.number, r.data, r.updated_at, c.name center_name, c.code center_code FROM records r LEFT JOIN centers c ON c.id = r.center_id
+        WHERE ${where.join(' AND ')} ORDER BY r.updated_at DESC LIMIT ${per + 1}`, ...params);
+      if (!rows.length) continue;
+      const shown = fields.filter((x) => !['password', 'signature', 'image', 'file', 'qr', 'textarea'].includes(x.type) && x.key !== a.title_field).slice(0, 3);
+      out.push({ app: { key: a.key, name: a.name, icon: a.icon, color: a.color }, company: { id: co.id, name: co.name }, more: rows.length > per,
+        rows: rows.slice(0, per).map((r) => {
+          let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
+          return { id: r.id, number: r.number, title: String(d[a.title_field] ?? ''), status: a.status_field ? String(d[a.status_field] ?? '') : '',
+            center: r.center_code || r.center_name || '', updated_at: r.updated_at,
+            detail: shown.map((x) => d[x.key]).filter((v) => v != null && v !== '' && typeof v !== 'object').map(String).join(' · ').slice(0, 160) };
+        }) });
+    }
+  }
+  res.json({ results: out, multi: (req.companies || []).length > 1 });
+}));
+
 router.get('/_transfers/pending', wrap(async (req, res) => {
   const out = { incoming: [], outgoing: [] };
   if (!req.companyId) return res.json(out);
@@ -703,8 +741,9 @@ async function listQuery(req, q, needPerm = null) {
     const userF = req.fields.filter((f) => f.type === 'user');
     const terms = String(q.q).trim().split(/\s+/).slice(0, 5);
     for (const t of terms) {
-      const ors = [`CONCAT_WS(' ', ${text.length ? text.join(', ') : "''"}) LIKE ?`, 'c.name LIKE ?', 'c.code LIKE ?', 'CAST(r.number AS CHAR) = ?'];
-      params.push(`%${t}%`, `%${t}%`, `%${t}%`, t);
+      // texto buscable ya preparado; los registros sin él (antiguos o cambiados por otra vía) se buscan como antes
+      const ors = [`(r.search_text LIKE ? OR (r.search_text IS NULL AND CONCAT_WS(' ', ${text.length ? text.join(', ') : "''"}) LIKE ?))`, 'c.name LIKE ?', 'c.code LIKE ?', 'CAST(r.number AS CHAR) = ?'];
+      params.push(`%${t}%`, `%${t}%`, `%${t}%`, `%${t}%`, t);
       for (const f of userF) { ors.push(`EXISTS (SELECT 1 FROM users su WHERE su.id = ${jv(f.key)} AND su.name LIKE ?)`); params.push(`%${t}%`); }
       where.push(`(${ors.join(' OR ')})`);
     }
@@ -821,14 +860,14 @@ async function storeImages(req, recId, data) {
     const del = await run(`DELETE FROM record_files WHERE record_id = ? AND field_key = ?${keep.length ? ` AND id NOT IN (${keep.map(() => '?').join(',')})` : ''}`, recId, f.key, ...keep);
     if (del.changes) changed = true;
   }
-  if (changed) await run('UPDATE records SET data = ? WHERE id = ?', JSON.stringify(data), recId);
+  if (changed) await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(data), recId);
   return data;
 }
 
 async function insertRecord(req, centerId, data, summaryText, parentId = null) {
   const number = await nextNumber(req.appDef.id, req.companyId);
-  const id = Number((await run(`INSERT INTO records (app_id, company_id, number, center_id, parent_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?,?)`,
-    req.appDef.id, req.companyId, number, centerId, parentId, JSON.stringify(data), req.user.id, req.user.id)).lastInsertRowid);
+  const id = Number((await run(`INSERT INTO records (app_id, company_id, number, center_id, parent_id, data, search_text, created_by, updated_by) VALUES (?,?,?,?,?,?,?,?,?)`,
+    req.appDef.id, req.companyId, number, centerId, parentId, JSON.stringify(data), searchText(req.fields, data), req.user.id, req.user.id)).lastInsertRowid);
   await storeImages(req, id, data);
   await require('../qr').index(id, req.fields, data);
   await audit(req, { entity: 'record', entityId: id, action: 'create', appId: req.appDef.id, companyId: req.companyId,
@@ -838,8 +877,8 @@ async function insertRecord(req, centerId, data, summaryText, parentId = null) {
 async function updateRecord(req, rec, centerId, data, summaryText) {
   const changes = diff({ ...auditView(req, JSON.parse(rec.data)), _centro: rec.center_id }, { ...auditView(req, data), _centro: centerId }, pwKeysOf(req));
   if (!changes.length) return false;
-  await run(`UPDATE records SET data = ?, center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
-    JSON.stringify(data), centerId, req.user.id, rec.id);
+  await run(`UPDATE records SET data = ?, search_text = ?, center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
+    JSON.stringify(data), searchText(req.fields, data), centerId, req.user.id, rec.id);
   await storeImages(req, rec.id, data);
   await require('../qr').index(rec.id, req.fields, data);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
@@ -1091,7 +1130,7 @@ router.post('/:appKey/records/:id/move-company', wrap(async (req, res) => {
   await checkUnique({ appDef: req.appDef, fields: req.fields, companyId: target.id }, data, rec.id);
   const result = await tx(async () => {
     const number = await nextNumber(req.appDef.id, target.id);
-    await run('UPDATE records SET company_id = ?, center_id = ?, number = ?, data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+    await run('UPDATE records SET search_text = NULL, company_id = ?, center_id = ?, number = ?, data = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?',
       target.id, centerId, number, JSON.stringify(data), req.user.id, rec.id);
     // sus subapartados (revisiones, documentos…) van con él, con su numeración en la nueva empresa
     const kids = await all('SELECT id, app_id FROM records WHERE parent_id = ?', rec.id);
@@ -1384,7 +1423,7 @@ router.get('/:appKey/records/:id/qr/:field', wrap(async (req, res) => {
   const v = qr.fill(f, data[f.key]);
   if (JSON.stringify(v) !== JSON.stringify(data[f.key])) {
     data[f.key] = v;
-    await run('UPDATE records SET data = ? WHERE id = ?', JSON.stringify(data), rec.id);
+    await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(data), rec.id);
     await qr.index(rec.id, req.fields, data);
   }
   const url = await qr.urlFor(req, v.token);

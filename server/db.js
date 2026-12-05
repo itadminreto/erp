@@ -458,6 +458,8 @@ async function init() {
     hash CHAR(64) NOT NULL, store_id INT NOT NULL, copied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (hash, store_id)
   )`);
+  // Búsqueda rápida: texto buscable de cada registro (se rellena al guardar y en segundo plano)
+  await pool.query('ALTER TABLE records ADD COLUMN IF NOT EXISTS search_text MEDIUMTEXT NULL');
   // Doble factor (opcional, cada usuario lo activa en su perfil)
   for (const sql of [
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT NULL',

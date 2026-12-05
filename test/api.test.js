@@ -2428,3 +2428,34 @@ test('verificación en dos pasos (opcional): activar, entrar con código o de re
   assert.equal((await admin.call('GET', '/me')).body.must_setup_totp, true);
   await admin.call('PUT', '/admin/settings', { totp_required_admins: '0' });
 });
+
+test('búsqueda: texto buscable al guardar, sin contraseñas, búsqueda global con permisos y por empresas', async () => {
+  const r = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Avería zxqwv', estado: 'Pendiente', telefono: '699 111 222' } }, { company: ids.company });
+  assert.equal(r.status, 201);
+  const row = await db.get('SELECT search_text FROM records WHERE id = ?', r.body.id);
+  assert.match(row.search_text, /zxqwv/); assert.match(row.search_text, /699/);
+  const cred = (await admin.call('GET', '/apps/credenciales')).body;
+  const pw = cred.fields.find((f) => f.type === 'password');
+  if (pw) {
+    const c = await admin.call('POST', '/apps/credenciales/records', { center_id: ids.c1, data: { [cred.app.title_field]: 'Router zxqwv', [pw.key]: 'secretoZXQ' } }, { company: ids.company });
+    assert.equal(c.status, 201, JSON.stringify(c.body));
+    assert.doesNotMatch((await db.get('SELECT search_text FROM records WHERE id = ?', c.body.id)).search_text, /secretoZXQ|enc:v1/);
+  }
+  // registros antiguos sin texto preparado: se siguen encontrando y se rellenan
+  await db.run('UPDATE records SET search_text = NULL WHERE id = ?', r.body.id);
+  assert.ok((await admin.call('GET', '/apps/recados/records?q=zxqwv', undefined, { company: ids.company })).body.rows.some((x) => x.id === r.body.id));
+  await require('../server/search').backfill();
+  assert.match((await db.get('SELECT search_text FROM records WHERE id = ?', r.body.id)).search_text, /zxqwv/);
+  // global
+  const g = (await admin.call('GET', '/apps/_search?q=zxqwv', undefined, { company: ids.company })).body;
+  const rec = g.results.find((x) => x.app.key === 'recados');
+  assert.ok(rec && rec.rows.some((x) => x.id === r.body.id && x.title === 'Avería zxqwv'));
+  assert.equal((await admin.call('GET', '/apps/_search?q=z')).body.results.length, 0, 'mínimo 2 caracteres');
+  // un usuario sin acceso a recados no lo ve
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const none = (await admin.call('POST', '/admin/roles', { name: 'Sin apps', permissions: [] })).body.id;
+  await admin.call('POST', '/admin/users', { name: 'Nadie', email: 'nadie@test.com', password: 'nadiepass1', assignments: [{ company_id: ids.company, role_id: none }] });
+  const n = client(); await n.login('nadie@test.com', 'nadiepass1');
+  assert.deepEqual((await n.call('GET', '/apps/_search?q=zxqwv')).body.results, []);
+  assert.ok(roles.length);
+});

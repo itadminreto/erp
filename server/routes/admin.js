@@ -563,7 +563,7 @@ router.post('/catalog/:list/fix-case', wrap(async (req, res) => {
     let total = 0;
     for (const it of await all('SELECT value, parent FROM catalog WHERE list_key = ?', list)) {
       for (const f of await catalog.fieldsUsing(list)) {
-        const r = await run(`UPDATE records SET data = JSON_SET(data, '$.${f.key}', ?) WHERE app_id = ? AND LOWER(JSON_VALUE(data, '$.${f.key}')) = LOWER(?)
+        const r = await run(`UPDATE records SET search_text = NULL, data = JSON_SET(data, '$.${f.key}', ?) WHERE app_id = ? AND LOWER(JSON_VALUE(data, '$.${f.key}')) = LOWER(?)
           AND JSON_VALUE(data, '$.${f.key}') COLLATE utf8mb4_bin <> ? ${f.depends_on ? `AND LOWER(COALESCE(JSON_VALUE(data, '$.${f.depends_on}'), '')) = LOWER(?)` : ''}`,
         it.value, f.app_id, it.value, it.value, ...(f.depends_on ? [it.parent] : []));
         total += Number(r.changes || 0);
@@ -868,6 +868,7 @@ router.put('/fields/:id', wrap(async (req, res) => {
   if (keys.length) await run(`UPDATE fields SET ${keys.map((k) => q(k) + ' = ?').join(',')} WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
   const changes = diff(pick(before, keys), d);
   if (changes.length) await audit(req, { entity: 'fields', entityId: before.id, appId: before.app_id, action: 'update', summary: `Campo "${before.label}"`, changes });
+  if ('type' in d && d.type !== before.type || 'active' in d) await require('../search').invalidateApp(before.app_id);
   // al pasar a DNI / matrícula se revisan los datos que ya hay: los correctos se ponen en su formato; los erróneos se avisan (no se tocan)
   const nowType = d.type || before.type;
   if (['docid', 'plate', 'phone', 'iban'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
@@ -894,7 +895,7 @@ async function reviewValues(appId, key, field) {
     const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : field.type === 'plate' ? V.checkPlate(r.v)
       : field.type === 'phone' ? V.checkPhone(r.v) : V.checkIban(r.v);
     if (!c.ok) { invalid.push({ number: r.number, value: r.v, msg: c.msg }); continue; }
-    if (c.value !== r.v) { await run(`UPDATE records SET data = JSON_SET(data, '$.${key}', ?) WHERE id = ?`, c.value, r.id); converted++; }
+    if (c.value !== r.v) { await run(`UPDATE records SET search_text = NULL, data = JSON_SET(data, '$.${key}', ?) WHERE id = ?`, c.value, r.id); converted++; }
   }
   return { checked: rows.length, converted, invalid_count: invalid.length, invalid: invalid.slice(0, 50) };
 }

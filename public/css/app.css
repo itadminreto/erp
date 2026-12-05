@@ -967,3 +967,21 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .replica-bar { background: var(--warn-bg); color: var(--warn); padding: 8px 16px; font-size: .88rem; border-bottom: 1px solid var(--border); }
 .replica-bar a { color: inherit; text-decoration: underline; }
 .totp-codes { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font: 600 1rem/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; columns: 2; text-align: center; margin: 0; }
+/* ----- búsqueda global ----- */
+.nav-search { display: flex; align-items: center; gap: 10px; margin: 4px 12px 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--muted); cursor: pointer; font: inherit; text-align: left; }
+.nav-search:hover { border-color: var(--primary); color: var(--text); }
+.nav-search .lbl:first-of-type { flex: 1; }
+.nav-search kbd { font: 600 .7rem/1 system-ui, sans-serif; border: 1px solid var(--border); border-radius: 5px; padding: 3px 5px; background: var(--surface); }
+.nav-collapsed .nav-search { margin: 4px 8px 6px; justify-content: center; }
+.nav-collapsed .nav-search .lbl { display: none; }
+.gs-modal { align-self: flex-start; margin-top: 8vh; }
+.gs-input { font-size: 1.05rem; padding: 10px 12px; }
+.gs-list { max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.gs-head { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); padding: 0 4px 4px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.gs-head a { margin-left: auto; }
+.gs-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.gs-item.on { background: var(--primary-2); }
+.gs-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.gs-main > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gs-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+@media (max-width: 760px) { .gs-modal { margin-top: 0; } .gs-side { display: none; } }
