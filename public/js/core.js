@@ -15,7 +15,7 @@ export async function api(path, { method = 'GET', body, raw = false, form } = {}
   if (raw) { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); return res; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { location.hash = '#/login'; throw new Error(data.error || 'Sesión caducada'); }
-  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
   return data;
 }
 

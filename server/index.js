@@ -304,6 +304,7 @@ app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
 // ---------- API ----------
 app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin', requireSuper, adminRouter);
+app.use('/api/chat', requireAuth, require('./chat').router);
 app.get('/api/companies/:id/centers', requireAuth, wrap(async (req, res) => {
   const id = Number(req.params.id);
   if (!(await userCompanies(req.user)).some((c) => c.id === id)) throw httpError(403, 'Sin acceso');

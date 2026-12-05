@@ -421,6 +421,38 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_qr_rec (record_id)
   )`);
+  // Chat interno: por rol, si puede usarlo, con quién (alcance) y a qué roles puede escribir
+  await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_enabled TINYINT(1) NOT NULL DEFAULT 1');
+  await pool.query("ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_scope VARCHAR(10) NOT NULL DEFAULT 'company'");
+  await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_roles TEXT NULL');
+  await pool.query(`CREATE TABLE IF NOT EXISTS chat_conversations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    kind VARCHAR(10) NOT NULL DEFAULT 'direct',
+    title VARCHAR(200) NULL,
+    direct_key VARCHAR(40) NULL,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_message_at DATETIME NULL,
+    UNIQUE KEY uq_chat_direct (direct_key)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS chat_members (
+    conversation_id INT NOT NULL,
+    user_id INT NOT NULL,
+    last_read_id BIGINT NOT NULL DEFAULT 0,
+    joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    left_at DATETIME NULL,
+    PRIMARY KEY (conversation_id, user_id),
+    KEY idx_chat_mem_user (user_id)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS chat_messages (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    conversation_id INT NOT NULL,
+    user_id INT NULL,
+    body TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at DATETIME NULL,
+    KEY idx_chat_msg (conversation_id, id)
+  )`);
   // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');
   // Modo accesible (lector de pantalla) solo para los usuarios marcados
@@ -802,7 +834,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages'];
 
 const close = () => pool.end();
 

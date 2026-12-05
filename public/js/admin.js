@@ -223,13 +223,26 @@ export async function renderRoles(root) {
   async function reload() { Object.assign(data, await api('/admin/roles')); draw(); }
   function draw() {
     clear(box, data.roles.map((r) => h('div.card.app-card', { style: { cursor: 'pointer' }, onclick: () => edit(r) },
-      h('div.top', h('h2', r.name), h('span.chip', `${r.permissions.filter((p) => p.can_view).length} apps`), r.is_center_admin ? h('span.chip', { title: 'Administrador de centro' }, '🔒') : null),
+      h('div.top', h('h2', r.name), h('span.chip', `${r.permissions.filter((p) => p.can_view).length} apps`), r.is_center_admin ? h('span.chip', { title: 'Administrador de centro' }, '🔒') : null, r.chat_enabled ? h('span.chip', { title: 'Usa Comunicaciones (chat interno)' }, '💬') : null),
       h('p.muted.small', r.description || ''))));
   }
   function edit(r) {
     const name = h('input', { value: r ? r.name : '' });
     const desc = h('input', { value: r ? r.description || '' : '' });
     const centerAdmin = h('input', { type: 'checkbox', checked: !!(r && r.is_center_admin) });
+    // Comunicaciones (chat interno): si puede usarlo, con quién y a qué roles puede escribir
+    const chatEn = h('input', { type: 'checkbox', checked: r ? !!r.chat_enabled : true });
+    const chatScope = h('select', { 'aria-label': 'Con quién puede hablar' },
+      [['center', 'Con las personas de sus centros'], ['company', 'Con las personas de sus empresas'], ['all', 'Con las personas de cualquier empresa']]
+        .map(([v, l]) => h('option', { value: v, selected: (r ? r.chat_scope : 'company') === v }, l)));
+    let chatRolesSel = []; try { chatRolesSel = JSON.parse((r && r.chat_roles) || '[]').map(Number); } catch { /* vacío */ }
+    const chatRoleCbs = [{ id: 0, name: '🛡️ Super administradores' }, ...data.roles.map((x) => ({ id: x.id, name: x.name }))].map((x) => ({ id: x.id, cb: h('input', { type: 'checkbox', checked: chatRolesSel.includes(x.id) }), name: x.name }));
+    const chatDetail = h('div.stack', { style: { gap: '8px', paddingLeft: '26px' } },
+      h('div.field', h('label', 'Con quién puede hablar'), chatScope),
+      h('div.field', h('label', 'A qué roles puede escribir'), h('div.row', { style: { flexWrap: 'wrap', gap: '4px 14px' } }, chatRoleCbs.map((x) => h('label.check', x.cb, x.name))),
+        h('div.help', 'Sin marcar ninguno, puede escribir a todos los roles. Solo aparecen las personas cuyo rol también tiene Comunicaciones. En una conversación abierta, todos pueden contestar.')));
+    const syncChat = () => { chatDetail.hidden = !chatEn.checked; };
+    chatEn.onchange = syncChat; syncChat();
     const byApp = Object.fromEntries((r ? r.permissions : []).map((p) => [p.app_id, p]));
     const cbs = {};
     const table = h('table.perm-table', h('thead', h('tr', h('th', 'Aplicación'), cols.map((c) => h('th', { title: c }, PERM_LABELS[c.replace(/^can_/, '')] || c)))),
@@ -245,6 +258,8 @@ export async function renderRoles(root) {
       title: r ? `Rol · ${r.name}` : 'Nuevo rol', size: 'lg',
       content: h('div.stack', h('div.two-col', h('div.field', h('label', 'Nombre *'), name), h('div.field', h('label', 'Descripción'), desc)),
         h('label.check', centerAdmin, h('span', h('strong', '🔒 Administrador de centro'), h('span.muted.small', ' — ve en «Seguridad» los usuarios de sus centros bloqueados por intentos fallidos y puede desbloquearlos'))),
+        h('label.check', chatEn, h('span', h('strong', '💬 Comunicaciones (chat interno)'), h('span.muted.small', ' — puede chatear con sus compañeros'))),
+        chatDetail,
         presets,
         h('div.table-wrap', table),
         h('p.muted.small', '«Solo sus registros» limita ver/editar/borrar a los registros creados por el propio usuario. La visibilidad por centro se define en la asignación de cada usuario.')),
@@ -253,7 +268,8 @@ export async function renderRoles(root) {
         h('button.btn.primary', { onclick: async () => {
           const permissions = apps.map((a) => ({ app_id: a.id, ...Object.fromEntries(cols.map((c) => [c, cbs[a.id][c].checked])) }));
           try {
-            const body = { name: name.value, description: desc.value, permissions, is_center_admin: centerAdmin.checked };
+            const body = { name: name.value, description: desc.value, permissions, is_center_admin: centerAdmin.checked,
+              chat_enabled: chatEn.checked, chat_scope: chatScope.value, chat_roles: chatRoleCbs.filter((x) => x.cb.checked).map((x) => x.id) };
             if (r) await api(`/admin/roles/${r.id}`, { method: 'PUT', body });
             else await api('/admin/roles', { method: 'POST', body });
             toast('Rol guardado', 'ok'); m.close(); reload();

@@ -328,6 +328,19 @@ async function saveRole(req, before) {
       await run('UPDATE roles SET is_center_admin = ? WHERE id = ?', bool(b.is_center_admin), id);
       if (bool(before && before.is_center_admin) !== bool(b.is_center_admin)) changes.push({ field: 'is_center_admin', from: before && before.is_center_admin ? 'sí' : 'no', to: bool(b.is_center_admin) ? 'sí' : 'no' });
     }
+    // chat interno: si el rol puede usarlo, con quién (alcance) y a qué roles puede escribir
+    if ('chat_enabled' in b || 'chat_scope' in b || 'chat_roles' in b) {
+      const { SCOPES, parseRoles } = require('../chat');
+      const en = 'chat_enabled' in b ? bool(b.chat_enabled) : bool(before ? before.chat_enabled : 1);
+      const scope = 'chat_scope' in b ? String(b.chat_scope) : (before ? before.chat_scope : 'company');
+      if (!SCOPES.includes(scope)) throw httpError(400, 'Alcance del chat no válido');
+      const roles = 'chat_roles' in b ? (Array.isArray(b.chat_roles) ? parseRoles(JSON.stringify(b.chat_roles)) : []) : parseRoles(before && before.chat_roles);
+      await run('UPDATE roles SET chat_enabled = ?, chat_scope = ?, chat_roles = ? WHERE id = ?', en, scope, roles.length ? JSON.stringify([...new Set(roles)]) : null, id);
+      const prevRoles = parseRoles(before && before.chat_roles).join(',');
+      if (!before || bool(before.chat_enabled) !== en || before.chat_scope !== scope || prevRoles !== roles.join(',')) {
+        changes.push({ field: 'chat', from: before ? `${bool(before.chat_enabled) ? 'sí' : 'no'} · ${before.chat_scope} · ${prevRoles || 'todos'}` : '', to: `${en ? 'sí' : 'no'} · ${scope} · ${roles.join(',') || 'todos'}` });
+      }
+    }
     if (Array.isArray(b.permissions)) {
       const cols = [...PERMS.map((p) => 'can_' + p), 'only_own'];
       const prev = Object.fromEntries((await all('SELECT * FROM role_permissions WHERE role_id = ?', id)).map((p) => [p.app_id, p]));

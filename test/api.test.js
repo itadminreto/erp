@@ -2259,3 +2259,74 @@ test('todas mis empresas: listado, columna Empresa, abrir y exportar sin cambiar
   const txt = csv.body.toString('utf8');
   assert.match(txt, /Empresa/); assert.match(txt, /Multi fibra principal/); assert.doesNotMatch(txt, /Multi fibra coop/);
 });
+
+test('comunicaciones: chat interno con permisos por rol (alcance, a qué roles), directas, grupos, leídos y borrado', async () => {
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const editor = roles.find((r) => r.name === 'Editor');
+  const consulta = roles.find((r) => r.name === 'Consulta');
+  // Editor: con su empresa, solo a otros Editores. Consulta: solo con su centro, a todos (incluido el super admin)
+  assert.equal((await admin.call('PUT', `/admin/roles/${editor.id}`, { chat_enabled: true, chat_scope: 'company', chat_roles: [editor.id] })).status, 200);
+  assert.equal((await admin.call('PUT', `/admin/roles/${consulta.id}`, { chat_enabled: true, chat_scope: 'center', chat_roles: [] })).status, 200);
+  assert.equal((await admin.call('PUT', `/admin/roles/${consulta.id}`, { chat_scope: 'galaxia' })).status, 400);
+  const sin = (await admin.call('POST', '/admin/roles', { name: 'Sin chat', chat_enabled: false, permissions: [] })).body.id;
+  const mk = async (name, role, center) => {
+    const email = `${name}@chat.test`;
+    const r = await admin.call('POST', '/admin/users', { name: `Chat ${name}`, email, password: 'chatpass123', assignments: [{ company_id: ids.company, center_id: center, role_id: role }] });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const c = client(); await c.login(email, 'chatpass123'); return { id: r.body.id, c };
+  };
+  const e1 = await mk('e1', editor.id, ids.c1), e2 = await mk('e2', editor.id, ids.c2);
+  const k1 = await mk('k1', consulta.id, ids.c1), k2 = await mk('k2', consulta.id, ids.c2);
+  const n1 = await mk('n1', sin, ids.c1);
+  const me = (await admin.call('GET', '/me')).body;
+  const cont = async (u) => new Set((await u.c.call('GET', '/chat/contacts')).body.map((x) => x.id));
+  const ce1 = await cont(e1), ck1 = await cont(k1);
+  assert.ok(ce1.has(e2.id), 'editor → editor de otro centro (alcance empresa)');
+  assert.ok(!ce1.has(k1.id) && !ce1.has(me.id), 'editor no escribe a Consulta ni al super admin');
+  assert.ok(ck1.has(e1.id) && ck1.has(me.id), 'consulta → su centro y super admin');
+  assert.ok(!ck1.has(k2.id) && !ck1.has(e2.id), 'consulta no sale de su centro');
+  assert.ok(!ck1.has(n1.id), 'quien no tiene chat no aparece');
+  assert.equal((await n1.c.call('GET', '/chat/unread')).body.enabled, false);
+  assert.equal((await n1.c.call('POST', '/chat/conversations', { user_ids: [k1.id] })).status, 403);
+  assert.ok((await cont({ c: admin })).has(n1.id), 'el super admin escribe a todos');
+  // conversación directa: k1 escribe a e1; e1 contesta aunque no pueda iniciarla
+  const d1 = await k1.c.call('POST', '/chat/conversations', { user_ids: [e1.id] });
+  assert.equal(d1.status, 201);
+  assert.equal((await k1.c.call('POST', '/chat/conversations', { user_ids: [e1.id] })).body.id, d1.body.id, 'la directa no se duplica');
+  assert.equal((await e1.c.call('POST', '/chat/conversations', { user_ids: [k1.id] })).status, 403);
+  const m1 = await k1.c.call('POST', `/chat/conversations/${d1.body.id}/messages`, { body: 'Hola, ¿pasas por el centro?' });
+  assert.equal(m1.status, 201);
+  assert.equal((await k1.c.call('POST', `/chat/conversations/${d1.body.id}/messages`, { body: '   ' })).status, 400);
+  assert.equal((await e1.c.call('GET', '/chat/unread')).body.unread, 1);
+  const lst = (await e1.c.call('GET', '/chat/conversations')).body.conversations.find((c) => c.id === d1.body.id);
+  assert.equal(lst.title, 'Chat k1'); assert.equal(lst.unread, 1); assert.match(lst.last.body, /pasas por el centro/);
+  const msgs = await e1.c.call('GET', `/chat/conversations/${d1.body.id}/messages`);
+  assert.equal(msgs.body.messages.at(-1).body, 'Hola, ¿pasas por el centro?');
+  assert.equal((await e1.c.call('GET', '/chat/unread')).body.unread, 0, 'al leer se marca como leído');
+  const rep = await e1.c.call('POST', `/chat/conversations/${d1.body.id}/messages`, { body: 'Sí, a las 10' });
+  assert.equal(rep.status, 201);
+  const nw = await k1.c.call('GET', `/chat/conversations/${d1.body.id}/messages?after=${m1.body.id}`);
+  assert.deepEqual(nw.body.messages.map((m) => m.body), ['Sí, a las 10']);
+  assert.ok(nw.body.reads.find((r) => r.user_id === e1.id).last_read_id >= m1.body.id, 'visto');
+  // ajenos no entran; solo se borran los propios
+  assert.equal((await e2.c.call('GET', `/chat/conversations/${d1.body.id}/messages`)).status, 404);
+  assert.equal((await e1.c.call('DELETE', `/chat/messages/${m1.body.id}`)).status, 403);
+  assert.equal((await k1.c.call('DELETE', `/chat/messages/${m1.body.id}`)).status, 200);
+  const after = (await e1.c.call('GET', `/chat/conversations/${d1.body.id}/messages`)).body.messages.find((m) => m.id === m1.body.id);
+  assert.equal(after.deleted, true); assert.equal(after.body, '');
+  // grupos: hace falta nombre; se añaden solo personas a las que puedes escribir
+  assert.equal((await admin.call('POST', '/chat/conversations', { user_ids: [e1.id, k1.id] })).status, 400);
+  const g = await admin.call('POST', '/chat/conversations', { user_ids: [e1.id, k1.id], title: 'Técnicos' });
+  assert.equal(g.status, 201);
+  assert.equal((await e1.c.call('POST', `/chat/conversations/${g.body.id}/members`, { user_ids: [k2.id] })).status, 403);
+  assert.equal((await e1.c.call('POST', `/chat/conversations/${g.body.id}/members`, { user_ids: [e2.id] })).status, 200);
+  const gm = (await e2.c.call('GET', `/chat/conversations/${g.body.id}/messages`)).body.messages;
+  assert.ok(gm.some((m) => m.system && /ha añadido a Chat e2/.test(m.body)));
+  assert.equal((await e2.c.call('POST', `/chat/conversations/${g.body.id}/leave`)).status, 200);
+  assert.equal((await e2.c.call('GET', `/chat/conversations/${g.body.id}/messages`)).status, 404);
+  // si a un rol se le quita el chat, ya no escribe (pero no pierde lo que hay)
+  await admin.call('PUT', `/admin/roles/${consulta.id}`, { chat_enabled: false });
+  assert.equal((await k1.c.call('POST', `/chat/conversations/${d1.body.id}/messages`, { body: 'x' })).status, 403);
+  assert.equal((await k1.c.call('GET', `/chat/conversations/${d1.body.id}/messages`)).status, 200);
+  for (const r of [editor, consulta]) await admin.call('PUT', `/admin/roles/${r.id}`, { chat_enabled: true, chat_scope: 'company', chat_roles: [] });
+});

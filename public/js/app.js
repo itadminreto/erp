@@ -5,6 +5,7 @@ import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
 import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
+import { renderChat } from './chat.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -26,6 +27,7 @@ async function boot() {
   await refreshApps();
   window.addEventListener('hashchange', route);
   route();
+  startChatPolling();
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   if (state.me.must_change_password) changePassword(true);
 }
@@ -187,6 +189,31 @@ async function refreshApps() {
   drawNav();
 }
 
+// ----- Comunicaciones: mensajes sin leer (en el menú) y aviso de los nuevos -----
+let chatTimer = null;
+function setChatUnread(n) {
+  if (!state.chat) return;
+  if (state.chat.unread !== n) { state.chat.unread = n; drawNav(); }
+}
+function startChatPolling() {
+  clearInterval(chatTimer);
+  const tick = async () => {
+    if (document.hidden || !state.me) return;
+    try {
+      const r = await api('/chat/unread');
+      const prev = state.chat;
+      state.chat = { ...r };
+      const onChat = (location.hash || '').startsWith('#/chat');
+      if (prev && r.last > prev.last && r.unread > (prev.unread || 0) && !onChat) {
+        toast(`💬 Mensaje nuevo${r.from ? ` de ${r.from}` : ''} en Comunicaciones`, 'ok');
+      }
+      if (!prev || prev.unread !== r.unread || prev.enabled !== r.enabled) drawNav();
+    } catch { /* sin sesión o sin red: se reintenta */ }
+  };
+  tick();
+  chatTimer = setInterval(tick, 20e3);
+}
+
 function drawNav() {
   const cur = (location.hash || '#/').split('?')[0];
   const link = (href, ico, label, extra, color) => {
@@ -199,6 +226,7 @@ function drawNav() {
     link('#/', '🏠', 'Inicio'),
     voiceApps().length ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Asistente por voz'), voiceApps().map((a) => link('#/voz/' + a.key, '📞', `Recoger · ${a.name}`))] : null,
     link('#/avisos', '🔔', 'Avisos', ((state.notif ? state.notif.unread : 0) + (state.transfers ? state.transfers.incoming.length : 0)) || null),
+    state.chat && state.chat.enabled ? link('#/chat', '💬', 'Comunicaciones', state.chat.unread || null) : null,
     state.apps.length ? h('div.section', { role: 'heading', 'aria-level': '2' }, 'Aplicaciones') : null,
     state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count, a.color)),
     !state.me.is_superadmin && state.me.center_admin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administración'), link('#/seguridad', '🔒', 'Seguridad')] : null,
@@ -231,6 +259,7 @@ async function routeInner() {
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);
+    if (a === 'chat') return await renderChat(content, new URLSearchParams(query), setChatUnread);
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };
