@@ -33,7 +33,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   if (!embedded) try { Object.assign(st, JSON.parse(sessionStorage.getItem(persistKey) || '{}'), { selected: new Set(), page: 1 }); } catch { /* sin estado previo */ }
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
-  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo })); } catch { /* ignorar */ } };
+  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
   const dateFields = meta.app.calendar && !embedded ? meta.fields.filter((f) => ['date', 'datetime'].includes(f.type)) : [];
@@ -45,6 +45,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   if (tlDate && embedded) st.view = 'timeline';
   if (st.view === 'timeline' && !tlDate) st.view = 'list';
   if (st.view === 'calendar' && !dateFields.length) st.view = 'list';
+  // vista tablero (Kanban): una columna por cada estado; arrastrar una tarjeta cambia su estado
+  const kbField = meta.app.status_field && fieldsByKey[meta.app.status_field] && fieldsByKey[meta.app.status_field].type === 'select'
+    && (fieldsByKey[meta.app.status_field].options.choices || []).length > 1 && !embedded ? fieldsByKey[meta.app.status_field] : null;
+  if (st.view === 'kanban' && !kbField) st.view = 'list';
   if (!/^\d{4}-\d{2}$/.test(st.calMonth)) st.calMonth = new Date().toISOString().slice(0, 7);
   if (!['month', 'week', 'day'].includes(st.calMode)) st.calMode = 'month';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(st.calDay || '')) st.calDay = st.calMonth === new Date().toISOString().slice(0, 7) ? new Date().toISOString().slice(0, 10) : `${st.calMonth}-01`;
@@ -147,13 +151,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const printBtn = h('div', { style: { display: 'contents' } });
   const drawPrintBtn = () => clear(printBtn, dropdown(h('button.btn', { title: 'Imprimir e informes' }, '🖨 ', h('span.lbl', 'Imprimir'), ' ▾'), printItems()));
   drawPrintBtn();
-  const VIEWS = [['list', '☰ Lista'], ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
+  const VIEWS = [['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
   const viewBtns = VIEWS.length > 1 ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
     VIEWS.map(([v, l]) => h('button', { class: st.view === v ? 'on' : '', 'aria-pressed': String(st.view === v), dataset: { v }, onclick: () => setView(v) }, l))) : null;
   function setView(v) {
     st.view = v; st.selected.clear();
     [...viewBtns.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
-    listCard.hidden = v !== 'list'; calCard.hidden = v !== 'calendar'; tlCard.hidden = v !== 'timeline'; colsBtn.hidden = v !== 'list';
+    listCard.hidden = v !== 'list'; calCard.hidden = v !== 'calendar'; tlCard.hidden = v !== 'timeline'; kbCard.hidden = v !== 'kanban'; statsCard.hidden = v !== 'stats'; colsBtn.hidden = v !== 'list';
     trashLbl.hidden = v !== 'list';
     load();
   }
@@ -282,6 +286,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const listCard = h('div.card', { hidden: st.view !== 'list' }, tableWrap, h('div.mobile-only', { style: { padding: '10px' } }, mobileList), pager);
   const calCard = h('div.card.cal-card', { hidden: st.view !== 'calendar' });
   const tlCard = h('div.tl-card', { hidden: st.view !== 'timeline' });
+  const kbCard = h('div.kb-wrap', { hidden: st.view !== 'kanban' });
+  const statsCard = h('div.st-wrap', { hidden: st.view !== 'stats' });
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
   // subapartados: Vehículos | Revisiones | Siniestros
@@ -295,7 +301,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)),
       subtabs,
       h('div.toolbar', h('div.search', searchInp), allCoBtn, meta.centers.length ? centerSel : null, stateSeg, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn),
-      activeBar, bulkBar, listCard, tlCard, calCard);
+      activeBar, bulkBar, listCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();
   if (st.allCo) centerSel.hidden = true;
@@ -304,7 +310,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   async function load() {
     saveSt();
     if (st.view === 'calendar') return loadCalendar();
-    const qs = new URLSearchParams({ page: st.page, size: st.view === 'timeline' ? 100 : st.size });
+    if (st.view === 'stats') return loadStats();
+    const KB_MAX = 500;
+    const qs = new URLSearchParams({ page: st.view === 'kanban' ? 1 : st.page, size: st.view === 'timeline' ? 100 : st.view === 'kanban' ? KB_MAX : st.size });
     if (st.view === 'timeline') { qs.set('sort', tlDate.key); qs.set('dir', 'desc'); }
     if (embedded) qs.set('parent', opts.parent.id);
     if (st.q) qs.set('q', st.q);
@@ -320,7 +328,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const r = await api(`/apps/${key}/records?${qs}`);
       st.rows = r.rows; st.total = r.total;
       for (const [id, name] of Object.entries(r.user_names || {})) if (!usersById[id]) usersById[id] = { id: Number(id), name };
-      if (st.view === 'timeline') drawTimeline(); else draw();
+      if (st.view === 'timeline') drawTimeline(); else if (st.view === 'kanban') drawKanban(KB_MAX); else draw();
       announce(`${st.total} registro${st.total === 1 ? '' : 's'}${pagesCount() > 1 ? `, página ${st.page} de ${pagesCount()}` : ''}`);
     } catch (e) { toastErr(e); }
   }
@@ -1078,6 +1086,172 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
    * Historial: una tarjeta por registro, de la más reciente a la más antigua. Fecha y km a la izquierda;
    * qué se hizo, tipo, piezas, taller y coste; y en un recuadro, lo próximo (fecha, km, qué toca).
    */
+  // ----- estadísticas: totales y gráficos con los filtros actuales -----
+  async function loadStats() {
+    const qs = new URLSearchParams();
+    if (st.q) qs.set('q', st.q);
+    if (st.center) qs.set('center', st.center);
+    appendFilters(qs);
+    if (st.state) qs.set('state', st.state);
+    if (st.mine) qs.set('mine', '1');
+    if (st.overdue) qs.set('overdue', '1');
+    if (st.allCo) qs.set('companies', 'all');
+    if (st.statDim) qs.set('dim', st.statDim);
+    clear(statsCard, h('p.muted', { role: 'status' }, 'Calculando…'));
+    let d;
+    try { d = await api(`/apps/${key}/stats?${qs}`); } catch (e) { clear(statsCard, h('div.card.card-pad', h('p.error', e.message))); return; }
+    const nf = (n) => Number(n).toLocaleString('es-ES');
+    const tile = (label, n, note, cls = '') => h('div.st-tile', { class: cls }, h('div.st-tile-n', nf(n)), h('div.st-tile-l', label), note ? h('div.muted.small', note) : null);
+    const pct = (n) => (d.total ? `${Math.round((n / d.total) * 100)} %` : '');
+    const otros = (k) => (k === '__otros' ? 'Otros' : k === '' ? '(vacío)' : k);
+    /** Tarjeta de gráfico con «Ver tabla» (la misma información, para lectores de pantalla o para copiar). */
+    const chartCard = (title, sub, chart, rows, extra) => {
+      const tbl = h('table.table.st-table', { hidden: true }, h('thead', h('tr', h('th', 'Valor'), h('th.num', 'Registros'))),
+        h('tbody', rows.map(([k, n]) => h('tr', h('td', k), h('td.num', nf(n))))));
+      const tog = h('button.btn.sm.ghost', { type: 'button', 'aria-pressed': 'false', onclick: () => {
+        const on = tbl.hidden; tbl.hidden = !on; chart.hidden = on; tog.textContent = on ? '📊 Ver gráfico' : '☷ Ver tabla'; tog.setAttribute('aria-pressed', String(on));
+      } }, '☷ Ver tabla');
+      return h('section.card.st-card', h('header.st-head', h('div', h('h3', title), sub ? h('div.muted.small', sub) : null), extra || null, tog), chart, tbl);
+    };
+    /** Barras horizontales con el valor al lado (una sola serie, un solo color). */
+    const hbars = (items, { onPick, closed = [] } = {}) => {
+      const max = Math.max(1, ...items.map((x) => x.n));
+      if (!items.length) return h('div.empty.small', 'Sin datos con estos filtros.');
+      return h('div.st-hbars', { role: 'list' }, items.map((x) => {
+        const lbl = otros(x.key);
+        const row = h(onPick && x.key !== '__otros' ? 'button.st-hrow' : 'div.st-hrow', { role: 'listitem', type: onPick ? 'button' : null, class: closed.includes(String(x.key).toLowerCase()) ? 'is-closed' : '',
+          title: onPick && x.key !== '__otros' ? `Ver la lista de «${lbl}»` : null, 'aria-label': `${lbl}: ${nf(x.n)} (${pct(x.n)})`,
+          onclick: onPick && x.key !== '__otros' ? () => onPick(x.key) : null },
+        h('span.st-hl', lbl), h('span.st-htrack', h('span.st-hbar', { style: { width: `${Math.max(1.5, (x.n / max) * 100)}%` } })), h('span.st-hv', nf(x.n), h('span.muted', ` ${pct(x.n)}`)));
+        return row;
+      }));
+    };
+    /** Columnas por mes (SVG), con el valor al pasar el ratón o el foco y el máximo rotulado. */
+    const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const monthLbl = (k) => `${MES[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}`;
+    const columnsChart = (items) => {
+      // el ancho del dibujo es el de la tarjeta, para que el texto salga a su tamaño real
+      const full = statsCard.clientWidth || 640;
+      const W = Math.round(Math.max(300, Math.min(900, (full > 880 ? (full - 14) / 2 : full) - 34))), H = 220, padL = 34, padB = 26, padT = 18, n = items.length;
+      const max = Math.max(1, ...items.map((x) => x.n));
+      const nice = (() => { const p = 10 ** Math.floor(Math.log10(max)); const m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; })();
+      const ch = H - padB - padT, slot = (W - padL) / n, bw = Math.min(36, slot * 0.62);
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const el = (tag, attrs, ...kids) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); kids.forEach((c) => e.append(c)); return e; };
+      const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'st-cols', role: 'img', 'aria-label': `Altas por mes: ${items.map((x) => `${monthLbl(x.key)} ${x.n}`).join(', ')}` });
+      for (const t of [0, nice / 2, nice]) {
+        const y = padT + ch - (t / nice) * ch;
+        svg.append(el('line', { x1: padL, x2: W, y1: y, y2: y, class: t ? 'st-grid' : 'st-axis' }), el('text', { x: padL - 6, y: y + 4, class: 'st-tick', 'text-anchor': 'end' }, nf(t)));
+      }
+      const tip = h('div.st-tip', { hidden: true, role: 'status' });
+      const peak = items.reduce((b, x, i) => (x.n > items[b].n ? i : b), 0);
+      items.forEach((x, i) => {
+        const cx = padL + slot * i + slot / 2, hgt = (x.n / nice) * ch, y = padT + ch - hgt;
+        const r = Math.min(4, bw / 2, hgt);
+        // barra con las puntas de arriba redondeadas, apoyada en la base
+        const path = hgt > 0 ? `M${cx - bw / 2},${padT + ch} V${y + r} Q${cx - bw / 2},${y} ${cx - bw / 2 + r},${y} H${cx + bw / 2 - r} Q${cx + bw / 2},${y} ${cx + bw / 2},${y + r} V${padT + ch} Z` : '';
+        const g = el('g', { class: 'st-col', tabindex: '0', 'aria-label': `${monthLbl(x.key)}: ${nf(x.n)} altas` },
+          el('rect', { x: cx - slot / 2, y: padT, width: slot, height: ch, class: 'st-hit' }),
+          path ? el('path', { d: path, class: 'st-colbar' }) : el('line', { x1: cx - bw / 2, x2: cx + bw / 2, y1: padT + ch, y2: padT + ch, class: 'st-zero' }),
+          el('text', { x: cx, y: H - 8, class: 'st-tick', 'text-anchor': 'middle' }, (n - 1 - i) % (slot < 48 ? 2 : 1) === 0 ? monthLbl(x.key) : ''));
+        if (i === peak && x.n) g.append(el('text', { x: cx, y: y - 5, class: 'st-peak', 'text-anchor': 'middle' }, nf(x.n)));
+        const show = () => { tip.hidden = false; tip.textContent = `${monthLbl(x.key)} · ${nf(x.n)} alta${x.n === 1 ? '' : 's'}`; tip.style.left = `${(cx / W) * 100}%`; g.classList.add('on'); };
+        const hide = () => { tip.hidden = true; g.classList.remove('on'); };
+        g.addEventListener('mouseenter', show); g.addEventListener('mouseleave', hide); g.addEventListener('focus', show); g.addEventListener('blur', hide);
+        svg.append(g);
+      });
+      return h('div.st-colwrap', svg, tip);
+    };
+    const pickStatus = (v) => {
+      st.filters = { ...st.filters, [meta.app.status_field]: v }; st.state = '';
+      if (stateSeg) [...stateSeg.children].forEach((b) => b.classList.toggle('on', b.dataset.v === ''));
+      drawActiveFilters(); setView('list');
+    };
+    const dimSel = d.dims && d.dims.length > 1 ? h('select.st-dim', { 'aria-label': 'Dato para agrupar', onchange: (e) => { st.statDim = e.target.value; loadStats(); } },
+      d.dims.map((x) => h('option', { value: x.key, selected: d.by_dim && d.by_dim.key === x.key }, x.label))) : null;
+    const rowsOf = (items) => items.map((x) => [otros(x.key), x.n]);
+    clear(statsCard,
+      h('div.st-tiles',
+        tile('Registros', d.total, 'con los filtros actuales'),
+        d.open != null ? tile('Abiertos', d.open, pct(d.open)) : null,
+        d.closed != null ? tile('Cerrados', d.closed, pct(d.closed)) : null,
+        d.overdue != null ? tile('Vencidos', d.overdue, d.overdue ? 'con una fecha de aviso pasada' : 'ninguno', d.overdue ? 'warn' : '') : null,
+        tile('Nuevos (30 días)', d.last30, 'dados de alta')),
+      h('div.st-grid2',
+        chartCard('Altas por mes', 'Últimos 12 meses', columnsChart(d.by_month), d.by_month.map((x) => [monthLbl(x.key), x.n])),
+        d.by_status ? chartCard(`Por ${d.by_status.label.toLowerCase()}`, 'Pulsa una barra para ver esos registros', hbars(d.by_status.items, { onPick: pickStatus, closed: d.by_status.closed.map((x) => String(x).toLowerCase()) }), rowsOf(d.by_status.items)) : null,
+        d.by_owner ? chartCard(`Por ${d.by_owner.label.toLowerCase()}`, null, hbars(d.by_owner.items), rowsOf(d.by_owner.items)) : null,
+        d.by_center && d.by_center.length > 1 ? chartCard('Por centro', null, hbars(d.by_center), rowsOf(d.by_center)) : null,
+        d.by_dim ? chartCard(`Por ${d.by_dim.label.toLowerCase()}`, null, hbars(d.by_dim.items), rowsOf(d.by_dim.items), dimSel) : null),
+      h('p.muted.small', 'Los gráficos usan los mismos filtros que la lista (búsqueda, centro, abiertos/cerrados, míos y filtros). No incluyen la papelera.'));
+    announce(`Estadísticas: ${d.total} registros`);
+  }
+
+  // ----- tablero (Kanban) por estado -----
+  function drawKanban(max) {
+    const f = kbField;
+    const sf = f.key;
+    const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
+    const recName = (r) => `Nº ${r.number}${r.data[titleKey] ? ', ' + String(r.data[titleKey]) : ''}`;
+    let cols = [...(f.options.choices || [])];
+    // con «Abiertos» o «Cerrados» solo salen las columnas de esos estados
+    if (st.state === 'open') cols = cols.filter((c) => !closedVals.includes(c.toLowerCase()));
+    if (st.state === 'closed') cols = cols.filter((c) => closedVals.includes(c.toLowerCase()));
+    const rows = st.rows.filter((r) => !r.deleted_at);
+    const known = new Set(f.options.choices || []);
+    const orphan = rows.filter((r) => !known.has(String(r.data[sf] || '')));
+    const canMove = (r) => P.edit && r.can && r.can.edit && (!st.allCo || !r.company_id || r.company_id === state.companyId);
+    const move = async (r, to) => {
+      if (String(r.data[sf] || '') === to) return;
+      const from = r.data[sf];
+      r.data[sf] = to; drawKanban(max); // se ve al instante; si falla, se deshace
+      try {
+        const res = await api(`/apps/${key}/bulk`, { method: 'POST', body: { action: 'set', ids: [r.id], field: sf, value: to } });
+        if (res.errors.length) throw new Error(res.errors[0].replace(/^#\d+: /, ''));
+        announce(`${recName(r)}: ${f.label} «${to}»`);
+        onCountsChanged && onCountsChanged();
+        load();
+      } catch (e) { r.data[sf] = from; drawKanban(max); toastErr(e); }
+    };
+    let dragging = null;
+    const card = (r) => {
+      const owner = meta.app.owner_field && r.data[meta.app.owner_field] ? cellValue(r, meta.app.owner_field, { reveal: false }) : null;
+      const due = dateFields.map((d) => [d, dueState(r, d)]).find(([, x]) => x);
+      const others = cols.filter((c) => c !== String(r.data[sf] || ''));
+      const moveBtn = canMove(r) && others.length ? dropdown(h('button.btn.sm.ghost.kb-move', { type: 'button', title: 'Mover a otro estado', 'aria-label': `Mover ${recName(r)} a otro estado`, onclick: (e) => e.stopPropagation() }, '⇄'),
+        others.map((c) => ({ label: c, onclick: () => move(r, c) }))) : null;
+      const el = h('article.kb-card', { class: [isClosed(r) ? 'closed' : '', due ? `due-${due[1]}` : ''].join(' '), draggable: canMove(r) ? 'true' : null, tabindex: '0', 'aria-label': recName(r),
+        onclick: (e) => { if (!e.target.closest('.dropdown')) openRecord(r); },
+        onkeydown: (e) => { if (e.key === 'Enter' && e.target === el) openRecord(r); },
+        ondragstart: (e) => { dragging = r; el.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(r.id)); },
+        ondragend: () => { dragging = null; el.classList.remove('dragging'); } },
+      h('div.kb-card-top', h('span.num', `${r.number}`), h('strong.kb-title', String(r.data[titleKey] || '(sin título)')), moveBtn),
+      h('div.kb-meta',
+        owner ? h('span', '👤 ', owner) : null,
+        r.center_code || r.center_name ? h('span', '🏢 ', r.center_code || r.center_name) : null,
+        due ? h('span.kb-due', { class: due[1] }, `${due[1] === 'over' ? '⚠ Vencido' : '⏰ Vence'} ${fmtDate(r.data[due[0].key])}`) : null,
+        st.allCo && r.company_name && r.company_id !== state.companyId ? h('span.chip.co-other', r.company_name) : null));
+      return el;
+    };
+    const column = (name, list, label = name) => {
+      const color = name ? choiceColor(f, name) : '#94a3b8';
+      const body = h('div.kb-col-body', list.length ? list.map(card) : h('div.kb-empty.muted.small', 'Sin registros'));
+      const col = h('section.kb-col', { style: { '--c': color }, 'aria-label': `${label}: ${list.length}` },
+        h('header.kb-col-head', h('span.kb-dot', { 'aria-hidden': 'true' }), h('strong', label), h('span.count', String(list.length))), body);
+      if (name !== null) {
+        col.addEventListener('dragover', (e) => { if (dragging && String(dragging.data[sf] || '') !== name) { e.preventDefault(); col.classList.add('over'); } });
+        col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+        col.addEventListener('drop', (e) => { e.preventDefault(); col.classList.remove('over'); if (dragging) move(dragging, name); });
+      }
+      return col;
+    };
+    clear(kbCard,
+      st.total > max ? h('p.kb-note.muted.small', `Se muestran ${max} de ${st.total} registros (los más recientes). Usa la búsqueda o los filtros para acotar.`) : null,
+      h('div.kb-board', cols.map((c) => column(c, rows.filter((r) => String(r.data[sf] || '') === c))),
+        orphan.length ? column(null, orphan, `Otros / sin ${f.label.toLowerCase()}`) : null),
+      P.edit ? h('p.muted.small.kb-help', 'Arrastra una tarjeta a otra columna (o usa ⇄) para cambiar su estado. Cada cambio queda en el historial.') : null);
+  }
+
   function drawTimeline() {
     const F = meta.fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
     const isNext = (f) => /proxim/.test(f.key);
@@ -1153,6 +1327,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       P.restore && selRows.some((r) => r.deleted_at) ? h('button.btn.sm.ok', { onclick: () => bulk('restore') }, '↩ Restaurar') : null,
       P.purge && selRows.some((r) => r.deleted_at) ? h('button.btn.sm.danger', { onclick: () => bulk('purge') }, '✕ Eliminar definitivamente') : null,
       P.edit && selRows.some((r) => !r.deleted_at) && bulkFields().length ? h('button.btn.sm.primary', { onclick: () => bulkSet() }, '✎ Cambiar un dato') : null,
+      P.edit && !meta.parent_app && selRows.some((r) => !r.deleted_at) && meta.centers.length > 1 ? h('button.btn.sm', { onclick: () => bulkCenter() }, '🏢 Cambiar de centro') : null,
       P.export ? h('button.btn.sm', { onclick: () => doExport('xlsx', false, ids) }, '⬇ Exportar selección') : null,
       h('button.btn.sm.ghost', { onclick: () => { st.selected.clear(); draw(); } }, 'Quitar selección'));
   }
@@ -1210,6 +1385,29 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           m.close();
           toast(`${r.ok} registro${r.ok === 1 ? '' : 's'} cambiado${r.ok === 1 ? '' : 's'}${r.same ? ` · ${r.same} ya lo tenía${r.same === 1 ? '' : 'n'}` : ''}${r.errors.length ? ` · ${r.errors.length} con error: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'error' : 'ok');
           st.selected.clear(); load();
+        } catch (e) { toastErr(e); }
+      } }, 'Cambiar')] });
+  }
+
+  // ----- pasar varios registros a otro centro -----
+  function bulkCenter() {
+    const ids = [...st.selected];
+    const sel = h('select', { id: 'bk-center' }, h('option', { value: '' }, '— Elige el centro —'),
+      meta.centers.map((c) => h('option', { value: c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`)),
+      meta.can_create_without_center ? h('option', { value: 'none' }, '(Sin centro)') : null);
+    const m = modal({ title: `🏢 Cambiar de centro ${ids.length} registro${ids.length > 1 ? 's' : ''}`, size: 'sm',
+      content: h('div.stack', h('div.field', h('label', { for: 'bk-center' }, 'Nuevo centro'), sel),
+        meta.app.transfers ? h('p.muted.small', '⚠ Esta aplicación usa traspasos: salvo el super administrador, hay que usar «Traspasar» para que el centro de destino lo acepte.') : null,
+        h('p.muted.small', 'Sus subapartados (documentos, revisiones…) pasan con ellos. Cada cambio queda en el historial.')),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+        if (!sel.value) return toast('Elige el centro', 'error');
+        const name = sel.selectedOptions[0].textContent;
+        if (!(await confirmDlg(`¿Pasar ${ids.length} registro${ids.length > 1 ? 's' : ''} a «${name}»?`, { ok: 'Cambiar' }))) return;
+        try {
+          const r = await api(`/apps/${key}/bulk`, { method: 'POST', body: { action: 'center', ids, center_id: sel.value === 'none' ? null : Number(sel.value) } });
+          m.close();
+          toast(`${r.ok} registro${r.ok === 1 ? '' : 's'} cambiado${r.ok === 1 ? '' : 's'} de centro${r.same ? ` · ${r.same} ya estaba${r.same === 1 ? '' : 'n'} allí` : ''}${r.errors.length ? ` · ${r.errors.length} con error: ${r.errors.slice(0, 3).join('; ')}` : ''}`, r.errors.length ? 'error' : 'ok');
+          st.selected.clear(); load(); onCountsChanged && onCountsChanged();
         } catch (e) { toastErr(e); }
       } }, 'Cambiar')] });
   }

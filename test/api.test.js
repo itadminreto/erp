@@ -2410,6 +2410,35 @@ test('tiempo real: mensajes y avisos al momento, adjuntos en el chat, enlaces #a
   await admin.call('PUT', '/admin/settings', { notify_email_offline: '1' });
 });
 
+test('estadísticas de una app (con los filtros del listado) y cambio de centro en bloque', async () => {
+  const co = { company: ids.company };
+  const mk = async (titulo, estado, center) => (await admin.call('POST', '/apps/recados/records', { center_id: center, data: { titulo, estado } }, co)).body;
+  const a = await mk('Estad A', 'Pendiente', ids.c1), b = await mk('Estad B', 'Hecho', ids.c1), c = await mk('Estad C', 'Pendiente', ids.c1);
+  const st = (q = '') => admin.call('GET', `/apps/recados/stats?q=Estad${q}`, undefined, co);
+  const s1 = (await st()).body;
+  assert.equal(s1.total, 3); assert.equal(s1.open, 2); assert.equal(s1.closed, 1);
+  assert.deepEqual(Object.fromEntries(s1.by_status.items.map((x) => [x.key, x.n])), { Pendiente: 2, Hecho: 1 });
+  assert.equal(s1.by_month.length, 12); assert.equal(s1.by_month.at(-1).n, 3, 'las altas de este mes');
+  assert.equal(s1.last30, 3);
+  assert.ok(s1.dims.some((d) => d.key === 'prioridad'));
+  assert.equal((await st('&state=open')).body.total, 2, 'respeta abiertos/cerrados');
+  // sin permiso de ver la app, nada
+  const k = client();
+  await admin.call('POST', '/admin/users', { name: 'Sin recados', email: 'sinrec@stats.test', password: 'sinrecados1', assignments: [] });
+  await k.login('sinrec@stats.test', 'sinrecados1');
+  assert.ok([403, 404].includes((await k.call('GET', '/apps/recados/stats')).status));
+  // cambio de centro en bloque (con sus subapartados); el que ya estaba allí cuenta como «sin cambio»
+  const r = await admin.call('POST', '/apps/recados/bulk', { action: 'center', ids: [a.id, b.id], center_id: ids.c2 }, co);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.ok, 2);
+  assert.equal((await admin.call('GET', `/apps/recados/records/${a.id}`, undefined, co)).body.center_id, ids.c2);
+  assert.equal((await admin.call('POST', '/apps/recados/bulk', { action: 'center', ids: [a.id, c.id], center_id: ids.c2 }, co)).body.same, 1);
+  assert.equal((await admin.call('POST', '/apps/recados/bulk', { action: 'center', ids: [a.id], center_id: 999999 }, co)).status, 400);
+  const hist = (await admin.call('GET', `/apps/recados/records/${a.id}/history`, undefined, co)).body;
+  assert.ok(JSON.stringify(hist).includes('Cambio de centro en bloque'), 'queda en el historial');
+  const s2 = (await st()).body;
+  assert.deepEqual(s2.by_center.map((x) => x.n), [3], "los tres, ahora en el mismo centro");
+});
+
 test('alta disponibilidad: réplica con clave de sincronización y almacén de copias separado', async () => {
   // --- principal: clave de sincronización
   assert.equal((await admin.call('GET', '/admin/ha')).body.source.active, false);

@@ -814,6 +814,75 @@ async function listQuery(req, q, needPerm = null) {
   return { where: where.join(' AND '), params, order };
 }
 
+/**
+ * Estadísticas de la app con los mismos filtros que el listado: totales, por estado, altas por mes (12 meses),
+ * por centro, por responsable y por el dato que se elija (?dim=<campo de lista>).
+ */
+const STAT_DIM_TYPES = ['select', 'user', 'group', 'center', 'lookup', 'checkbox'];
+router.get('/:appKey/stats', wrap(async (req, res) => {
+  const { where, params } = await listQuery(req, { ...req.query, trash: '' });
+  const from = 'FROM records r LEFT JOIN centers c ON c.id = r.center_id';
+  const one = async (extra = '1', p = []) => Number((await get(`SELECT COUNT(*) n ${from} WHERE ${where} AND ${extra}`, ...params, ...p)).n);
+  const out = { total: await one() };
+  const closed = closedValues(req.appDef);
+  const sf = req.appDef.status_field && req.fields.find((f) => f.key === req.appDef.status_field);
+  if (sf && closed.length) {
+    out.closed = await one(`COALESCE(${jv(sf.key)}, '') IN (${closed.map(() => '?').join(',')})`, closed);
+    out.open = out.total - out.closed;
+  }
+  const dueF = req.fields.filter((f) => f.type === 'date' && f.options.due_alert);
+  if (dueF.length) {
+    const notClosed = sf && closed.length ? ` AND COALESCE(${jv(sf.key)}, '') NOT IN (${closed.map(() => '?').join(',')})` : '';
+    out.overdue = await one(`(${dueF.map((f) => `${jv(f.key)} < CURDATE()`).join(' OR ')})${notClosed}`, notClosed ? closed : []);
+  }
+  out.last30 = await one('r.created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY');
+  const group = async (expr, limit = 12) => {
+    const rows = await all(`SELECT ${expr} k, COUNT(*) n ${from} WHERE ${where} GROUP BY k ORDER BY n DESC LIMIT 500`, ...params);
+    const list = rows.map((r) => ({ key: r.k == null || r.k === '' ? '' : String(r.k), n: Number(r.n) }));
+    if (list.length <= limit) return list;
+    const rest = list.slice(limit - 1).reduce((a, x) => a + x.n, 0);
+    return [...list.slice(0, limit - 1), { key: '__otros', n: rest }];
+  };
+  if (sf) {
+    const counts = Object.fromEntries((await group(jv(sf.key), 100)).map((x) => [x.key, x.n]));
+    const order = sf.type === 'select' ? (sf.options.choices || []) : [];
+    out.by_status = { label: sf.label, closed, items: [...order.filter((c) => counts[c]).map((c) => ({ key: c, n: counts[c] })),
+      ...Object.keys(counts).filter((k) => !order.includes(k)).map((k) => ({ key: k, n: counts[k] }))] };
+  }
+  // altas por mes, últimos 12 meses (incluido el actual), con los meses sin altas a 0
+  const months = []; const now = new Date();
+  for (let i = 11; i >= 0; i--) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
+  const mrows = await all(`SELECT DATE_FORMAT(r.created_at, '%Y-%m') k, COUNT(*) n ${from} WHERE ${where} AND r.created_at >= ? GROUP BY k`, ...params, `${months[0]}-01`);
+  const mc = Object.fromEntries(mrows.map((r) => [r.k, Number(r.n)]));
+  out.by_month = months.map((m) => ({ key: m, n: mc[m] || 0 }));
+  if (!req.parentApp) out.by_center = (await group("COALESCE(NULLIF(c.code, ''), c.name)")).map((x) => ({ ...x, key: x.key || '(sin centro)' }));
+  const userName = async (list) => {
+    const ids = list.map((x) => Number(x.key)).filter(Boolean);
+    const names = ids.length ? Object.fromEntries((await all(`SELECT id, name FROM users WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids)).map((u) => [String(u.id), u.name])) : {};
+    return list.map((x) => ({ ...x, key: x.key === '__otros' ? x.key : x.key ? (names[x.key] || `usuario ${x.key}`) : '(sin asignar)' }));
+  };
+  const of = req.appDef.owner_field && req.fields.find((f) => f.key === req.appDef.owner_field && f.type === 'user');
+  if (of) out.by_owner = { label: of.label, items: await userName(await group(jv(of.key))) };
+  // dato elegido
+  const dims = req.fields.filter((f) => STAT_DIM_TYPES.includes(f.type) && f.key !== (sf && sf.key) && f.key !== (of && of.key));
+  out.dims = dims.map((f) => ({ key: f.key, label: f.label }));
+  const df = dims.find((f) => f.key === req.query.dim) || dims[0];
+  if (df) {
+    let items = await group(jv(df.key));
+    if (df.type === 'user') items = await userName(items);
+    else if (df.type === 'group') {
+      const g = Object.fromEntries((await companyGroups(req.companyId)).map((x) => [String(x.id), x.name]));
+      items = items.map((x) => ({ ...x, key: x.key === '__otros' ? x.key : g[x.key] || (x.key ? `grupo ${x.key}` : '(vacío)') }));
+    } else if (df.type === 'center') {
+      const cs = Object.fromEntries((await companyCenters(req.companyId)).map((x) => [String(x.id), x.code || x.name]));
+      items = items.map((x) => ({ ...x, key: x.key === '__otros' ? x.key : cs[x.key] || (x.key ? `centro ${x.key}` : '(vacío)') }));
+    } else if (df.type === 'checkbox') items = items.map((x) => ({ ...x, key: x.key === 'true' ? 'Sí' : x.key === 'false' ? 'No' : x.key === '__otros' ? x.key : '(vacío)' }));
+    else items = items.map((x) => ({ ...x, key: x.key || '(vacío)' }));
+    out.by_dim = { key: df.key, label: df.label, items };
+  }
+  res.json(out);
+}));
+
 router.get('/:appKey/records', wrap(async (req, res) => {
   const { where, params, order } = await listQuery(req, req.query);
   const size = Math.min(Math.max(Number(req.query.size) || 50, 1), 1000);
@@ -1284,6 +1353,31 @@ router.post('/:appKey/bulk', wrap(async (req, res) => {
         checkGroups(req, data, rec.center_id, groups);
         const did = await tx(() => updateRecord(req, rec, rec.center_id, data, `Cambio en bloque: ${f.label}`));
         if (did) { changed++; await safeRules(req, 'update', await getRecord(req, id), data, before); } else same++;
+      } catch (e) { errors.push(`#${id}: ${e.message}`); }
+    }
+    return res.json({ ok: changed, same, errors });
+  }
+  if (action === 'center') { // pasar varios registros a otro centro (mismas comprobaciones que al editar uno)
+    if (req.parentApp) throw httpError(400, 'Los subapartados van siempre en el centro de su registro');
+    const raw = (req.body || {}).center_id;
+    const centerId = raw ? Number(raw) : null;
+    await checkCenter(req, centerId, 'edit');
+    const groups = await companyGroups(req.companyId);
+    let changed = 0, same = 0; const errors = [];
+    for (const id of ids.slice(0, 1000)) {
+      try {
+        const rec = await getRecord(req, id);
+        if (rec.deleted_at) throw new Error('está en la papelera');
+        if (!can(req.grants, 'edit', req.user, rec)) throw new Error('sin permiso de edición');
+        if (rec.center_id === centerId) { same++; continue; }
+        if (req.appDef.transfers && rec.center_id && !req.user.is_superadmin) throw new Error('con traspasos: el centro de destino tiene que aceptarlo («Traspasar»)');
+        const data = JSON.parse(rec.data);
+        checkGroups(req, data, centerId, groups); // un grupo de otra sede no puede quedarse
+        await tx(async () => {
+          await updateRecord(req, rec, centerId, data, 'Cambio de centro en bloque');
+          await run('UPDATE records SET center_id = ? WHERE parent_id = ?', centerId, rec.id);
+        });
+        changed++;
       } catch (e) { errors.push(`#${id}: ${e.message}`); }
     }
     return res.json({ ok: changed, same, errors });
