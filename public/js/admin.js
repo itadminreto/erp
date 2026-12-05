@@ -223,12 +223,13 @@ export async function renderRoles(root) {
   async function reload() { Object.assign(data, await api('/admin/roles')); draw(); }
   function draw() {
     clear(box, data.roles.map((r) => h('div.card.app-card', { style: { cursor: 'pointer' }, onclick: () => edit(r) },
-      h('div.top', h('h2', r.name), h('span.chip', `${r.permissions.filter((p) => p.can_view).length} apps`)),
+      h('div.top', h('h2', r.name), h('span.chip', `${r.permissions.filter((p) => p.can_view).length} apps`), r.is_center_admin ? h('span.chip', { title: 'Administrador de centro' }, '🔒') : null),
       h('p.muted.small', r.description || ''))));
   }
   function edit(r) {
     const name = h('input', { value: r ? r.name : '' });
     const desc = h('input', { value: r ? r.description || '' : '' });
+    const centerAdmin = h('input', { type: 'checkbox', checked: !!(r && r.is_center_admin) });
     const byApp = Object.fromEntries((r ? r.permissions : []).map((p) => [p.app_id, p]));
     const cbs = {};
     const table = h('table.perm-table', h('thead', h('tr', h('th', 'Aplicación'), cols.map((c) => h('th', { title: c }, PERM_LABELS[c.replace(/^can_/, '')] || c)))),
@@ -242,7 +243,9 @@ export async function renderRoles(root) {
         h('button.btn.sm', { onclick: () => apps.forEach((a) => cols.forEach((c) => { cbs[a.id][c].checked = c === 'only_own' ? false : fn(c); })) }, l)));
     const m = modal({
       title: r ? `Rol · ${r.name}` : 'Nuevo rol', size: 'lg',
-      content: h('div.stack', h('div.two-col', h('div.field', h('label', 'Nombre *'), name), h('div.field', h('label', 'Descripción'), desc)), presets,
+      content: h('div.stack', h('div.two-col', h('div.field', h('label', 'Nombre *'), name), h('div.field', h('label', 'Descripción'), desc)),
+        h('label.check', centerAdmin, h('span', h('strong', '🔒 Administrador de centro'), h('span.muted.small', ' — ve en «Seguridad» los usuarios de sus centros bloqueados por intentos fallidos y puede desbloquearlos'))),
+        presets,
         h('div.table-wrap', table),
         h('p.muted.small', '«Solo sus registros» limita ver/editar/borrar a los registros creados por el propio usuario. La visibilidad por centro se define en la asignación de cada usuario.')),
       footer: [r ? h('button.btn.danger', { onclick: async () => { if (await confirmDlg('¿Enviar el rol a la papelera? Los usuarios con este rol perderán esos permisos.', { danger: true })) { await api(`/admin/roles/${r.id}`, { method: 'DELETE' }); m.close(); reload(); } } }, '🗑️ Papelera') : null,
@@ -250,8 +253,9 @@ export async function renderRoles(root) {
         h('button.btn.primary', { onclick: async () => {
           const permissions = apps.map((a) => ({ app_id: a.id, ...Object.fromEntries(cols.map((c) => [c, cbs[a.id][c].checked])) }));
           try {
-            if (r) await api(`/admin/roles/${r.id}`, { method: 'PUT', body: { name: name.value, description: desc.value, permissions } });
-            else await api('/admin/roles', { method: 'POST', body: { name: name.value, description: desc.value, permissions } });
+            const body = { name: name.value, description: desc.value, permissions, is_center_admin: centerAdmin.checked };
+            if (r) await api(`/admin/roles/${r.id}`, { method: 'PUT', body });
+            else await api('/admin/roles', { method: 'POST', body });
             toast('Rol guardado', 'ok'); m.close(); reload();
           } catch (e) { toastErr(e); }
         } }, 'Guardar')],

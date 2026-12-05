@@ -1,8 +1,9 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce, dropdown } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
+import { renderSecurity } from './security.js';
 import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
@@ -52,7 +53,7 @@ function renderLogin() {
       const useExt = !extBox.hidden && extOn.checked && ext.value.trim();
       if (!extBox.hidden && extOn.checked && !/^[A-Za-z0-9_-]{1,20}$/.test(ext.value.trim())) { err.textContent = 'Escribe tu extensión (números, sin espacios) o desmarca la casilla'; err.hidden = false; btn.disabled = false; ext.focus(); return; }
       try { localStorage.setItem('loginExtOn', extOn.checked ? '1' : '0'); if (useExt) localStorage.setItem('loginExt', ext.value.trim()); } catch { /* nada */ }
-      try { await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } }); document.body.classList.remove('center-page'); location.hash = '#/'; boot(); }
+      try { await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } }); document.body.classList.remove('center-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); }
       catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     },
   }, h('h1.brand', { style: { padding: 0 } }, h('div.logo', 'G'), 'Gestión de Aplicaciones'),
@@ -70,6 +71,7 @@ function changeExtension() {
       const r = await api('/me/extension', { method: 'PUT', body: { extension: val } });
       state.me.extension = r.extension; try { if (r.extension) localStorage.setItem('loginExt', r.extension); } catch { /* nada */ }
       toast(r.extension ? `Llamarás desde la extensión ${r.extension}` : 'Sin extensión: los teléfonos se abren en el ordenador', 'ok'); m.close(); buildShell(); route();
+      if (r.extension) extNotice();
     } catch (e) { toastErr(e); }
   };
   const m = modal({ title: '📞 Mi extensión', size: 'sm',
@@ -77,6 +79,14 @@ function changeExtension() {
       h('div.help', 'Al pulsar un teléfono, sonará esta extensión y, al descolgar, se marcará el número. Vale para esta sesión.'))),
     footer: [state.me.extension ? h('button.btn.ghost', { onclick: () => save('') }, 'Quitar') : null, h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
       h('button.btn.primary', { onclick: () => save(ext.value.trim()) }, 'Guardar')] });
+}
+
+/** Al poner la extensión: solo funciona dentro de la red de la empresa (o con su VPN). */
+function extNotice() {
+  return noticeOnce('aviso-extension', h('div.stack', { style: { gap: '8px' } },
+    h('p', 'La extensión solo funciona si estás conectado a una red de la empresa (en la oficina o con la VPN de la empresa).'),
+    h('p.muted.small', 'Desde casa o desde el móvil sin VPN, la centralita no puede hacer sonar tu teléfono: los números se abrirán en este dispositivo.')),
+  { title: '📞 Extensión de la centralita' });
 }
 
 /**
@@ -91,6 +101,8 @@ document.addEventListener('click', async (e) => {
   const number = decodeURIComponent(a.getAttribute('href').slice(4));
   if (!state.me.extension) { toast('Indica tu extensión (abajo, «📞 Extensión») para llamar con la centralita', 'error'); changeExtension(); return; }
   if (calling) return;
+  // confirmación antes de llamar (con «No volver a mostrar»)
+  if (!(await confirmOnce('confirmar-llamada', `¿Llamar a ${number}? Sonará tu extensión ${state.me.extension} y, al descolgar, se marcará el número.`, { title: '📞 Llamar', ok: 'Llamar' }))) return;
   calling = true;
   try {
     const r = await api('/call', { method: 'POST', body: { number } });
@@ -122,6 +134,7 @@ function buildShell() {
     { node: card }, '-',
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
     '-',
     { label: '⎋ Cerrar sesión', onclick: async () => { await api('/logout', { method: 'POST' }); location.reload(); } },
@@ -188,7 +201,8 @@ function drawNav() {
     link('#/avisos', '🔔', 'Avisos', ((state.notif ? state.notif.unread : 0) + (state.transfers ? state.transfers.incoming.length : 0)) || null),
     state.apps.length ? h('div.section', { role: 'heading', 'aria-level': '2' }, 'Aplicaciones') : null,
     state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count, a.color)),
-    state.me.is_superadmin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Super admin'),
+    !state.me.is_superadmin && state.me.center_admin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administración'), link('#/seguridad', '🔒', 'Seguridad')] : null,
+    state.me.is_superadmin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Super admin'), link('#/seguridad', '🔒', 'Seguridad'),
       link('#/admin/companies', '🏢', 'Empresas'), link('#/admin/centers', '📍', 'Centros'), link('#/admin/groups', '🧑‍🤝‍🧑', 'Grupos de trabajo'), link('#/admin/users', '👥', 'Usuarios'),
       link('#/admin/roles', '🛡️', 'Roles y políticas'), link('#/admin/apps', '🧩', 'Apps y campos'), link('#/admin/catalog', '📚', 'Listas maestras'), link('#/admin/audit', '🕘', 'Auditoría'), link('#/admin/settings', '⚙️', 'Ajustes')] : null);
 }
@@ -216,6 +230,7 @@ async function routeInner() {
     }
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
+    if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };

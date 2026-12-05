@@ -397,6 +397,24 @@ async function init() {
   // Autenticación por usuario: '' = según Ajustes (RADIUS si está activado), 'local' = siempre contraseña del ERP
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_method VARCHAR(10) NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS radius_username VARCHAR(200) NULL');
+  // Seguridad: bloqueos por intentos fallidos (usuario o IP), visibles y desbloqueables
+  await pool.query(`CREATE TABLE IF NOT EXISTS security_blocks (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    kind VARCHAR(10) NOT NULL,
+    target VARCHAR(190) NOT NULL,
+    user_id INT NULL,
+    failures INT NOT NULL DEFAULT 0,
+    window_start DATETIME NOT NULL,
+    blocked_until DATETIME NULL,
+    blocked_at DATETIME NULL,
+    last_at DATETIME NOT NULL,
+    last_ip VARCHAR(64) NULL,
+    last_ident VARCHAR(200) NULL,
+    UNIQUE KEY uq_sec_block (kind, target),
+    KEY idx_sec_user (user_id)
+  )`);
+  // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
+  await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');
   // Modo accesible (lector de pantalla) solo para los usuarios marcados
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_accessible TINYINT(1) NOT NULL DEFAULT 0 AFTER is_superadmin');
   // Permiso propio «Enviar por correo»: al crearlo se concede a todos los roles que pueden ver la app

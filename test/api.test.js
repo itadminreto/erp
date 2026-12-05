@@ -1954,6 +1954,46 @@ test('calendario: datos que se ven en cada trabajo, por aplicación', async () =
   assert.equal((await admin.call('GET', '/apps/recados')).body.app.calendar_fields, null, 'vacío = columnas de la lista');
 });
 
+test('seguridad: bloqueo por intentos fallidos; el admin de centro desbloquea a los suyos y el super admin a todos', async () => {
+  await db.run('DELETE FROM security_blocks');
+  const role = (await admin.call('POST', '/admin/roles', { name: 'Admin de centro', is_center_admin: true, permissions: [] })).body;
+  const plain = (await admin.call('POST', '/admin/roles', { name: 'Sin admin', permissions: [] })).body;
+  const mkU = (email, center, roleId) => admin.call('POST', '/admin/users', { name: email.split('@')[0], email, password: 'clave-buena-1', must_change_password: false, assignments: [{ company_id: ids.company, center_id: center, role_id: roleId }] });
+  await mkU('jefe1@test.com', ids.c1, role.id); await mkU('emp1@test.com', ids.c1, plain.id); await mkU('emp2@test.com', ids.c2, plain.id);
+  const bad = (email) => client().login(email, 'mal');
+  for (let i = 0; i < 8; i++) assert.equal((await bad('emp1@test.com')).status, 401);
+  const blk = await client().login('emp1@test.com', 'clave-buena-1');
+  assert.equal(blk.status, 429, 'bloqueado aunque la contraseña sea buena'); assert.match(blk.body.error, /Usuario bloqueado/);
+  for (let i = 0; i < 8; i++) await bad('emp2@test.com');
+  // el admin de centro ve solo a los de su centro
+  const jefe = client(); assert.equal((await jefe.login('jefe1@test.com', 'clave-buena-1')).status, 200);
+  assert.equal((await jefe.call('GET', '/me')).body.center_admin, true);
+  const lj = (await jefe.call('GET', '/security/blocks')).body.rows;
+  assert.deepEqual(lj.filter((r) => r.blocked).map((r) => r.user_email), ['emp1@test.com']);
+  assert.ok(!lj.some((r) => r.kind === 'ip'), 'no ve las IP');
+  const la = (await admin.call('GET', '/security/blocks')).body.rows;
+  const b2 = la.find((r) => r.user_email === 'emp2@test.com' && r.blocked);
+  assert.ok(b2);
+  assert.equal((await jefe.call('POST', `/security/blocks/${b2.id}/unblock`)).status, 403, 'no es de su centro');
+  assert.equal((await jefe.call('POST', `/security/blocks/${lj[0].id}/unblock`)).status, 200);
+  assert.equal((await client().login('emp1@test.com', 'clave-buena-1')).status, 200, 'desbloqueado');
+  assert.equal((await admin.call('POST', `/security/blocks/${b2.id}/unblock`)).status, 200);
+  assert.equal((await client().login('emp2@test.com', 'clave-buena-1')).status, 200);
+  const emp = client(); await emp.login('emp1@test.com', 'clave-buena-1');
+  assert.equal((await emp.call('GET', '/security/blocks')).status, 403, 'un usuario normal no entra');
+  // la IP: 20 fallos (cualquier usuario) la bloquean; el super admin la desbloquea
+  await db.run('DELETE FROM security_blocks');
+  for (let i = 0; i < 20; i++) await bad(`nadie${i}@test.com`);
+  const ipb = await client().login('emp1@test.com', 'clave-buena-1');
+  assert.equal(ipb.status, 429); assert.match(ipb.body.error, /esta conexión/);
+  const ipRow = (await admin.call('GET', '/security/blocks')).body.rows.find((r) => r.kind === 'ip' && r.blocked);
+  assert.ok(ipRow, 'el super admin ve las IP bloqueadas');
+  assert.equal((await admin.call('POST', `/security/blocks/${ipRow.id}/unblock`)).status, 200);
+  assert.equal((await client().login('emp1@test.com', 'clave-buena-1')).status, 200);
+  assert.ok((await admin.call('GET', '/admin/audit?q=desbloquead')).status === 200);
+  await db.run('DELETE FROM security_blocks');
+});
+
 // (al final: sustituye los datos de la base de pruebas)
 test('llevar a otro servidor: directo con código y por archivo con clave; estructura o todos los datos', async () => {
   const zlib = require('zlib');

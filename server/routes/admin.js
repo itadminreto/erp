@@ -323,6 +323,11 @@ async function saveRole(req, before) {
     if (before) await run('UPDATE roles SET name = COALESCE(?, name), description = COALESCE(?, description) WHERE id = ?', b.name ?? null, b.description ?? null, id);
     else id = Number((await run('INSERT INTO roles (name, description) VALUES (?,?)', b.name, b.description || '')).lastInsertRowid);
     const changes = before ? diff(pick(before, ['name', 'description']), pick(b, ['name', 'description'])) : [{ field: 'name', from: '', to: b.name }];
+    // administrador de centro: ve y desbloquea a los usuarios de sus centros (Seguridad)
+    if ('is_center_admin' in b) {
+      await run('UPDATE roles SET is_center_admin = ? WHERE id = ?', bool(b.is_center_admin), id);
+      if (bool(before && before.is_center_admin) !== bool(b.is_center_admin)) changes.push({ field: 'is_center_admin', from: before && before.is_center_admin ? 'sí' : 'no', to: bool(b.is_center_admin) ? 'sí' : 'no' });
+    }
     if (Array.isArray(b.permissions)) {
       const cols = [...PERMS.map((p) => 'can_' + p), 'only_own'];
       const prev = Object.fromEntries((await all('SELECT * FROM role_permissions WHERE role_id = ?', id)).map((p) => [p.app_id, p]));

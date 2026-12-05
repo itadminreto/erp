@@ -95,6 +95,40 @@ export function confirmDlg(message, { ok = 'Aceptar', danger = false, title = 'C
   });
 }
 
+/** «No volver a mostrar»: se recuerda por usuario en este navegador. */
+const hideKey = (key) => `ocultar:${(state.me && state.me.id) || 0}:${key}`;
+export function isHidden(key) { try { return localStorage.getItem(hideKey(key)) === '1'; } catch { return false; } }
+export function unhideAll() { try { Object.keys(localStorage).filter((k) => k.startsWith(`ocultar:${(state.me && state.me.id) || 0}:`)).forEach((k) => localStorage.removeItem(k)); } catch { /* nada */ } }
+function hideBox() { const cb = h('input', { type: 'checkbox' }); return { cb, el: h('label.check.small', cb, 'No volver a mostrar') }; }
+const remember = (key, cb) => { if (cb.checked) try { localStorage.setItem(hideKey(key), '1'); } catch { /* nada */ } };
+
+/** Confirmación con «No volver a mostrar» (si se marcó, se da por aceptada sin preguntar). */
+export function confirmOnce(key, message, { ok = 'Aceptar', title = 'Confirmar', cancel = 'Cancelar' } = {}) {
+  if (isHidden(key)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const hb = hideBox();
+    const m = modal({
+      title, size: 'sm', content: h('div.stack', { style: { gap: '10px' } }, message instanceof Node ? message : h('p', message), hb.el),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, cancel),
+        h('button.btn.primary', { onclick: () => { done = true; remember(key, hb.cb); m.close(); } }, ok)],
+      onClose: () => resolve(done),
+    });
+  });
+}
+/** Aviso informativo con «No volver a mostrar». */
+export function noticeOnce(key, message, { title = 'Aviso', ok = 'Entendido' } = {}) {
+  if (isHidden(key)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const hb = hideBox();
+    const m = modal({
+      title, size: 'sm', content: h('div.stack', { style: { gap: '10px' } }, message instanceof Node ? message : h('p', message), hb.el),
+      footer: [h('div.spacer'), h('button.btn.primary', { onclick: () => { remember(key, hb.cb); m.close(); } }, ok)],
+      onClose: () => { remember(key, hb.cb); resolve(); },
+    });
+  });
+}
+
 /**
  * Formulario en ventana. Tipos: text, textarea, select (options), multiselect (options), checkbox, number, decimal,
  * date, datetime, email, phone, url, color, iban. Con más de 7 campos se reparte en dos columnas.

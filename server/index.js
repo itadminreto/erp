@@ -45,24 +45,30 @@ app.use('/api', (req, res, next) => {
 app.get('/api/health', wrap(async (req, res) => { await get('SELECT 1 ok'); res.json({ ok: true }); }));
 
 // ---------- autenticación ----------
-const attempts = new Map();
+const security = require('./security');
 // opciones de la pantalla de acceso (sin sesión): si hay centralita, se puede indicar la extensión
 app.get('/api/login-options', wrap(async (req, res) => { res.json({ ami: (await require('./ami').amiConfig()).enabled }); }));
 app.post('/api/login', wrap(async (req, res) => {
   const { email = '', password = '' } = req.body || {};
   const ident = String(email).trim();
-  const k = `${req.ip}|${ident.toLowerCase()}`;
-  const a = attempts.get(k) || { n: 0, t: Date.now() };
-  if (a.n >= 8 && Date.now() - a.t < 10 * 60e3) throw httpError(429, 'Demasiados intentos. Espera unos minutos.');
-  const failed = async (detail) => {
-    attempts.set(k, { n: a.n + 1, t: a.n === 0 ? Date.now() : a.t });
-    await audit(req, { entity: 'auth', action: 'login_failed', summary: `Acceso fallido: ${ident}${detail ? ` (${detail})` : ''}` });
-    throw httpError(401, 'Usuario o contraseña incorrectos');
-  };
+  const ip = security.ipOf(req);
   const rcfg = await radius.radiusConfig();
   // se entra con el email o, si RADIUS está activo, también con el usuario RADIUS
   let u = await get('SELECT * FROM users WHERE email = ? AND deleted_at IS NULL', ident);
   if (!u && rcfg.enabled && ident) u = await get('SELECT * FROM users WHERE radius_username = ? AND deleted_at IS NULL', ident);
+  // bloqueado por intentos fallidos (el usuario desde cualquier sitio, o esta IP): se ve y se desbloquea en «Seguridad»
+  const bl = await security.blocked(ip, u && u.id);
+  if (bl) {
+    const hm = new Date(String(bl.until).replace(' ', 'T') + (String(bl.until).includes('Z') ? '' : 'Z')).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+    throw httpError(429, bl.kind === 'user' ? `Usuario bloqueado por demasiados intentos fallidos hasta las ${hm}. Pide a tu administrador que te desbloquee.`
+      : `Demasiados intentos fallidos desde esta conexión: bloqueada hasta las ${hm}. Pide al administrador que la desbloquee.`);
+  }
+  const failed = async (detail) => {
+    const now = await security.failure(ip, u, ident);
+    await audit(req, { entity: 'auth', action: 'login_failed', summary: `Acceso fallido: ${ident}${detail ? ` (${detail})` : ''}` });
+    for (const b of now) await audit(req, { entity: 'auth', entityId: b.kind === 'user' ? u.id : null, action: 'blocked', summary: b.kind === 'user' ? `Usuario bloqueado ${b.minutes} min por intentos fallidos: ${ident}` : `IP ${ip} bloqueada ${b.minutes} min por intentos fallidos` });
+    throw httpError(401, 'Usuario o contraseña incorrectos');
+  };
   if (!u || !u.active || !password) await failed(u && !u.active ? 'usuario desactivado' : '');
   let ok = false, via = 'local';
   if (u.is_superadmin && verify(password, u.password_hash)) ok = true; // el super admin siempre puede entrar en local (emergencia)
@@ -82,7 +88,7 @@ app.post('/api/login', wrap(async (req, res) => {
     }
   } else ok = verify(password, u.password_hash);
   if (!ok) await failed();
-  attempts.delete(k);
+  await security.success(ip, u.id);
   // extensión indicada al entrar: tiene que existir en la centralita
   const ext = String((req.body || {}).extension || '').trim();
   if (ext) await checkExtension(ext);
@@ -103,6 +109,7 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       return { must_change_password: !!u.must_change_password && !managed, password_managed: managed ? 'radius' : '' };
     })()),
     accessible: !!u.is_accessible,
+    center_admin: !u.is_superadmin && (await security.centerAdminScope(u)).length > 0,
     extension: u.session_extension || '', ami: (await require('./ami').amiConfig()).enabled,
     roles: u.is_superadmin ? ['Super administrador'] : (await all(`SELECT DISTINCT r.name FROM user_assignments a JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
@@ -121,6 +128,22 @@ app.put('/api/me', requireAuth, wrap(async (req, res) => {
     await run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hash(new_password), req.user.id);
     await audit(req, { entity: 'users', entityId: req.user.id, action: 'password', summary: 'Cambio de contraseña propia' });
   }
+  res.json({ ok: true });
+}));
+
+// ---------- seguridad: bloqueos por intentos fallidos (super admin: todos; administrador de centro: los de sus centros) ----------
+const requireSecurity = (req, res, next) => {
+  if (req.user.is_superadmin) return next();
+  security.centerAdminScope(req.user).then((sc) => (sc.length ? next() : res.status(403).json({ error: 'Solo administradores' })), (e) => fail(res, e));
+};
+app.get('/api/security/blocks', requireAuth, requireSecurity, wrap(async (req, res) => {
+  res.json({ rows: await security.list(req.user), rules: security.RULES, super: !!req.user.is_superadmin });
+}));
+app.post('/api/security/blocks/:id/unblock', requireAuth, requireSecurity, wrap(async (req, res) => {
+  const r = await security.unblock(req.user, req.params.id);
+  if (r === null) throw httpError(404, 'Ya no está bloqueado');
+  if (r === false) throw httpError(403, 'Solo puedes desbloquear a los usuarios de tus centros');
+  await audit(req, { entity: 'auth', entityId: r.user_id, action: 'unblock', summary: r.kind === 'user' ? `Usuario desbloqueado: ${r.user_name || r.last_ident}` : `IP desbloqueada: ${r.target}` });
   res.json({ ok: true });
 }));
 
