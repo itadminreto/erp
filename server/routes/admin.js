@@ -1024,6 +1024,71 @@ router.post('/settings/test-mail', wrap(async (req, res) => {
 
 // ---------- copias de seguridad ----------
 router.get('/backups', wrap(async (req, res) => res.json({ dir: backup.BACKUP_DIR, list: backup.listBackups() })));
+
+// ---------- alta disponibilidad: almacén de copias y réplica en otro servidor ----------
+const ha = require('../ha');
+router.get('/ha', wrap(async (req, res) => {
+  res.json({ backup_store: await ha.backupStoreConfig(), source: await ha.sourceView(), replica: await ha.replicaView(), intervals: ha.INTERVALS });
+}));
+router.put('/ha/backup-store', wrap(async (req, res) => {
+  const b = req.body || {};
+  const before = await ha.backupStoreConfig();
+  const r = await ha.saveBackupStoreConfig({ store_id: b.store_id, keep_days: b.keep_days, files: b.files });
+  await audit(req, { entity: 'backup', action: 'update', summary: r.store_id ? `Almacén de copias: ${r.store_name} (${r.keep_days} días${r.files ? ', con los archivos' : ''})` : 'Sin almacén de copias',
+    changes: [{ field: 'almacén de copias', from: before.store_name || '—', to: r.store_name || '—' }] });
+  if (r.store_id && r.store_id !== before.store_id) ha.syncOffsite();
+  res.json(r);
+}));
+router.post('/ha/backup-store/run', wrap(async (req, res) => {
+  if (!(await ha.backupStoreConfig()).store_id) throw httpError(400, 'Elige primero un almacén de copias');
+  const p = ha.syncOffsite();
+  if (req.query.wait === '1') return res.json(await p);
+  res.json({ started: true });
+}));
+router.get('/ha/backup-store/copies', wrap(async (req, res) => res.json(await ha.listOffsite())));
+router.post('/ha/backup-store/copies/:name/fetch', wrap(async (req, res) => {
+  const name = await ha.fetchOffsite(req.params.name);
+  await audit(req, { entity: 'backup', action: 'import', summary: `Copia traída del almacén de copias: ${req.params.name}` });
+  res.json({ name });
+}));
+router.post('/ha/source', wrap(async (req, res) => {
+  const r = await ha.createSourceKey(req.user, { allow_ips: (req.body || {}).allow_ips || '' });
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Réplica: nueva clave de sincronización en el principal' });
+  res.json({ ...r, source: await ha.sourceView() });
+}));
+router.put('/ha/source', wrap(async (req, res) => res.json(await ha.updateSource(req.body || {}))));
+router.delete('/ha/source', wrap(async (req, res) => {
+  await ha.revokeSource();
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Réplica: clave de sincronización anulada (ninguna réplica puede traerse los datos)' });
+  res.json({ ok: true });
+}));
+router.put('/ha/replica', wrap(async (req, res) => {
+  const b = req.body || {};
+  const r = await ha.configureReplica({ url: b.url, key: b.key, interval: b.interval, enabled: b.enabled !== false });
+  await audit(req, { entity: 'backup', action: 'update', summary: `Réplica: este servidor copia del principal ${r.url} cada ${r.interval} min` });
+  res.json(r);
+}));
+router.post('/ha/replica/run', wrap(async (req, res) => {
+  if (!(await ha.replicaCfg())) throw httpError(400, 'Este servidor no es réplica');
+  const p = ha.syncNow();
+  if (req.query.wait === '1') return res.json(await p);
+  res.json({ started: true });
+}));
+router.post('/ha/replica/promote', wrap(async (req, res) => {
+  const r = await ha.setReplicaEnabled(false);
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Réplica: este servidor pasa a principal (deja de copiar del otro)' });
+  res.json(r);
+}));
+router.post('/ha/replica/resume', wrap(async (req, res) => {
+  const r = await ha.setReplicaEnabled(true);
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Réplica: vuelve a copiar del principal' });
+  res.json(r);
+}));
+router.delete('/ha/replica', wrap(async (req, res) => {
+  await ha.removeReplica();
+  await audit(req, { entity: 'backup', action: 'update', summary: 'Réplica: configuración quitada' });
+  res.json({ ok: true });
+}));
 router.post('/backups', wrap(async (req, res) => {
   const b = await backup.createBackup('manual');
   await audit(req, { entity: 'backup', action: 'backup', summary: `Copia de seguridad creada: ${b.name}` });

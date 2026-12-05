@@ -2330,3 +2330,59 @@ test('comunicaciones: chat interno con permisos por rol (alcance, a qué roles),
   assert.equal((await k1.c.call('GET', `/chat/conversations/${d1.body.id}/messages`)).status, 200);
   for (const r of [editor, consulta]) await admin.call('PUT', `/admin/roles/${r.id}`, { chat_enabled: true, chat_scope: 'company', chat_roles: [] });
 });
+
+test('alta disponibilidad: réplica con clave de sincronización y almacén de copias separado', async () => {
+  // --- principal: clave de sincronización
+  assert.equal((await admin.call('GET', '/admin/ha')).body.source.active, false);
+  const k = await admin.call('POST', '/admin/ha/source', {});
+  assert.match(k.body.key, /^erpsync_/);
+  const raw = (key) => fetch(`${base}/api/sync/info`, { headers: key ? { 'X-Sync-Key': key } : {} });
+  assert.equal((await raw('erpsync_mala_mala_mala_mala_mala')).status, 403);
+  const info = await raw(k.body.key);
+  assert.equal(info.status, 200); assert.ok((await info.json()).app_version);
+  // --- réplica (en la prueba, el mismo servidor se copia a sí mismo)
+  assert.equal((await admin.call('PUT', '/admin/ha/replica', { url: base, key: 'erpsync_otra_clave_que_no_vale_nada', interval: 15 })).status, 403);
+  assert.equal((await admin.call('PUT', '/admin/ha/replica', { url: base, key: k.body.key, interval: 7 })).status, 400);
+  const rp = await admin.call('PUT', '/admin/ha/replica', { url: base, key: k.body.key, interval: 15 });
+  assert.equal(rp.status, 200, JSON.stringify(rp.body)); assert.equal(rp.body.enabled, true);
+  assert.ok((await admin.call('GET', '/me')).body.replica, 'se avisa de que es una réplica');
+  await admin.call('PUT', '/admin/settings', { public_url: 'https://replica.local' });
+  const mark = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Antes de sincronizar', estado: 'Pendiente' } }, { company: ids.company });
+  assert.equal(mark.status, 201, JSON.stringify(mark.body));
+  const run1 = await admin.call('POST', '/admin/ha/replica/run?wait=1');
+  assert.equal(run1.status, 200); assert.equal(run1.body.ok, true, JSON.stringify(run1.body)); assert.ok(run1.body.rows > 0);
+  // la sesión sigue abierta, los ajustes propios de la réplica se conservan y la clave del principal no se copia
+  const st = (await admin.call('GET', '/admin/ha')).body;
+  assert.equal(st.replica.configured, true); assert.equal(st.replica.last.ok, true); assert.ok(st.replica.last_ok_at);
+  assert.equal(st.source.active, false, 'la réplica no se queda con la clave del principal');
+  assert.equal((await admin.call('GET', '/admin/settings')).body.public_url, 'https://replica.local');
+  const after = await admin.call('GET', `/apps/recados/records/${mark.body.id}`, undefined, { company: mark.body.company_id }); assert.equal(after.status, 200, JSON.stringify([after.body, mark.body.company_id, await db.get('SELECT id, company_id, deleted_at FROM records WHERE id = ?', mark.body.id)]));
+  // pasar a principal: deja de copiar
+  const pr = await admin.call('POST', '/admin/ha/replica/promote');
+  assert.equal(pr.body.enabled, false); assert.ok(pr.body.promoted_at);
+  assert.equal((await admin.call('GET', '/me')).body.replica, null);
+  assert.equal((await admin.call('DELETE', '/admin/ha/replica')).status, 200);
+  // --- almacén de copias (aquí, una carpeta local distinta de la de los datos)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-copias-'));
+  const store = await admin.call('POST', '/admin/storage', { name: 'Copias NAS', type: 'local', config: { path: dir } });
+  assert.equal(store.status, 201, JSON.stringify(store.body));
+  assert.equal((await admin.call('PUT', '/admin/ha/backup-store', { store_id: 999999 })).status, 400);
+  assert.equal((await admin.call('PUT', '/admin/ha/backup-store', { keep_days: 0 })).status, 400);
+  const cfg = await admin.call('PUT', '/admin/ha/backup-store', { store_id: store.body.id, keep_days: 10, files: true });
+  assert.equal(cfg.body.store_id, store.body.id); assert.equal(cfg.body.keep_days, 10);
+  const bk = (await admin.call('POST', '/admin/backups')).body;
+  const r = await admin.call('POST', '/admin/ha/backup-store/run?wait=1');
+  assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  assert.ok(fs.existsSync(path.join(dir, 'copias', bk.name)), 'la copia está en el almacén de copias');
+  const nBlobs = Number((await db.get('SELECT COUNT(*) n FROM blobs b JOIN stores s ON s.id = b.store_id WHERE b.store_id <> ?', store.body.id)).n);
+  assert.equal(Number((await db.get('SELECT COUNT(*) n FROM blob_copies WHERE store_id = ?', store.body.id)).n), nBlobs, JSON.stringify(r.body));
+  const copies = (await admin.call('GET', '/admin/ha/backup-store/copies')).body;
+  assert.ok(copies.some((c) => c.name === bk.name && c.here));
+  // si se pierde en este servidor, se trae del almacén de copias
+  assert.equal((await admin.call('DELETE', `/admin/backups/${bk.name}`)).status, 200);
+  const f = await admin.call('POST', `/admin/ha/backup-store/copies/${bk.name}/fetch`);
+  assert.equal(f.status, 200);
+  assert.ok((await admin.call('GET', '/admin/backups')).body.list.some((b) => b.name === f.body.name));
+  await admin.call('PUT', '/admin/ha/backup-store', { store_id: null });
+  fs.rmSync(dir, { recursive: true, force: true });
+});

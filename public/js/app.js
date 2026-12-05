@@ -1,5 +1,5 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
@@ -169,7 +169,12 @@ function buildShell() {
   sidebar.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shell.classList.contains('nav-open')) { shell.classList.remove('nav-open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.focus(); } });
   const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name));
   const skip = h('a.skip-link', { href: '#main', onclick: (e) => { e.preventDefault(); content.focus(); } }, 'Saltar al contenido');
-  shell = h('div.shell', sidebar, h('div.backdrop', { onclick: () => shell.classList.remove('nav-open') }), h('div.main', topbar, content));
+  // servidor réplica: aviso fijo de que lo que se cambie aquí se pierde en la próxima sincronización
+  const rp = state.me.replica;
+  const replicaBar = rp ? h('div.replica-bar', { role: 'note' }, '🛟 ', h('strong', 'Servidor de réplica (reserva).'),
+    ` Lo que cambies aquí se perderá en la próxima sincronización${rp.last_ok_at ? ` · copia del principal de ${fmtDateTime(rp.last_ok_at)}` : ''}.`,
+    state.me.is_superadmin ? [' ', h('a', { href: '#/admin/settings' }, 'Alta disponibilidad')] : null) : null;
+  shell = h('div.shell', sidebar, h('div.backdrop', { onclick: () => shell.classList.remove('nav-open') }), h('div.main', topbar, replicaBar, content));
   setCollapsed(collapsed);
   clear(root, state.me.accessible ? skip : null, shell);
 }

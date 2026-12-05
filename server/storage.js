@@ -133,6 +133,24 @@ function folderDriver(root, { mounted = false, storeId } = {}) {
     async get(hash) { await ready(); return fsp.readFile(full(hash)); },
     async del(hash) { await ready(); await fsp.unlink(full(hash)).catch((e) => { if (e.code !== 'ENOENT') throw e; }); },
     async has(hash) { try { await fsp.access(full(hash)); return true; } catch { return false; } },
+    // archivos con nombre (copias de seguridad): name = 'copias/erp_….json.gz'
+    async putNamed(name, localFile) {
+      await ready();
+      const f = path.join(root, name);
+      await fsp.mkdir(path.dirname(f), { recursive: true });
+      const tmp = `${f}.${process.pid}.tmp`;
+      await fsp.copyFile(localFile, tmp); await fsp.chmod(tmp, 0o600).catch(() => {}); await fsp.rename(tmp, f);
+    },
+    async listNamed(dir) {
+      await ready();
+      const d = path.join(root, dir);
+      let names; try { names = await fsp.readdir(d); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+      const out = [];
+      for (const n of names) { try { const st = await fsp.stat(path.join(d, n)); if (st.isFile()) out.push({ name: n, size: st.size, mtime: st.mtime.toISOString() }); } catch { /* nada */ } }
+      return out;
+    },
+    async delNamed(name) { await ready(); await fsp.unlink(path.join(root, name)).catch((e) => { if (e.code !== 'ENOENT') throw e; }); },
+    async getNamed(name, localFile) { await ready(); await fsp.copyFile(path.join(root, name), localFile); },
     async test() {
       if (mounted) {
         try { await fsp.access(path.join(root, MARKER)); } catch {
@@ -198,6 +216,20 @@ function sftpDriver(c) {
     get: (hash) => sc.op((cl) => cl.get(full(hash))).catch((e) => { throw notFound(e) ? Object.assign(e, { code: 'ENOENT' }) : e; }),
     del: (hash) => sc.op((cl) => cl.delete(full(hash)).catch((e) => { if (!notFound(e)) throw e; })),
     has: (hash) => sc.op(async (cl) => !!(await cl.exists(full(hash)))),
+    putNamed: (name, localFile) => sc.op(async (cl) => {
+      const f = `${base}/${name}`;
+      await cl.mkdir(path.posix.dirname(f), true).catch(() => {});
+      await cl.fastPut(localFile, `${f}.tmp`);
+      await cl.delete(f).catch(() => {});
+      await cl.rename(`${f}.tmp`, f);
+    }),
+    listNamed: (dir) => sc.op(async (cl) => {
+      const d = `${base}/${dir}`;
+      if (!(await cl.exists(d))) return [];
+      return (await cl.list(d)).filter((x) => x.type === '-').map((x) => ({ name: x.name, size: x.size, mtime: new Date(x.modifyTime).toISOString() }));
+    }),
+    delNamed: (name) => sc.op((cl) => cl.delete(`${base}/${name}`).catch((e) => { if (!notFound(e)) throw e; })),
+    getNamed: (name, localFile) => sc.op((cl) => cl.fastGet(`${base}/${name}`, localFile)),
     test: () => sc.op(async (cl) => {
       const probe = `${base}/.prueba-erp-${Date.now()}`;
       await cl.mkdir(base || '/', true).catch(() => {});
@@ -237,6 +269,18 @@ function ftpDriver(c) {
     }).catch((e) => { throw missing(e) ? Object.assign(e, { code: 'ENOENT' }) : e; }),
     del: (hash) => sc.op((cl) => cl.remove(full(hash)).catch((e) => { if (!missing(e)) throw e; })),
     has: (hash) => sc.op(async (cl) => { try { await cl.size(full(hash)); return true; } catch { return false; } }),
+    putNamed: (name, localFile) => sc.op(async (cl) => {
+      const f = `${base}/${name}`;
+      await cl.ensureDir(path.posix.dirname(f)); await cl.cd('/');
+      await cl.uploadFrom(localFile, `${f}.tmp`);
+      await cl.remove(f).catch(() => {});
+      await cl.rename(`${f}.tmp`, f);
+    }),
+    listNamed: (dir) => sc.op(async (cl) => {
+      try { return (await cl.list(`${base}/${dir}`)).filter((x) => x.isFile).map((x) => ({ name: x.name, size: x.size, mtime: x.modifiedAt ? x.modifiedAt.toISOString() : null })); } catch (e) { if (missing(e)) return []; throw e; }
+    }),
+    delNamed: (name) => sc.op((cl) => cl.remove(`${base}/${name}`).catch((e) => { if (!missing(e)) throw e; })),
+    getNamed: (name, localFile) => sc.op((cl) => cl.downloadTo(localFile, `${base}/${name}`)),
     test: () => sc.op(async (cl) => {
       await cl.ensureDir(base || '/'); await cl.cd('/');
       const probe = `${base}/.prueba-erp-${Date.now()}`;
@@ -253,8 +297,9 @@ function s3Driver(c) {
   const hmac = (k, d) => crypto.createHmac('sha256', k).update(d).digest();
   const keyOf = (hash) => `${c.prefix ? c.prefix + '/' : ''}${rel(hash)}`;
   const enc = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
-  async function req(method, key, body) {
+  async function req(method, key, body, { query = {}, timeout = 60000 } = {}) {
     const u = new URL(c.endpoint);
+    const qs = Object.keys(query).sort().map((k) => `${enc(k)}=${enc(query[k])}`).join('&');
     const host = c.path_style ? u.host : `${c.bucket}.${u.host}`;
     const p = (c.path_style ? `/${c.bucket}` : '') + (key ? '/' + key.split('/').map(enc).join('/') : '/');
     const now = new Date();
@@ -263,7 +308,7 @@ function s3Driver(c) {
     const payloadHash = sha256(body || Buffer.alloc(0));
     const headers = { host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
     const names = Object.keys(headers).sort();
-    const canonical = [method, p, '', names.map((n) => `${n}:${headers[n]}\n`).join(''), names.join(';'), payloadHash].join('\n');
+    const canonical = [method, p, qs, names.map((n) => `${n}:${headers[n]}\n`).join(''), names.join(';'), payloadHash].join('\n');
     const scope = `${day}/${c.region}/s3/aws4_request`;
     const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(Buffer.from(canonical))].join('\n');
     const kSign = hmac(hmac(hmac(hmac(`AWS4${secret}`, day), c.region), 's3'), 'aws4_request');
@@ -271,7 +316,7 @@ function s3Driver(c) {
     const auth = `AWS4-HMAC-SHA256 Credential=${c.access_key}/${scope}, SignedHeaders=${names.join(';')}, Signature=${sig}`;
     let r;
     try {
-      r = await fetch(`${u.protocol}//${host}${p}`, { method, body: body || undefined, headers: { ...headers, Authorization: auth }, signal: AbortSignal.timeout(60000) });
+      r = await fetch(`${u.protocol}//${host}${p}${qs ? '?' + qs : ''}`, { method, body: body || undefined, headers: { ...headers, Authorization: auth }, signal: AbortSignal.timeout(timeout) });
     } catch (e) { throw httpError(502, netMessage('S3', u.host, e)); }
     return r;
   }
@@ -288,6 +333,32 @@ function s3Driver(c) {
     async get(hash) { const r = await req('GET', keyOf(hash)); if (!r.ok) await fail(r, 'leer'); return Buffer.from(await r.arrayBuffer()); },
     async del(hash) { const r = await req('DELETE', keyOf(hash)); if (!r.ok && r.status !== 404) await fail(r, 'borrar'); await r.arrayBuffer().catch(() => {}); },
     async has(hash) { const r = await req('HEAD', keyOf(hash)); return r.ok; },
+    async putNamed(name, localFile) {
+      const buf = await fsp.readFile(localFile); // una sola petición (hasta 5 GB)
+      const r = await req('PUT', `${c.prefix ? c.prefix + '/' : ''}${name}`, buf, { timeout: 3600e3 }); if (!r.ok) await fail(r, 'guardar la copia'); await r.arrayBuffer();
+    },
+    async listNamed(dir) {
+      const prefix = `${c.prefix ? c.prefix + '/' : ''}${dir}/`;
+      const out = []; let token = null;
+      do {
+        const r = await req('GET', '', null, { query: { 'list-type': '2', prefix, ...(token ? { 'continuation-token': token } : {}) } });
+        if (!r.ok) await fail(r, 'listar las copias');
+        const x = await r.text();
+        for (const m of x.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const key = ((m[1].match(/<Key>([^<]*)/) || [])[1] || '').replace(/&amp;/g, '&');
+          const name = key.slice(prefix.length);
+          if (!name || name.includes('/')) continue;
+          out.push({ name, size: Number((m[1].match(/<Size>(\d+)/) || [])[1] || 0), mtime: (m[1].match(/<LastModified>([^<]*)/) || [])[1] || null });
+        }
+        token = /<IsTruncated>true/.test(x) ? ((x.match(/<NextContinuationToken>([^<]*)/) || [])[1] || null) : null;
+      } while (token);
+      return out;
+    },
+    async delNamed(name) { const r = await req('DELETE', `${c.prefix ? c.prefix + '/' : ''}${name}`); if (!r.ok && r.status !== 404) await fail(r, 'borrar la copia'); await r.arrayBuffer().catch(() => {}); },
+    async getNamed(name, localFile) {
+      const r = await req('GET', `${c.prefix ? c.prefix + '/' : ''}${name}`, null, { timeout: 3600e3 }); if (!r.ok) await fail(r, 'leer la copia');
+      await fsp.writeFile(localFile, Buffer.from(await r.arrayBuffer()), { mode: 0o600 });
+    },
     async test() {
       const h = sha256(Buffer.from(`prueba-${Date.now()}`));
       const key = `${c.prefix ? c.prefix + '/' : ''}.prueba-erp-${h.slice(0, 12)}`;

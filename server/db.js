@@ -453,6 +453,11 @@ async function init() {
     deleted_at DATETIME NULL,
     KEY idx_chat_msg (conversation_id, id)
   )`);
+  // Almacén de copias: qué archivos (escaneos, PDF, fotos) ya están copiados en él
+  await pool.query(`CREATE TABLE IF NOT EXISTS blob_copies (
+    hash CHAR(64) NOT NULL, store_id INT NOT NULL, copied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (hash, store_id)
+  )`);
   // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');
   // Modo accesible (lector de pantalla) solo para los usuarios marcados

@@ -187,6 +187,23 @@ journalctl -u erp-almacen -n 20            # lo que ha hecho el ayudante de mont
 **Copias**: las copias del ERP llevan la lista de archivos, no los archivos. Copia también el almacén (instantáneas del NAS,
 versionado de S3 o `rsync -a /var/lib/erp/archivos/ destino/`: los archivos nunca cambian, solo se añaden).
 
+## Alta disponibilidad (réplica y almacén de copias)
+
+En **Ajustes** del super admin:
+
+- **Almacén de copias**: cada copia de seguridad se guarda también en otro almacén (un NAS, SFTP, FTP o S3
+  dado de alta en «Almacenamiento de archivos», sin activarlo para los datos), con sus propios días de
+  retención. Si se marca, se copian también los archivos (escaneos, PDF, fotos), solo los nuevos cada vez.
+  Desde allí se puede «Traer a este servidor» una copia y restaurarla.
+- **Réplica en otro servidor**: en el principal, «Crear clave de sincronización» (se puede limitar a la IP de
+  la réplica). En el segundo servidor (instalado con `instalar.sh` y la **misma versión**), «Este servidor como
+  réplica» con la dirección del principal y la clave. La réplica se trae todos los datos cada X minutos y los
+  archivos nuevos. Arriba se ve el aviso «Servidor de réplica»: lo que se cambie allí se pierde en la siguiente
+  sincronización.
+- **Si el principal cae**: en la réplica, «⭐ Pasar a principal» y que todos entren en ella (cambiando el DNS
+  o la dirección). Cuando el antiguo principal vuelva, se configura como réplica del nuevo.
+- Actualiza siempre primero la réplica y después el principal (la réplica no acepta datos de una versión más nueva).
+
 ## Pasar a producción
 
 En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:

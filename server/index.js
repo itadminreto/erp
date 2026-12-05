@@ -115,6 +115,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
+    // servidor réplica: los cambios que se hagan aquí se pierden en la próxima sincronización
+    replica: await (async () => { const c = await require('./ha').replicaCfg(); return c && c.enabled ? { last_ok_at: c.last_ok_at || null, interval: c.interval, source: u.is_superadmin ? c.url : null } : null; })(),
   });
 }));
 app.put('/api/me', requireAuth, wrap(async (req, res) => {
@@ -274,6 +276,28 @@ app.post('/api/share/:code', wrap(async (req, res) => {
 }));
 app.get('/s/:code', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'share.html')));
 
+// ---------- réplica (alta disponibilidad): el servidor réplica se trae los datos con la clave de sincronización ----------
+const ha = require('./ha');
+app.get('/api/sync/info', wrap(async (req, res) => {
+  await ha.verifySourceKey(req);
+  const pkg = require('../package.json');
+  const co = await get('SELECT name FROM companies WHERE deleted_at IS NULL ORDER BY id LIMIT 1');
+  res.json({ app_version: pkg.version, name: (await getSetting('app_name', '')) || (co ? co.name : '') });
+}));
+app.get('/api/sync/pull', wrap(async (req, res) => {
+  const { cfg, key, ip } = await ha.verifySourceKey(req);
+  await ha.markPulled(cfg, ip);
+  res.setHeader('Content-Type', 'application/gzip');
+  res.setHeader('X-Accel-Buffering', 'no');
+  await require('./dump').writeDumpTo(res, { mode: 'full', kind: 'migration', pass: key });
+}));
+app.get('/api/sync/blob/:hash', wrap(async (req, res) => {
+  await ha.verifySourceKey(req);
+  if (!/^[a-f0-9]{64}$/.test(req.params.hash)) throw httpError(400, 'Huella no válida');
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.send(await require('./storage').getFile(req.params.hash));
+}));
+
 // ---------- traslado directo a otro servidor (sin sesión: con el código de traslado del origen) ----------
 const migrate = require('./migrate');
 app.get('/api/migration/info', wrap(async (req, res) => {
@@ -380,7 +404,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

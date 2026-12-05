@@ -217,7 +217,7 @@ const decodeVal = (v) => {
  *    (la estructura nueva no casaría con ellos).
  * pass: clave de traslado (si el paquete la lleva). Sin ella (dropSecrets), las contraseñas guardadas quedan vacías.
  */
-async function applyDump(file, { mode = 'full', pass = null, dropSecrets = false, force = false, onProgress = () => {} } = {}) {
+async function applyDump(file, { mode = 'full', pass = null, dropSecrets = false, force = false, keepSessions = false, onProgress = () => {} } = {}) {
   const h = await readHeader(file);
   if (mode === 'full' && h.mode === 'structure') throw httpError(400, 'El paquete solo trae la estructura: no se pueden pasar todos los datos');
   let key = null;
@@ -276,7 +276,7 @@ async function applyDump(file, { mode = 'full', pass = null, dropSecrets = false
         if (++done % 2000 === 0) onProgress({ table: t, done, total });
       }
       await flush();
-      await run('DELETE FROM sessions');
+      if (!keepSessions) await run('DELETE FROM sessions'); // réplica: quien la esté mirando no tiene que volver a entrar
     } finally {
       await run('SET FOREIGN_KEY_CHECKS = 1');
     }

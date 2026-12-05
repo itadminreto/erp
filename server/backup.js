@@ -23,6 +23,8 @@ async function createBackup(kind = 'manual') {
   ensureDir();
   const name = `erp_${stamp()}_${kind}.json.gz`;
   await dump.writeDump(path.join(BACKUP_DIR, name), { mode: 'full', kind: 'backup' });
+  // y también al almacén de copias, si hay uno elegido (en segundo plano)
+  setImmediate(() => { require('./ha').backupStoreConfig().then((c) => { if (c.store_id) require('./ha').syncOffsite(); }).catch(() => {}); });
   return describe(name);
 }
 

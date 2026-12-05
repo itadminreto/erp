@@ -3,6 +3,7 @@ import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, 
 import { editReport } from './reports.js';
 import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
+import { haCards } from './ha.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -712,6 +713,7 @@ export async function renderSettings(root) {
     amiCard(s),
     storageCard(),
     backupCard(s),
+    haCards(() => window.dispatchEvent(new Event('erp-backups'))),
     migrationCard());
 }
 
@@ -927,6 +929,8 @@ function backupCard(s) {
     }
   }
   const upState = h('span.muted.small');
+  const onChanged = () => { if (!document.body.contains(listBox)) { window.removeEventListener('erp-backups', onChanged); return; } load(); };
+  window.addEventListener('erp-backups', onChanged);
 
   load();
   return h('div.card.card-pad.stack', { style: { maxWidth: '760px', marginTop: '16px' } },
