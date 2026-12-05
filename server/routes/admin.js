@@ -656,6 +656,55 @@ router.delete('/rules/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- plantillas de impresión (PDF) de cada app ----------
+const printtpl = require('../printtpl');
+const tplRow = (r) => ({ id: r.id, app_id: r.app_id, name: r.name, is_default: !!r.is_default, config: JSON.parse(r.config), updated_at: r.updated_at || r.created_at });
+router.get('/apps/:id/templates', wrap(async (req, res) => {
+  res.json((await all('SELECT * FROM app_templates WHERE app_id = ? AND deleted_at IS NULL ORDER BY name', Number(req.params.id))).map(tplRow));
+}));
+router.get('/templates/:id', wrap(async (req, res) => {
+  const r = await get('SELECT * FROM app_templates WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
+  if (!r) throw httpError(404, 'Plantilla no encontrada');
+  res.json(tplRow(r));
+}));
+async function templateInput(req, appId) {
+  const app = await get('SELECT * FROM apps WHERE id = ?', appId);
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  if (app.parent_app_id) throw httpError(400, 'Las plantillas se hacen en la aplicación principal (los subapartados salen como tabla)');
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 150);
+  if (!name) throw httpError(400, 'Pon un nombre a la plantilla');
+  const kids = await all('SELECT id, `key` FROM apps WHERE parent_app_id = ? AND active = 1', app.id);
+  const children = [];
+  for (const k of kids) children.push({ key: k.key, fields: await appFields(k.id) });
+  const config = printtpl.cleanTemplate(b.config, await appFields(app.id), children);
+  return { app, name, config, isDefault: !!b.is_default };
+}
+const clearDefault = (appId, keep) => run('UPDATE app_templates SET is_default = 0 WHERE app_id = ? AND id <> ?', appId, keep);
+router.post('/apps/:id/templates', wrap(async (req, res) => {
+  const { app, name, config, isDefault } = await templateInput(req, Number(req.params.id));
+  const id = Number((await run('INSERT INTO app_templates (app_id, name, config, is_default, created_by) VALUES (?,?,?,?,?)', app.id, name, JSON.stringify(config), isDefault ? 1 : 0, req.user.id)).lastInsertRowid);
+  if (isDefault) await clearDefault(app.id, id);
+  await audit(req, { entity: 'apps', entityId: app.id, action: 'create', appId: app.id, summary: `Nueva plantilla de impresión «${name}» en ${app.name}` });
+  res.status(201).json(tplRow(await get('SELECT * FROM app_templates WHERE id = ?', id)));
+}));
+router.put('/templates/:id', wrap(async (req, res) => {
+  const before = await get('SELECT * FROM app_templates WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
+  if (!before) throw httpError(404, 'Plantilla no encontrada');
+  const { app, name, config, isDefault } = await templateInput(req, before.app_id);
+  await run('UPDATE app_templates SET name = ?, config = ?, is_default = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', name, JSON.stringify(config), isDefault ? 1 : 0, before.id);
+  if (isDefault) await clearDefault(app.id, before.id);
+  await audit(req, { entity: 'apps', entityId: app.id, action: 'update', appId: app.id, summary: `Plantilla de impresión «${name}» modificada en ${app.name}` });
+  res.json(tplRow(await get('SELECT * FROM app_templates WHERE id = ?', before.id)));
+}));
+router.delete('/templates/:id', wrap(async (req, res) => {
+  const r = await get('SELECT * FROM app_templates WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
+  if (!r) throw httpError(404, 'Plantilla no encontrada');
+  await run('UPDATE app_templates SET deleted_at = UTC_TIMESTAMP(), is_default = 0 WHERE id = ?', r.id);
+  await audit(req, { entity: 'apps', entityId: r.app_id, action: 'delete', appId: r.app_id, summary: `Plantilla de impresión «${r.name}» eliminada` });
+  res.json({ ok: true });
+}));
+
 // ---------- informes de cada app ----------
 const { cleanReport } = require('../reports');
 router.get('/apps/:id/reports', wrap(async (req, res) => {

@@ -9,6 +9,7 @@ import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
 import { openSearch, installSearchShortcut } from './search.js';
 import { startLive, stopLive, systemNotice } from './live.js';
+import { renderTemplateDesigner } from './tpl.js';
 import { startOutbox, openPanel as openOutbox, list as outboxList, clearMine as clearOutbox } from './outbox.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
@@ -355,7 +356,8 @@ async function routeInner() {
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };
       const views = { companies: () => renderCompanies(content, refreshAll), centers: () => renderCenters(content), groups: () => renderWorkGroups(content), users: () => renderUsers(content), roles: () => renderRoles(content),
-        apps: () => renderAppsAdmin(content, refreshApps), catalog: () => renderCatalog(content), design: () => renderFormDesigner(content, c), settings: () => renderSettings(content), audit: () => renderAudit(content) };
+        apps: () => renderAppsAdmin(content, refreshApps), catalog: () => renderCatalog(content), design: () => renderFormDesigner(content, c),
+        plantilla: () => renderTemplateDesigner(content, c, hash.split('/')[3]), settings: () => renderSettings(content), audit: () => renderAudit(content) };
       if (views[b]) return await views[b]();
     }
     renderHome();

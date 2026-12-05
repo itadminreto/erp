@@ -1091,3 +1091,27 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .sys-err summary { cursor: pointer; padding: 4px 2px; list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sys-err-msg { font-family: ui-monospace, monospace; font-size: .85rem; }
 .sys-err-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin: 4px 0 8px; max-height: 260px; overflow: auto; }
+
+/* plantillas de impresión: diseñador */
+.tpl-menu { display: contents; }
+.tpl-head h1 { font-size: 1.25rem; }
+.tpl-bar { gap: 8px; margin: 8px 0 12px; flex-wrap: wrap; align-items: center; }
+.tpl-bar select { width: auto; }
+.tpl-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
+.tpl-palette, .tpl-props { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; position: sticky; top: 8px; max-height: calc(100vh - 24px); overflow: auto; }
+.tpl-props { display: flex; flex-direction: column; gap: 10px; }
+.tpl-h { text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+.tpl-add { width: 100%; justify-content: flex-start; margin-top: 6px; }
+.tpl-keys { display: flex; flex-wrap: wrap; gap: 4px; }
+.tpl-key { font: inherit; font-size: .75rem; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 2px 8px; cursor: pointer; }
+.tpl-key:hover { border-color: var(--primary); }
+.tpl-stage { background: var(--bg); border: 1px dashed var(--border); border-radius: 12px; padding: 16px; overflow: auto; min-height: 60vh; }
+.tpl-holder { margin: 0 auto; box-shadow: 0 2px 14px rgba(0,0,0,.18); }
+.tpl-edit .te { cursor: move; outline: 1px dashed rgba(100,116,139,.35); touch-action: none; }
+.tpl-edit .te:focus { outline: 2px solid var(--primary); }
+.tpl-edit .te.sel { outline: 2px solid var(--primary); z-index: 5; overflow: visible; }
+.tpl-handle { position: absolute; right: -2mm; bottom: -2mm; width: 4mm; height: 4mm; background: var(--primary); border: .5mm solid #fff; border-radius: 1mm; cursor: nwse-resize; }
+.tpl-pos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.tpl-pos input, .tpl-props input[type=number] { width: 100%; }
+.tpl-cols { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+@media (max-width: 1000px) { .tpl-layout { grid-template-columns: 1fr; } .tpl-palette, .tpl-props { position: static; max-height: none; } .tpl-palette { display: flex; flex-wrap: wrap; gap: 6px; } .tpl-add { width: auto; margin: 0; } }

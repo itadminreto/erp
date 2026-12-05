@@ -1,6 +1,7 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
 import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy } from './core.js';
 import { editReport } from './reports.js';
+import { templatesBox } from './tpl.js';
 import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
 import { haCards } from './ha.js';
@@ -379,7 +380,8 @@ export async function renderAppsAdmin(root, onChange) {
       h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'),
       rulesBox,
       clientBox,
-      reportsBox));
+      reportsBox,
+      !a.parent_app_id ? templatesBox(a) : null));
     const activeFields = a.fields.filter((f) => f.active);
     // avisos automáticos de la app
     const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar', date: 'Por fecha (ITV, vencimientos…)' };

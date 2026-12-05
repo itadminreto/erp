@@ -185,6 +185,47 @@ export async function docPdf(opts) {
   }
 }
 
+// ---------- hojas de plantilla (tamaño exacto, sin márgenes: los pone la plantilla) ----------
+function pagesDoc({ title, pages, w, h, css }) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+    @page { size: ${w}mm ${h}mm; margin: 0; }
+    html, body { margin: 0; padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    ${css}
+    .tpl-page { break-after: page; page-break-after: always; }
+    .tpl-page:last-child { break-after: auto; page-break-after: auto; }
+  </style></head><body>${pages.join('')}</body></html>`;
+}
+/** Imprime una o varias hojas de plantilla. */
+export async function printPages(opts) {
+  const frame = await loadFrame(pagesDoc(opts));
+  frame.contentWindow.focus();
+  frame.contentWindow.print();
+  setTimeout(() => frame.remove(), 60e3);
+}
+/** PDF de las hojas de plantilla: cada hoja, una página del tamaño exacto. Devuelve un Blob. */
+export async function pagesPdf({ pages, w, h, css }) {
+  const html2pdf = await loadPdfLib();
+  const holder = document.createElement('div');
+  Object.assign(holder.style, { position: 'fixed', left: '-10000px', top: '0' });
+  document.body.append(holder);
+  try {
+    const els = pages.map((p) => {
+      const el = document.createElement('div');
+      el.innerHTML = `<style>${css}</style>${p}`;
+      // un pelo menos de alto que la hoja: así el redondeo nunca crea una página en blanco
+      const pg = el.querySelector('.tpl-page'); if (pg) pg.style.height = `${h - 0.4}mm`;
+      holder.append(el);
+      return el;
+    });
+    await Promise.all([...holder.querySelectorAll('img')].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok; }))));
+    const opt = { margin: 0, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+      jsPDF: { unit: 'mm', format: [w, h], orientation: w > h ? 'landscape' : 'portrait' } };
+    let worker = html2pdf().set(opt).from(els[0]).toPdf();
+    for (const el of els.slice(1)) worker = worker.get('pdf').then((pdf) => { pdf.addPage([w, h], w > h ? 'landscape' : 'portrait'); }).from(el).toContainer().toCanvas().toPdf();
+    return await worker.outputPdf('blob');
+  } finally { holder.remove(); }
+}
+
 /** Blob → base64 (sin el prefijo data:). */
 export const blobToBase64 = (blob) => new Promise((ok, ko) => {
   const r = new FileReader();

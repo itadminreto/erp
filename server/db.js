@@ -156,6 +156,18 @@ const SCHEMA = [
     deleted_at DATETIME NULL,
     KEY ix_app_reports_app (app_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS app_templates (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    app_id INT NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    config LONGTEXT NOT NULL,
+    is_default TINYINT(1) NOT NULL DEFAULT 0,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NULL,
+    deleted_at DATETIME NULL,
+    KEY ix_app_templates_app (app_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     email VARCHAR(200) NOT NULL,
@@ -888,7 +900,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates'];
 
 const close = () => pool.end();
 

@@ -2699,3 +2699,42 @@ test('sin conexión: altas reenviadas sin duplicar y control de conflictos al mo
   // con la fecha al día no se mira nada
   assert.equal((await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'cuatro' }, base: { updated_at: f.body.updated_at, values: { descripcion: 'otra cosa' } } }, co)).status, 200);
 });
+
+test('plantillas de impresión: validación, una sola por defecto, visibles en la app y borrado', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const base = { page: { size: 'A4', orientation: 'portrait' }, elements: [
+    { id: 'a1', type: 'text', x: 10, y: 10, w: 100, h: 10, text: 'Nº {{_number}} · {{titulo}}', size: 12, bold: true, color: '#ff0000' },
+    { id: 'a2', type: 'field', field: 'titulo', x: 10, y: 25, w: 90, h: 12 },
+    { id: 'a3', type: 'line', x: 10, y: 40, w: 190, h: 0.3 },
+    { id: 'a4', type: 'signature', field: 'firma_del_cliente', x: 10, y: 50, w: 60, h: 25 },
+    { id: 'zz', type: 'script', x: 0, y: 0 },
+  ] };
+  assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/templates`, { name: '', config: base })).status, 400);
+  const badField = { ...base, elements: [{ type: 'field', field: 'no_existe', x: 1, y: 1, w: 10, h: 10 }] };
+  assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/templates`, { name: 'Mala', config: badField })).status, 400);
+  const badImg = { ...base, elements: [{ type: 'image', field: 'titulo', x: 1, y: 1, w: 10, h: 10 }] };
+  assert.equal((await admin.call('POST', `/admin/apps/${rec.id}/templates`, { name: 'Mala', config: badImg })).status, 400);
+  const t1 = await admin.call('POST', `/admin/apps/${rec.id}/templates`, { name: 'Parte cliente', config: base, is_default: true });
+  assert.equal(t1.status, 201, JSON.stringify(t1.body));
+  assert.equal(t1.body.config.elements.length, 4, 'el tipo desconocido se descarta');
+  assert.equal(t1.body.config.elements[0].color, '#ff0000');
+  // etiqueta a medida, horizontal; posiciones fuera de rango se ajustan
+  const lab = await admin.call('POST', `/admin/apps/${rec.id}/templates`, { name: 'Etiqueta', is_default: true,
+    config: { page: { size: 'custom', w: 100, h: 50, orientation: 'portrait' }, font: 'serif', elements: [{ type: 'text', text: '{{titulo}}', x: 5000, y: -50, w: 90, h: 10, size: 400 }] } });
+  assert.equal(lab.status, 201);
+  assert.deepEqual(lab.body.config.page, { size: 'custom', orientation: 'portrait', w: 100, h: 50 });
+  assert.equal(lab.body.config.elements[0].x, 100); assert.equal(lab.body.config.elements[0].y, -10); assert.equal(lab.body.config.elements[0].size, 72);
+  // solo una por defecto
+  const list = (await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body;
+  assert.equal(list.length, 2); assert.equal(list.filter((t) => t.is_default).length, 1); assert.equal(list[0].name, 'Etiqueta');
+  const up = await admin.call('PUT', `/admin/templates/${t1.body.id}`, { name: 'Parte cliente v2', config: base, is_default: true });
+  assert.equal(up.status, 200); assert.equal(up.body.name, 'Parte cliente v2');
+  assert.equal((await admin.call('GET', `/admin/templates/${lab.body.id}`)).body.is_default, false);
+  // subapartados: solo en la app principal
+  const child = apps.find((a) => a.parent_app_id);
+  if (child) assert.equal((await admin.call('POST', `/admin/apps/${child.id}/templates`, { name: 'X', config: base })).status, 400);
+  assert.equal((await admin.call('DELETE', `/admin/templates/${lab.body.id}`)).status, 200);
+  assert.equal((await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body.length, 1);
+  assert.equal((await admin.call('DELETE', `/admin/templates/${t1.body.id}`)).status, 200);
+});

@@ -5,6 +5,7 @@ import {
   announce, pressable, a11yOn, isNetworkError, offlineOn,
 } from './core.js';
 import { enqueue, opKey, conflictDialog, resolvedBody } from './outbox.js';
+import { outputTemplate } from './tpl.js';
 
 /**
  * Lo que el navegador sabía del registro al abrirlo: para que el servidor detecte si otro lo ha cambiado entretanto.
@@ -695,12 +696,59 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         } catch (e) { toastErr(e); }
       } }, '⇆ Pasar')] });
   }
-  async function printRecord(rec) { printDoc(await parteFor(rec)); }
+  // ----- plantillas de impresión (diseñadas en Apps y campos) -----
+  let tplList = null;
+  const templates = async () => (tplList ??= embedded || meta.parent_app ? [] : await api(`/apps/${key}/templates`).catch(() => []));
+  const childMeta = {};
+  /** Datos para dibujar la plantilla de un registro: textos, empresa del membrete y filas de los subapartados. */
+  async function tplCtx(tp, rec, lh) {
+    const children = {};
+    for (const ch of new Set(tp.config.elements.filter((e) => e.type === 'table').map((e) => e.child))) {
+      try {
+        childMeta[ch] ??= await api(`/apps/${ch}`);
+        const rows = (await api(`/apps/${ch}/records?parent=${rec.id}&size=200`)).rows || [];
+        children[ch] = { rows, fields: childMeta[ch].fields, users: childMeta[ch].users };
+      } catch { children[ch] = { rows: [], fields: [] }; }
+    }
+    return { rec, appKey: key, appName: meta.app.name, fieldsByKey, company: (lh && lh.company) || (state.me.companies || []).find((c) => c.id === state.companyId) || {},
+      children, users: meta.users, text: (k) => (fieldsByKey[k] ? cellText(rec, k) : '') };
+  }
+  const tplFilename = (tp, rec) => `${tp.name}_${rec ? rec.number : 'varios'}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
+  async function useTemplate(tp, recs, pdf) {
+    if (pdf) toast('Generando PDF…');
+    try {
+      const lh = await api(`/apps/${key}/records/${recs[0].id}/letterhead`).catch(() => null);
+      const ctxs = [];
+      for (const r of recs) ctxs.push(await tplCtx(tp, r, lh));
+      await outputTemplate(tp, ctxs, { pdf, filename: tplFilename(tp, recs.length === 1 ? recs[0] : null), title: recs.length === 1 ? `${meta.app.name} Nº ${recs[0].number}` : tp.name });
+    } catch (e) { toastErr(e); }
+  }
+  /** Botón con las plantillas de la app (imprimir o PDF con cada una). */
+  function templatesMenu(recsFn, label = '📄 Plantillas', { small = false, up = false } = {}) {
+    const holder = h('span.tpl-menu');
+    templates().then((list) => {
+      if (!list.length) return;
+      const btn = h(small ? 'button.btn.sm' : 'button.btn', { title: 'Imprimir o descargar con una plantilla' }, label);
+      const dd = dropdown(btn, list.flatMap((tp) => [
+        { label: `🖨 ${tp.name}`, onclick: async () => useTemplate(tp, await recsFn(), false) },
+        { label: `⬇ ${tp.name} (PDF)`, onclick: async () => useTemplate(tp, await recsFn(), true) }]));
+      if (up) dd.classList.add('up');
+      clear(holder, dd);
+    });
+    return holder;
+  }
+  async function printRecord(rec) {
+    const tp = (await templates()).find((t) => t.is_default);
+    if (tp) return useTemplate(tp, [rec], false);
+    printDoc(await parteFor(rec));
+  }
   /** Parte con el membrete (empresa y centro de coste de quien lo imprime). */
   async function parteFor(rec) { return parteDoc(rec, await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null)); }
   const parteFilename = (rec) => `${meta.app.name}_${rec.number}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
   /** Descarga el parte en PDF (idéntico al impreso). */
   async function downloadPdf(rec) {
+    const tp = (await templates()).find((t) => t.is_default);
+    if (tp) return useTemplate(tp, [rec], true);
     toast('Generando PDF…');
     try {
       const blob = await docPdf(await parteFor(rec));
@@ -1347,6 +1395,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       P.edit && selRows.some((r) => !r.deleted_at) && bulkFields().length ? h('button.btn.sm.primary', { onclick: () => bulkSet() }, '✎ Cambiar un dato') : null,
       P.edit && !meta.parent_app && selRows.some((r) => !r.deleted_at) && meta.centers.length > 1 ? h('button.btn.sm', { onclick: () => bulkCenter() }, '🏢 Cambiar de centro') : null,
       P.export ? h('button.btn.sm', { onclick: () => doExport('xlsx', false, ids) }, '⬇ Exportar selección') : null,
+      templatesMenu(async () => st.rows.filter((r) => st.selected.has(r.id) && !r.deleted_at), '🖨 Con plantilla', { small: true }),
       h('button.btn.sm.ghost', { onclick: () => { st.selected.clear(); draw(); } }, 'Quitar selección'));
   }
 
@@ -2324,7 +2373,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       footer.push(h('button.btn', { title: 'Pasar este registro a otra empresa', onclick: () => moveCompany(rec, () => m.close()) }, '⇆ Otra empresa'));
     }
     if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', onclick: () => printRecord(rec) }, '🖨 Imprimir'),
-      h('button.btn', { title: 'Descargar el parte en PDF', onclick: () => downloadPdf(rec) }, '⬇ PDF'));
+      h('button.btn', { title: 'Descargar el parte en PDF', onclick: () => downloadPdf(rec) }, '⬇ PDF'), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
     footer.push(h('div.spacer'), h('button.btn', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
     if (editable && !(rec && rec.deleted_at)) {
       const saveBtn = h('button.btn.primary', { onclick: async () => {

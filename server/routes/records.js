@@ -626,6 +626,12 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// plantillas de impresión de la app (las diseña el super admin en Apps y campos)
+router.get('/:appKey/templates', wrap(async (req, res) => {
+  const rows = await all('SELECT id, name, config, is_default FROM app_templates WHERE app_id = ? AND deleted_at IS NULL ORDER BY is_default DESC, name', req.appDef.id);
+  res.json(rows.map((r) => ({ id: r.id, name: r.name, is_default: !!r.is_default, config: JSON.parse(r.config) })));
+}));
+
 router.get('/:appKey/reports', wrap(async (req, res) => {
   const rows = await all('SELECT id, name, config FROM app_reports WHERE app_id = ? AND deleted_at IS NULL ORDER BY sort, name', req.appDef.id);
   res.json(rows.map((r) => ({ ...r, config: JSON.parse(r.config) })));

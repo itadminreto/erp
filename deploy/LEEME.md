@@ -218,6 +218,17 @@ el navegador cuando el ERP va por HTTPS:
   cambiado esos mismos campos desde que se abrió la ficha, no se pisa nada y se pregunta, campo a campo, con qué
   valor quedarse.
 
+## Plantillas de impresión (PDF)
+
+Cada aplicación puede tener sus propias plantillas para imprimir o sacar PDF de sus fichas (albaranes, partes, certificados…). Se crean en **Administración → Aplicaciones → (la aplicación) → Plantillas de impresión**:
+
+- El diseñador muestra la hoja a tamaño real (A4, A5, A6, carta o medida propia, vertical u horizontal). Los elementos se añaden desde la paleta: texto libre, campo de la ficha, logotipo, imagen, firma, código QR, línea, recuadro y tabla de una sublista.
+- Se colocan arrastrando y se redimensionan desde la esquina (ajuste a 1 mm; con Alt se mueve libre). Con el teclado: flechas para mover, Supr para borrar, Ctrl+D para duplicar, Ctrl+Z / Ctrl+Y para deshacer y rehacer y Ctrl+S para guardar.
+- En los textos se pueden poner huecos como `{{campo}}`, `{{_number}}`, `{{_hoy}}`, `{{_usuario}}`, `{{_empresa}}`, `{{_cif}}` o `{{_direccion}}`, que se rellenan con los datos de cada ficha.
+- «Imprimir prueba» y «PDF de prueba» usan la ficha de muestra elegida arriba.
+- La plantilla marcada **por defecto** es la que usan los botones Imprimir y PDF de la ficha. Las demás salen en el menú «📄 ▾» de la ficha y en «🖨 Con plantilla» al seleccionar varias fichas en la lista (una página por ficha).
+- Si una aplicación no tiene plantillas, se sigue imprimiendo la ficha estándar de siempre. Las plantillas entran en las copias de seguridad y en la réplica.
+
 ## Pasar a producción
 
 En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:
