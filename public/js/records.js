@@ -15,6 +15,7 @@ const META_COLS = {
   _updated_at: { key: '_updated_at', label: 'Modificado', sortKey: 'updated_at' },
   _created_at: { key: '_created_at', label: 'Creado', sortKey: 'created_at' },
   _updated_by: { key: '_updated_by', label: 'Modificado por' },
+  _company: { key: '_company', label: 'Empresa', sortKey: 'company' },
 };
 
 /**
@@ -27,12 +28,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const fieldsByKey = Object.fromEntries(meta.fields.map((f) => [f.key, f]));
   const usersById = { ...Object.fromEntries(Object.entries(meta.user_names || {}).map(([id, name]) => [id, { id: Number(id), name }])), ...Object.fromEntries(meta.users.map((u) => [u.id, u])) };
   const P = meta.perms;
-  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '', calMode: 'month', calDay: '' };
+  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '', calMode: 'month', calDay: '', allCo: false };
   const persistKey = `view:${key}`;
   if (!embedded) try { Object.assign(st, JSON.parse(sessionStorage.getItem(persistKey) || '{}'), { selected: new Set(), page: 1 }); } catch { /* sin estado previo */ }
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
-  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay })); } catch { /* ignorar */ } };
+  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
   const dateFields = meta.app.calendar && !embedded ? meta.fields.filter((f) => ['date', 'datetime'].includes(f.type)) : [];
@@ -92,9 +93,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   /** Abre un registro de la app padre (desde la columna «Vehículo» de un subapartado). */
   const openParent = (id) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: meta.parent_app.key, id })); } catch { /* nada */ } location.hash = '#/app/' + meta.parent_app.key; };
   const defaultCols = () => [...(embedded ? ['_num'] : isChild ? ['_num', '_parent', '_center'] : ['_num', '_center']), ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key), ...(embedded ? [] : ['_updated_at'])];
-  const allColKeys = () => ['_num', ...(isChild ? ['_parent'] : []), '_center', ...meta.fields.map((f) => f.key), '_created_at', '_updated_at', '_updated_by'];
+  const allColKeys = () => ['_num', ...((state.me.companies || []).length > 1 && !embedded ? ['_company'] : []), ...(isChild ? ['_parent'] : []), '_center', ...meta.fields.map((f) => f.key), '_created_at', '_updated_at', '_updated_by'];
   let columns = (!embedded && meta.layouts.list && meta.layouts.list.columns) || defaultCols();
-  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => META_COLS[c] || fieldsByKey[c] || (c === '_parent' && isChild));
+  // varias empresas: ver los registros de todas (según los permisos en cada una) con la columna «Empresa»
+  const multiCo = !embedded && (state.me.companies || []).length > 1;
+  if (!multiCo) st.allCo = false;
+  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => (META_COLS[c] && (c !== '_company' || multiCo)) || fieldsByKey[c] || (c === '_parent' && isChild));
+  const showCompanyCol = (on) => {
+    if (on && !columns.includes('_company')) columns.splice(Math.max(0, columns.indexOf('_num') + 1), 0, '_company');
+    if (!on) columns = columns.filter((c) => c !== '_company');
+  };
+  if (st.allCo) showCompanyCol(true);
   const colDef = (c) => (c === '_parent' ? { key: '_parent', label: meta.parent_app.name, sortKey: null }
     : META_COLS[c] || { key: c, label: fieldsByKey[c].label, sortKey: fieldsByKey[c].type === 'password' ? null : c, field: fieldsByKey[c] });
   const saveColumns = () => embedded ? null : api(`/apps/${key}/layout/list`, { method: 'PUT', body: { columns } }).catch(toastErr);
@@ -112,6 +121,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     h('option', { value: '' }, 'Todos los centros'),
     meta.centers.map((c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, `${c.code ? c.code + ' · ' : ''}${c.name}`)),
     meta.can_view_without_center ? h('option', { value: 'none', selected: st.center === 'none' }, '(Sin centro)') : null);
+  const allCoBtn = multiCo ? h('button.btn', { class: st.allCo ? 'on-toggle' : '', 'aria-pressed': String(st.allCo), title: 'Ver los registros de todas tus empresas a la vez (cada una con tus permisos en ella), sin cambiar de empresa',
+    onclick: () => { st.allCo = !st.allCo; allCoBtn.classList.toggle('on-toggle', st.allCo); allCoBtn.setAttribute('aria-pressed', String(st.allCo)); centerSel.hidden = st.allCo; showCompanyCol(st.allCo); st.page = 1; load(); } },
+  '🏢 ', h('span.lbl', 'Todas mis empresas')) : null;
   const trashCb = h('input', { type: 'checkbox', checked: st.trash, onchange: (e) => { st.trash = e.target.checked; st.page = 1; trashLbl.classList.toggle('on', st.trash); load(); } });
   const trashLbl = h('label.check.trash-toggle', { class: st.trash ? 'on' : '', title: 'Mostrar también los registros borrados (en rojo)' }, trashCb, '🗑️', h('span.lbl', ' Ver papelera'));
 
@@ -282,10 +294,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     clear(root,
       h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)),
       subtabs,
-      h('div.toolbar', h('div.search', searchInp), meta.centers.length ? centerSel : null, stateSeg, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn),
+      h('div.toolbar', h('div.search', searchInp), allCoBtn, meta.centers.length ? centerSel : null, stateSeg, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn),
       activeBar, bulkBar, listCard, tlCard, calCard);
   }
   drawActiveFilters();
+  if (st.allCo) centerSel.hidden = true;
 
   // ----- carga -----
   async function load() {
@@ -302,9 +315,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (st.state) qs.set('state', st.state);
     if (st.mine) qs.set('mine', '1');
     if (st.overdue) qs.set('overdue', '1');
+    if (st.allCo) qs.set('companies', 'all');
     try {
       const r = await api(`/apps/${key}/records?${qs}`);
       st.rows = r.rows; st.total = r.total;
+      for (const [id, name] of Object.entries(r.user_names || {})) if (!usersById[id]) usersById[id] = { id: Number(id), name };
       if (st.view === 'timeline') drawTimeline(); else draw();
       announce(`${st.total} registro${st.total === 1 ? '' : 's'}${pagesCount() > 1 ? `, página ${st.page} de ${pagesCount()}` : ''}`);
     } catch (e) { toastErr(e); }
@@ -313,6 +328,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const pagesCount = () => Math.max(1, Math.ceil(st.total / st.size));
   function cellText(r, c) {
     if (c === '_center') return r.center_code || r.center_name || '';
+    if (c === '_company') return r.company_name || '';
     if (c === '_parent') return r.parent_title || (r.parent_number ? `Nº ${r.parent_number}` : '');
     if (fieldsByKey[c] && fieldsByKey[c].type === 'file') { const v = r.data[c]; return Array.isArray(v) ? v.map((x) => x.name).join(', ') : v && v.count ? `${v.count} documento(s)` : ''; }
     const f = fieldsByKey[c];
@@ -339,6 +355,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (st.state) qs.set('state', st.state);
     if (st.mine) qs.set('mine', '1');
     if (st.overdue) qs.set('overdue', '1');
+    if (st.allCo) qs.set('companies', 'all');
     return qs;
   }
   function filterSummary() {
@@ -952,6 +969,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case '_center': return [r.center_code || r.center_name || '—', r.transfer_to ? h('span.chip.warn.tr-chip', { title: 'Traspaso pendiente de aceptar' }, `⇄ ${centerLabel(r.transfer_to)}`) : null];
       case '_parent': return r.parent_id ? h('a', { href: `#/app/${meta.parent_app.key}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openParent(r.parent_id); } }, r.parent_title || `Nº ${r.parent_number}`) : '—';
       case '_num': return h('strong.num', String(r.number ?? ''));
+      case '_company': return r.company_name ? h('span.chip', { class: r.company_id === state.companyId ? '' : 'co-other', title: r.company_name }, r.company_name) : '';
       case '_updated_at': return fmtDateTime(r.updated_at);
       case '_created_at': return fmtDateTime(r.created_at);
       case '_updated_by': return r.updated_by_name || '';
@@ -1226,6 +1244,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (st.mine) qs.set('mine', '1');
     if (st.overdue) qs.set('overdue', '1');
     if (passwords) qs.set('passwords', '1');
+    if (st.allCo) qs.set('companies', 'all');
     if (ids) qs.set('ids', ids.join(','));
     download(`/apps/${key}/export?${qs}`, `${key}.${format}`);
   }
@@ -1293,6 +1312,27 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // ----- formulario de registro -----
   async function openRecord(rec, prefill = {}, { tab = null } = {}) {
     if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { return toastErr(e); } }
+    // registro de otra empresa (desde «Todas mis empresas»): mientras está abierto, todo va con su empresa
+    // (sus centros, usuarios, grupos y tus permisos en ella), sin cambiar la empresa activa
+    let restoreCo = () => {};
+    if (rec && rec.company_id && rec.company_id !== state.companyId) {
+      const coId = rec.company_id;
+      state.companyFor = { prefix: `/apps/${key}`, id: coId };
+      let mb;
+      try { mb = await api(`/apps/${key}`); } catch (e) { state.companyFor = null; return toastErr(e); }
+      const KEYS = ['centers', 'users', 'company_centers', 'groups', 'user_names', 'link_apps', 'can_create_without_center', 'can_view_without_center'];
+      const saved = Object.fromEntries(KEYS.map((k) => [k, meta[k]]));
+      const savedP = { ...P }; const savedGroups = { ...groupsById };
+      KEYS.forEach((k) => { meta[k] = mb[k]; }); Object.assign(P, mb.perms);
+      (mb.groups || []).forEach((g) => { groupsById[g.id] = g; });
+      (mb.users || []).forEach((u) => { if (!usersById[u.id]) usersById[u.id] = u; });
+      restoreCo = () => {
+        if (!state.companyFor || state.companyFor.id !== coId) return;
+        state.companyFor = null; KEYS.forEach((k) => { meta[k] = saved[k]; });
+        Object.keys(P).forEach((k) => delete P[k]); Object.assign(P, savedP);
+        Object.keys(groupsById).forEach((k) => delete groupsById[k]); Object.assign(groupsById, savedGroups);
+      };
+    }
     const isNew = !rec;
     const editable = isNew ? P.create : rec.can.edit;
     const inputs = {}; const dirtyPw = new Set();
@@ -2047,7 +2087,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const statusChip = rec && sf && rec.data[sf.key] ? h('span.chip.opt.head-chip', { style: { '--c': choiceColor(sf, rec.data[sf.key]) } }, rec.data[sf.key]) : null;
     const dueF = rec ? meta.fields.find((f) => f.type === 'date' && dueState(rec, f)) : null;
     const dueChip = dueF ? h('span.chip.head-chip', { class: dueState(rec, dueF) === 'over' ? 'danger' : 'warn' }, `${dueState(rec, dueF) === 'over' ? '⚠ Vencido' : 'Vence'} ${fmtDate(rec.data[dueF.key])}`) : null;
-    const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane] });
+    const coChip = rec && rec.company_id && rec.company_id !== state.companyId ? h('span.chip.co-other', { title: 'Registro de otra de tus empresas' }, `🏢 ${rec.company_name}`) : null;
+    const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: restoreCo });
     m.el.classList.add('rec-modal');
     if (editable) attachClientSuggest(m.el);
     // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña

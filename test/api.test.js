@@ -1827,7 +1827,8 @@ test('pasar un registro a otra empresa: con sus apartados, Nº nuevo, centro, ú
   const r = await admin.call('POST', `/apps/vehiculos/records/${v.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.children, 1);
   // ya no está en la empresa de origen; sí en la de destino, con su Nº y su centro, y sus documentos
-  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`, undefined, { company: ids.company })).status, 404);
+  assert.ok(!(await admin.call('GET', '/apps/vehiculos/records?size=500', undefined, { company: ids.company })).body.rows.some((x) => x.id === v.id));
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`, undefined, { company: ids.company })).body.company_id, other.id, 'abierto desde la de origen, ya es de la otra');
   const moved = (await admin.call('GET', `/apps/vehiculos/records/${v.id}`, undefined, { company: other.id })).body;
   assert.equal(moved.number, r.body.number); assert.equal(moved.center_id, ctr.id);
   const docs = (await admin.call('GET', `/apps/vehiculos_documentos/records?parent=${v.id}`, undefined, { company: other.id })).body;
@@ -2218,4 +2219,43 @@ test('ayudante de montaje: valida los datos y no sigue enlaces', { skip: process
   fs.chmodSync(path.join(q, 'resultados'), 0o777);
   assert.throws(() => execFileSync(process.execPath, [helper, '--cola', q], { stdio: 'pipe' }), /root no escribible/);
   fs.rmSync(q, { recursive: true, force: true });
+});
+
+test('todas mis empresas: listado, columna Empresa, abrir y exportar sin cambiar de empresa, con los permisos de cada una', async () => {
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const editor = roles.find((r) => r.name === 'Editor');
+  const consulta = roles.find((r) => r.name === 'Consulta');
+  const coop = (await admin.call('POST', '/admin/companies', { name: 'Cooperativa Multi' })).body.id;
+  const cc = (await admin.call('POST', '/admin/centers', { company_id: coop, code: 'CM1', name: 'Centro Coop' })).body.id;
+  const cc2 = (await admin.call('POST', '/admin/centers', { company_id: coop, code: 'CM2', name: 'Centro Coop 2' })).body.id;
+  const enCoop = await admin.call('POST', '/apps/recados/records', { center_id: cc, data: { titulo: 'Multi fibra coop', estado: 'Pendiente' } }, { company: coop });
+  const ajeno = await admin.call('POST', '/apps/recados/records', { center_id: cc2, data: { titulo: 'Multi fibra otro centro', estado: 'Pendiente' } }, { company: coop });
+  const enA = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Multi fibra principal', estado: 'Pendiente' } }, { company: ids.company });
+  assert.equal(enCoop.status, 201); assert.equal(enA.status, 201);
+  // trabajador compartido: editor en la principal (todos los centros) y de consulta solo en CM1 de la cooperativa
+  await admin.call('POST', '/admin/users', { name: 'Compartido', email: 'multi@test.com', password: 'multipass1',
+    assignments: [{ company_id: ids.company, role_id: editor.id }, { company_id: coop, center_id: cc, role_id: consulta.id }] });
+  const u = client(); await u.login('multi@test.com', 'multipass1');
+  const me = (await u.call('GET', '/me')).body;
+  assert.equal(me.companies.length, 2);
+  const solo = (await u.call('GET', '/apps/recados/records?q=Multi%20fibra', undefined, { company: ids.company })).body;
+  assert.deepEqual(solo.rows.map((r) => r.id), [enA.body.id], 'sin «todas» solo la empresa activa');
+  const todo = (await u.call('GET', '/apps/recados/records?q=Multi%20fibra&companies=all&sort=company&dir=asc', undefined, { company: ids.company })).body;
+  const got = Object.fromEntries(todo.rows.map((r) => [r.id, r]));
+  assert.ok(got[enA.body.id] && got[enCoop.body.id], 've las dos empresas');
+  assert.ok(!got[ajeno.body.id], 'en la cooperativa solo su centro');
+  assert.equal(got[enCoop.body.id].company_name, 'Cooperativa Multi');
+  assert.equal(got[enCoop.body.id].company_id, coop);
+  assert.equal(got[enCoop.body.id].can.edit, false, 'en la cooperativa es de consulta');
+  assert.equal(got[enA.body.id].can.edit, true);
+  // abrir un registro de la otra empresa sin cambiar de empresa (con sus permisos de allí)
+  const one = await u.call('GET', `/apps/recados/records/${enCoop.body.id}`, undefined, { company: ids.company });
+  assert.equal(one.status, 200); assert.equal(one.body.company_id, coop);
+  assert.equal((await u.call('PUT', `/apps/recados/records/${enCoop.body.id}`, { data: { titulo: 'x' } }, { company: ids.company })).status, 403);
+  assert.ok([403, 404].includes((await u.call('GET', `/apps/recados/records/${ajeno.body.id}`, undefined, { company: ids.company })).status));
+  // exportación con la columna Empresa: solo las empresas donde puede exportar (consulta no exporta)
+  const csv = await u.call('GET', '/apps/recados/export?format=csv&q=Multi%20fibra&companies=all', undefined, { company: ids.company });
+  assert.equal(csv.status, 200);
+  const txt = csv.body.toString('utf8');
+  assert.match(txt, /Empresa/); assert.match(txt, /Multi fibra principal/); assert.doesNotMatch(txt, /Multi fibra coop/);
 });

@@ -85,6 +85,22 @@ router.param('appKey', async (req, res, next, key) => {
   next();
 });
 
+/**
+ * Registro de otra empresa del usuario (p. ej. abierto desde el listado de «Todas mis empresas»): las peticiones sobre
+ * él (ver, guardar, fotos, historial…) se hacen con esa empresa y con los permisos que el usuario tiene en ella.
+ */
+router.use('/:appKey/records/:id', async (req, res, next) => {
+  try {
+    if (!req.appDef || !/^\d{1,10}$/.test(req.params.id) || !req.companies || req.companies.length < 2) return next();
+    const r = await get('SELECT company_id FROM records WHERE id = ? AND app_id = ?', Number(req.params.id), req.appDef.id);
+    if (r && r.company_id !== req.companyId && req.companies.some((c) => c.id === r.company_id)) {
+      const g = await grantsFor(req.user, r.company_id, req.parentApp ? req.parentApp.id : req.appDef.id);
+      if (g.view.length) { req.companyId = r.company_id; req.grants = g; }
+    }
+  } catch (e) { return next(e); }
+  next();
+});
+
 /** Enlaces de un registro ya resueltos (req.linkInfo) para la respuesta. */
 const linksOf = (req, raw) => {
   let d; try { d = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw || {}; } catch { d = {}; }
@@ -93,7 +109,7 @@ const linksOf = (req, raw) => {
   return o;
 };
 const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
-  p.number parent_number, p.data parent_data,
+  p.number parent_number, p.data parent_data, (SELECT co.name FROM companies co WHERE co.id = r.company_id) company_name,
   (SELECT t.to_center FROM record_transfers t WHERE t.record_id = r.id AND t.status = 'pending' LIMIT 1) transfer_to
   FROM records r LEFT JOIN centers c ON c.id = r.center_id LEFT JOIN records p ON p.id = r.parent_id
   LEFT JOIN users uc ON uc.id = r.created_by LEFT JOIN users uu ON uu.id = r.updated_by LEFT JOIN users ud ON ud.id = r.deleted_by`;
@@ -123,9 +139,10 @@ function serialize(req, r, full = true) {
     else if (f.type === 'file') out[f.key] = Array.isArray(v) ? (full ? v : { count: v.length }) : [];
     else out[f.key] = v ?? '';
   }
-  const g = req.grants, u = req.user;
+  const g = (req.grantsByCompany && req.grantsByCompany[r.company_id]) || req.grants, u = req.user; // con varias empresas, los permisos de la suya
   return {
     id: r.id, number: r.number, center_id: r.center_id, center_name: r.center_name, center_code: r.center_code,
+    company_id: r.company_id, company_name: r.company_name,
     data: out,
     ...(r.parent_id ? { parent_id: r.parent_id, parent_number: r.parent_number, parent_title: parentTitle(req, r) } : {}),
     ...(r.transfer_to ? { transfer_to: r.transfer_to } : {}),
@@ -637,18 +654,44 @@ router.put('/:appKey/layout/:kind', wrap(async (req, res) => {
 }));
 
 // ---------- listado ----------
-async function listQuery(req, q) {
-  const where = ['r.app_id = ?', 'r.company_id = ?'];
-  const params = [req.appDef.id, req.companyId];
-  const fv = sqlFilter(req.grants, 'view', req.user);
-  const trash = q.trash === '1' || q.trash === 'only';
-  if (trash && req.grants.view_trash.length) {
-    const ft = sqlFilter(req.grants, 'view_trash', req.user);
-    if (q.trash === 'only') { where.push(`r.deleted_at IS NOT NULL AND ${ft.sql}`); params.push(...ft.params); }
-    else { where.push(`((r.deleted_at IS NULL AND ${fv.sql}) OR (r.deleted_at IS NOT NULL AND ${ft.sql}))`); params.push(...fv.params, ...ft.params); }
-  } else {
-    where.push(`r.deleted_at IS NULL AND ${fv.sql}`); params.push(...fv.params);
+/**
+ * Empresas del listado: la activa o, con ?companies=all, todas las del usuario en las que puede ver la app (cada una
+ * con sus permisos, y si se pide, solo las que tienen otro permiso, p. ej. exportar). Deja req.grantsByCompany.
+ */
+async function scopeCompanies(req, q, needPerm = null) {
+  if (q.companies !== 'all' || !req.companies || req.companies.length < 2) {
+    return needPerm && !req.grants[needPerm].length ? [] : [{ id: req.companyId, grants: req.grants }];
   }
+  const appId = req.parentApp ? req.parentApp.id : req.appDef.id;
+  const out = [];
+  for (const c of req.companies) {
+    const g = c.id === req.companyId ? req.grants : await grantsFor(req.user, c.id, appId);
+    if (!g.view.length || (needPerm && !g[needPerm].length)) continue;
+    out.push({ id: c.id, grants: g });
+  }
+  req.grantsByCompany = Object.fromEntries(out.map((x) => [x.id, x.grants]));
+  req.scopeCompanies = out.map((x) => x.id);
+  return out;
+}
+
+async function listQuery(req, q, needPerm = null) {
+  const where = ['r.app_id = ?'];
+  const params = [req.appDef.id];
+  // empresas y, en cada una, lo que el usuario puede ver (sus centros, solo lo suyo…)
+  const trash = q.trash === '1' || q.trash === 'only';
+  const vis = [];
+  for (const sc of await scopeCompanies(req, q, needPerm)) {
+    const g = sc.grants;
+    const fv = sqlFilter(g, 'view', req.user);
+    if (trash && g.view_trash.length) {
+      const ft = sqlFilter(g, 'view_trash', req.user);
+      if (q.trash === 'only') { vis.push(`(r.company_id = ? AND r.deleted_at IS NOT NULL AND ${ft.sql})`); params.push(sc.id, ...ft.params); }
+      else { vis.push(`(r.company_id = ? AND ((r.deleted_at IS NULL AND ${fv.sql}) OR (r.deleted_at IS NOT NULL AND ${ft.sql})))`); params.push(sc.id, ...fv.params, ...ft.params); }
+    } else {
+      vis.push(`(r.company_id = ? AND r.deleted_at IS NULL AND ${fv.sql})`); params.push(sc.id, ...fv.params);
+    }
+  }
+  where.push(vis.length ? `(${vis.join(' OR ')})` : '0');
   if (q.center) {
     if (q.center === 'none') where.push('r.center_id IS NULL');
     else { where.push('r.center_id = ?'); params.push(Number(q.center)); }
@@ -722,6 +765,7 @@ async function listQuery(req, q) {
     const f = req.fields.find((x) => x.key === q.sort && x.type !== 'password');
     if (['id', 'number', 'created_at', 'updated_at', 'deleted_at'].includes(q.sort)) order = `r.${q.sort} ${dir}`;
     else if (q.sort === 'center') order = `c.code ${dir}, c.name ${dir}`;
+    else if (q.sort === 'company') order = `company_name ${dir}`;
     else if (f) {
       order = ['number', 'decimal'].includes(f.type) ? `CAST(${jv(f.key)} AS DECIMAL(20,6)) ${dir}`
         : f.type === 'ip' ? `LENGTH(INET6_ATON(SUBSTRING_INDEX(${jv(f.key)}, '/', 1))) ${dir}, INET6_ATON(SUBSTRING_INDEX(${jv(f.key)}, '/', 1)) ${dir}`
@@ -738,7 +782,11 @@ router.get('/:appKey/records', wrap(async (req, res) => {
   const total = (await get(`SELECT COUNT(*) n FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${where}`, ...params)).n;
   const rows = await all(`${SELECT_REC} WHERE ${where} ORDER BY ${order}, r.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   req.linkInfo = await resolveLinks(req, rows);
-  res.json({ total, page, size, rows: rows.map((r) => serialize(req, r, false)) });
+  // con varias empresas: nombres de los usuarios de todas (para los campos «Usuario» de registros de otra empresa)
+  const userNames = req.scopeCompanies && req.scopeCompanies.length > 1 ? Object.fromEntries((await all(`SELECT DISTINCT u.id, u.name FROM users u
+    LEFT JOIN user_assignments a ON a.user_id = u.id AND a.company_id IN (${req.scopeCompanies.map(() => '?').join(',')})
+    WHERE a.user_id IS NOT NULL OR u.is_superadmin = 1`, ...req.scopeCompanies)).map((u) => [u.id, u.name])) : undefined;
+  res.json({ total, page, size, rows: rows.map((r) => serialize(req, r, false)), ...(userNames ? { user_names: userNames } : {}) });
 }));
 
 router.get('/:appKey/records/:id', wrap(async (req, res) => {
@@ -1457,7 +1505,7 @@ router.post('/:appKey/records/:id/share', wrap(async (req, res) => {
 
 // ---------- exportación ----------
 async function exportRows(req) {
-  const { where, params, order } = await listQuery(req, req.query);
+  const { where, params, order } = await listQuery(req, req.query, 'export');
   const ids = req.query.ids ? String(req.query.ids).split(',').map(Number).filter(Boolean) : null;
   let rows = await all(`${SELECT_REC} WHERE ${where} ORDER BY ${order}, r.id DESC`, ...params);
   if (ids) rows = rows.filter((r) => ids.includes(r.id));
@@ -1484,19 +1532,23 @@ async function sendSheet(res, name, header, matrix, format) {
 }
 
 router.get('/:appKey/export', wrap(async (req, res) => {
-  if (!req.grants.export.length) throw httpError(403, 'Sin permiso de exportación');
-  const withPw = req.query.passwords === '1' && req.grants.view_passwords.length > 0;
+  const multi = req.query.companies === 'all' && req.companies && req.companies.length > 1; // todas mis empresas
+  if (!multi && !req.grants.export.length) throw httpError(403, 'Sin permiso de exportación');
   const rows = await exportRows(req);
+  if (multi && !req.scopeCompanies.length) throw httpError(403, 'Sin permiso de exportación');
+  const gOf = (r) => (req.grantsByCompany && req.grantsByCompany[r.company_id]) || req.grants;
+  const withPw = req.query.passwords === '1' && (multi ? Object.values(req.grantsByCompany).some((g) => g.view_passwords.length) : req.grants.view_passwords.length > 0);
   const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
-  const groups = await groupsMap(req.companyId);
-  const centersById = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
+  const cids = multi ? req.scopeCompanies : [req.companyId];
+  const groups = {}; const centersById = {};
+  for (const cid of cids) { Object.assign(groups, await groupsMap(cid)); for (const c of await companyCenters(cid)) centersById[c.id] = c; }
   const fields = req.fields.filter((f) => f.type !== 'password' || withPw);
   const links = await resolveLinks(req, rows);
-  const header = ['Nº', ...(req.parentApp ? [req.parentApp.name] : []), 'Centro', ...fields.map((f) => f.label), 'Creado', 'Modificado', 'Estado'];
+  const header = ['Nº', ...(multi ? ['Empresa'] : []), ...(req.parentApp ? [req.parentApp.name] : []), 'Centro', ...fields.map((f) => f.label), 'Creado', 'Modificado', 'Estado'];
   const matrix = rows.map((r) => {
     const d = JSON.parse(r.data);
-    const rowCanPw = withPw && can(req.grants, 'view_passwords', req.user, r);
-    return [r.number, ...(req.parentApp ? [parentTitle(req, r) || (r.parent_number ? `Nº ${r.parent_number}` : '')] : []), r.center_code || r.center_name || '',
+    const rowCanPw = withPw && can(gOf(r), 'view_passwords', req.user, r);
+    return [r.number, ...(multi ? [r.company_name || ''] : []), ...(req.parentApp ? [parentTitle(req, r) || (r.parent_number ? `Nº ${r.parent_number}` : '')] : []), r.center_code || r.center_name || '',
       ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '') : toText(f, d[f.key], users, groups, centersById, links))),
       r.created_at, r.updated_at, r.deleted_at ? 'BORRADO' : 'Activo'];
   });

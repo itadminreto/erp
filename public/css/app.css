@@ -914,3 +914,4 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .qr-field { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .qr-img { width: 120px; height: 120px; image-rendering: pixelated; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .qr-pin { font-size: 1.15rem; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.chip.co-other { background: color-mix(in srgb, #0ea5e9 15%, var(--surface)); color: color-mix(in srgb, #0ea5e9 70%, var(--text)); border-color: transparent; }

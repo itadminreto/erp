@@ -5,7 +5,9 @@ export const state = { me: null, companyId: Number(localStorage.getItem('company
 
 export async function api(path, { method = 'GET', body, raw = false, form } = {}) {
   const headers = { 'X-Requested-With': 'erp' };
-  if (state.companyId) headers['X-Company-Id'] = state.companyId;
+  // registro de otra empresa abierto desde «Todas mis empresas»: sus peticiones van con su empresa
+  const co = state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId;
+  if (co) headers['X-Company-Id'] = co;
   let payload;
   if (form) payload = form;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
