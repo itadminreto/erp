@@ -458,6 +458,14 @@ async function init() {
     hash CHAR(64) NOT NULL, store_id INT NOT NULL, copied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (hash, store_id)
   )`);
+  // Doble factor (opcional, cada usuario lo activa en su perfil)
+  for (const sql of [
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT NULL',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending TEXT NULL',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled TINYINT(1) NOT NULL DEFAULT 0',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NULL',
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_recovery TEXT NULL',
+  ]) await pool.query(sql);
   // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');
   // Modo accesible (lector de pantalla) solo para los usuarios marcados

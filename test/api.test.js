@@ -2386,3 +2386,45 @@ test('alta disponibilidad: réplica con clave de sincronización y almacén de c
   await admin.call('PUT', '/admin/ha/backup-store', { store_id: null });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('verificación en dos pasos (opcional): activar, entrar con código o de recuperación, sin reutilizar, quitar', async () => {
+  const totp = require('../server/totp');
+  // vector del RFC 6238 (SHA-1, 59 s → 94287082 → 287082)
+  assert.equal(totp.hotp(Buffer.from('12345678901234567890'), 1), '287082');
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const r = await admin.call('POST', '/admin/users', { name: 'Doble Factor', email: 'tf@test.com', password: 'tfpass1234', assignments: [{ company_id: ids.company, role_id: roles[0].id }] });
+  const u = client(); assert.equal((await u.login('tf@test.com', 'tfpass1234')).body.ok, true, 'sin activarlo se entra como siempre');
+  const st = await u.call('POST', '/me/totp/setup');
+  assert.match(st.body.qr, /^data:image\/png;base64,/); assert.match(st.body.uri, /^otpauth:\/\/totp\//);
+  const secret = st.body.secret.replace(/\s+/g, '');
+  assert.equal((await u.call('POST', '/me/totp/enable', { code: '000000' })).status, 400);
+  const en = await u.call('POST', '/me/totp/enable', { code: totp.codeAt(secret) });
+  assert.equal(en.status, 200); assert.equal(en.body.recovery_codes.length, 10);
+  assert.equal((await u.call('GET', '/me')).body.totp, true);
+  // al entrar: contraseña y luego código
+  const u2 = client();
+  const p1 = await u2.login('tf@test.com', 'tfpass1234');
+  assert.equal(p1.body.need_totp, true); assert.ok(p1.body.ticket);
+  assert.equal((await u2.call('GET', '/me')).status, 401, 'sin el código no hay sesión');
+  assert.equal((await u2.call('POST', '/login/totp', { ticket: p1.body.ticket, code: '123456' })).status, 401);
+  assert.match((await u2.call('POST', '/login/totp', { ticket: p1.body.ticket, code: totp.codeAt(secret) })).body.error, /ya se ha usado/, 'el mismo código no vale dos veces');
+  const ok = await u2.call('POST', '/login/totp', { ticket: p1.body.ticket, code: totp.codeAt(secret, Date.now() + 30e3) });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await u2.call('GET', '/me')).status, 200);
+  // código de recuperación: sirve una vez
+  const u3 = client(); const p3 = await u3.login('tf@test.com', 'tfpass1234');
+  assert.equal((await u3.call('POST', '/login/totp', { ticket: p3.body.ticket, code: en.body.recovery_codes[0].toLowerCase() })).status, 200);
+  const u4 = client(); const p4 = await u4.login('tf@test.com', 'tfpass1234');
+  assert.equal((await u4.call('POST', '/login/totp', { ticket: p4.body.ticket, code: en.body.recovery_codes[0] })).status, 401);
+  assert.equal((await u3.call('GET', '/me/totp')).body.recovery_left, 9);
+  assert.equal((await u4.call('POST', '/login/totp', { ticket: 'inventado', code: '111111' })).status, 401);
+  // el super admin se lo puede quitar
+  assert.ok((await admin.call('GET', '/admin/users')).body.find((x) => x.id === r.body.id).totp_enabled);
+  assert.equal((await admin.call('POST', `/admin/users/${r.body.id}/totp-reset`)).status, 200);
+  assert.equal((await client().login('tf@test.com', 'tfpass1234')).body.ok, true);
+  // opción: exigirlo a los super admin (desactivada por defecto)
+  assert.equal((await admin.call('GET', '/me')).body.must_setup_totp, false);
+  await admin.call('PUT', '/admin/settings', { totp_required_admins: '1' });
+  assert.equal((await admin.call('GET', '/me')).body.must_setup_totp, true);
+  await admin.call('PUT', '/admin/settings', { totp_required_admins: '0' });
+});

@@ -97,14 +97,68 @@ app.post('/api/login', wrap(async (req, res) => {
     }
   } else ok = verify(password, u.password_hash);
   if (!ok) await failed();
-  await security.success(ip, u.id);
   // extensión indicada al entrar: tiene que existir en la centralita
   const ext = String((req.body || {}).extension || '').trim();
   if (ext) await checkExtension(ext);
+  // doble factor activado: falta el código de la app (o uno de recuperación)
+  if (u.totp_enabled) return res.json({ need_totp: true, ticket: totp.newTicket(u.id, { via, extension: ext, ident }) });
+  await security.success(ip, u.id);
+  await finishLogin(req, res, u, via);
+}));
+async function finishLogin(req, res, u, via, extra = '') {
   await createSession(res, u.id, req);
   await run(`UPDATE users SET last_login = UTC_TIMESTAMP() WHERE id = ?`, u.id);
   await run('DELETE FROM sessions WHERE expires_at < UTC_TIMESTAMP()');
-  await audit({ user: u, ip: req.ip }, { entity: 'auth', entityId: u.id, action: 'login', summary: `Inicio de sesión${via === 'local' ? '' : ` (${via})`}` });
+  await audit({ user: u, ip: req.ip }, { entity: 'auth', entityId: u.id, action: 'login', summary: `Inicio de sesión${via === 'local' ? '' : ` (${via})`}${extra}` });
+  res.json({ ok: true });
+}
+// segundo paso: código del doble factor
+const totp = require('./totp');
+app.post('/api/login/totp', wrap(async (req, res) => {
+  const { ticket, code } = req.body || {};
+  const ip = security.ipOf(req);
+  const t = totp.takeTicket(ticket);
+  const u = await get('SELECT * FROM users WHERE id = ? AND active = 1 AND deleted_at IS NULL', t.userId);
+  if (!u) { totp.dropTicket(ticket); throw httpError(401, 'Usuario no válido'); }
+  if (await security.blocked(ip, u.id)) { totp.dropTicket(ticket); throw httpError(429, 'Demasiados intentos fallidos: espera o pide al administrador que te desbloquee.'); }
+  const r = await totp.verifyUser(u, code);
+  if (!r.ok) {
+    t.tries++;
+    if (t.tries >= 5) totp.dropTicket(ticket);
+    await security.failure(ip, u, t.ident);
+    await audit(req, { entity: 'auth', action: 'login_failed', summary: `Acceso fallido: ${t.ident} (código del doble factor incorrecto)` });
+    throw httpError(401, r.reason || (t.tries >= 5 ? 'Demasiados códigos incorrectos: vuelve a escribir tu contraseña' : 'Código incorrecto'), t.tries >= 5 ? { code: 'ticket_expired' } : {});
+  }
+  totp.dropTicket(ticket);
+  await security.success(ip, u.id);
+  // la extensión se guarda en la sesión al crearla: se pasa como si viniera en esta petición
+  req.body = { ...(req.body || {}), extension: t.extension };
+  await finishLogin(req, res, u, t.via, r.via === 'recovery' ? ` con código de recuperación (quedan ${r.left})` : ' con doble factor');
+}));
+// doble factor del propio usuario (opcional)
+app.get('/api/me/totp', requireAuth, wrap(async (req, res) => res.json(totp.status(req.user))));
+app.post('/api/me/totp/setup', requireAuth, wrap(async (req, res) => {
+  res.json(await totp.setupStart(req.user, await getSetting('app_name', 'ERP')));
+}));
+app.post('/api/me/totp/enable', requireAuth, wrap(async (req, res) => {
+  const r = await totp.setupConfirm(req.user, (req.body || {}).code);
+  await audit(req, { entity: 'users', entityId: req.user.id, action: 'update', summary: 'Doble factor activado' });
+  res.json(r);
+}));
+app.post('/api/me/totp/recovery', requireAuth, wrap(async (req, res) => {
+  if (!req.user.totp_enabled) throw httpError(400, 'No tienes el doble factor activado');
+  const ok = await totp.verifyUser(req.user, (req.body || {}).code);
+  if (!ok.ok) throw httpError(400, 'Código incorrecto');
+  await audit(req, { entity: 'users', entityId: req.user.id, action: 'update', summary: 'Códigos de recuperación del doble factor renovados' });
+  res.json(await totp.newRecovery(req.user));
+}));
+app.post('/api/me/totp/disable', requireAuth, wrap(async (req, res) => {
+  if (!req.user.totp_enabled) return res.json({ ok: true });
+  if ((await getSetting('totp_required_admins', '0')) === '1' && req.user.is_superadmin) throw httpError(400, 'Los super administradores deben tener el doble factor (Ajustes)');
+  const ok = await totp.verifyUser(req.user, (req.body || {}).code);
+  if (!ok.ok) throw httpError(400, 'Código incorrecto');
+  await totp.disable(req.user.id);
+  await audit(req, { entity: 'users', entityId: req.user.id, action: 'update', summary: 'Doble factor desactivado' });
   res.json({ ok: true });
 }));
 app.post('/api/logout', wrap(async (req, res) => { await destroySession(req, res); res.json({ ok: true }); }));
@@ -118,6 +172,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       return { must_change_password: !!u.must_change_password && !managed, password_managed: managed ? 'radius' : '' };
     })()),
     accessible: !!u.is_accessible,
+    totp: !!u.totp_enabled,
+    must_setup_totp: !u.totp_enabled && !!u.is_superadmin && (await getSetting('totp_required_admins', '0')) === '1',
     center_admin: !u.is_superadmin && (await security.centerAdminScope(u)).length > 0,
     extension: u.session_extension || '', ami: (await require('./ami').amiConfig()).enabled,
     roles: u.is_superadmin ? ['Super administrador'] : (await all(`SELECT DISTINCT r.name FROM user_assignments a JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL

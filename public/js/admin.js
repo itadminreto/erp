@@ -157,7 +157,7 @@ export async function renderUsers(root) {
     const list = users.filter((u) => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter));
     clear(box, h('div.table-wrap', h('table.data', h('thead', h('tr', ['Nombre', 'Email', 'Teléfono', 'Accesos', 'Último acceso', 'Estado', ''].map((t) => h('th.nosort', t)))),
       h('tbody', list.map((u) => h('tr', { class: u.deleted_at ? 'deleted' : '', onclick: () => !u.deleted_at && edit(u) },
-        h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null,
+        h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null, u.totp_enabled ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Verificación en dos pasos activada' }, '🔐') : null,
           u.accessible ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Modo accesible activado' }, '♿ Accesible') : null,
           u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null),
         h('td', u.email), h('td', u.phone || ''),
@@ -201,6 +201,10 @@ export async function renderUsers(root) {
           h('div.field', h('label', 'Autenticación'), f.auth_method), h('div.field', h('label', 'Usuario RADIUS'), f.radius_username)),
         h('div.row', h('label.check', f.active, 'Activo'), h('label.check', f.must_change_password, 'Debe cambiar la contraseña'), h('label.check', f.is_superadmin, 'Super administrador'),
           h('label.check', { title: 'Activa el modo para lector de pantalla y teclado, firma escribiendo el nombre y las opciones de ♿ Accesibilidad' }, f.accessible, '♿ Usuario invidente (modo accesible)')),
+        u && u.totp_enabled ? h('div.row', h('span.chip.ok', '🔐 Verificación en dos pasos activada'), h('button.btn.sm', { onclick: async (e) => {
+          if (!(await confirmDlg(`¿Quitar la verificación en dos pasos a ${u.name}? (p. ej., ha perdido el móvil y los códigos de recuperación). Podrá volver a activarla en «Mi cuenta».`, { ok: 'Quitar', danger: true }))) return;
+          try { await api(`/admin/users/${u.id}/totp-reset`, { method: 'POST' }); u.totp_enabled = 0; e.target.closest('.row').remove(); toast('Doble factor quitado', 'ok'); load(); } catch (err) { toastErr(err); }
+        } }, 'Quitar')) : null,
         h('div', h('h3', 'Accesos (empresa › centro › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa.')),
         asgList, h('div', h('button.btn.sm', { onclick: () => addAsg() }, '＋ Añadir acceso'))),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
@@ -698,11 +702,13 @@ export async function renderSettings(root) {
   const inp = (k, attrs = {}) => h('input', { value: s[k] || '', ...attrs });
   const f = { app_name: inp('app_name'), public_url: inp('public_url', { placeholder: 'https://erp.midominio.com' }), smtp_host: inp('smtp_host', { placeholder: 'smtp.office365.com' }), smtp_port: inp('smtp_port', { placeholder: '587' }),
     smtp_user: inp('smtp_user'), smtp_pass: inp('smtp_pass', { type: 'password', autocomplete: 'new-password' }), smtp_from: inp('smtp_from', { placeholder: 'Gestión <no-reply@dominio.com>' }),
-    smtp_secure: h('input', { type: 'checkbox', checked: s.smtp_secure === '1' }) };
+    smtp_secure: h('input', { type: 'checkbox', checked: s.smtp_secure === '1' }),
+    totp_required_admins: h('input', { type: 'checkbox', checked: s.totp_required_admins === '1' }) };
   const fld = (l, el) => h('div.field', h('label', l), el);
   clear(root, head('Ajustes generales', 'Datos generales de la plataforma y correo saliente'),
     h('div.card.card-pad.stack', { style: { maxWidth: '760px' } },
       h('h2', 'General'), h('div.two-col', fld('Nombre de la plataforma', f.app_name), fld('URL pública (para enlaces enviados)', f.public_url)),
+      h('label.check', f.totp_required_admins, h('span', '🔐 Exigir la verificación en dos pasos a los super administradores', h('span.muted.small', ' — para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta»'))),
       h('h2', 'Correo saliente (SMTP)'), h('div.two-col', fld('Servidor', f.smtp_host), fld('Puerto', f.smtp_port), fld('Usuario', f.smtp_user), fld('Contraseña', f.smtp_pass), fld('Remitente', f.smtp_from), h('label.check', f.smtp_secure, 'SSL/TLS directo (puerto 465)')),
       h('div.row', h('button.btn', { onclick: async () => { try { await api('/admin/settings/test-mail', { method: 'POST', body: {} }); toast('Correo de prueba enviado', 'ok'); } catch (e) { toastErr(e); } } }, '✉️ Enviar correo de prueba'), h('div.spacer'),
         h('button.btn.primary', { onclick: async () => {

@@ -229,9 +229,17 @@ router.delete('/companies/:id/logo', wrap(async (req, res) => {
 }));
 
 // ---------- usuarios ----------
+// quitar el doble factor a un usuario (p. ej., ha perdido el móvil y los códigos de recuperación)
+router.post('/users/:id/totp-reset', wrap(async (req, res) => {
+  const u = await get('SELECT id, name, totp_enabled FROM users WHERE id = ?', Number(req.params.id));
+  if (!u) throw httpError(404, 'Usuario no encontrado');
+  await require('../totp').disable(u.id);
+  await audit(req, { entity: 'users', entityId: u.id, action: 'update', summary: `Doble factor quitado a ${u.name} por el super admin` });
+  res.json({ ok: true });
+}));
 router.get('/users', wrap(async (req, res) => {
   const trash = req.query.trash === '1';
-  const users = await all(`SELECT id, email, name, phone, is_superadmin, is_accessible, auth_method, radius_username, active, must_change_password, created_at, last_login, deleted_at
+  const users = await all(`SELECT id, email, name, phone, is_superadmin, is_accessible, totp_enabled, auth_method, radius_username, active, must_change_password, created_at, last_login, deleted_at
                      FROM users ${trash ? '' : 'WHERE deleted_at IS NULL'} ORDER BY name`);
   const asg = await all(`SELECT a.*, r.name role_name, c.name company_name, ce.name center_name, ce.code center_code
                    FROM user_assignments a JOIN roles r ON r.id = a.role_id JOIN companies c ON c.id = a.company_id
@@ -900,7 +908,7 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 router.get('/settings', wrap(async (req, res) => {

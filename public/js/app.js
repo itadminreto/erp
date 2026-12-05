@@ -6,6 +6,7 @@ import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
 import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
+import { totpLoginStep, totpSettings } from './totp.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -30,6 +31,7 @@ async function boot() {
   startChatPolling();
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   if (state.me.must_change_password) changePassword(true);
+  else if (state.me.must_setup_totp) totpSettings({ forced: true });
 }
 
 function renderLogin() {
@@ -55,8 +57,12 @@ function renderLogin() {
       const useExt = !extBox.hidden && extOn.checked && ext.value.trim();
       if (!extBox.hidden && extOn.checked && !/^[A-Za-z0-9_-]{1,20}$/.test(ext.value.trim())) { err.textContent = 'Escribe tu extensión (números, sin espacios) o desmarca la casilla'; err.hidden = false; btn.disabled = false; ext.focus(); return; }
       try { localStorage.setItem('loginExtOn', extOn.checked ? '1' : '0'); if (useExt) localStorage.setItem('loginExt', ext.value.trim()); } catch { /* nada */ }
-      try { await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } }); document.body.classList.remove('center-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); }
-      catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+      const enter = async () => { document.body.classList.remove('center-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); };
+      try {
+        const r = await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } });
+        if (r.need_totp) return totpLoginStep(e.target, r.ticket, enter, () => renderLogin());
+        await enter();
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     },
   }, h('h1.brand', { style: { padding: 0 } }, h('div.logo', 'G'), 'Gestión de Aplicaciones'),
   h('p.muted', 'Accede con tu usuario corporativo.'),
@@ -135,6 +141,7 @@ function buildShell() {
   const userDrop = dropdown(moreBtn, [
     { node: card }, '-',
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
+    { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
