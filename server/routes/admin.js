@@ -909,7 +909,7 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 router.get('/settings', wrap(async (req, res) => {
@@ -931,6 +931,7 @@ router.put('/settings', wrap(async (req, res) => {
     if (k === 'radius_nas_ip' && v && !require('net').isIPv4(v)) throw httpError(400, 'NAS-IP-Address debe ser una IPv4 (la del servidor del ERP)');
     if (k === 'radius_domain' && v && !/^[A-Za-z0-9._-]{1,64}$/.test(v)) throw httpError(400, 'Dominio no válido (ej. ASOCIACION)');
     // centralita (AMI)
+    if (k === 'audit_keep_months' && v && !(Number.isInteger(Number(v)) && (Number(v) === 0 || (Number(v) >= 3 && Number(v) <= 240)))) throw httpError(400, 'Meses de auditoría: 0 (guardar siempre) o entre 3 y 240');
     if (k === 'ami_host' && v && !/^[A-Za-z0-9.:\-]+$/.test(v)) throw httpError(400, 'IP o nombre de la centralita no válido');
     if (k === 'ami_port' && v && !(Number(v) >= 1 && Number(v) <= 65535)) throw httpError(400, 'Puerto AMI no válido (normalmente 5038)');
     if (k === 'ami_user' && v && !/^[A-Za-z0-9_.@-]{1,60}$/.test(v)) throw httpError(400, 'Usuario AMI no válido');
@@ -967,6 +968,62 @@ router.get('/system', wrap(async (req, res) => {
   s.me_id = req.user.id;
   res.json(s);
 }));
+// ---------- errores del servidor (archivo <datos>/logs/errores.log, con rotación) ----------
+router.get('/system/errors', wrap(async (req, res) => {
+  const errlog = require('../errlog');
+  const level = ['error', 'warn'].includes(req.query.level) ? req.query.level : '';
+  res.json({ items: errlog.tail({ limit: Math.min(Math.max(Number(req.query.limit) || 200, 1), 2000), level }), errors_24h: errlog.count24h('error'), warns_24h: errlog.count24h('warn') });
+}));
+router.get('/system/errors/download', wrap(async (req, res) => {
+  const errlog = require('../errlog');
+  const items = errlog.tail({ limit: 20000 }).reverse();
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="errores-${new Date().toISOString().slice(0, 10)}.log"`);
+  res.send(items.map((e) => `${e.ts} [${e.level}]${e.method ? ` ${e.method} ${e.path}` : ''} ${e.msg}${e.stack ? `\n${e.stack}` : ''}`).join('\n'));
+}));
+router.delete('/system/errors', wrap(async (req, res) => {
+  require('../errlog').clearLog();
+  await audit(req, { entity: 'settings', action: 'update', summary: 'Vaciado el registro de errores del servidor' });
+  res.json({ ok: true });
+}));
+
+// ---------- claves de API (integraciones) ----------
+const apikeys = require('../apikeys');
+router.get('/api-keys', wrap(async (req, res) => res.json(await apikeys.list())));
+router.post('/api-keys', wrap(async (req, res) => {
+  const b = req.body || {};
+  const r = await apikeys.create({ userId: b.user_id, name: b.name, expiresDays: b.expires_days, ips: b.allow_ips }, req.user);
+  await audit(req, { entity: 'users', entityId: Number(b.user_id) || null, action: 'create', summary: `Clave de API «${String(b.name || '').slice(0, 100)}» (${r.key_id}) para ${r.user}` });
+  res.status(201).json(r);
+}));
+router.delete('/api-keys/:id', wrap(async (req, res) => {
+  const k = await get('SELECT key_id, name, user_id FROM api_keys WHERE id = ?', Number(req.params.id) || 0);
+  await apikeys.revoke(req.params.id);
+  await audit(req, { entity: 'users', entityId: k ? k.user_id : null, action: 'update', summary: `Clave de API revocada: «${k ? k.name : ''}» (${k ? k.key_id : ''})` });
+  res.json({ ok: true });
+}));
+
+// ---------- auditoría: archivos de lo antiguo (retención) ----------
+router.get('/audit-archives', wrap(async (req, res) => {
+  const ak = require('../auditkeep');
+  const oldest = await get('SELECT MIN(ts) ts, COUNT(*) n FROM audit_log');
+  res.json({ keep_months: await ak.keepMonths(), archives: ak.listArchives(), oldest: oldest.ts, rows: Number(oldest.n) });
+}));
+router.post('/audit-archives/run', wrap(async (req, res) => {
+  const ak = require('../auditkeep');
+  const months = Number((req.body || {}).months) || await ak.keepMonths();
+  if (!months) throw httpError(400, 'Indica cuántos meses guardar (en Ajustes) antes de archivar');
+  if (months < 3) throw httpError(400, 'Como mínimo se guardan 3 meses en la base de datos');
+  const r = await ak.archive(months);
+  await audit(req, { entity: 'settings', action: 'update', summary: `Auditoría archivada: ${r.archived} registro(s) de hace más de ${months} meses${r.file ? ` → ${r.file}` : ''}` });
+  res.json(r);
+}));
+router.get('/audit-archives/:name', wrap(async (req, res) => {
+  const p = require('../auditkeep').archivePath(req.params.name);
+  if (!p) throw httpError(404, 'Archivo no encontrado');
+  res.download(p, req.params.name);
+}));
+
 /** Cierra las sesiones sin actividad en las últimas N horas (por defecto 24). */
 router.delete('/sessions', wrap(async (req, res) => {
   const hours = Math.min(Math.max(Number(req.query.idle_hours) || 24, 1), 24 * 90);

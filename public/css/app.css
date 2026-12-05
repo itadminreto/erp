@@ -1066,3 +1066,15 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .st-col:focus-visible .st-hit { stroke: var(--primary); stroke-width: 2; }
 .st-tip { position: absolute; top: 0; transform: translateX(-50%); background: var(--text); color: var(--surface); padding: 4px 8px; border-radius: 6px; font-size: .82rem; white-space: nowrap; pointer-events: none; }
 .st-table td.num, .st-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* salud del sistema y errores del servidor */
+.sys-health-sum { margin: 0 0 4px; font-weight: 700; }
+.sys-health-sum.bad { color: var(--danger); } .sys-health-sum.warn { color: var(--warn); } .sys-health-sum.ok { color: var(--ok); }
+.sys-health { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 6px 18px; }
+.sys-health li { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; }
+.sys-health li.bad { background: var(--danger-bg); } .sys-health li.warn { background: var(--warn-bg); }
+.sys-hi { flex: none; }
+.sys-err-list { display: flex; flex-direction: column; gap: 4px; max-height: 420px; overflow: auto; }
+.sys-err summary { cursor: pointer; padding: 4px 2px; list-style-position: inside; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sys-err-msg { font-family: ui-monospace, monospace; font-size: .85rem; }
+.sys-err-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin: 4px 0 8px; max-height: 260px; overflow: auto; }

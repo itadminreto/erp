@@ -2439,6 +2439,77 @@ test('estadísticas de una app (con los filtros del listado) y cambio de centro 
   assert.deepEqual(s2.by_center.map((x) => x.n), [3], "los tres, ahora en el mismo centro");
 });
 
+test('operación: claves de API, registro de errores, archivado de la auditoría y resumen de salud', async () => {
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const editor = roles.find((r) => r.name === 'Editor');
+  const u = await admin.call('POST', '/admin/users', { name: 'Integración', email: 'integra@api.test', password: 'integra1234', assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: editor.id }] });
+  assert.equal(u.status, 201);
+  // crear: hace falta nombre y usuario; la clave solo se ve ahora
+  assert.equal((await admin.call('POST', '/admin/api-keys', { user_id: u.body.id })).status, 400);
+  const k = await admin.call('POST', '/admin/api-keys', { user_id: u.body.id, name: 'Contabilidad', expires_days: 30 });
+  assert.equal(k.status, 201); assert.match(k.body.key, /^erpk_[A-Za-z0-9]{8}_/);
+  const listed = (await admin.call('GET', '/admin/api-keys')).body.find((x) => x.key_id === k.body.key_id);
+  assert.ok(listed && listed.active); assert.equal(JSON.stringify(listed).includes(k.body.key), false, 'la clave no se vuelve a mostrar');
+  const call = (method, url, body, key = k.body.key, extra = {}) => fetch(`${base}/api${url}`, { method, headers: { Authorization: `Bearer ${key}`, 'X-Company-Id': String(ids.company), ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, body: body ? JSON.stringify(body) : undefined });
+  // actúa como el usuario, sin cookie ni X-Requested-With
+  const me = await (await call('GET', '/me')).json();
+  assert.equal(me.email, 'integra@api.test');
+  const cr = await call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Desde la API' } });
+  assert.equal(cr.status, 201, await cr.clone().text());
+  const rid = (await cr.json()).id;
+  const hist = (await admin.call('GET', `/apps/recados/records/${rid}/history`, undefined, { company: ids.company })).body;
+  assert.match(hist.at(-1).user_name, /Integración \(API: Contabilidad\)/, 'el historial dice que fue por la API');
+  // con sus permisos: no es super admin
+  assert.equal((await call('GET', '/admin/users')).status, 403);
+  // lo que una clave no puede hacer
+  assert.equal((await call('GET', '/admin/api-keys')).status, 403);
+  assert.equal((await call('POST', '/me/totp/setup')).status, 403);
+  assert.equal((await call('POST', '/logout')).status, 403);
+  // claves malas, limitadas por IP, revocadas
+  assert.equal((await call('GET', '/me', null, 'erpk_AAAAAAAA_' + 'x'.repeat(40))).status, 401);
+  assert.equal((await call('GET', '/me', null, k.body.key.slice(0, -2) + 'zz')).status, 401);
+  const kip = await admin.call('POST', '/admin/api-keys', { user_id: u.body.id, name: 'Solo oficina', allow_ips: '203.0.113.9' });
+  assert.equal((await call('GET', '/me', null, kip.body.key)).status, 403);
+  assert.equal((await admin.call('POST', '/admin/api-keys', { user_id: u.body.id, name: 'Mala IP', allow_ips: 'no es ip' })).status, 400);
+  assert.equal((await admin.call('DELETE', `/admin/api-keys/${listed.id}`)).status, 200);
+  assert.equal((await call('GET', '/me')).status, 401);
+  assert.equal((await admin.call('DELETE', `/admin/api-keys/${listed.id}`)).status, 404);
+  await require('../server/db').run('DELETE FROM security_blocks'); // los fallos de la prueba no deben bloquear a las siguientes
+  // registro de errores: lo que va a console.error queda en el archivo (sin secretos)
+  console.error('Prueba de error con password=supersecreta y mysql://u:clave@host/db');
+  const errs = (await admin.call('GET', '/admin/system/errors?level=error')).body;
+  const mine = errs.items.find((e) => /Prueba de error/.test(e.msg));
+  assert.ok(mine, 'el error está en el registro');
+  assert.ok(!/supersecreta|:clave@/.test(mine.msg), 'sin contraseñas');
+  assert.ok(errs.errors_24h >= 1);
+  const dl = await fetch(`${base}/api/admin/system/errors/download`, { headers: { cookie: admin.cookie() } });
+  assert.match(await dl.text(), /Prueba de error/);
+  // resumen de salud
+  const sys = (await admin.call('GET', '/admin/system')).body;
+  assert.ok(Array.isArray(sys.health) && sys.health.length >= 4);
+  assert.ok(sys.health.every((x) => ['ok', 'warn', 'bad', 'info'].includes(x.level) && x.title));
+  assert.ok(sys.health.some((x) => /error\(es\) del servidor/.test(x.title)));
+  assert.equal((await admin.call('DELETE', '/admin/system/errors')).status, 200);
+  assert.equal((await admin.call('GET', '/admin/system/errors')).body.items.length, 0);
+  // auditoría: retención (mínimo 3 meses) y archivado de lo antiguo en un .gz
+  assert.equal((await admin.call('PUT', '/admin/settings', { audit_keep_months: '1' })).status, 400);
+  assert.equal((await admin.call('PUT', '/admin/settings', { audit_keep_months: '6' })).status, 200);
+  const db2 = require('../server/db');
+  await db2.run("INSERT INTO audit_log (user_name, entity, action, summary, ts) VALUES ('viejo', 'record', 'update', 'Cambio muy antiguo', UTC_TIMESTAMP() - INTERVAL 2 YEAR)");
+  const before = Number((await db2.get('SELECT COUNT(*) n FROM audit_log')).n);
+  const ar = await admin.call('POST', '/admin/audit-archives/run', {});
+  assert.equal(ar.status, 200); assert.ok(ar.body.archived >= 1); assert.match(ar.body.file, /^auditoria-hasta-.*\.jsonl\.gz$/);
+  assert.equal(Number((await db2.get("SELECT COUNT(*) n FROM audit_log WHERE summary = 'Cambio muy antiguo'")).n), 0);
+  assert.ok(Number((await db2.get('SELECT COUNT(*) n FROM audit_log')).n) < before + 1);
+  const arch = (await admin.call('GET', '/admin/audit-archives')).body;
+  assert.equal(arch.keep_months, 6); assert.ok(arch.archives.some((a) => a.name === ar.body.file));
+  const gz = await fetch(`${base}/api/admin/audit-archives/${ar.body.file}`, { headers: { cookie: admin.cookie() } });
+  const txt = require('zlib').gunzipSync(Buffer.from(await gz.arrayBuffer())).toString();
+  assert.match(txt, /Cambio muy antiguo/);
+  assert.equal((await admin.call('GET', '/admin/audit-archives/..%2F..%2Fetc%2Fpasswd')).status, 404);
+  await admin.call('PUT', '/admin/settings', { audit_keep_months: '0' });
+});
+
 test('alta disponibilidad: réplica con clave de sincronización y almacén de copias separado', async () => {
   // --- principal: clave de sincronización
   assert.equal((await admin.call('GET', '/admin/ha')).body.source.active, false);

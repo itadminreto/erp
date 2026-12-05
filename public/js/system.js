@@ -2,12 +2,14 @@
 import { api, h, clear, toast, toastErr, modal, confirmDlg, fmtDateTime, announce } from './core.js';
 
 const WIDGETS = {
+  health: { title: 'Salud del sistema', icon: '🩺', wide: true },
   database: { title: 'Base de datos', icon: '🗄️' },
   server: { title: 'Servidor', icon: '🖥️' },
   disk: { title: 'Disco', icon: '💽' },
   sessions: { title: 'Usuarios conectados', icon: '🟢', wide: true },
   activity: { title: 'Actividad (24 h)', icon: '📈' },
   backups: { title: 'Copias de seguridad', icon: '💾' },
+  errors: { title: 'Errores del servidor', icon: '🧯', wide: true },
 };
 const PREF = 'sysPanel';
 const prefs = () => { try { return { order: Object.keys(WIDGETS), hidden: [], refresh: true, onlineOnly: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { order: Object.keys(WIDGETS), hidden: [], refresh: true, onlineOnly: true }; } };
@@ -63,7 +65,42 @@ export async function renderSystemPanel(container) {
       h('h3.sys-title', { id: `sys-${key}` }, h('span', { 'aria-hidden': 'true' }, w.icon), ' ', w.title), body);
   }
 
+  const LV = { bad: ['⛔', 'Hay que actuar'], warn: ['⚠️', 'Conviene mirarlo'], info: ['ℹ️', 'Información'], ok: ['✅', 'Correcto'] };
+  let errLevel = '';
   const W = {
+    health(d) {
+      const list = d.health || [];
+      const bad = list.filter((x) => x.level === 'bad').length, warn = list.filter((x) => x.level === 'warn').length;
+      return card('health',
+        h('p.sys-health-sum', { class: bad ? 'bad' : warn ? 'warn' : 'ok' }, bad ? `⛔ ${bad} punto(s) necesitan atención` : warn ? `⚠️ Todo funciona, con ${warn} aviso(s)` : '✅ Todo en orden'),
+        h('ul.sys-health', list.map((x) => h('li', { class: x.level },
+          h('span.sys-hi', { role: 'img', 'aria-label': LV[x.level][1], title: LV[x.level][1] }, LV[x.level][0]),
+          h('span', h('strong', x.title), x.detail ? h('span.muted.small', ` — ${x.detail}`) : null)))));
+    },
+    errors(d) {
+      const box = h('div.sys-errs', h('p.muted.small', 'Cargando…'));
+      const sel = h('select', { 'aria-label': 'Qué mostrar', style: { width: 'auto' }, onchange: () => { errLevel = sel.value; loadErrs(); } },
+        [['', 'Errores y avisos'], ['error', 'Solo errores'], ['warn', 'Solo avisos']].map(([v, l]) => h('option', { value: v, selected: errLevel === v }, l)));
+      async function loadErrs() {
+        try {
+          const r = await api(`/admin/system/errors?limit=100${errLevel ? `&level=${errLevel}` : ''}`);
+          clear(box, r.items.length ? h('div.sys-err-list', r.items.map((e) => h('details.sys-err', { class: e.level },
+            h('summary', h('span.chip', { class: e.level === 'error' ? 'danger' : 'warn' }, e.level === 'error' ? 'Error' : 'Aviso'), ' ',
+              h('span.muted.small', fmtDateTime(e.ts)), ' ', e.method ? h('code.small', `${e.method} ${e.path}`) : null, ' ', h('span.sys-err-msg', e.msg.split('\n')[0].slice(0, 200))),
+            h('pre.sys-err-pre', [e.msg, e.stack].filter(Boolean).join('\n\n')))))
+            : h('p.muted', '✅ Sin errores registrados.'));
+        } catch (ex) { clear(box, h('p.error', ex.message)); }
+      }
+      loadErrs();
+      return card('errors',
+        h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } }, h('span.muted.small', `${d.errors_24h || 0} error(es) en las últimas 24 h. Se guardan en el servidor (logs/errores.log) y rotan solos.`), h('div.spacer'), sel,
+          h('a.btn.sm', { href: '/api/admin/system/errors/download' }, '⬇ Descargar'),
+          h('button.btn.sm.ghost', { onclick: async () => {
+            if (!(await confirmDlg('¿Vaciar el registro de errores? Útil una vez revisados y resueltos.', { ok: 'Vaciar', danger: true }))) return;
+            try { await api('/admin/system/errors', { method: 'DELETE' }); toast('Registro vaciado', 'ok'); load(); } catch (ex) { toastErr(ex); }
+          } }, 'Vaciar')),
+        box);
+    },
     server(d) {
       const s = d.server, m = s.memory;
       const load1 = s.load[0];
@@ -175,7 +212,7 @@ export async function renderSystemPanel(container) {
   function draw() {
     if (!data) return;
     const q = prefs();
-    const order = [...q.order.filter((k) => W[k]), ...Object.keys(WIDGETS).filter((k) => !q.order.includes(k))];
+    const order = [...(q.order.includes('health') ? [] : ['health']), ...q.order.filter((k) => W[k]), ...Object.keys(WIDGETS).filter((k) => !q.order.includes(k) && k !== 'health')];
     const open = [...grid.querySelectorAll('details[open] > summary')].map((x) => x.textContent);
     clear(grid, order.filter((k) => !q.hidden.includes(k)).map((k) => { try { return W[k](data); } catch (e) { return card(k, h('p.error', e.message)); } }));
     grid.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });

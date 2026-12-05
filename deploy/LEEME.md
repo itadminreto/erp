@@ -227,6 +227,29 @@ en él, «🌐 Traer de otro servidor» con la dirección del servidor antiguo y
 Pregunta si quieres **solo la estructura** o **todos los datos**, y las contraseñas guardadas pasan sin copiar `APP_SECRET`.
 Si los servidores no se ven por la red, usa «📦 Crear paquete» y «📦 Traer desde un paquete».
 
+### Con HTTPS, además
+
+- **App instalable**: en el móvil o el ordenador, menú del usuario → «📲 Instalar como aplicación» (necesita HTTPS).
+- **Avisos en el escritorio**: menú del usuario → «🔔 Avisos en el escritorio»; avisa de mensajes y avisos aunque el ERP
+  esté en segundo plano.
+
+## Integraciones por API
+
+Para que otro programa lea o escriba registros: **Ajustes → 🔑 Acceso por API → Nueva clave**. La clave actúa como el
+usuario elegido, con sus permisos (crea un usuario solo para eso). Se muestra una sola vez.
+
+```bash
+curl -H "Authorization: Bearer erpk_XXXXXXXX_..." https://erp.tuempresa.com/api/apps/recados/records?q=router
+```
+
+Con `-H "X-Company-Id: <id>"` se trabaja en otra empresa del usuario. Puede caducar, limitarse a unas IP y revocarse;
+todo lo que hace queda en el historial como «Usuario (API: nombre de la clave)».
+
+## Pruebas automáticas (GitHub Actions)
+
+En cada envío al repositorio, GitHub comprueba la sintaxis y pasa todas las pruebas contra un MariaDB
+(`.github/workflows/ci.yml`). El resultado sale en la pestaña **Actions** del repositorio y junto a cada commit.
+
 ---
 
 ## Dónde está cada cosa
@@ -241,6 +264,8 @@ Si los servidores no se ven por la red, usa «📦 Crear paquete» y «📦 Trae
 | Carpetas de red montadas (almacenes SMB/NFS) | `/mnt/erp/almacen-<n>` |
 | Copia manual | `sudo bash /opt/erp/deploy/backup.sh` |
 | Ver registros del servicio | `journalctl -u erp -f` |
+| Errores del servidor (también en *Inicio → Errores del servidor*) | `/var/lib/erp/logs/errores.log` (rota solo, máx. ~25 MB) |
+| Auditoría antigua archivada (*Ajustes → Auditoría: retención*) | `/var/lib/erp/auditoria/*.jsonl.gz` |
 | Reiniciar / estado | `systemctl restart erp` · `systemctl status erp` |
 | Virtual host | `/etc/nginx/sites-available/erp` (o `/etc/apache2/sites-available/erp.conf`) |
 

@@ -1,5 +1,5 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy } from './core.js';
 import { editReport } from './reports.js';
 import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
@@ -722,7 +722,85 @@ export async function renderSettings(root) {
     storageCard(),
     backupCard(s),
     haCards(() => window.dispatchEvent(new Event('erp-backups'))),
+    auditKeepCard(),
+    apiKeysCard(),
     migrationCard());
+}
+
+// ---------- auditoría: cuántos meses se guardan en la base de datos (lo anterior se archiva en un .gz) ----------
+function auditKeepCard() {
+  const card = h('div.card.card-pad.stack', { style: { maxWidth: '760px' } }, h('h2', '🗂 Auditoría: retención'), h('p.muted', 'Cargando…'));
+  (async () => {
+    let d;
+    try { d = await api('/admin/audit-archives'); } catch (e) { clear(card, h('h2', '🗂 Auditoría: retención'), h('p.error', e.message)); return; }
+    const months = h('input', { type: 'number', min: 0, max: 240, value: d.keep_months || 0, style: { width: '110px' }, 'aria-label': 'Meses que se guardan' });
+    const draw = () => clear(card,
+      h('h2', '🗂 Auditoría: retención'),
+      h('p.muted.small', 'El historial de cambios y accesos crece sin parar. Si indicas un número de meses, cada noche lo anterior se guarda en un archivo comprimido (aquí abajo, para descargar) y se borra de la base de datos. Con 0 no se borra nunca nada.'),
+      h('p.small', `Ahora hay ${Number(d.rows).toLocaleString('es-ES')} registros${d.oldest ? `, el más antiguo del ${fmtDateTime(d.oldest)}` : ''}.`),
+      h('div.row', { style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('label', 'Guardar los últimos'), months, h('span', 'meses (0 = siempre; mínimo 3)'), h('div.spacer'),
+        h('button.btn', { onclick: async () => {
+          try { await api('/admin/settings', { method: 'PUT', body: { audit_keep_months: months.value || '0' } }); d.keep_months = Number(months.value) || 0; toast('Retención guardada', 'ok'); } catch (e) { toastErr(e); }
+        } }, 'Guardar'),
+        h('button.btn', { onclick: async () => {
+          const m = Number(months.value) || 0;
+          if (!m) return toast('Indica primero cuántos meses guardar', 'error');
+          if (!(await confirmDlg(`¿Archivar ya lo anterior a ${m} meses? Se guarda en un archivo y se borra de la base de datos.`, { ok: 'Archivar' }))) return;
+          try { const r = await api('/admin/audit-archives/run', { method: 'POST', body: { months: m } }); toast(r.archived ? `${r.archived} registro(s) archivados` : 'No había nada tan antiguo', 'ok'); d = await api('/admin/audit-archives'); draw(); } catch (e) { toastErr(e); }
+        } }, 'Archivar ahora')),
+      d.archives.length ? h('details', h('summary', `Archivos (${d.archives.length})`), h('ul.small', d.archives.map((a) => h('li', h('a', { href: `/api/admin/audit-archives/${encodeURIComponent(a.name)}` }, a.name), ` · ${(a.size / 1024).toFixed(0)} KB`)))) : null);
+    draw();
+  })();
+  return card;
+}
+
+// ---------- claves de API para integraciones ----------
+function apiKeysCard() {
+  const card = h('div.card.card-pad.stack', { style: { maxWidth: '760px' } });
+  const load = async () => {
+    let keys;
+    try { keys = await api('/admin/api-keys'); } catch (e) { clear(card, h('p.error', e.message)); return; }
+    clear(card,
+      h('div.row', h('h2', '🔑 Acceso por API (integraciones)'), h('div.spacer'), h('button.btn.primary', { onclick: () => newKey(load) }, '＋ Nueva clave')),
+      h('p.muted.small', 'Para que otro programa lea o escriba registros sin iniciar sesión. La clave actúa como el usuario elegido, con sus mismos permisos: crea para ello un usuario con solo lo necesario. Se envía en la cabecera «Authorization: Bearer …». No sirve para gestionar claves ni la cuenta del usuario.'),
+      keys.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Usuario'), h('th', 'Último uso'), h('th', 'Caduca'), h('th', ''))),
+        h('tbody', keys.map((k) => h('tr', { class: k.active ? '' : 'deleted' },
+          h('td', h('strong', k.name), h('div.muted.small', h('code', `erpk_${k.key_id}_…`), k.allow_ips ? ` · solo desde ${k.allow_ips}` : '')),
+          h('td', k.user_name || `#${k.user_id}`),
+          h('td.small', k.last_used_at ? `${fmtDateTime(k.last_used_at)}${k.last_ip ? ` · ${k.last_ip}` : ''} · ${k.uses} uso(s)` : 'Nunca'),
+          h('td.small', k.revoked_at ? `Revocada ${fmtDateTime(k.revoked_at)}` : k.expires_at ? fmtDateTime(k.expires_at) : 'No caduca'),
+          h('td', k.active ? h('button.btn.sm.danger', { onclick: async () => {
+            if (!(await confirmDlg(`¿Revocar la clave «${k.name}»? La integración que la use dejará de funcionar al momento.`, { ok: 'Revocar', danger: true }))) return;
+            try { await api(`/admin/api-keys/${k.id}`, { method: 'DELETE' }); toast('Clave revocada', 'ok'); load(); } catch (e) { toastErr(e); }
+          } }, 'Revocar') : null)))))) : h('p.muted.small', 'No hay claves creadas.'));
+  };
+  load();
+  return card;
+}
+async function newKey(done) {
+  let users;
+  try { const r = await api('/admin/users'); users = Array.isArray(r) ? r : r.users || []; } catch (e) { return toastErr(e); }
+  const name = h('input', { placeholder: 'p. ej. Integración contabilidad', maxLength: 100 });
+  const user = h('select', h('option', { value: '' }, '— Elige el usuario —'), users.filter((u) => u.active && !u.deleted_at).map((u) => h('option', { value: u.id }, `${u.name} (${u.email})${u.is_superadmin ? ' · super admin' : ''}`)));
+  const days = h('select', [['0', 'No caduca'], ['30', '30 días'], ['90', '90 días'], ['365', '1 año']].map(([v, l]) => h('option', { value: v, selected: v === '365' }, l)));
+  const ips = h('input', { placeholder: 'Vacío = desde cualquier IP. Varias, separadas por comas' });
+  const m = modal({ title: '🔑 Nueva clave de API', size: 'sm',
+    content: h('div.stack', h('div.field', h('label', 'Nombre *'), name), h('div.field', h('label', 'Actúa como el usuario *'), user, h('div.help', 'Tendrá exactamente sus permisos. Evita usar un super administrador.')),
+      h('div.two-col', h('div.field', h('label', 'Caduca'), days), h('div.field', h('label', 'Solo desde estas IP'), ips))),
+    footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+      try {
+        const r = await api('/admin/api-keys', { method: 'POST', body: { name: name.value, user_id: Number(user.value) || 0, expires_days: Number(days.value), allow_ips: ips.value } });
+        m.close(); done();
+        const base = location.origin;
+        const ex = `curl -H "Authorization: Bearer ${r.key}" ${base}/api/apps`;
+        const sm = modal({ title: '🔑 Clave creada', size: 'sm',
+          content: h('div.stack', h('p', 'Cópiala ahora: ', h('strong', 'no se volverá a mostrar'), '. Guárdala como una contraseña.'), h('pre.secret', r.key),
+            h('p.muted.small', 'Ejemplo (lista de aplicaciones):'), h('pre.totp-codes', ex),
+            h('p.muted.small', 'Para trabajar en otra empresa del usuario, añade la cabecera «X-Company-Id: <id>».')),
+          footer: [h('button.btn', { onclick: () => copy(r.key) }, '📋 Copiar la clave'), h('div.spacer'), h('button.btn.primary', { onclick: () => sm.close() }, 'Hecho')] });
+      } catch (e) { toastErr(e); }
+    } }, 'Crear')] });
+  setTimeout(() => name.focus(), 50);
 }
 
 // ---------- autenticación RADIUS (dentro de Ajustes) ----------

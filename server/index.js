@@ -3,6 +3,7 @@ const path = require('path');
 const express = require('express');
 const db = require('./db');
 const { get, run, all, tx } = db;
+require('./errlog').install(db.DATA_DIR); // errores y avisos también en <datos>/logs/errores.log (Sistema → Errores)
 const { loadUser, requireAuth, requireSuper, createSession, destroySession, verify, hash, userCompanies } = require('./auth');
 const { seed } = require('./seed');
 const { audit } = require('./audit');
@@ -45,6 +46,11 @@ app.use(loadUser);
 
 // Protección CSRF básica: las peticiones de la API que modifican datos deben venir de la propia app.
 app.use('/api', (req, res, next) => {
+  // con clave de API: no hay cookie que se pueda aprovechar desde otra web; pero no vale para todo
+  if (req.apiKey) {
+    if (require('./apikeys').FORBIDDEN.test(req.originalUrl.split('?')[0])) return res.status(403).json({ error: 'Esto no se puede hacer con una clave de API' });
+    return next();
+  }
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   if (req.headers['x-requested-with'] !== 'erp') return res.status(403).json({ error: 'Petición no permitida' });
   next();
@@ -490,7 +496,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

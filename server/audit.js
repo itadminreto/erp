@@ -7,7 +7,8 @@ async function audit(req, { entity, entityId = null, action, summary = '', chang
   await run(
     `INSERT INTO audit_log (user_id, user_name, company_id, app_id, entity, entity_id, action, summary, changes, ip)
      VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    u ? u.id : null, u ? u.name : 'sistema', companyId, appId, entity, entityId, action, String(summary || '').slice(0, 1000),
+    // lo hecho con una clave de API se distingue en el historial: «Ana (API: Contabilidad)»
+    u ? u.id : null, u ? `${u.name}${req.apiKey ? ` (API: ${req.apiKey.name})` : ''}`.slice(0, 200) : 'sistema', companyId, appId, entity, entityId, action, String(summary || '').slice(0, 1000),
     changes ? JSON.stringify(changes) : null, req ? (req.ip || '') : ''
   );
 }

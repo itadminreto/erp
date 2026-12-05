@@ -53,6 +53,16 @@ async function destroySession(req, res) {
 /** Middleware: carga req.user y req.companyId (empresa activa) si hay sesión. */
 async function loadUser(req, _res, next) {
   try {
+    // integraciones: clave de API en «Authorization: Bearer erpk_…» (actúa como el usuario de la clave)
+    const byKey = await require('./apikeys').authenticate(req);
+    if (byKey) {
+      req.user = byKey.user; req.apiKey = byKey.apiKey;
+      req.user.is_superadmin = !!byKey.user.is_superadmin;
+      req.companies = await userCompanies(req.user);
+      const wanted = Number(req.headers['x-company-id']) || null;
+      req.companyId = req.companies.some((c) => c.id === wanted) ? wanted : (req.companies[0] ? req.companies[0].id : null);
+      return next();
+    }
     const t = parseCookies(req.headers.cookie)[COOKIE];
     if (t) {
       let row = await get(

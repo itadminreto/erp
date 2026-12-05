@@ -1,0 +1,56 @@
+# Integración continua: en cada envío y en cada pull request se comprueba la sintaxis y se pasan todas las pruebas
+# contra un MariaDB real (base de datos erp_test, que las pruebas crean y borran).
+name: Pruebas
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: erp_test
+          MARIADB_USER: erp
+          MARIADB_PASSWORD: erp
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: erp
+      DB_PASSWORD: erp
+      DB_NAME_TEST: erp_test
+      TZ: Europe/Madrid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci
+      - name: Comprobar la sintaxis (servidor, interfaz y scripts)
+        run: |
+          set -e
+          for f in server/*.js server/routes/*.js scripts/*.js; do node --check "$f"; done
+          for f in public/js/*.js; do node --check --input-type=module < "$f"; done
+          bash -n deploy/*.sh
+      - name: Pruebas
+        run: npm test

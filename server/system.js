@@ -77,10 +77,71 @@ async function activity() {
   return { actions: Object.fromEntries(rows.map((r) => [r.action, Number(r.n)])), by_app: byApp.map((r) => ({ name: r.name, n: Number(r.n) })), failed };
 }
 
+/**
+ * Resumen de salud: una lista de comprobaciones con su estado (ok, warn = conviene mirarlo, bad = hay que actuar,
+ * info) y qué hacer. Es lo primero que ve el super admin en Sistema.
+ */
+async function health({ server, disk: dk, database: db, backups }) {
+  const out = [];
+  const add = (level, title, detail = '') => out.push({ level, title, detail });
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const fmtGB = (n) => `${(n / 1024 ** 3).toFixed(1)} GB`;
+  const hoursAgo = (d) => (d ? (Date.now() - new Date(d).getTime()) / 3600e3 : Infinity);
+  // disco
+  if (dk.data && dk.data.total) {
+    const freeP = pct(dk.data.free, dk.data.total);
+    add(freeP < 5 ? 'bad' : freeP < 12 ? 'warn' : 'ok', `Disco de datos: ${freeP} % libre`, `${fmtGB(dk.data.free)} libres de ${fmtGB(dk.data.total)}${freeP < 12 ? '. Borra copias antiguas o amplía el disco: sin espacio no se puede guardar.' : ''}`);
+  }
+  const mem = server.memory;
+  const memP = pct(mem.available, mem.total);
+  add(memP < 8 ? 'bad' : memP < 15 ? 'warn' : 'ok', `Memoria: ${memP} % disponible`, `${fmtGB(mem.available)} de ${fmtGB(mem.total)}`);
+  // copias
+  const lastH = backups.last ? hoursAgo(backups.last.created_at) : Infinity;
+  if (!backups.count) add('bad', 'No hay ninguna copia de seguridad', 'Haz una ahora en Ajustes → Copias de seguridad.');
+  else add(lastH > 50 ? 'bad' : lastH > 30 ? 'warn' : 'ok', `Última copia de seguridad: hace ${lastH < 1 ? 'menos de 1 hora' : lastH < 48 ? `${Math.round(lastH)} h` : `${Math.round(lastH / 24)} días`}`,
+    backups.auto ? '' : 'Las copias automáticas están desactivadas.');
+  try {
+    const ha = require('./ha');
+    const off = await ha.backupStoreConfig();
+    if (!off.store_id) add('info', 'Sin almacén de copias separado', 'Las copias solo están en este servidor. Configura un almacén (NAS, SFTP, S3…) en Ajustes → Alta disponibilidad.');
+    else if (off.state && off.state.ok === false) add('bad', 'El almacén de copias falló en la última copia', off.state.error || '');
+    else if (off.state && hoursAgo(off.state.finished_at) > 50) add('warn', 'El almacén de copias no se actualiza desde hace días', `Última vez: ${off.state.finished_at}`);
+    else add('ok', `Copias también en «${off.store_name}»`, off.state && off.state.finished_at ? `Última: ${off.state.finished_at}` : '');
+    const rep = await ha.replicaView();
+    if (rep.configured && rep.promoted_at) add('warn', 'Este servidor es una réplica que ha pasado a principal', 'Recuerda volver a dejarla como réplica cuando el principal funcione.');
+    else if (rep.configured && rep.enabled) {
+      const lag = hoursAgo(rep.last_ok_at) * 60;
+      const iv = Number(rep.interval) || 60;
+      add(lag > iv * 3 ? 'bad' : lag > iv * 1.5 ? 'warn' : 'ok', `Réplica: última sincronización ${rep.last_ok_at ? `hace ${Math.round(lag)} min` : 'nunca'}`, rep.last && rep.last.error ? rep.last.error : '');
+    }
+  } catch (e) { add('warn', 'No se ha podido comprobar la alta disponibilidad', e.message); }
+  // errores del servidor
+  const errlog = require('./errlog');
+  const errs = errlog.count24h('error');
+  add(errs > 20 ? 'bad' : errs ? 'warn' : 'ok', errs ? `${errs} error(es) del servidor en 24 h` : 'Sin errores del servidor en 24 h', errs ? 'Míralos en «Errores del servidor», más abajo.' : '');
+  // base de datos
+  if (!db.tuned && db.pool <= 160 * 1024 * 1024 && db.ram >= 3 * 1024 ** 3) add('warn', 'MariaDB usa la memoria de serie (128 MB)', 'Con muchos datos irá lento. Ejecuta «sudo bash deploy/mariadb-ajustes.sh».');
+  const pend = await get('SELECT COUNT(*) n FROM records WHERE search_text IS NULL AND deleted_at IS NULL');
+  if (Number(pend.n)) add('info', `Preparando la búsqueda rápida: ${Number(pend.n)} registro(s) pendientes`, 'Se hace solo, en segundo plano.');
+  // bloqueos de seguridad activos
+  const blk = await get('SELECT COUNT(*) n FROM security_blocks WHERE blocked_until > UTC_TIMESTAMP()');
+  if (Number(blk.n)) add('warn', `${Number(blk.n)} bloqueo(s) de seguridad activos`, 'Usuarios o IP con demasiados intentos fallidos (menú Seguridad).');
+  // correo y dirección pública (avisos por correo, enlaces)
+  const S = Object.fromEntries((await all("SELECT `key`, value FROM settings WHERE `key` IN ('smtp_host', 'public_url', 'audit_keep_months')")).map((r) => [r.key, r.value]));
+  if (!S.smtp_host && !process.env.SMTP_HOST) add('info', 'Correo saliente sin configurar', 'Sin él no se envían avisos por correo ni recuperaciones (Ajustes → Correo saliente).');
+  if (!S.public_url && !process.env.PUBLIC_URL) add('info', 'Falta la URL pública', 'Los enlaces de los correos no llevan dirección (Ajustes → General).');
+  const auditRows = Number(db.counts.audit || 0);
+  if (auditRows > 2e6 && !Number(S.audit_keep_months)) add('info', `La auditoría tiene ${auditRows.toLocaleString('es-ES')} registros`, 'Puedes archivar los antiguos (Ajustes → Auditoría: guardar N meses).');
+  const live = require('./live').stats();
+  add('info', `${live.users} usuario(s) conectados ahora`, `${live.connections} pestaña(s) con avisos en tiempo real`);
+  const order = { bad: 0, warn: 1, info: 2, ok: 3 };
+  return out.sort((a, b) => order[a.level] - order[b.level]);
+}
+
 async function systemStatus() {
   const backup = require('./backup');
   const backups = backup.listBackups();
-  return {
+  const out = {
     now: new Date().toISOString(),
     server: {
       hostname: os.hostname(), platform: `${os.type()} ${os.release()}`, arch: os.arch(), node: process.version, app_version: pkg.version || '',
@@ -93,6 +154,9 @@ async function systemStatus() {
     activity: await activity(),
     backups: { count: backups.length, last: backups[0] || null, auto: (await get("SELECT value FROM settings WHERE `key` = 'backup_auto'") || {}).value !== '0' },
   };
+  try { out.health = await health(out); } catch (e) { out.health = [{ level: 'warn', title: 'No se ha podido hacer el resumen de salud', detail: e.message }]; }
+  out.errors_24h = require('./errlog').count24h('error');
+  return out;
 }
 
 module.exports = { systemStatus, sessions };
