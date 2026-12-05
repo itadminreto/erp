@@ -2667,3 +2667,35 @@ test('búsqueda: texto buscable al guardar, sin contraseñas, búsqueda global c
   assert.deepEqual((await n.call('GET', '/apps/_search?q=zxqwv')).body.results, []);
   assert.ok(roles.length);
 });
+
+test('sin conexión: altas reenviadas sin duplicar y control de conflictos al modificar', async () => {
+  const co = { company: ids.company };
+  // alta con clave del navegador: si se reenvía, devuelve el mismo registro
+  const body = { center_id: ids.c1, op_key: 'off_' + Date.now().toString(36) + 'abc', data: { titulo: 'Hecho sin red', estado: 'Pendiente', descripcion: 'uno' } };
+  const a1 = await admin.call('POST', '/apps/recados/records', body, co);
+  assert.equal(a1.status, 201, JSON.stringify(a1.body));
+  const a2 = await admin.call('POST', '/apps/recados/records', body, co);
+  assert.equal(a2.status, 200); assert.equal(a2.body.id, a1.body.id); assert.equal(a2.body.replayed, true);
+  assert.equal(Number((await db.get("SELECT COUNT(*) n FROM records WHERE JSON_VALUE(data, '$.titulo') = 'Hecho sin red'")).n), 1);
+  // otro usuario (aquí, el mismo en otra pestaña) cambia la descripción
+  const base = { updated_at: a1.body.updated_at, values: { descripcion: 'uno', solicitante: null } };
+  await new Promise((r) => setTimeout(r, 1100)); // updated_at va por segundos
+  const other = await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'dos (otro)' } }, co);
+  assert.equal(other.status, 200);
+  // cambio en otro campo: se guarda sin problema (se combinan)
+  const ok = await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { solicitante: 'Ana' }, base: { updated_at: a1.body.updated_at, values: { solicitante: null } } }, co);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.data.descripcion, 'dos (otro)'); assert.equal(ok.body.data.solicitante, 'Ana');
+  // el mismo campo con otro valor: conflicto
+  const cf = await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'tres (mío)' }, base }, co);
+  assert.equal(cf.status, 409, JSON.stringify(cf.body));
+  assert.equal(cf.body.conflict.fields.length, 1);
+  assert.deepEqual(cf.body.conflict.fields[0], { key: 'descripcion', label: cf.body.conflict.fields[0].label, type: 'textarea', base: 'uno', theirs: 'dos (otro)', mine: 'tres (mío)' });
+  assert.equal((await admin.call('GET', `/apps/recados/records/${a1.body.id}`, undefined, co)).body.data.descripcion, 'dos (otro)');
+  // los dos han puesto lo mismo: no es conflicto
+  assert.equal((await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'dos (otro)' }, base }, co)).status, 200);
+  // quedarse con lo suyo
+  const f = await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'tres (mío)' }, base, force: true }, co);
+  assert.equal(f.status, 200); assert.equal(f.body.data.descripcion, 'tres (mío)');
+  // con la fecha al día no se mira nada
+  assert.equal((await admin.call('PUT', `/apps/recados/records/${a1.body.id}`, { data: { descripcion: 'cuatro' }, base: { updated_at: f.body.updated_at, values: { descripcion: 'otra cosa' } } }, co)).status, 200);
+});

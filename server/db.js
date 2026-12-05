@@ -465,6 +465,14 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY ix_chat_files_msg (message_id), KEY ix_chat_files_blob (blob_hash)
   )`);
+  // altas hechas sin conexión: la clave que pone el navegador, para no duplicar el registro si se reenvía
+  await pool.query(`CREATE TABLE IF NOT EXISTS client_ops (
+    op_key VARCHAR(64) NOT NULL PRIMARY KEY,
+    user_id INT NOT NULL,
+    record_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY ix_client_ops_at (created_at)
+  )`);
   // claves de API para integraciones (se guarda la huella, nunca la clave)
   await pool.query(`CREATE TABLE IF NOT EXISTS api_keys (
     id INT AUTO_INCREMENT PRIMARY KEY,

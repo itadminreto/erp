@@ -206,6 +206,18 @@ En **Ajustes** del super admin:
   o la dirección). Cuando el antiguo principal vuelva, se configura como réplica del nuevo.
 - Actualiza siempre primero la réplica y después el principal (la réplica no acepta datos de una versión más nueva).
 
+## Trabajar sin conexión
+
+Activado por defecto (Ajustes generales → «📡 Permitir trabajar sin conexión»). Funciona en la app instalada o en
+el navegador cuando el ERP va por HTTPS:
+- Lo que se ha abierto con red (listados, fichas) se guarda en el dispositivo y se puede consultar sin ella
+  (o con el servidor caído). Se borra al cerrar sesión o si entra otra persona en ese dispositivo.
+- Las altas y modificaciones hechas sin red se guardan en el dispositivo («⏳ N cambios sin enviar», abajo a la
+  derecha) y se envían solas al volver la conexión. Las altas no se duplican aunque se reenvíen.
+- Control de conflictos (también con red): al guardar solo se envían los campos cambiados; si otra persona ha
+  cambiado esos mismos campos desde que se abrió la ficha, no se pisa nada y se pregunta, campo a campo, con qué
+  valor quedarse.
+
 ## Pasar a producción
 
 En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:

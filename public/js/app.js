@@ -1,5 +1,5 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
@@ -9,6 +9,7 @@ import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
 import { openSearch, installSearchShortcut } from './search.js';
 import { startLive, stopLive, systemNotice } from './live.js';
+import { startOutbox, openPanel as openOutbox, list as outboxList, clearMine as clearOutbox } from './outbox.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -22,10 +23,17 @@ async function boot() {
     state.me = await api('/me');
   } catch (e) {
     // sin red (no hay respuesta del servidor): no es que la sesión haya caducado; se espera a que vuelva la conexión
-    if (!e.status && !navigator.onLine) return renderNoNetwork();
+    if (isNetworkError(e)) return renderNoNetwork();
     return renderLogin();
   }
   if (!state.companyId || !state.me.companies.some((c) => c.id === state.companyId)) state.companyId = state.me.company_id;
+  // trabajo sin conexión: se recuerda en el dispositivo; si entra otra persona, se borra la copia de los datos del anterior
+  try {
+    if (localStorage.getItem('erpUser') && localStorage.getItem('erpUser') !== String(state.me.id)) clearDataCache();
+    localStorage.setItem('erpUser', String(state.me.id));
+    localStorage.setItem('erpOffline', state.me.offline_mode ? '1' : '0');
+  } catch { /* sin almacenamiento */ }
+  if (!state.me.offline_mode) clearDataCache();
   document.title = state.me.app_name;
   startA11y(state.me.accessible);
   buildShell();
@@ -33,6 +41,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   route();
   startLive();
+  if (state.me.offline_mode) startOutbox();
   startChatPolling();
   if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); }
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
@@ -164,7 +173,16 @@ function buildShell() {
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
     '-',
-    { label: '⎋ Cerrar sesión', onclick: async () => { stopLive(); await api('/logout', { method: 'POST' }); location.reload(); } },
+    { label: '⎋ Cerrar sesión', onclick: async () => {
+      const pend = await outboxList();
+      if (pend.length && !(await confirmDlg(`Tienes ${pend.length} cambio${pend.length === 1 ? '' : 's'} hecho${pend.length === 1 ? '' : 's'} sin conexión que aún no se ha${pend.length === 1 ? '' : 'n'} enviado. Si cierras sesión se perderá${pend.length === 1 ? '' : 'n'}.`, { ok: 'Cerrar sesión y perderlos', danger: true, title: 'Cambios sin enviar' }))) return openOutbox();
+      stopLive();
+      await clearOutbox();
+      clearDataCache();
+      try { localStorage.removeItem('erpOffline'); localStorage.removeItem('erpUser'); } catch { /* nada */ }
+      await api('/logout', { method: 'POST' }).catch(() => {});
+      location.reload();
+    } },
   ]);
   userDrop.classList.add('up');
   const userMenu = h('div.foot',
@@ -227,10 +245,29 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
-const offlineBar = h('div.offline-bar', { role: 'status', hidden: navigator.onLine }, '📡 Sin conexión: lo que ves puede no estar al día y no se puede guardar hasta que vuelva la red.');
+const offlineBar = h('div.offline-bar', { role: 'status', hidden: navigator.onLine });
+const offlineText = () => (offlineOn()
+  ? `📡 Sin conexión: ves lo último guardado en este dispositivo${state.cachedAt ? ` (${fmtDateTime(state.cachedAt)})` : ''}; lo que guardes se enviará al volver la red.`
+  : '📡 Sin conexión: lo que ves puede no estar al día y no se puede guardar hasta que vuelva la red.');
+offlineBar.textContent = offlineText();
 document.body.append(offlineBar);
-window.addEventListener('offline', () => { offlineBar.hidden = false; });
+window.addEventListener('offline', () => { offlineBar.textContent = offlineText(); offlineBar.hidden = false; });
 window.addEventListener('online', () => { offlineBar.hidden = true; toast('Conexión recuperada', 'ok'); });
+// el servidor no responde aunque haya red (p. ej. está caído): se muestran los datos guardados
+window.addEventListener('erp:cached', (e) => { offlineBar.textContent = offlineText(); offlineBar.hidden = !e.detail && navigator.onLine; });
+// cambios hechos sin conexión pendientes de enviar
+const outboxChip = h('button.outbox-chip', { type: 'button', hidden: true, onclick: () => openOutbox() });
+document.body.append(outboxChip);
+window.addEventListener('erp:outbox', (e) => {
+  const { count, conflicts } = e.detail;
+  outboxChip.hidden = !count;
+  outboxChip.classList.toggle('warn', conflicts > 0);
+  outboxChip.textContent = conflicts ? `⚠ ${conflicts} cambio${conflicts === 1 ? '' : 's'} por revisar` : `⏳ ${count} cambio${count === 1 ? '' : 's'} sin enviar`;
+});
+function clearDataCache() {
+  try { if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'clear-data' }); } catch { /* nada */ }
+  try { if (window.caches) caches.delete('erp-datos'); } catch { /* nada */ }
+}
 
 // ----- Comunicaciones: mensajes sin leer (en el menú) y aviso de los nuevos -----
 let chatTimer = null, chatTick = null;

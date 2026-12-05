@@ -76,7 +76,10 @@ function archivePath(name) {
 let timer = null;
 function start() {
   clearInterval(timer);
-  const tick = () => archive().catch((e) => console.error('Retención de la auditoría:', e.message));
+  const tick = () => {
+    archive().catch((e) => console.error('Retención de la auditoría:', e.message));
+    run('DELETE FROM client_ops WHERE created_at < UTC_TIMESTAMP() - INTERVAL 60 DAY').catch(() => {}); // altas sin conexión ya enviadas
+  };
   setTimeout(tick, 60e3).unref();
   timer = setInterval(tick, 24 * 3600e3); timer.unref();
 }

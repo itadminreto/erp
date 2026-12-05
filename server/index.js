@@ -188,6 +188,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
+    // trabajar sin conexión: ver lo ya abierto y guardar cambios que se envían al volver la red
+    offline_mode: (await getSetting('offline_mode', '1')) !== '0',
     // servidor réplica: los cambios que se hagan aquí se pierden en la próxima sincronización
     replica: await (async () => { const c = await require('./ha').replicaCfg(); return c && c.enabled ? { last_ok_at: c.last_ok_at || null, interval: c.interval, source: u.is_superadmin ? c.url : null } : null; })(),
   });

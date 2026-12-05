@@ -2,20 +2,35 @@
 import { announce, trapFocus, a11yOn } from './a11y.js';
 export { announce, pressable, a11yOn } from './a11y.js';
 export const state = { me: null, companyId: Number(localStorage.getItem('companyId')) || null, apps: [] };
+/** ¿Está activado el trabajo sin conexión (ajuste del administrador)? */
+// (antes de saber quién es, p. ej. al abrir sin red, vale lo de la última vez en este dispositivo)
+export const offlineOn = () => 'serviceWorker' in navigator && (state.me ? !!state.me.offline_mode : lsGet('erpOffline') === '1');
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+/** ¿El error es por falta de conexión (no una respuesta del servidor)? */
+export const isNetworkError = (e) => !!(e && (e.network || (!e.status && e instanceof TypeError)));
 
-export async function api(path, { method = 'GET', body, raw = false, form } = {}) {
+export async function api(path, { method = 'GET', body, raw = false, form, company } = {}) {
   const headers = { 'X-Requested-With': 'erp' };
   // registro de otra empresa abierto desde «Todas mis empresas»: sus peticiones van con su empresa
-  const co = state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId;
+  const co = company || (state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId);
   if (co) headers['X-Company-Id'] = co;
+  // trabajo sin conexión: el service worker guarda una copia de las consultas para poder verlas sin red
+  if (method === 'GET' && !raw && offlineOn()) headers['X-Offline-Cache'] = '1';
   let payload;
   if (form) payload = form;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  const res = await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' });
+  let res;
+  try { res = await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' }); }
+  catch (e) { throw Object.assign(new Error('Sin conexión con el servidor'), { network: true, cause: e }); }
+  // respuesta guardada (sin conexión): se avisa de que puede no estar al día
+  const cachedAt = res.headers.get('X-Cached-At');
+  if (cachedAt) { state.cachedAt = cachedAt; window.dispatchEvent(new CustomEvent('erp:cached', { detail: cachedAt })); }
+  else if (state.cachedAt && res.status !== 504) { state.cachedAt = null; window.dispatchEvent(new CustomEvent('erp:cached', { detail: null })); }
+  if (res.status === 504 && res.headers.get('X-Offline') === '1') throw Object.assign(new Error('Sin conexión: esto no se ha abierto antes en este dispositivo'), { network: true });
   if (raw) { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); return res; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { location.hash = '#/login'; throw new Error(data.error || 'Sesión caducada'); }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
   return data;
 }
 

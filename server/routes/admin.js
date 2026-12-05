@@ -909,7 +909,7 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 router.get('/settings', wrap(async (req, res) => {

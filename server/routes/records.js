@@ -955,6 +955,32 @@ async function updateRecord(req, rec, centerId, data, summaryText) {
   return true;
 }
 
+const sameVal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  || (a !== null && a !== undefined && b !== null && b !== undefined && typeof a !== 'object' && typeof b !== 'object' && String(a) === String(b));
+/** Campos que el usuario ha cambiado y que, entretanto, otro ha cambiado de otra forma. null si no hay conflicto. */
+function conflictsOf(req, rec, body) {
+  const base = body.base;
+  if (!base || typeof base !== 'object' || body.force === true || !base.updated_at) return null;
+  const at = (x) => new Date(x).getTime();
+  if (!rec.updated_at || at(rec.updated_at) === at(base.updated_at)) return null; // nadie lo ha tocado desde entonces
+  const cur = JSON.parse(rec.data);
+  const input = body.data && typeof body.data === 'object' ? body.data : {};
+  const fields = [];
+  for (const [k, was] of Object.entries(base.values && typeof base.values === 'object' ? base.values : {})) {
+    const f = req.fields.find((x) => x.key === k);
+    if (!f || ['password', 'qr'].includes(f.type) || !(k in input)) continue;
+    if (sameVal(cur[k], was)) continue; // el otro no lo ha tocado
+    if (sameVal(cur[k], input[k])) continue; // los dos han puesto lo mismo
+    fields.push({ key: k, label: f.label, type: f.type, base: was ?? null, theirs: cur[k] ?? null, mine: input[k] ?? null });
+  }
+  if ('center_id' in body && 'center_id' in base && !sameVal(rec.center_id, base.center_id) && !sameVal(rec.center_id, body.center_id)) {
+    fields.push({ key: '_centro', label: 'Centro', type: 'center', base: base.center_id ?? null, theirs: rec.center_id, mine: body.center_id ?? null });
+  }
+  if (!fields.length) return null;
+  return { error: `Otra persona (${rec.updated_by_name || 'otro usuario'}) ha cambiado este registro mientras tanto: ${fields.map((x) => x.label).join(', ')}`,
+    conflict: { fields, updated_at: rec.updated_at, updated_by_name: rec.updated_by_name || null, number: rec.number } };
+}
+
 /** Busca el registro padre por Nº o por su campo título, sin distinguir espacios, guiones ni mayúsculas (0225 HNK = 0225-hnk). */
 async function findParent(req, ref) {
   const v = String(ref ?? '').trim();
@@ -1113,6 +1139,16 @@ async function parentRecord(req, id) {
 }
 router.post('/:appKey/records', wrap(async (req, res) => {
   const body = req.body || {};
+  // alta guardada sin conexión que se reenvía (p. ej. se perdió la respuesta): no se duplica
+  const opKey = typeof body.op_key === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.op_key) ? body.op_key : null;
+  if (opKey) {
+    const done = await get('SELECT record_id FROM client_ops WHERE op_key = ? AND user_id = ?', opKey, req.user.id);
+    if (done) {
+      const saved = await getRecord(req, done.record_id);
+      req.linkInfo = await resolveLinks(req, [saved]);
+      return res.status(200).json({ ...serialize(req, saved), replayed: true, notified: [], client: null });
+    }
+  }
   let centerId = body.center_id ? Number(body.center_id) : null;
   let parentId = null;
   if (req.parentApp) {
@@ -1131,7 +1167,9 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   let client = body.save_client === true ? await require('../clientes').syncClient(req, data, centerId, { create: true }) : null;
   const id = await tx(async () => {
     await checkUnique(req, data);
-    return insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
+    const newId = await insertRecord(req, centerId, data, `Alta en ${req.appDef.name}`, parentId);
+    if (opKey) await run('INSERT INTO client_ops (op_key, user_id, record_id) VALUES (?,?,?)', opKey, req.user.id, newId);
+    return newId;
   });
   if (!client && body.update_client) client = await require('../clientes').updateClient(req, data, body.update_client);
   const saved = await getRecord(req, id);
@@ -1154,6 +1192,11 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
       await checkCenter(req, centerId, 'edit');
     }
   }
+  // control de conflictos: el navegador manda cuándo se modificó el registro que tenía y el valor que tenían los
+  // campos que ha cambiado. Si otro lo ha modificado después y ha tocado esos mismos campos (con otro valor),
+  // no se guarda: se devuelve 409 con los campos en conflicto para que el usuario decida (body.force = quedarse con lo suyo).
+  const conflict = conflictsOf(req, rec, body);
+  if (conflict) return res.status(409).json(conflict);
   const groups = await companyGroups(req.companyId);
   const data = buildData(req, body.data || {}, JSON.parse(rec.data), { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
   await checkLookups(req, data, JSON.parse(rec.data));

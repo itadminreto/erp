@@ -2,8 +2,26 @@
 import {
   api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, dropdown, fmtDate, fmtDateTime, debounce, download,
   genPassword, copy, sortable, ACTION_LABELS, state, ipMask, signaturePad, prepareImage, imageViewer, webcamPhoto, canUseWebcam,
-  announce, pressable, a11yOn,
+  announce, pressable, a11yOn, isNetworkError, offlineOn,
 } from './core.js';
+import { enqueue, opKey, conflictDialog, resolvedBody } from './outbox.js';
+
+/**
+ * Lo que el navegador sabía del registro al abrirlo: para que el servidor detecte si otro lo ha cambiado entretanto.
+ * Además, los campos que el usuario no ha tocado se quitan de lo que se envía (así no se pisan los cambios de otro).
+ */
+const sameShown = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  || ((a ?? '') !== null && typeof (a ?? '') !== 'object' && typeof (b ?? '') !== 'object' && String(a ?? '') === String(b ?? ''));
+function baseOf(rec, body) {
+  const values = {};
+  for (const [k, v] of Object.entries(body.data || {})) {
+    if (sameShown(v, rec.data[k])) delete body.data[k];
+    else values[k] = rec.data[k] ?? null;
+  }
+  const b = { updated_at: rec.updated_at, values };
+  if ('center_id' in body) b.center_id = rec.center_id ?? null;
+  return b;
+}
 import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 import V from './validators.js';
@@ -1512,7 +1530,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
 
   // ----- formulario de registro -----
   async function openRecord(rec, prefill = {}, { tab = null } = {}) {
-    if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { return toastErr(e); } }
+    // sin conexión y sin copia guardada de la ficha: se abre con lo que trae el listado
+    if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { if (!(isNetworkError(e) && rec.data)) return toastErr(e); } }
     // registro de otra empresa (desde «Todas mis empresas»): mientras está abierto, todo va con su empresa
     // (sus centros, usuarios, grupos y tus permisos en ella), sin cambiar la empresa activa
     let restoreCo = () => {};
@@ -2191,6 +2210,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         style: hgt > 1 ? { gridRow: `span ${hgt}` } : {} }, label, body, f.help ? h('div.help', f.help) : null);
     }
 
+    const formOpKey = opKey();
     function collect() {
       const data = { ...hiddenVals }; // valores de campos ocultos (el cliente elegido)
       for (const f of meta.fields) {
@@ -2344,7 +2364,28 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
                 { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
             }
           }
-          const res = isNew ? await api(`/apps/${key}/records`, { method: 'POST', body }) : await api(`/apps/${key}/records/${rec.id}`, { method: 'PUT', body });
+          // control de conflictos: cuándo se modificó lo que se abrió y qué valor tenían los campos que se cambian
+          if (!isNew) body.base = baseOf(rec, body);
+          if (isNew) body.op_key = formOpKey; // si se reenvía (sin conexión, doble clic…), no se duplica
+          const path = isNew ? `/apps/${key}/records` : `/apps/${key}/records/${rec.id}`;
+          const send = (b) => api(path, { method: isNew ? 'POST' : 'PUT', body: b });
+          let res;
+          try { res = await send(body); } catch (err) {
+            if (isNetworkError(err) && offlineOn() && !transferTo) {
+              // sin conexión: se guarda en este dispositivo y se envía al volver la red
+              await enqueue({ method: isNew ? 'POST' : 'PUT', path, body, company_id: (rec && rec.company_id) || state.companyId,
+                app_key: key, app_name: meta.app.name, rec_id: rec ? rec.id : null, number: rec ? rec.number : null,
+                title: String((body.data && body.data[meta.app.title_field]) || (rec && rec.data[meta.app.title_field]) || '').slice(0, 80) });
+              toast('📡 Sin conexión: guardado en este dispositivo. Se enviará en cuanto vuelva la red', 'ok');
+              m.close();
+              return;
+            }
+            if (err.status === 409 && err.data && err.data.conflict) {
+              const keepMine = await conflictDialog(err.data.conflict, { title });
+              if (!keepMine) { saveBtn.disabled = false; return; }
+              res = await send(resolvedBody(body, err.data.conflict, keepMine));
+            } else throw err;
+          }
           if (res && res.client && res.client.status !== 'same') setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente'
             : res.client.status === 'updated' ? `👤 Ficha del cliente actualizada (${res.client.fields.join(', ')})` : `👤 Ya era cliente (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
