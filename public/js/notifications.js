@@ -1,6 +1,7 @@
 // Avisos (campana): avisos automáticos de las apps (p. ej. «Multa: vehículo 1234 ABC») y traspasos por aceptar.
 import { api, h, clear, toast, toastErr, fmtDateTime, announce, modal, state } from './core.js';
 import { row as transferRow } from './transfers.js';
+import { systemNotice } from './live.js';
 import { dueGroups, dueWhen, openDue, markDone } from './home.js';
 
 /** Abre el registro del aviso (y lo marca como leído). Si ya no existe, lo dice en vez de intentar abrirlo. */
@@ -243,21 +244,29 @@ async function renderDue(box, forceView, onDone, onCount) {
 }
 
 /** Comprueba cada minuto si hay avisos nuevos: actualiza el contador del menú y avisa con un mensaje. */
-let pollTimer = null, lastSeen = null;
+let pollTimer = null, lastSeen = null, notifTick = null;
 export function startNotifPolling(onChange) {
   clearInterval(pollTimer);
-  const tick = async () => {
-    if (document.hidden) return;
+  let busy = false, n = 0;
+  const tick = async (force) => {
+    if ((!force && document.hidden) || busy) return;
+    busy = true;
     try {
       const r = await api('/notifications/count');
       if (lastSeen !== null && r.last > lastSeen) {
-        const n = await api('/notifications?limit=1');
-        if (n.items[0] && !n.items[0].read_at) toast(`🔔 ${n.items[0].title}`, 'ok');
+        const it = (await api('/notifications?limit=1')).items[0];
+        if (it && !it.read_at) {
+          if (!document.hidden) toast(`🔔 ${it.title}`, 'ok');
+          systemNotice(`🔔 ${it.title}`, it.body || '', '/#/avisos');
+        }
         onChange && onChange();
       }
       lastSeen = Math.max(lastSeen || 0, r.last); // solo los de número mayor son nuevos (volver a «no leído» uno viejo no avisa)
-    } catch { /* sin sesión o sin red: se reintenta */ }
+    } catch { /* sin sesión o sin red: se reintenta */ } finally { busy = false; }
   };
+  notifTick = tick;
   tick();
-  pollTimer = setInterval(tick, 60e3);
+  // los avisos llegan al momento por la conexión en tiempo real; el sondeo queda de respaldo
+  pollTimer = setInterval(() => { n++; if (!state.live || n % 5 === 0) tick(); }, 60e3);
+  if (!window.__notifLive) { window.__notifLive = true; window.addEventListener('erp:notif', () => notifTick && notifTick(true)); }
 }

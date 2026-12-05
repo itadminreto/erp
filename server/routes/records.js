@@ -1015,7 +1015,25 @@ router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
 }));
 /** Avisos automáticos de la app: un fallo aquí nunca impide guardar. */
 async function safeRules(req, event, rec, data, before) {
+  try { await assignNotice(req, rec, data, before); } catch (e) { console.warn('Aviso de asignación:', e.message); }
   try { return await require('../notify').fireRules(req, event, rec, data, before); } catch (e) { console.warn('Avisos:', e.message); return []; }
+}
+/**
+ * «Te han asignado…»: si el campo responsable de la app pasa a ser otra persona, se le avisa (al momento si tiene el
+ * ERP abierto; si no, también por correo, si está activado en Ajustes). Uno mismo no se avisa.
+ */
+async function assignNotice(req, rec, data, before) {
+  const k = req.appDef.owner_field;
+  if (!k || !req.fields.some((f) => f.key === k && f.type === 'user')) return;
+  const to = Number(data[k]) || 0;
+  if (!to || to === req.user.id || (before && Number(before[k]) === to)) return;
+  const title = String(data[req.appDef.title_field] || `Nº ${rec.number}`);
+  await require('../notify').notify([to], {
+    company_id: rec.company_id || req.companyId, app_id: req.appDef.id, record_id: rec.id, kind: 'assign',
+    title: `Te han asignado: ${title}`.slice(0, 300),
+    body: `${req.appDef.name} · Nº ${rec.number} · por ${req.user.name}`,
+    link_app: req.parentApp ? req.parentApp.key : req.appDef.key, link_record: req.parentApp ? rec.parent_id : rec.id,
+  }, { email: 'offline' });
 }
 /** Registro padre de un subapartado (debe existir, ser de la empresa y poder verse). */
 async function parentRecord(req, id) {

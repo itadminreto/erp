@@ -703,13 +703,15 @@ export async function renderSettings(root) {
   const f = { app_name: inp('app_name'), public_url: inp('public_url', { placeholder: 'https://erp.midominio.com' }), smtp_host: inp('smtp_host', { placeholder: 'smtp.office365.com' }), smtp_port: inp('smtp_port', { placeholder: '587' }),
     smtp_user: inp('smtp_user'), smtp_pass: inp('smtp_pass', { type: 'password', autocomplete: 'new-password' }), smtp_from: inp('smtp_from', { placeholder: 'Gestión <no-reply@dominio.com>' }),
     smtp_secure: h('input', { type: 'checkbox', checked: s.smtp_secure === '1' }),
-    totp_required_admins: h('input', { type: 'checkbox', checked: s.totp_required_admins === '1' }) };
+    totp_required_admins: h('input', { type: 'checkbox', checked: s.totp_required_admins === '1' }),
+    notify_email_offline: h('input', { type: 'checkbox', checked: s.notify_email_offline !== '0' }) };
   const fld = (l, el) => h('div.field', h('label', l), el);
   clear(root, head('Ajustes generales', 'Datos generales de la plataforma y correo saliente'),
     h('div.card.card-pad.stack', { style: { maxWidth: '760px' } },
       h('h2', 'General'), h('div.two-col', fld('Nombre de la plataforma', f.app_name), fld('URL pública (para enlaces enviados)', f.public_url)),
       h('label.check', f.totp_required_admins, h('span', '🔐 Exigir la verificación en dos pasos a los super administradores', h('span.muted.small', ' — para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta»'))),
       h('h2', 'Correo saliente (SMTP)'), h('div.two-col', fld('Servidor', f.smtp_host), fld('Puerto', f.smtp_port), fld('Usuario', f.smtp_user), fld('Contraseña', f.smtp_pass), fld('Remitente', f.smtp_from), h('label.check', f.smtp_secure, 'SSL/TLS directo (puerto 465)')),
+      h('label.check', f.notify_email_offline, h('span', '✉️ Avisar por correo a quien no tiene el ERP abierto', h('span.muted.small', ' — de los mensajes de Comunicaciones sin leer (a los 5 minutos, sin el texto) y de los registros que le asignan'))),
       h('div.row', h('button.btn', { onclick: async () => { try { await api('/admin/settings/test-mail', { method: 'POST', body: {} }); toast('Correo de prueba enviado', 'ok'); } catch (e) { toastErr(e); } } }, '✉️ Enviar correo de prueba'), h('div.spacer'),
         h('button.btn.primary', { onclick: async () => {
           const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));

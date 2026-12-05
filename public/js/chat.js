@@ -1,6 +1,11 @@
 // Comunicaciones: chat interno. Conversaciones directas y grupos; con quién se puede hablar lo decide
-// cada rol (Roles y políticas → Comunicaciones). Se actualiza solo cada pocos segundos.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, state, announce } from './core.js';
+// cada rol (Roles y políticas → Comunicaciones). Los mensajes llegan al momento (o, sin conexión en tiempo real,
+// cada pocos segundos). Admite adjuntos (fotos, PDF…) y enlaces a registros escribiendo «#app/número».
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, state, announce, debounce, imageViewer, prepareImage } from './core.js';
+
+const MAX_FILES = 5, MAX_FILE = 15 * 1024 * 1024;
+const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const fileUrl = (f, dl) => `/api/chat/files/${f.id}${dl ? '?download' : ''}`;
 
 const esc2 = (s) => String(s || '');
 const when = (s) => {
@@ -14,16 +19,58 @@ const initials = (n) => esc2(n).split(/\s+/).filter(Boolean).slice(0, 2).map((w)
 const hue = (id) => (Number(id) * 47) % 360;
 const avatar = (u) => h('span.chat-av', { 'aria-hidden': 'true', style: { background: `hsl(${hue(u.id)} 60% 45%)` } }, u.group ? '👥' : initials(u.name));
 
-/** Pinta el texto con enlaces (http/https) pulsables; nunca HTML */
-function richText(text) {
-  const out = []; const re = /\bhttps?:\/\/[^\s<>"]+/g; let last = 0; let m;
+/** Pinta el texto con enlaces (http/https) y a registros («#vehiculos/1234») pulsables; nunca HTML */
+function richText(text, refs = {}) {
+  const out = []; const re = /\bhttps?:\/\/[^\s<>"]+|#([a-z][a-z0-9_]{0,49})\/(\d{1,10})\b/g; let last = 0; let m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' }, m[0]));
+    if (m[1]) {
+      const r = refs[`${m[1]}/${m[2]}`];
+      out.push(r ? h('a.chat-ref', { href: `#/app/${r.app}/${r.id}`, title: `${r.app_name} Nº ${r.number}${r.title ? ` · ${r.title}` : ''}` },
+        h('span', { 'aria-hidden': 'true' }, r.icon), ` Nº ${r.number}`, r.title ? h('span.chat-ref-t', r.title) : null, r.status ? h('span.chat-ref-s', r.status) : null) : m[0]);
+    } else out.push(h('a', { href: m[0], target: '_blank', rel: 'noopener noreferrer' }, m[0]));
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
+}
+
+/** Adjuntos de un mensaje: las fotos en miniatura (se amplían al pulsar) y el resto como enlace de descarga. */
+function attachments(files) {
+  if (!files || !files.length) return null;
+  const imgs = files.filter((f) => f.inline && /^image\//.test(f.mime));
+  const urls = Object.assign(imgs.map((f) => fileUrl(f)), { names: imgs.map((f) => f.name) });
+  return h('div.chat-files', files.map((f) => {
+    const i = imgs.indexOf(f);
+    if (i >= 0) return h('button.chat-thumb', { type: 'button', title: f.name, 'aria-label': `Ver la imagen ${f.name}`, onclick: () => imageViewer(urls, i) },
+      h('img', { src: fileUrl(f), alt: f.name, loading: 'lazy' }));
+    return h('a.chat-file', { href: fileUrl(f, !f.inline), target: f.inline ? '_blank' : null, rel: 'noopener', download: f.inline ? null : f.name },
+      h('span', { 'aria-hidden': 'true' }, f.mime === 'application/pdf' ? '📄' : '📎'), h('span.chat-file-n', f.name), h('span.muted.small', fmtSize(f.size)));
+  }));
+}
+
+/** Elegir un registro para enlazarlo en el mensaje (busca en todas las aplicaciones). Devuelve «#app/número» o null. */
+function pickRecord() {
+  return new Promise((resolve) => {
+    let done = null;
+    const q = h('input', { type: 'search', placeholder: 'Nº, matrícula, cliente…', 'aria-label': 'Buscar registro' });
+    const box = h('div.chat-pick', { role: 'list' });
+    const run = debounce(async () => {
+      const t = q.value.trim();
+      if (t.length < 2) { clear(box, h('div.muted.small', 'Escribe al menos 2 letras o números.')); return; }
+      try {
+        const d = await api(`/apps/_search?q=${encodeURIComponent(t)}&per=5`);
+        const items = d.results.flatMap((g) => g.rows.map((r) => h('button.chat-person', { type: 'button', role: 'listitem', onclick: () => { done = `#${g.app.key}/${r.number}`; m.close(); } },
+          h('span.chat-av', { 'aria-hidden': 'true', style: { background: 'var(--surface-2)' } }, g.app.icon || '📁'),
+          h('span', h('strong', `${g.app.name} Nº ${r.number}`), h('div.muted.small', [r.title, r.status, d.multi ? g.company.name : ''].filter(Boolean).join(' · '))))));
+        clear(box, items.length ? items : h('div.muted.small', 'Nada encontrado.'));
+      } catch (e) { clear(box, h('div.error', e.message)); }
+    }, 250);
+    q.oninput = run;
+    const m = modal({ title: '🔗 Enlazar un registro', size: 'sm', content: h('div.stack', h('p.muted.small', 'Quien lo lea podrá abrirlo si tiene permiso para verlo. También puedes escribirlo a mano: #aplicación/número.'), q, box),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar')], onClose: () => resolve(done) });
+    run(); setTimeout(() => q.focus(), 50);
+  });
 }
 
 export async function renderChat(root, query = new URLSearchParams(), onUnread = () => {}) {
@@ -77,7 +124,42 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     const seen = h('div.chat-seen.muted.small');
     const ta = h('textarea', { rows: 1, placeholder: 'Escribe un mensaje…', title: 'Intro envía · Mayús+Intro, salto de línea', 'aria-label': 'Mensaje (Intro envía, Mayús+Intro salto de línea)', maxLength: 4000 });
     const send = h('button.btn.primary', { type: 'submit', 'aria-label': 'Enviar' }, '➤');
-    const form = h('form.chat-compose', ta, send);
+    let pending = []; // adjuntos por enviar: { name, mime, size, b64 }
+    const chips = h('div.chat-pending', { hidden: true });
+    const drawPending = () => {
+      chips.hidden = !pending.length;
+      clear(chips, pending.map((f, i) => h('span.chip', f.mime.startsWith('image/') ? '🖼 ' : '📎 ', `${f.name} (${fmtSize(f.size)}) `,
+        h('button.chip-x', { type: 'button', 'aria-label': `Quitar ${f.name}`, onclick: () => { pending.splice(i, 1); drawPending(); } }, '✕'))));
+    };
+    const addFiles = async (list) => {
+      for (const file of [...list]) {
+        if (pending.length >= MAX_FILES) { toast(`Como mucho ${MAX_FILES} archivos por mensaje`, 'error'); break; }
+        try {
+          let data, name = file.name || 'archivo', mime = file.type || 'application/octet-stream';
+          // las fotos se reducen (como en los registros) para que el mensaje no pese demasiado
+          if (/^image\/(jpeg|png|webp)$/.test(mime) && file.size > 300 * 1024) { const p = await prepareImage(file, 2000); data = p.data; mime = data.slice(5, data.indexOf(';')); if (mime === 'image/jpeg') name = name.replace(/\.(png|webp)$/i, '.jpg'); }
+          else data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ko(fr.error); fr.readAsDataURL(file); });
+          const b64 = String(data).slice(String(data).indexOf(',') + 1);
+          const size = Math.floor(b64.length * 3 / 4);
+          if (size > MAX_FILE) { toast(`«${name}» es demasiado grande (máximo 15 MB)`, 'error'); continue; }
+          pending.push({ name, mime, size, b64 });
+        } catch (e) { toastErr(e); }
+      }
+      drawPending();
+    };
+    const fileIn = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { await addFiles(fileIn.files); fileIn.value = ''; ta.focus(); } });
+    const attachBtn = h('button.btn.ghost.chat-tool', { type: 'button', title: 'Adjuntar fotos o archivos', 'aria-label': 'Adjuntar fotos o archivos', onclick: () => fileIn.click() }, '📎');
+    const linkBtn = h('button.btn.ghost.chat-tool', { type: 'button', title: 'Enlazar un registro', 'aria-label': 'Enlazar un registro', onclick: async () => {
+      const t = await pickRecord(); if (!t) return;
+      const p = ta.selectionStart ?? ta.value.length;
+      const pre = ta.value.slice(0, p), post = ta.value.slice(p);
+      ta.value = `${pre}${pre && !/\s$/.test(pre) ? ' ' : ''}${t} ${post}`; ta.focus(); grow();
+    } }, '🔗');
+    ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } });
+    const form = h('form.chat-compose', h('div.chat-compose-main', chips, h('div.chat-compose-row', attachBtn, linkBtn, ta, send)), fileIn);
+    form.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); form.classList.add('drop'); } });
+    form.addEventListener('dragleave', () => form.classList.remove('drop'));
+    form.addEventListener('drop', (e) => { e.preventDefault(); form.classList.remove('drop'); if (e.dataTransfer) addFiles(e.dataTransfer.files); });
     const others = c.members.filter((m) => m.id !== state.me.id);
     const sub = c.kind === 'group' ? c.members.map((m) => (m.id === state.me.id ? 'tú' : m.name)).join(', ') : (others[0] ? 'Conversación directa' : '');
     const back = h('button.btn.sm.chat-back', { onclick: () => { page.classList.remove('has-conv'); current = null; clearInterval(timer); drawList(); }, 'aria-label': 'Volver a la lista' }, '←');
@@ -101,12 +183,13 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
       const mine = m.user_id === state.me.id;
       const del = mine && !m.deleted ? h('button.chat-del', { title: 'Borrar mensaje', 'aria-label': 'Borrar mensaje', onclick: async () => {
         if (!(await confirmDlg('¿Borrar este mensaje? Los demás verán «mensaje borrado».', { ok: 'Borrar', danger: true }))) return;
-        try { await api(`/chat/messages/${m.id}`, { method: 'DELETE' }); el.replaceWith(bubble({ ...m, deleted: true, body: '' })); } catch (e) { toastErr(e); }
+        try { await api(`/chat/messages/${m.id}`, { method: 'DELETE' }); el.replaceWith(bubble({ ...m, deleted: true, body: '', files: [] })); } catch (e) { toastErr(e); }
       } }, '🗑') : null;
       const el = h('div.chat-msg', { class: mine ? 'mine' : '', 'data-id': m.id },
         !mine && c.kind === 'group' ? h('div.chat-who', { style: { color: `hsl(${hue(m.user_id)} 55% 42%)` } }, m.user_name || 'Usuario') : null,
-        h('div.chat-body', m.deleted ? h('em.muted', 'Mensaje borrado') : richText(m.body)),
+        m.deleted ? h('div.chat-body', h('em.muted', 'Mensaje borrado')) : [m.body ? h('div.chat-body', richText(m.body, m.refs)) : null, attachments(m.files)],
         h('div.chat-meta', when(m.created_at), del));
+      el._m = m;
       return el;
     };
     const atBottom = () => { const s = pane.querySelector('.chat-scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; };
@@ -148,11 +231,11 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const body = ta.value.trim(); if (!body) return;
+      const body = ta.value.trim(); if (!body && !pending.length) return;
       send.disabled = true;
       try {
-        const m = await api(`/chat/conversations/${c.id}/messages`, { method: 'POST', body: { body } });
-        ta.value = ''; grow();
+        const m = await api(`/chat/conversations/${c.id}/messages`, { method: 'POST', body: { body, files: pending.map(({ name, mime, b64 }) => ({ name, mime, b64 })) } });
+        ta.value = ''; grow(); pending = []; drawPending();
         if (!msgs.querySelector(`[data-id="${m.id}"]`)) msgs.append(bubble(m));
         lastId = Math.max(lastId, m.id); toBottom(); drawSeen([]);
         announce && announce('Mensaje enviado');
@@ -162,7 +245,11 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     await poll(true);
     const i = convs.find((x) => x.id === c.id); if (i && i.unread) { i.unread = 0; drawList(); onUnread(convs.reduce((n, x) => n + x.unread, 0)); }
     ta.focus();
-    timer = setInterval(() => { if (!document.hidden) poll(false); }, 3000);
+    // con la conexión en tiempo real los mensajes llegan solos; el sondeo queda de respaldo (cada 30 s)
+    let n = 0;
+    timer = setInterval(() => { n++; if (!document.hidden && (!state.live || n % 10 === 0)) poll(false); }, 3000);
+    current.poll = poll;
+    current.drop = (id) => { const el = msgs.querySelector(`[data-id="${id}"]`); if (el && el._m && !el._m.deleted) el.replaceWith(bubble({ ...el._m, deleted: true, body: '', files: [] })); };
   }
 
   async function pickPeople(title, { group = false, exclude = [] } = {}) {
@@ -228,5 +315,18 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
   else if (query.get('con')) { // abrir directamente con una persona: #/chat?con=<userId>
     try { const d = await api('/chat/conversations', { method: 'POST', body: { user_ids: [Number(query.get('con'))] } }); await loadList(); open(d.id); } catch (e) { toastErr(e); }
   }
-  listTimer = setInterval(() => { if (!alive()) return stop(); if (!document.hidden) loadList(); }, 10000);
+  let ln = 0;
+  listTimer = setInterval(() => { ln++; if (!alive()) return stop(); if (!document.hidden && (!state.live || ln % 6 === 0)) loadList(); }, 10000);
+  // al momento: mensaje nuevo, borrado o cambios en una conversación
+  const onLive = (e) => {
+    if (!alive()) { window.removeEventListener('erp:chat', onLive); return; }
+    const d = e.detail || {};
+    if (current && current.id === d.conversation_id) {
+      if (d.deleted) current.drop && current.drop(d.deleted);
+      else if (d.from_id !== state.me.id && current.poll) current.poll(false);
+    }
+    refreshList();
+  };
+  const refreshList = debounce(() => loadList(), 400);
+  window.addEventListener('erp:chat', onLive);
 }

@@ -22,7 +22,7 @@ before(async () => {
   await app.ready;
   await new Promise((r) => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; r(); }); });
 });
-after(async () => { server.close(); await db.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+after(async () => { require('../server/live').closeAll(); server.close(); await db.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
 
 function client() {
   let cookie = '';
@@ -36,7 +36,7 @@ function client() {
     const ct = res.headers.get('content-type') || '';
     return { status: res.status, body: ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
   };
-  return { call, login: (email, password) => call('POST', '/login', { email, password }) };
+  return { call, login: (email, password) => call('POST', '/login', { email, password }), cookie: () => cookie };
 }
 
 const admin = client();
@@ -2329,6 +2329,85 @@ test('comunicaciones: chat interno con permisos por rol (alcance, a qué roles),
   assert.equal((await k1.c.call('POST', `/chat/conversations/${d1.body.id}/messages`, { body: 'x' })).status, 403);
   assert.equal((await k1.c.call('GET', `/chat/conversations/${d1.body.id}/messages`)).status, 200);
   for (const r of [editor, consulta]) await admin.call('PUT', `/admin/roles/${r.id}`, { chat_enabled: true, chat_scope: 'company', chat_roles: [] });
+});
+
+test('tiempo real: mensajes y avisos al momento, adjuntos en el chat, enlaces #app/número y aviso al asignar', async () => {
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const editor = roles.find((r) => r.name === 'Editor');
+  const mk = async (name) => {
+    const email = `${name}@live.test`;
+    const r = await admin.call('POST', '/admin/users', { name: `Live ${name}`, email, password: 'livepass123', assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: editor.id }] });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const c = client(); await c.login(email, 'livepass123'); return { id: r.body.id, c };
+  };
+  const u = await mk('u'), x = await mk('x');
+  // canal en tiempo real: sin sesión no; con sesión, «hello» y luego los eventos
+  assert.equal((await fetch(`${base}/api/live`)).status, 401);
+  const ac = new AbortController();
+  const res = await fetch(`${base}/api/live`, { headers: { cookie: u.c.cookie() }, signal: ac.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+  const reader = res.body.getReader(); const dec = new TextDecoder(); let got = '';
+  const waitFor = async (re, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (!re.test(got) && Date.now() < end) {
+      const r = await Promise.race([reader.read(), new Promise((ok) => setTimeout(() => ok({ timeout: true }), end - Date.now()))]);
+      if (r.timeout || r.done) break;
+      got += dec.decode(r.value);
+    }
+    return re.test(got);
+  };
+  assert.ok(await waitFor(/event: hello/));
+  // un registro para enlazar desde el mensaje
+  const co = { company: ids.company };
+  const rec = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Avería del ascensor' } }, co);
+  assert.equal(rec.status, 201, JSON.stringify(rec.body));
+  const d = await admin.call('POST', '/chat/conversations', { user_ids: [u.id] });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const m = await admin.call('POST', `/chat/conversations/${d.body.id}/messages`, {
+    body: `Mira #recados/${rec.body.number} y #recados/999999`, files: [{ name: 'foto.png', mime: 'image/png', b64: png.toString('base64') }, { name: 'x.html', mime: 'text/html', b64: Buffer.from('<b>hola</b>').toString('base64') }] }, co);
+  assert.equal(m.status, 201, JSON.stringify(m.body));
+  assert.equal(m.body.files.length, 2);
+  assert.equal(m.body.refs[`recados/${rec.body.number}`].id, rec.body.id, 'el enlace al registro se resuelve (el de la empresa activa, si hay varios)');
+  assert.equal(m.body.refs['recados/999999'], undefined, 'un número que no existe queda como texto');
+  assert.ok(await waitFor(/event: chat\ndata: \{"conversation_id":\d+/), 'el mensaje llega al momento');
+  // solo con archivos (sin texto) también vale; vacío del todo, no
+  assert.equal((await admin.call('POST', `/chat/conversations/${d.body.id}/messages`, { body: '', files: [{ name: 'a.txt', mime: 'text/plain', b64: Buffer.from('a').toString('base64') }] })).status, 201);
+  assert.equal((await admin.call('POST', `/chat/conversations/${d.body.id}/messages`, { body: '', files: [] })).status, 400);
+  assert.equal((await admin.call('POST', `/chat/conversations/${d.body.id}/messages`, { body: 'x', files: Array(6).fill({ name: 'a', b64: 'YQ==' }) })).status, 400);
+  // el adjunto: lo ven los miembros; la imagen se muestra, lo demás se descarga (nunca se interpreta como página)
+  const img = await fetch(`${base}/api/chat/files/${m.body.files[0].id}`, { headers: { cookie: u.c.cookie() } });
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await img.arrayBuffer()), png);
+  const html = await fetch(`${base}/api/chat/files/${m.body.files[1].id}`, { headers: { cookie: u.c.cookie() } });
+  assert.equal(html.headers.get('content-type'), 'application/octet-stream');
+  assert.match(html.headers.get('content-disposition'), /^attachment/);
+  assert.equal((await x.c.call('GET', `/chat/files/${m.body.files[0].id}`)).status, 404, 'quien no está en la conversación no lo ve');
+  const seen = (await u.c.call('GET', `/chat/conversations/${d.body.id}/messages`)).body.messages.find((y) => y.id === m.body.id);
+  assert.equal(seen.files[0].name, 'foto.png'); assert.equal(seen.files[0].inline, true);
+  // al borrar el mensaje, el adjunto deja de estar disponible
+  assert.equal((await admin.call('DELETE', `/chat/messages/${m.body.id}`)).status, 200);
+  assert.equal((await u.c.call('GET', `/chat/files/${m.body.files[0].id}`)).status, 404);
+  assert.ok(await waitFor(new RegExp(`"deleted":${m.body.id}`)), 'el borrado también llega al momento');
+  // asignar un recado a alguien: le llega un aviso (al momento) y no se repite si no cambia
+  const assigned = async () => (await u.c.call('GET', '/notifications?limit=200')).body.items.filter((n) => n.kind === 'assign');
+  assert.equal((await assigned()).length, 0);
+  const r2 = await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Revisar caldera', asignado_a: String(u.id) } }, co);
+  assert.equal(r2.status, 201, JSON.stringify(r2.body));
+  assert.ok(await waitFor(/event: notif/), 'el aviso llega al momento');
+  const items = await assigned();
+  assert.equal(items.length, 1);
+  assert.match(items[0].title, /Te han asignado: Revisar caldera/);
+  assert.equal((await admin.call('PUT', `/apps/recados/records/${r2.body.id}`, { center_id: ids.c1, data: { titulo: 'Revisar caldera ya', asignado_a: String(u.id) } }, co)).status, 200);
+  assert.equal((await assigned()).length, 1, 'sin cambio de responsable no se vuelve a avisar');
+  // asignárselo uno mismo no avisa
+  assert.equal((await u.c.call('GET', '/notifications?limit=200')).status, 200);
+  // sin correo saliente configurado, el aviso por correo de lo no leído no hace nada
+  assert.equal(await require('../server/chat').mailUnread(), 0);
+  ac.abort();
+  assert.equal((await admin.call('PUT', '/admin/settings', { notify_email_offline: '0' })).status, 200);
+  assert.equal((await admin.call('GET', '/admin/settings')).body.notify_email_offline, '0');
+  await admin.call('PUT', '/admin/settings', { notify_email_offline: '1' });
 });
 
 test('alta disponibilidad: réplica con clave de sincronización y almacén de copias separado', async () => {

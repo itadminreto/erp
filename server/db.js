@@ -453,6 +453,20 @@ async function init() {
     deleted_at DATETIME NULL,
     KEY idx_chat_msg (conversation_id, id)
   )`);
+  // Archivos adjuntos a mensajes del chat (fotos, PDF…): el contenido va al almacén de archivos, como los de los registros
+  await pool.query(`CREATE TABLE IF NOT EXISTS chat_files (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    message_id BIGINT NOT NULL,
+    conversation_id INT NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    mime VARCHAR(120) NOT NULL,
+    size INT NOT NULL,
+    blob_hash CHAR(64) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY ix_chat_files_msg (message_id), KEY ix_chat_files_blob (blob_hash)
+  )`);
+  // hasta qué mensaje se ha avisado ya por correo a cada miembro (para no repetir)
+  await pool.query('ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS emailed_id BIGINT NOT NULL DEFAULT 0');
   // Almacén de copias: qué archivos (escaneos, PDF, fotos) ya están copiados en él
   await pool.query(`CREATE TABLE IF NOT EXISTS blob_copies (
     hash CHAR(64) NOT NULL, store_id INT NOT NULL, copied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -849,7 +863,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages'];
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files'];
 
 const close = () => pool.end();
 

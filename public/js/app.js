@@ -8,6 +8,7 @@ import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.
 import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
 import { openSearch, installSearchShortcut } from './search.js';
+import { startLive, stopLive, systemNotice } from './live.js';
 import { renderHomeDashboard } from './home.js';
 import { renderCompanies, renderCenters, renderWorkGroups, renderCatalog, renderUsers, renderRoles, renderAppsAdmin, renderSettings, renderAudit, renderFormDesigner } from './admin.js';
 
@@ -31,6 +32,7 @@ async function boot() {
   await refreshApps();
   window.addEventListener('hashchange', route);
   route();
+  startLive();
   startChatPolling();
   if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); }
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
@@ -156,11 +158,13 @@ function buildShell() {
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    typeof Notification !== 'undefined' && Notification.permission === 'default' && window.isSecureContext
+      ? { label: '🔔 Avisos en el escritorio', onclick: async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Te avisaremos aunque tengas el ERP en segundo plano' : 'No se han activado los avisos', r === 'granted' ? 'ok' : ''); buildShell(); route(); } } : null,
     installPrompt ? { label: '📲 Instalar como aplicación', onclick: async () => { const p = installPrompt; installPrompt = null; p.prompt(); await p.userChoice.catch(() => {}); buildShell(); route(); } } : null,
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
     '-',
-    { label: '⎋ Cerrar sesión', onclick: async () => { await api('/logout', { method: 'POST' }); location.reload(); } },
+    { label: '⎋ Cerrar sesión', onclick: async () => { stopLive(); await api('/logout', { method: 'POST' }); location.reload(); } },
   ]);
   userDrop.classList.add('up');
   const userMenu = h('div.foot',
@@ -229,28 +233,38 @@ window.addEventListener('offline', () => { offlineBar.hidden = false; });
 window.addEventListener('online', () => { offlineBar.hidden = true; toast('Conexión recuperada', 'ok'); });
 
 // ----- Comunicaciones: mensajes sin leer (en el menú) y aviso de los nuevos -----
-let chatTimer = null;
+let chatTimer = null, chatTick = null;
 function setChatUnread(n) {
   if (!state.chat) return;
   if (state.chat.unread !== n) { state.chat.unread = n; drawNav(); }
 }
 function startChatPolling() {
   clearInterval(chatTimer);
-  const tick = async () => {
-    if (document.hidden || !state.me) return;
+  let n = 0, busy = false;
+  const tick = async (force) => {
+    if ((!force && document.hidden) || !state.me || busy) return;
+    busy = true;
     try {
       const r = await api('/chat/unread');
       const prev = state.chat;
       state.chat = { ...r };
       const onChat = (location.hash || '').startsWith('#/chat');
-      if (prev && r.last > prev.last && r.unread > (prev.unread || 0) && !onChat) {
-        toast(`💬 Mensaje nuevo${r.from ? ` de ${r.from}` : ''} en Comunicaciones`, 'ok');
+      if (prev && r.last > prev.last && r.unread > (prev.unread || 0)) {
+        if (!onChat && !document.hidden) toast(`💬 Mensaje nuevo${r.from ? ` de ${r.from}` : ''} en Comunicaciones`, 'ok');
+        systemNotice('💬 Mensaje nuevo', r.from ? `De ${r.from}` : 'En Comunicaciones', '/#/chat');
       }
       if (!prev || prev.unread !== r.unread || prev.enabled !== r.enabled) drawNav();
-    } catch { /* sin sesión o sin red: se reintenta */ }
+    } catch { /* sin sesión o sin red: se reintenta */ } finally { busy = false; }
   };
+  chatTick = tick;
   tick();
-  chatTimer = setInterval(tick, 20e3);
+  // con la conexión en tiempo real, el sondeo es solo de respaldo (cada minuto); sin ella, cada 20 s
+  chatTimer = setInterval(() => { n++; if (!state.live || n % 3 === 0) tick(); }, 20e3);
+  if (!window.__chatLive) {
+    window.__chatLive = true;
+    window.addEventListener('erp:chat', (e) => { if (e.detail && e.detail.from_id !== (state.me && state.me.id)) chatTick(true); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) chatTick(); });
+  }
 }
 
 function drawNav() {

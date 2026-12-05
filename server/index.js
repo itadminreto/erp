@@ -161,7 +161,9 @@ app.post('/api/me/totp/disable', requireAuth, wrap(async (req, res) => {
   await audit(req, { entity: 'users', entityId: req.user.id, action: 'update', summary: 'Doble factor desactivado' });
   res.json({ ok: true });
 }));
-app.post('/api/logout', wrap(async (req, res) => { await destroySession(req, res); res.json({ ok: true }); }));
+app.post('/api/logout', wrap(async (req, res) => { const uid = req.user && req.user.id; await destroySession(req, res); if (uid) require('./live').disconnect(uid); res.json({ ok: true }); }));
+// tiempo real: mensajes y avisos al momento (las demás pestañas del usuario se reconectan solas)
+app.get('/api/live', requireAuth, (req, res) => require('./live').handler(req, res));
 
 app.get('/api/me', requireAuth, wrap(async (req, res) => {
   const u = req.user;
@@ -488,7 +490,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

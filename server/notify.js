@@ -6,24 +6,34 @@ const { all, get, run } = require('./db');
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const plain = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-/** Crea un aviso para cada usuario (sin repetir). Opcionalmente lo envía también por correo. */
+/**
+ * Crea un aviso para cada usuario (sin repetir) y se lo hace llegar al momento si tiene el ERP abierto.
+ * email: true = también por correo; 'offline' = por correo solo a quien no lo tiene abierto (si está activado en Ajustes).
+ */
 async function notify(userIds, n, { email = false } = {}) {
-  const ids = [...new Set(userIds.map(Number).filter(Boolean))];
+  let ids = [...new Set(userIds.map(Number).filter(Boolean))];
   for (const uid of ids) {
     await run(`INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title, body, link_app, link_record, rule_id, due) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       uid, n.company_id || null, n.app_id || null, n.record_id || null, n.kind || 'rule', String(n.title).slice(0, 300), String(n.body || '').slice(0, 1000),
       n.link_app || null, n.link_record || null, n.rule_id || null, n.due || null);
   }
+  const live = require('./live');
+  live.publish(ids, 'notif', { title: String(n.title).slice(0, 300) });
+  if (email === 'offline') {
+    const { getSetting } = require('./mailer');
+    const on = (await getSetting('notify_email_offline', '1')) === '1' && !!((await getSetting('smtp_host')) || process.env.SMTP_HOST);
+    ids = on ? ids.filter((id) => !live.isOnline(id)) : [];
+  }
   if (email && ids.length) {
     // por correo, sin bloquear el guardado (si falla el SMTP solo queda en el registro del servidor)
-    const { sendMail, publicUrl } = require('./mailer');
+    const { sendMail } = require('./mailer');
     const users = await all(`SELECT email FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND active = 1 AND deleted_at IS NULL`, ...ids);
-    const url = await publicUrl().catch(() => '');
+    const url = String((await require('./mailer').getSetting('public_url')) || process.env.PUBLIC_URL || '').replace(/\/$/, '');
     for (const u of users) {
       sendMail({ to: u.email, subject: n.title, text: `${n.body || ''}\n\n${url ? `${url}/#/avisos` : ''}` }).catch((e) => console.warn('Aviso por correo no enviado:', e.message));
     }
   }
-  return ids.length;
+  return userIds.length ? new Set(userIds.map(Number).filter(Boolean)).size : 0;
 }
 
 /**

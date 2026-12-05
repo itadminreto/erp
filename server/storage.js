@@ -413,14 +413,15 @@ const deleting = new Set(); // huellas que la limpieza está borrando ahora mism
 async function putFile(buf) {
   const hash = sha256(buf);
   while (deleting.has(hash)) await new Promise((r) => setTimeout(r, 50)); // espera a que acabe y lo guarda de nuevo
-  const b = await get('SELECT store_id FROM blobs WHERE hash = ?', hash);
+  // (si figura en un almacén que ya no existe, se vuelve a guardar en el activo)
+  const b = await get('SELECT b.store_id FROM blobs b JOIN stores s ON s.id = b.store_id WHERE b.hash = ?', hash);
   if (b) {
     await run('UPDATE blobs SET orphan_since = NULL WHERE hash = ? AND orphan_since IS NOT NULL', hash);
     return hash;
   }
   const s = await activeStore();
   await (await driverFor(s.id)).put(hash, buf);
-  await run('INSERT INTO blobs (hash, size, store_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE orphan_since = NULL', hash, buf.length, s.id);
+  await run('INSERT INTO blobs (hash, size, store_id) VALUES (?,?,?) ON DUPLICATE KEY UPDATE orphan_since = NULL, store_id = VALUES(store_id)', hash, buf.length, s.id);
   return hash;
 }
 /** Lee un archivo por su huella. */
@@ -512,9 +513,9 @@ const cancelMove = () => { if (tasks.move && tasks.move.state === 'running') tas
  */
 async function collectGarbage({ graceDays = 35 } = {}) {
   await run(`UPDATE blobs b SET orphan_since = UTC_TIMESTAMP() WHERE orphan_since IS NULL
-    AND NOT EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash)`);
+    AND NOT EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash)`);
   await run(`UPDATE blobs b SET orphan_since = NULL WHERE orphan_since IS NOT NULL
-    AND (EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash))`);
+    AND (EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash))`);
   const old = await all('SELECT hash, store_id FROM blobs WHERE orphan_since < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 5000', graceDays);
   let n = 0;
   for (const b of old) {

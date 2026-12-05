@@ -12,6 +12,10 @@ const { all, get, run, tx } = require('./db');
 
 const SCOPES = ['center', 'company', 'all'];
 const MAX_BODY = 4000;
+const MAX_FILES = 5, MAX_FILE = 15 * 1024 * 1024;
+// se pueden ver dentro de la página; el resto se descarga
+const INLINE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'];
+const live = () => require('./live');
 const httpError = (status, msg) => Object.assign(new Error(msg), { status });
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
@@ -144,10 +148,64 @@ router.post('/conversations', wrap(async (req, res) => {
     await run('UPDATE chat_conversations SET last_message_at = UTC_TIMESTAMP() WHERE id = ?', cid);
     return cid;
   });
+  pushChange(id, { created: true });
   res.status(201).json({ id });
 }));
 
-const msgOut = (m) => ({ id: Number(m.id), user_id: m.user_id, user_name: m.user_name, body: m.deleted_at ? '' : m.body, deleted: !!m.deleted_at, created_at: m.created_at, system: m.user_id == null });
+const msgOut = (m) => ({ id: Number(m.id), user_id: m.user_id, user_name: m.user_name, body: m.deleted_at ? '' : m.body, deleted: !!m.deleted_at, created_at: m.created_at, system: m.user_id == null,
+  files: m.deleted_at ? [] : (m.files || []), refs: m.deleted_at ? {} : (m.refs || {}) });
+
+/** Adjuntos de esos mensajes. */
+async function attachFiles(rows) {
+  const ids = rows.map((r) => Number(r.id));
+  if (!ids.length) return rows;
+  const files = await all(`SELECT id, message_id, name, mime, size FROM chat_files WHERE message_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`, ...ids);
+  for (const r of rows) r.files = files.filter((f) => Number(f.message_id) === Number(r.id)).map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: f.size, inline: INLINE.includes(f.mime) }));
+  return rows;
+}
+
+// Enlaces a registros dentro del texto: «#vehiculos/1234» (aplicación y número). Solo se convierten en enlace
+// los que quien lee puede ver; para los demás se queda el texto tal cual.
+const REF_RE = /#([a-z][a-z0-9_]{0,49})\/(\d{1,10})\b/g;
+async function resolveRefs(req, rows) {
+  const { grantsFor, can } = require('./auth');
+  const wanted = new Map();
+  for (const r of rows) if (!r.deleted_at && r.body) for (const m of String(r.body).matchAll(REF_RE)) wanted.set(`${m[1]}/${m[2]}`, { key: m[1], number: Number(m[2]) });
+  const found = {};
+  const cos = (req.companies || []).map((c) => c.id);
+  if (wanted.size && cos.length) {
+    const apps = {}; const grants = {};
+    for (const [token, w] of [...wanted].slice(0, 50)) {
+      if (!(w.key in apps)) apps[w.key] = await get('SELECT id, `key`, name, icon, title_field, status_field FROM apps WHERE `key` = ? AND active = 1', w.key);
+      const a = apps[w.key]; if (!a) continue;
+      const recs = await all(`SELECT id, number, company_id, center_id, created_by, data FROM records WHERE app_id = ? AND number = ? AND deleted_at IS NULL
+        AND company_id IN (${cos.map(() => '?').join(',')})`, a.id, w.number, ...cos);
+      recs.sort((x, y) => (y.company_id === req.companyId) - (x.company_id === req.companyId));
+      for (const rec of recs) {
+        const gk = `${rec.company_id}:${a.id}`;
+        if (!grants[gk]) grants[gk] = await grantsFor(req.user, rec.company_id, a.id);
+        if (!can(grants[gk], 'view', req.user, rec)) continue;
+        let d = {}; try { d = JSON.parse(rec.data || '{}'); } catch { d = {}; }
+        found[token] = { app: a.key, app_name: a.name, icon: a.icon || '📁', id: rec.id, number: rec.number, title: String(d[a.title_field] ?? '').slice(0, 120),
+          status: a.status_field ? String(d[a.status_field] ?? '') : '' };
+        break;
+      }
+    }
+  }
+  for (const r of rows) {
+    r.refs = {};
+    if (r.deleted_at || !r.body) continue;
+    for (const m of String(r.body).matchAll(REF_RE)) { const t = `${m[1]}/${m[2]}`; if (found[t]) r.refs[t] = found[t]; }
+  }
+  return rows;
+}
+const enrich = async (req, rows) => resolveRefs(req, await attachFiles(rows));
+
+/** Miembros activos de una conversación (para avisarles al momento). */
+const memberIds = async (convId) => (await all('SELECT user_id FROM chat_members WHERE conversation_id = ? AND left_at IS NULL', convId)).map((m) => m.user_id);
+async function pushChange(convId, data = {}) {
+  try { live().publish(await memberIds(convId), 'chat', { conversation_id: convId, ...data }); } catch (e) { console.warn('Chat en tiempo real:', e.message); }
+}
 
 /** Mensajes: ?after=<id> (nuevos, para el sondeo) o ?before=<id> (más antiguos). Marca como leído. */
 router.get('/conversations/:id/messages', wrap(async (req, res) => {
@@ -161,6 +219,7 @@ router.get('/conversations/:id/messages', wrap(async (req, res) => {
   if (maxId > Number(conv.last_read_id)) await run('UPDATE chat_members SET last_read_id = ? WHERE conversation_id = ? AND user_id = ? AND last_read_id < ?', maxId, conv.id, req.user.id, maxId);
   // hasta dónde ha leído cada uno (para el «visto»)
   const reads = await all('SELECT m.user_id, m.last_read_id, u.name FROM chat_members m JOIN users u ON u.id = m.user_id WHERE m.conversation_id = ? AND m.left_at IS NULL', conv.id);
+  await enrich(req, rows);
   res.json({ messages: rows.map(msgOut), more: !after && rows.length === lim, can_write: req.chatOk,
     reads: reads.filter((r) => r.user_id !== req.user.id).map((r) => ({ user_id: r.user_id, name: r.name, last_read_id: Number(r.last_read_id) })) });
 }));
@@ -168,16 +227,48 @@ router.get('/conversations/:id/messages', wrap(async (req, res) => {
 router.post('/conversations/:id/messages', wrap(async (req, res) => {
   const conv = await membership(Number(req.params.id), req.user.id);
   if (!req.chatOk) throw httpError(403, 'Tu rol no tiene acceso a Comunicaciones');
-  const body = String((req.body || {}).body || '').replace(/\r\n/g, '\n').trim();
-  if (!body) throw httpError(400, 'El mensaje está vacío');
+  const b = req.body || {};
+  const body = String(b.body || '').replace(/\r\n/g, '\n').trim();
+  const files = Array.isArray(b.files) ? b.files : [];
+  if (!body && !files.length) throw httpError(400, 'El mensaje está vacío');
   if (body.length > MAX_BODY) throw httpError(400, `El mensaje es demasiado largo (máximo ${MAX_BODY} caracteres)`);
+  if (files.length > MAX_FILES) throw httpError(400, `Como mucho ${MAX_FILES} archivos por mensaje`);
+  const bufs = files.map((f) => {
+    const buf = Buffer.from(String((f && f.b64) || ''), 'base64');
+    const name = String((f && f.name) || 'archivo').replace(/[\\/\r\n\0]/g, '_').slice(0, 200) || 'archivo';
+    if (!buf.length) throw httpError(400, `«${name}» está vacío`);
+    if (buf.length > MAX_FILE) throw httpError(400, `«${name}» es demasiado grande (máximo ${MAX_FILE / 1024 / 1024} MB)`);
+    const mime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(String(f.mime || '')) ? String(f.mime).toLowerCase().slice(0, 120) : 'application/octet-stream';
+    return { buf, name, mime };
+  });
+  const storage = require('./storage');
+  const stored = [];
+  for (const f of bufs) stored.push({ ...f, hash: await storage.putFile(f.buf) });
   const id = Number((await run('INSERT INTO chat_messages (conversation_id, user_id, body, created_at) VALUES (?,?,?,UTC_TIMESTAMP())', conv.id, req.user.id, body)).lastInsertRowid);
+  for (const f of stored) {
+    await run('INSERT INTO chat_files (message_id, conversation_id, name, mime, size, blob_hash, created_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP())', id, conv.id, f.name, f.mime, f.buf.length, f.hash);
+  }
   await run('UPDATE chat_conversations SET last_message_at = UTC_TIMESTAMP() WHERE id = ?', conv.id);
   await run('UPDATE chat_members SET last_read_id = ? WHERE conversation_id = ? AND user_id = ?', id, conv.id, req.user.id);
   // en una directa, si el otro la había cerrado, vuelve a verla
   if (conv.kind === 'direct') await run('UPDATE chat_members SET left_at = NULL WHERE conversation_id = ?', conv.id);
   const m = await get('SELECT x.*, u.name user_name FROM chat_messages x LEFT JOIN users u ON u.id = x.user_id WHERE x.id = ?', id);
+  await enrich(req, [m]);
+  pushChange(conv.id, { id, from: req.user.name, from_id: req.user.id });
   res.status(201).json(msgOut(m));
+}));
+
+/** Descargar o ver un adjunto (solo los miembros de la conversación). */
+router.get('/files/:id', wrap(async (req, res) => {
+  const f = await get('SELECT f.*, x.deleted_at FROM chat_files f JOIN chat_messages x ON x.id = f.message_id WHERE f.id = ?', Number(req.params.id));
+  if (!f || f.deleted_at) throw httpError(404, 'Archivo no encontrado');
+  await membership(f.conversation_id, req.user.id);
+  const buf = await require('./storage').getFile(f.blob_hash);
+  const inline = INLINE.includes(f.mime) && req.query.download === undefined;
+  res.setHeader('Content-Type', inline ? f.mime : 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(buf);
 }));
 
 /** Borrar un mensaje propio (queda «mensaje borrado») */
@@ -187,6 +278,8 @@ router.delete('/messages/:id', wrap(async (req, res) => {
   await membership(m.conversation_id, req.user.id);
   if (m.user_id !== req.user.id) throw httpError(403, 'Solo puedes borrar tus mensajes');
   await run("UPDATE chat_messages SET deleted_at = UTC_TIMESTAMP(), body = '' WHERE id = ?", m.id);
+  await run('DELETE FROM chat_files WHERE message_id = ?', m.id); // el contenido se limpia del almacén más adelante
+  pushChange(m.conversation_id, { deleted: Number(m.id) });
   res.json({ ok: true });
 }));
 
@@ -206,6 +299,7 @@ router.post('/conversations/:id/members', wrap(async (req, res) => {
   }
   await run('INSERT INTO chat_messages (conversation_id, user_id, body, created_at) VALUES (?, NULL, ?, UTC_TIMESTAMP())', conv.id, `${req.user.name} ha añadido a ${names.join(', ')}`);
   await run('UPDATE chat_conversations SET last_message_at = UTC_TIMESTAMP() WHERE id = ?', conv.id);
+  pushChange(conv.id, { members: true });
   res.json({ ok: true });
 }));
 
@@ -216,6 +310,7 @@ router.post('/conversations/:id/leave', wrap(async (req, res) => {
   if (conv.kind === 'group') {
     await run('INSERT INTO chat_messages (conversation_id, user_id, body, created_at) VALUES (?, NULL, ?, UTC_TIMESTAMP())', conv.id, `${req.user.name} ha salido del grupo`);
     await run('UPDATE chat_conversations SET last_message_at = UTC_TIMESTAMP() WHERE id = ?', conv.id);
+    pushChange(conv.id, { members: true });
   }
   res.json({ ok: true });
 }));
@@ -228,7 +323,55 @@ router.put('/conversations/:id', wrap(async (req, res) => {
   if (!title) throw httpError(400, 'Pon un nombre al grupo');
   await run('UPDATE chat_conversations SET title = ? WHERE id = ?', title, conv.id);
   await run('INSERT INTO chat_messages (conversation_id, user_id, body, created_at) VALUES (?, NULL, ?, UTC_TIMESTAMP())', conv.id, `${req.user.name} ha cambiado el nombre a «${title}»`);
+  pushChange(conv.id, { renamed: true });
   res.json({ ok: true });
 }));
 
-module.exports = { router, contactsFor, canUse, unreadTotal, SCOPES, parseRoles };
+// ---------- aviso por correo de los mensajes sin leer de quien no está conectado ----------
+// Cada pocos minutos: a quien tiene mensajes de hace más de 5 minutos sin leer y no tiene el ERP abierto se le manda
+// un correo (uno por persona, con de quién son; nunca el texto de los mensajes). Una vez por mensaje.
+// Se desactiva en Ajustes («Avisar por correo…»). Necesita el correo saliente configurado.
+async function mailUnread() {
+  const { getSetting, sendMail } = require('./mailer');
+  if ((await getSetting('notify_email_offline', '1')) !== '1') return 0;
+  if (!((await getSetting('smtp_host')) || process.env.SMTP_HOST)) return 0;
+  const rows = await all(`SELECT m.user_id, m.conversation_id, MAX(x.id) max_id, COUNT(*) n, c.kind, c.title,
+      GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ') senders
+    FROM chat_members m
+    JOIN chat_conversations c ON c.id = m.conversation_id
+    JOIN chat_messages x ON x.conversation_id = m.conversation_id AND x.id > GREATEST(m.last_read_id, m.emailed_id)
+      AND x.deleted_at IS NULL AND x.user_id IS NOT NULL AND x.user_id <> m.user_id
+      AND x.created_at < UTC_TIMESTAMP() - INTERVAL 5 MINUTE AND x.created_at > UTC_TIMESTAMP() - INTERVAL 2 DAY
+    JOIN users s ON s.id = x.user_id
+    WHERE m.left_at IS NULL
+    GROUP BY m.user_id, m.conversation_id, c.kind, c.title`);
+  if (!rows.length) return 0;
+  const byUser = new Map();
+  for (const r of rows) { if (!byUser.has(r.user_id)) byUser.set(r.user_id, []); byUser.get(r.user_id).push(r); }
+  const url = String((await getSetting('public_url')) || process.env.PUBLIC_URL || '').replace(/\/$/, '');
+  let sent = 0;
+  for (const [uid, list] of byUser) {
+    const mark = () => Promise.all(list.map((r) => run('UPDATE chat_members SET emailed_id = GREATEST(emailed_id, ?) WHERE conversation_id = ? AND user_id = ?', r.max_id, r.conversation_id, uid)));
+    // si lo tiene abierto ya lo ha visto (contador y aviso en pantalla): no se manda
+    if (live().isOnline(uid)) { await mark(); continue; }
+    const u = await get('SELECT email, name FROM users WHERE id = ? AND active = 1 AND deleted_at IS NULL', uid);
+    if (!u || !/@/.test(u.email || '') || !(await canUse({ id: uid, is_superadmin: !!(await get('SELECT is_superadmin FROM users WHERE id = ?', uid) || {}).is_superadmin }))) { await mark(); continue; }
+    const n = list.reduce((a, r) => a + Number(r.n), 0);
+    const lines = list.map((r) => `• ${r.n} de ${r.senders}${r.kind === 'group' && r.title ? ` (grupo «${r.title}»)` : ''}`);
+    try {
+      await sendMail({ to: u.email, subject: `Tienes ${n} mensaje${n === 1 ? '' : 's'} sin leer en Comunicaciones`,
+        text: `Hola ${u.name}:\n\nTienes mensajes sin leer en Comunicaciones:\n${lines.join('\n')}\n\n${url ? `Para leerlos: ${url}/#/chat\n\n` : ''}(Este aviso se envía cuando no tienes el ERP abierto.)` });
+      sent++;
+      await mark();
+    } catch (e) { console.warn('Aviso de chat por correo no enviado:', e.message); return sent; }
+  }
+  return sent;
+}
+let mailTimer = null;
+function startMailer() {
+  clearInterval(mailTimer);
+  mailTimer = setInterval(() => mailUnread().catch((e) => console.warn('Avisos de chat por correo:', e.message)), 2 * 60e3);
+  mailTimer.unref();
+}
+
+module.exports = { router, contactsFor, canUse, unreadTotal, SCOPES, parseRoles, mailUnread, startMailer, REF_RE };
