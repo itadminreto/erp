@@ -1050,8 +1050,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     // tarjetas (móvil)
     const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
     clear(mobileList, st.rows.length ? st.rows.map((r) => pressable(h('div.card.rec-card', { class: [r.deleted_at ? 'deleted' : '', isClosed(r) ? 'closed' : ''].join(' '), onclick: () => openRecord(r) },
-      h('div.t', r.deleted_at ? '🗑️' : null, h('span.num', `${r.number}`), h('span', { style: { flex: 1 } }, String(r.data[titleKey] || '')), h('span.muted.small', r.center_code || r.center_name || '')),
-      h('div.kv', columns.filter((c) => c !== titleKey && c !== '_center' && c !== '_num').slice(0, 5).map((c) => [h('span', colDef(c).label), h('span', cellValue(r, c, { reveal: false }) || '—')])),
+      h('div.t', r.deleted_at ? '🗑️' : null, h('span.num', `${r.number}`), h('span', { style: { flex: 1 } }, String(r.data[titleKey] || '')),
+        meta.app.status_field && r.data[meta.app.status_field] ? cellValue(r, meta.app.status_field) : null),
+      h('div.kv', columns.filter((c) => c !== titleKey && c !== '_num' && c !== meta.app.status_field)
+        .map((c) => [c, cellValue(r, c, { reveal: false })]).filter(([, v]) => v !== '' && v != null && !(typeof v === 'string' && !v.trim()))
+        .slice(0, 5).map(([c, v]) => [h('span', colDef(c).label), h('span', v)])),
       r.deleted_at && r.can.restore ? h('div', h('button.btn.sm.ok', { onclick: (e) => { e.stopPropagation(); restoreRec(r); } }, '↩ Restaurar')) : null,
     ), { role: r.deleted_at && r.can.restore ? null : 'button' })) : emptyState());
 

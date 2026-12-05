@@ -19,7 +19,9 @@ try { const t = localStorage.getItem('theme'); if (t) document.documentElement.d
 async function boot() {
   try {
     state.me = await api('/me');
-  } catch {
+  } catch (e) {
+    // sin red (no hay respuesta del servidor): no es que la sesión haya caducado; se espera a que vuelva la conexión
+    if (!e.status && !navigator.onLine) return renderNoNetwork();
     return renderLogin();
   }
   if (!state.companyId || !state.me.companies.some((c) => c.id === state.companyId)) state.companyId = state.me.company_id;
@@ -34,6 +36,15 @@ async function boot() {
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   if (state.me.must_change_password) changePassword(true);
   else if (state.me.must_setup_totp) totpSettings({ forced: true });
+}
+
+function renderNoNetwork() {
+  document.body.classList.add('center-page');
+  clear(root, h('div', h('div.card.login-card', { role: 'alert' },
+    h('h1.brand', { style: { padding: 0 } }, h('div.logo', '📡'), 'Sin conexión'),
+    h('p.muted', 'No se puede contactar con el servidor. En cuanto vuelva la red se abrirá solo.'),
+    h('button.btn.primary.block', { onclick: () => location.reload() }, 'Reintentar'))));
+  window.addEventListener('online', () => location.reload(), { once: true });
 }
 
 function renderLogin() {
@@ -145,6 +156,7 @@ function buildShell() {
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    installPrompt ? { label: '📲 Instalar como aplicación', onclick: async () => { const p = installPrompt; installPrompt = null; p.prompt(); await p.userChoice.catch(() => {}); buildShell(); route(); } } : null,
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
     '-',
@@ -204,6 +216,17 @@ async function refreshApps() {
     state.apps.some((a) => a.transfers) ? api('/apps/_transfers/pending').catch(() => null) : null]);
   drawNav();
 }
+
+// ----- aplicación instalable (PWA) y aviso de «sin conexión» -----
+let installPrompt = null;
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+const offlineBar = h('div.offline-bar', { role: 'status', hidden: navigator.onLine }, '📡 Sin conexión: lo que ves puede no estar al día y no se puede guardar hasta que vuelva la red.');
+document.body.append(offlineBar);
+window.addEventListener('offline', () => { offlineBar.hidden = false; });
+window.addEventListener('online', () => { offlineBar.hidden = true; toast('Conexión recuperada', 'ok'); });
 
 // ----- Comunicaciones: mensajes sin leer (en el menú) y aviso de los nuevos -----
 let chatTimer = null;
@@ -276,6 +299,7 @@ async function routeInner() {
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);
     if (a === 'chat') return await renderChat(content, new URLSearchParams(query), setChatUnread);
+    if (a === 'buscar') { history.replaceState(null, '', '#/'); setTimeout(() => openSearch(), 50); return renderHome(); }
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));
     if (a === 'admin' && state.me.is_superadmin) {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };

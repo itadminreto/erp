@@ -985,3 +985,6 @@ iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid v
 .gs-main > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gs-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 @media (max-width: 760px) { .gs-modal { margin-top: 0; } .gs-side { display: none; } }
+.offline-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 200; background: var(--text); color: var(--surface); padding: 8px 14px; border-radius: 999px; font-size: .85rem; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
+.offline-bar[hidden] { display: none; }
+@media (display-mode: standalone) { .topbar { padding-top: max(10px, env(safe-area-inset-top)); } }
