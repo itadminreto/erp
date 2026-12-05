@@ -364,6 +364,15 @@ app.get('/api/sync/pull', wrap(async (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   await require('./dump').writeDumpTo(res, { mode: 'full', kind: 'migration', pass: key });
 }));
+// réplica incremental: la réplica manda las huellas de bloques que conoce y recibe solo los que han cambiado
+app.post('/api/sync/delta', wrap(async (req, res) => {
+  const { cfg, key, ip } = await ha.verifySourceKey(req);
+  await ha.markPulled(cfg, ip);
+  const b = req.body || {};
+  res.setHeader('Content-Type', 'application/gzip');
+  res.setHeader('X-Accel-Buffering', 'no');
+  await require('./syncdelta').writeDeltaTo(res, { known: b.known && typeof b.known === 'object' ? b.known : {}, full: !!b.full, pass: key });
+}));
 app.get('/api/sync/blob/:hash', wrap(async (req, res) => {
   await ha.verifySourceKey(req);
   if (!/^[a-f0-9]{64}$/.test(req.params.hash)) throw httpError(400, 'Huella no válida');

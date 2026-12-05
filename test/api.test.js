@@ -2536,6 +2536,35 @@ test('alta disponibilidad: réplica con clave de sincronización y almacén de c
   assert.equal(st.source.active, false, 'la réplica no se queda con la clave del principal');
   assert.equal((await admin.call('GET', '/admin/settings')).body.public_url, 'https://replica.local');
   const after = await admin.call('GET', `/apps/recados/records/${mark.body.id}`, undefined, { company: mark.body.company_id }); assert.equal(after.status, 200, JSON.stringify([after.body, mark.body.company_id, await db.get('SELECT id, company_id, deleted_at FROM records WHERE id = ?', mark.body.id)]));
+  // la primera es completa; las siguientes, solo lo cambiado
+  assert.equal(run1.body.mode, 'full'); assert.equal(run1.body.reason, 'primera sincronización');
+  assert.ok(st.replica.last_full_at);
+  const sd = require('../server/syncdelta');
+  // (en la prueba principal y réplica son el mismo servidor: tras copiar, la clave del principal desaparece y hay que volver a darla)
+  const again = async (q = '') => {
+    const nk = await admin.call('POST', '/admin/ha/source', {});
+    assert.equal((await admin.call('PUT', '/admin/ha/replica', { url: base, key: nk.body.key, interval: 15 })).status, 200);
+    return admin.call('POST', `/admin/ha/replica/run?wait=1${q}`);
+  };
+  const run2 = await again();
+  assert.equal(run2.body.ok, true, JSON.stringify(run2.body)); assert.equal(run2.body.mode, 'incremental');
+  assert.ok(run2.body.rows < run1.body.rows / 2, `incremental: ${run2.body.rows} filas de ${run1.body.rows}`);
+  assert.ok(!('records' in run2.body.tables), 'sin cambios en registros no se mandan');
+  // un registro cambiado: llega solo su bloque; un bloque que la réplica cree tener y ya no existe se borra
+  await admin.call('PUT', `/apps/recados/records/${mark.body.id}`, { data: { titulo: 'Cambiado en el principal', estado: 'Pendiente' } }, { company: mark.body.company_id });
+  const state = sd.readState();
+  state.manifest.records['999999'] = '1.1.1';
+  fs.writeFileSync(path.join(db.DATA_DIR, 'replica-estado.json'), JSON.stringify(state));
+  const run3 = await again();
+  assert.equal(run3.body.mode, 'incremental', JSON.stringify(run3.body));
+  const total = Number((await db.get('SELECT COUNT(*) n FROM records')).n);
+  assert.ok(run3.body.tables.records >= 1 && run3.body.tables.records <= Math.min(total, 500), JSON.stringify(run3.body.tables));
+  assert.ok(!('999999' in sd.readState().manifest.records));
+  assert.equal((await admin.call('GET', `/apps/recados/records/${mark.body.id}`, undefined, { company: mark.body.company_id })).body.data.titulo, 'Cambiado en el principal');
+  assert.equal((await admin.call('GET', '/admin/settings')).body.public_url, 'https://replica.local');
+  const run4 = await again('&full=1');
+  assert.equal(run4.body.mode, 'full'); assert.equal(run4.body.reason, 'pedida a mano'); assert.equal(run4.body.ok, true);
+  assert.equal(Number((await db.get('SELECT COUNT(*) n FROM records')).n), total);
   // pasar a principal: deja de copiar
   const pr = await admin.call('POST', '/admin/ha/replica/promote');
   assert.equal(pr.body.enabled, false); assert.ok(pr.body.promoted_at);

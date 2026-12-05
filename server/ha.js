@@ -230,13 +230,13 @@ function normUrl(u) {
 async function remote(base, p, key, opts = {}) {
   let r;
   try {
-    r = await fetch(`${base}/api/sync/${p}`, { ...opts, headers: { 'X-Sync-Key': key, 'X-Requested-With': 'erp' }, signal: opts.signal || AbortSignal.timeout(opts.timeout || 30000) });
+    r = await fetch(`${base}/api/sync/${p}`, { ...opts, headers: { ...(opts.headers || {}), 'X-Sync-Key': key, 'X-Requested-With': 'erp' }, signal: opts.signal || AbortSignal.timeout(opts.timeout || 30000) });
   } catch (e) { throw httpError(502, `No se llega al servidor principal ${base} (${(e.cause && e.cause.code) || e.message})`); }
   if (!r.ok) {
     let msg = `El servidor principal responde ${r.status}`;
     try { const j = await r.json(); if (j.error) msg = `Servidor principal: ${j.error}`; } catch { /* nada */ }
     if (r.status === 404) msg = 'El servidor principal no tiene esta función: actualízalo primero (actualizar.sh)';
-    throw httpError(r.status === 403 ? 403 : 502, msg);
+    throw Object.assign(httpError(r.status === 403 ? 403 : r.status === 400 ? 400 : 502, msg), { remoteStatus: r.status });
   }
   return r;
 }
@@ -246,8 +246,9 @@ async function replicaView() {
   const c = await replicaCfg();
   if (!c) return { configured: false, running: replica.running, job: replica.job };
   return { configured: true, url: c.url, enabled: !!c.enabled, interval: c.interval, last: c.last || null, last_ok_at: c.last_ok_at || null, promoted_at: c.promoted_at || null,
-    source_name: c.source_name || null, running: replica.running, job: replica.job };
+    source_name: c.source_name || null, running: replica.running, job: replica.job, last_full_at: lastFullAt(c) };
 }
+function lastFullAt(c) { const st = require('./syncdelta').readState(); return (st && st.url === c.url && st.full_at) || null; }
 
 /** Configura este servidor como réplica (comprueba antes que llega al principal con esa clave). */
 async function configureReplica({ url, key, interval, enabled = true }) {
@@ -273,7 +274,7 @@ async function setReplicaEnabled(enabled) {
   await setJson('sync_replica', c);
   return replicaView();
 }
-const removeReplica = () => run("DELETE FROM settings WHERE `key` = 'sync_replica'");
+async function removeReplica() { await run("DELETE FROM settings WHERE `key` = 'sync_replica'"); require('./syncdelta').clearState(); }
 
 function cmpVersion(a, b) {
   const pa = String(a || '0').split('.').map(Number), pb = String(b || '0').split('.').map(Number);
@@ -281,8 +282,11 @@ function cmpVersion(a, b) {
   return 0;
 }
 
-/** Trae del principal todos los datos y los archivos nuevos. */
-function syncNow() {
+/**
+ * Trae del principal lo que ha cambiado desde la última vez (réplica incremental, ver syncdelta.js) y los archivos
+ * nuevos. `full`: traerlo todo. Si el principal es de una versión anterior sin esta función, se lo trae todo.
+ */
+function syncNow({ full = false } = {}) {
   if (replica.running) throw httpError(409, 'Ya se está sincronizando');
   replica.running = true;
   const job = { started_at: new Date().toISOString(), step: 'Conectando con el principal…', done: 0, total: 0 };
@@ -293,28 +297,55 @@ function syncNow() {
     const tmpDir = path.join(DATA_DIR, 'traslados');
     fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
     const tmp = path.join(tmpDir, `replica_${crypto.randomBytes(6).toString('hex')}.json.gz`);
-    try {
-      if (!c) throw httpError(400, 'Este servidor no es réplica');
-      const key = decrypt(c.key);
-      job.step = 'Descargando los datos del principal…';
-      const r = await remote(c.url, 'pull', key, { signal: AbortSignal.timeout(6 * 3600e3) });
+    const download = async (r) => {
       const out = fs.createWriteStream(tmp, { mode: 0o600 });
       let bytes = 0;
       for await (const chunk of r.body) { bytes += chunk.length; job.bytes = bytes; if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok)); }
       await new Promise((ok, ko) => { out.on('error', ko); out.end(ok); });
-      const h = await dump.readHeader(tmp);
-      const pkg = require('../package.json');
-      if (cmpVersion(h.app_version, pkg.version) > 0) throw httpError(400, `El principal tiene una versión más nueva (${h.app_version}): actualiza este servidor (actualizar.sh)`);
-      job.step = 'Aplicando los datos…';
-      const keep = await all(`SELECT \`key\`, value FROM settings WHERE \`key\` IN (${LOCAL_SETTINGS.map(() => '?').join(',')})`, ...LOCAL_SETTINGS);
-      const applied = await dump.applyDump(tmp, { mode: 'full', pass: key, force: true, keepSessions: true,
-        onProgress: ({ done, total }) => { job.done = done; job.total = total; } });
-      await run(`DELETE FROM settings WHERE \`key\` IN (${[...LOCAL_SETTINGS, 'sync_source', 'migr_pull'].map(() => '?').join(',')})`, ...LOCAL_SETTINGS, 'sync_source', 'migr_pull');
-      for (const k of keep) await run('INSERT INTO settings (`key`, value) VALUES (?, ?)', k.key, k.value);
-      require('./auth').resetSessionConfig();
-      res.rows = Object.values(applied.counts).reduce((a, b) => a + b, 0);
-      res.bytes = bytes;
-      res.files = await copyBlobs(job, c.url, key);
+      return bytes;
+    };
+    try {
+      if (!c) throw httpError(400, 'Este servidor no es réplica');
+      const key = decrypt(c.key);
+      const sd = require('./syncdelta');
+      const why = sd.needsFull(c.url, full);
+      const st = sd.readState();
+      job.step = why ? `Descargando todos los datos del principal (${why})…` : 'Descargando los cambios del principal…';
+      let r = null;
+      try {
+        r = await remote(c.url, 'delta', key, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ full: !!why, known: why ? {} : st.manifest }), signal: AbortSignal.timeout(6 * 3600e3) });
+      } catch (e) { if (e.remoteStatus !== 404) throw e; }
+      if (r) {
+        res.bytes = await download(r);
+        job.step = why ? 'Aplicando los datos…' : 'Aplicando los cambios…';
+        const applied = await sd.applyDelta(tmp, { pass: key, url: c.url, keepSettings: LOCAL_SETTINGS, dropSettings: ['sync_source', 'migr_pull'],
+          onProgress: ({ done }) => { job.done = done; } });
+        require('./auth').resetSessionConfig();
+        res.mode = applied.full ? 'full' : 'incremental';
+        if (why) res.reason = why;
+        res.rows = applied.rows;
+        res.tables = applied.tables;
+        res.files = await copyBlobs(job, c.url, key, applied.full ? null : applied.blobs);
+      } else {
+        // principal de una versión anterior: volcado completo
+        res.mode = 'full'; res.reason = 'el principal no admite la sincronización por cambios: actualízalo';
+        job.step = 'Descargando los datos del principal…';
+        res.bytes = await download(await remote(c.url, 'pull', key, { signal: AbortSignal.timeout(6 * 3600e3) }));
+        const h = await dump.readHeader(tmp);
+        const pkg = require('../package.json');
+        if (cmpVersion(h.app_version, pkg.version) > 0) throw httpError(400, `El principal tiene una versión más nueva (${h.app_version}): actualiza este servidor (actualizar.sh)`);
+        job.step = 'Aplicando los datos…';
+        const keep = await all(`SELECT \`key\`, value FROM settings WHERE \`key\` IN (${LOCAL_SETTINGS.map(() => '?').join(',')})`, ...LOCAL_SETTINGS);
+        const applied = await dump.applyDump(tmp, { mode: 'full', pass: key, force: true, keepSessions: true,
+          onProgress: ({ done, total }) => { job.done = done; job.total = total; } });
+        await run(`DELETE FROM settings WHERE \`key\` IN (${[...LOCAL_SETTINGS, 'sync_source', 'migr_pull'].map(() => '?').join(',')})`, ...LOCAL_SETTINGS, 'sync_source', 'migr_pull');
+        for (const k of keep) await run('INSERT INTO settings (`key`, value) VALUES (?, ?)', k.key, k.value);
+        require('./auth').resetSessionConfig();
+        sd.clearState();
+        res.rows = Object.values(applied.counts).reduce((a, b) => a + b, 0);
+        res.files = await copyBlobs(job, c.url, key);
+      }
       res.ok = res.files.failed === 0;
       if (!res.ok) res.error = `${res.files.failed} archivo(s) no se han podido copiar: ${res.files.error}`;
     } catch (e) {
@@ -326,7 +357,7 @@ function syncNow() {
       const cur = (await replicaCfg()) || c;
       if (cur) {
         cur.last = res;
-        if (res.ok || (res.rows && !res.error?.startsWith('No se llega'))) cur.last_ok_at = res.finished_at;
+        if (res.ok || (res.rows !== undefined && res.files)) cur.last_ok_at = res.finished_at;
         await setJson('sync_replica', cur).catch(() => {});
       }
       replica.running = false; replica.job = null;
@@ -338,18 +369,30 @@ function syncNow() {
 }
 
 /** Copia del principal los archivos de sus almacenes en disco local que aún no tenga esta réplica. */
-async function copyBlobs(job, base, key) {
+async function copyBlobs(job, base, key, only = null) {
   const storage = require('./storage');
   const r = { copied: 0, present: 0, failed: 0, error: null };
   job.step = 'Copiando los archivos nuevos…';
   job.done = 0;
-  job.total = Number((await get("SELECT COUNT(*) n FROM blobs b JOIN stores s ON s.id = b.store_id WHERE s.type = 'local'")).n);
-  let after = '';
+  // incremental: solo los de los bloques recibidos; si no, todos
+  const list = only ? [...new Set(only)].sort() : null;
+  if (list && !list.length) return r;
+  job.total = list ? list.length : Number((await get("SELECT COUNT(*) n FROM blobs b JOIN stores s ON s.id = b.store_id WHERE s.type = 'local'")).n);
+  let after = '', pos = 0;
   for (;;) {
-    const rows = await all(`SELECT b.hash, b.store_id FROM blobs b JOIN stores s ON s.id = b.store_id
-      WHERE s.type = 'local' AND b.hash > ? ORDER BY b.hash LIMIT 200`, after);
-    if (!rows.length) break;
-    after = rows[rows.length - 1].hash;
+    let rows;
+    if (list) {
+      const part = list.slice(pos, pos + 200); pos += 200;
+      if (!part.length) break;
+      rows = await all(`SELECT b.hash, b.store_id FROM blobs b JOIN stores s ON s.id = b.store_id
+        WHERE s.type = 'local' AND b.hash IN (${part.map(() => '?').join(',')})`, ...part);
+      if (!rows.length) continue;
+    } else {
+      rows = await all(`SELECT b.hash, b.store_id FROM blobs b JOIN stores s ON s.id = b.store_id
+        WHERE s.type = 'local' AND b.hash > ? ORDER BY b.hash LIMIT 200`, after);
+      if (!rows.length) break;
+      after = rows[rows.length - 1].hash;
+    }
     let i = 0;
     const worker = async () => {
       while (i < rows.length) {
@@ -393,6 +436,6 @@ function start() {
 module.exports = {
   backupStoreConfig, saveBackupStoreConfig, syncOffsite, listOffsite, fetchOffsite, COPIES_DIR,
   sourceView, createSourceKey, updateSource, revokeSource, verifySourceKey, markPulled,
-  replicaView, configureReplica, setReplicaEnabled, removeReplica, syncNow, INTERVALS, replicaCfg, start,
+  replicaView, configureReplica, setReplicaEnabled, removeReplica, syncNow, INTERVALS, replicaCfg, start, cmpVersion, LOCAL_SETTINGS,
   _state: { offsite, replica },
 };

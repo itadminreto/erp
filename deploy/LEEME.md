@@ -197,9 +197,11 @@ En **Ajustes** del super admin:
   Desde allí se puede «Traer a este servidor» una copia y restaurarla.
 - **Réplica en otro servidor**: en el principal, «Crear clave de sincronización» (se puede limitar a la IP de
   la réplica). En el segundo servidor (instalado con `instalar.sh` y la **misma versión**), «Este servidor como
-  réplica» con la dirección del principal y la clave. La réplica se trae todos los datos cada X minutos y los
-  archivos nuevos. Arriba se ve el aviso «Servidor de réplica»: lo que se cambie allí se pierde en la siguiente
-  sincronización.
+  réplica» con la dirección del principal y la clave. Cada X minutos la réplica se trae **solo lo que ha
+  cambiado** (altas, cambios y borrados, por bloques de filas; ver `server/syncdelta.js`) y los archivos nuevos;
+  la primera vez, al actualizar, al cambiar de principal y una vez por semana se trae todo («⟳ Copia completa»
+  lo fuerza). El estado de la última sincronización se guarda en `<datos>/replica-estado.json`.
+  Arriba se ve el aviso «Servidor de réplica»: lo que se cambie allí se pierde (como tarde, en la copia completa).
 - **Si el principal cae**: en la réplica, «⭐ Pasar a principal» y que todos entren en ella (cambiando el DNS
   o la dirección). Cuando el antiguo principal vuelva, se configura como réplica del nuevo.
 - Actualiza siempre primero la réplica y después el principal (la réplica no acepta datos de una versión más nueva).

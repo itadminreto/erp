@@ -1136,7 +1136,7 @@ router.put('/ha/replica', wrap(async (req, res) => {
 }));
 router.post('/ha/replica/run', wrap(async (req, res) => {
   if (!(await ha.replicaCfg())) throw httpError(400, 'Este servidor no es réplica');
-  const p = ha.syncNow();
+  const p = ha.syncNow({ full: req.query.full === '1' });
   if (req.query.wait === '1') return res.json(await p);
   res.json({ started: true });
 }));

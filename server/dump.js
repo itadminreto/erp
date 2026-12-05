@@ -288,4 +288,6 @@ async function applyDump(file, { mode = 'full', pass = null, dropSecrets = false
   return { counts, header: h, same_secret: sameSecret(h) };
 }
 
-module.exports = { writeDump, writeDumpTo, applyDump, readHeader, checkPass, sameSecret, STRUCTURE_TABLES, DATA_TABLES, tablesFor, FORMAT };
+module.exports = { writeDump, writeDumpTo, applyDump, readHeader, checkPass, sameSecret, STRUCTURE_TABLES, DATA_TABLES, tablesFor, FORMAT,
+  // para la réplica incremental (syncdelta.js)
+  encodeRow, decodeVal, mapSecrets, mEncrypt, mDecrypt, transferKey, ENC, MIG, CANARY, TRANSFER_CHECK };

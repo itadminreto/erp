@@ -92,11 +92,13 @@ export function haCards(onBackupsChanged = () => {}) {
     const L = rep.last;
     const job = rep.job;
     parts.push(h('h3', { style: { marginTop: '10px' } }, '🛟 Este servidor como réplica'),
-      h('p.muted.small', 'Copia aquí todo lo del servidor principal. Lo que se cambie en la réplica se pierde en la siguiente sincronización: es un servidor de reserva. Si el principal cae, pulsa «Pasar a principal» y que todos entren aquí.'),
+      h('p.muted.small', 'Copia aquí todo lo del servidor principal. Cada vez solo se trae lo que ha cambiado (altas, cambios y borrados); una vez por semana, todo. Lo que se cambie en la réplica se pierde en la siguiente sincronización: es un servidor de reserva. Si el principal cae, pulsa «Pasar a principal» y que todos entren aquí.'),
       rep.configured && rep.promoted_at ? h('p.small', { style: { color: 'var(--warn)' } }, `⚠ Pasó a principal el ${fmtDateTime(rep.promoted_at)}: ya no copia del otro servidor.`) : null,
       rep.running && job ? h('p.small', `⏳ ${job.step}${job.total ? ` (${job.done} de ${job.total})` : ''}${job.bytes ? ` · ${size(job.bytes)}` : ''}`) : null,
       L ? h('p.small', { style: { color: L.ok ? 'var(--ok)' : 'var(--danger)' } }, L.ok ? '✔ ' : '✖ ', `Última sincronización: ${ago(L.finished_at)}`,
-        L.rows ? ` · ${L.rows} filas` : '', L.files ? ` · ${L.files.copied} archivo(s) nuevo(s)` : '', L.error ? h('div', L.error) : null) : null,
+        L.mode ? ` · ${L.mode === 'incremental' ? 'solo cambios' : 'completa'}` : '',
+        L.rows !== undefined ? ` · ${Number(L.rows).toLocaleString('es-ES')} fila(s)` : '', L.bytes ? ` · ${size(L.bytes)}` : '', L.files ? ` · ${L.files.copied} archivo(s) nuevo(s)` : '', L.error ? h('div', L.error) : null) : null,
+      rep.last_full_at ? h('p.small.muted', `Última copia completa: ${fmtDateTime(rep.last_full_at)}${L && L.reason && L.mode === 'full' ? ` (${L.reason})` : ''}`) : null,
       h('div.two-col', h('div.field', h('label', 'Dirección del servidor principal'), url), h('div.field', h('label', 'Clave de sincronización'), key)),
       h('div.row', h('div.field', h('label', 'Sincronizar'), iv), h('div.spacer'),
         h('button.btn.primary', { onclick: async (e) => {
@@ -105,9 +107,12 @@ export function haCards(onBackupsChanged = () => {}) {
         } }, rep.configured ? 'Guardar' : 'Conectar como réplica')),
       rep.configured ? h('div.row',
         rep.enabled ? h('button.btn', { disabled: rep.running, onclick: async () => {
-          if (!(await confirmDlg('Se traen ahora todos los datos del principal y se sustituyen los de este servidor.', { ok: 'Sincronizar ahora' }))) return;
-          try { await api('/admin/ha/replica/run', { method: 'POST' }); load(); } catch (e) { toastErr(e); }
+          try { await api('/admin/ha/replica/run', { method: 'POST' }); toast('Trayendo los cambios del principal…'); load(); } catch (e) { toastErr(e); }
         } }, '🔄 Sincronizar ahora') : null,
+        rep.enabled ? h('button.btn', { disabled: rep.running, title: 'Trae todos los datos del principal, no solo los cambios (si sospechas que algo no cuadra)', onclick: async () => {
+          if (!(await confirmDlg('Se traen ahora todos los datos del principal y se sustituyen los de este servidor (tarda más que la sincronización normal).', { ok: 'Copia completa' }))) return;
+          try { await api('/admin/ha/replica/run?full=1', { method: 'POST' }); load(); } catch (e) { toastErr(e); }
+        } }, '⟳ Copia completa') : null,
         rep.enabled ? h('button.btn.danger', { onclick: async () => {
           if (!(await confirmDlg('Este servidor deja de copiar del principal y pasa a ser el que se usa. Hazlo solo si el principal ha caído (o vas a cambiar de servidor): a partir de ahora, los cambios se hacen aquí.', { ok: 'Pasar a principal', danger: true, title: 'Pasar a principal' }))) return;
           try { await api('/admin/ha/replica/promote', { method: 'POST' }); toast('Este servidor es ahora el principal', 'ok'); setTimeout(() => location.reload(), 800); } catch (e) { toastErr(e); }
