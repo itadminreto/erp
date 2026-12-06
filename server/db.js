@@ -518,6 +518,8 @@ async function init() {
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled TINYINT(1) NOT NULL DEFAULT 0',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NULL',
     'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_recovery TEXT NULL',
+    // el administrador puede exigírselo a un usuario concreto desde su ficha
+    'ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_required TINYINT(1) NOT NULL DEFAULT 0',
   ]) await pool.query(sql);
   // Rol «administrador de centro»: ve y desbloquea a los usuarios de sus centros
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_center_admin TINYINT(1) NOT NULL DEFAULT 0');

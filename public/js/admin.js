@@ -158,7 +158,7 @@ export async function renderUsers(root) {
     const list = users.filter((u) => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter));
     clear(box, h('div.table-wrap', h('table.data', h('thead', h('tr', ['Nombre', 'Email', 'Teléfono', 'Accesos', 'Último acceso', 'Estado', ''].map((t) => h('th.nosort', t)))),
       h('tbody', list.map((u) => h('tr', { class: u.deleted_at ? 'deleted' : '', onclick: () => !u.deleted_at && edit(u) },
-        h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null, u.totp_enabled ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Verificación en dos pasos activada' }, '🔐') : null,
+        h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null, u.totp_enabled ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Verificación en dos pasos activada' }, '🔐') : u.totp_required ? h('span.chip.warn', { style: { marginLeft: '6px' }, title: 'Tiene que configurar la verificación en dos pasos al entrar' }, '🔐 Pendiente') : null,
           u.accessible ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Modo accesible activado' }, '♿ Accesible') : null,
           u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null),
         h('td', u.email), h('td', u.phone || ''),
@@ -175,6 +175,7 @@ export async function renderUsers(root) {
       password: h('input', { type: 'password', autocomplete: 'new-password', placeholder: u ? 'Dejar vacío para no cambiar' : 'Mínimo 8 caracteres' }),
       is_superadmin: h('input', { type: 'checkbox', checked: u ? !!u.is_superadmin : false }),
       accessible: h('input', { type: 'checkbox', checked: u ? !!u.accessible : false }),
+      totp_required: h('input', { type: 'checkbox', checked: u ? !!u.totp_required : false }),
       auth_method: h('select', h('option', { value: '', selected: !u || u.auth_method !== 'local' }, 'Según Ajustes (RADIUS si está activado)'),
         h('option', { value: 'local', selected: u && u.auth_method === 'local' }, 'Siempre contraseña local del ERP')),
       radius_username: h('input', { value: u ? u.radius_username || '' : '', placeholder: 'Si es distinto del email (p. ej. ana.lopez)', autocomplete: 'off' }),
@@ -202,6 +203,8 @@ export async function renderUsers(root) {
           h('div.field', h('label', 'Autenticación'), f.auth_method), h('div.field', h('label', 'Usuario RADIUS'), f.radius_username)),
         h('div.row', h('label.check', f.active, 'Activo'), h('label.check', f.must_change_password, 'Debe cambiar la contraseña'), h('label.check', f.is_superadmin, 'Super administrador'),
           h('label.check', { title: 'Activa el modo para lector de pantalla y teclado, firma escribiendo el nombre y las opciones de ♿ Accesibilidad' }, f.accessible, '♿ Usuario invidente (modo accesible)')),
+        h('div.field', h('label.check', f.totp_required, '🔐 Verificación en dos pasos (doble factor) obligatoria'),
+          h('div.help', u && u.totp_enabled ? 'Ya la tiene configurada.' : 'La próxima vez que entre se le pedirá configurarla con una app de autenticación del móvil (Google Authenticator, Microsoft Authenticator…) y no podrá seguir sin hacerlo. Mientras esté marcada no podrá desactivarla.')),
         u && u.totp_enabled ? h('div.row', h('span.chip.ok', '🔐 Verificación en dos pasos activada'), h('button.btn.sm', { onclick: async (e) => {
           if (!(await confirmDlg(`¿Quitar la verificación en dos pasos a ${u.name}? (p. ej., ha perdido el móvil y los códigos de recuperación). Podrá volver a activarla en «Mi cuenta».`, { ok: 'Quitar', danger: true }))) return;
           try { await api(`/admin/users/${u.id}/totp-reset`, { method: 'POST' }); u.totp_enabled = 0; e.target.closest('.row').remove(); toast('Doble factor quitado', 'ok'); load(); } catch (err) { toastErr(err); }
@@ -209,7 +212,7 @@ export async function renderUsers(root) {
         h('div', h('h3', 'Accesos (empresa › centro › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa.')),
         asgList, h('div', h('button.btn.sm', { onclick: () => addAsg() }, '＋ Añadir acceso'))),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-        const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
+        const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
         if (f.password.value) body.password = f.password.value;
         try { if (u) await api(`/admin/users/${u.id}`, { method: 'PUT', body }); else await api('/admin/users', { method: 'POST', body }); toast('Usuario guardado', 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
       } }, 'Guardar')],

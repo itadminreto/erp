@@ -55,9 +55,10 @@ export async function totpSettings({ forced = false } = {}) {
     content: h('div.stack',
       h('p', '✔ Activada. Al entrar se te pide, además de la contraseña, el código de tu app de autenticación.'),
       h('p.muted.small', `Te quedan ${st.recovery_left} código(s) de recuperación.`),
+      state.me.totp_required ? h('p.muted.small', 'El administrador ha marcado que tu usuario debe tenerla, así que no se puede desactivar.') : null,
       h('div.field', h('label', 'Para cambiar algo, escribe el código actual'), code)),
     footer: [
-      h('button.btn.danger', { onclick: async () => {
+      state.me.totp_required ? null : h('button.btn.danger', { onclick: async () => {
         if (!(await confirmDlg('¿Desactivar la verificación en dos pasos? Tu cuenta quedará protegida solo con la contraseña.', { ok: 'Desactivar', danger: true }))) return;
         try { await api('/me/totp/disable', { method: 'POST', body: { code: code.value } }); state.me.totp = false; toast('Verificación en dos pasos desactivada', 'ok'); m.close(); } catch (e) { toastErr(e); }
       } }, 'Desactivar'),
@@ -75,7 +76,7 @@ async function enable(forced) {
   let done = false;
   const m = modal({ title: '🔐 Activar la verificación en dos pasos', size: 'sm',
     content: h('div.stack',
-      forced ? h('p', { style: { color: 'var(--warn)' } }, 'Los super administradores deben tener la verificación en dos pasos (Ajustes). Actívala para continuar.') : null,
+      forced ? h('p', { style: { color: 'var(--warn)' } }, 'El administrador ha establecido que tu usuario debe tener la verificación en dos pasos. Actívala para continuar.') : null,
       h('p', '1. Instala en el móvil una app de autenticación (Google Authenticator, Microsoft Authenticator, FreeOTP…).'),
       h('p', '2. En la app, «Añadir cuenta» y escanea este código:'),
       h('div', { style: { textAlign: 'center' } }, h('img', { src: s.qr, alt: 'Código QR para la app de autenticación', width: 200, height: 200 })),

@@ -158,9 +158,11 @@ app.post('/api/me/totp/recovery', requireAuth, wrap(async (req, res) => {
   await audit(req, { entity: 'users', entityId: req.user.id, action: 'update', summary: 'Códigos de recuperación del doble factor renovados' });
   res.json(await totp.newRecovery(req.user));
 }));
+/** ¿Tiene que usar el doble factor? (marcado en su ficha o super admin con el ajuste «exigir a los super administradores») */
+const totpRequired = async (u) => !!u.totp_required || (!!u.is_superadmin && (await getSetting('totp_required_admins', '0')) === '1');
 app.post('/api/me/totp/disable', requireAuth, wrap(async (req, res) => {
   if (!req.user.totp_enabled) return res.json({ ok: true });
-  if ((await getSetting('totp_required_admins', '0')) === '1' && req.user.is_superadmin) throw httpError(400, 'Los super administradores deben tener el doble factor (Ajustes)');
+  if (await totpRequired(req.user)) throw httpError(400, req.user.totp_required ? 'El administrador ha marcado que tu usuario debe tener la verificación en dos pasos' : 'Los super administradores deben tener el doble factor (Ajustes)');
   const ok = await totp.verifyUser(req.user, (req.body || {}).code);
   if (!ok.ok) throw httpError(400, 'Código incorrecto');
   await totp.disable(req.user.id);
@@ -181,7 +183,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
     })()),
     accessible: !!u.is_accessible,
     totp: !!u.totp_enabled,
-    must_setup_totp: !u.totp_enabled && !!u.is_superadmin && (await getSetting('totp_required_admins', '0')) === '1',
+    totp_required: await totpRequired(u),
+    must_setup_totp: !u.totp_enabled && (await totpRequired(u)),
     center_admin: !u.is_superadmin && (await security.centerAdminScope(u)).length > 0,
     extension: u.session_extension || '', ami: (await require('./ami').amiConfig()).enabled,
     roles: u.is_superadmin ? ['Super administrador'] : (await all(`SELECT DISTINCT r.name FROM user_assignments a JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL

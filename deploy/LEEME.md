@@ -218,6 +218,14 @@ el navegador cuando el ERP va por HTTPS:
   cambiado esos mismos campos desde que se abrió la ficha, no se pisa nada y se pregunta, campo a campo, con qué
   valor quedarse.
 
+## Verificación en dos pasos (doble factor)
+
+Es opcional. Cada usuario puede activarla en «Mi cuenta» con una app de autenticación del móvil (Google Authenticator, Microsoft Authenticator, FreeOTP…); al entrar se le pide, además de la contraseña, el código de 6 cifras de la app (o uno de sus códigos de recuperación).
+
+- Para **exigírsela a un usuario concreto**, marca en su ficha (Administración → Usuarios) la casilla «🔐 Verificación en dos pasos (doble factor) obligatoria». La próxima vez que entre tendrá que configurarla y, mientras la casilla siga marcada, no podrá desactivarla. En la lista sale «🔐 Pendiente» hasta que la configure.
+- En Ajustes se puede exigir a todos los super administradores.
+- Si alguien pierde el móvil y los códigos, el super admin se la quita desde su ficha («Quitar») y podrá volver a configurarla.
+
 ## Plantillas de impresión (PDF)
 
 Cada aplicación puede tener sus propias plantillas para imprimir o sacar PDF de sus fichas (albaranes, partes, certificados…). Se crean en **Administración → Aplicaciones → (la aplicación) → Plantillas de impresión**:

@@ -2635,6 +2635,18 @@ test('verificación en dos pasos (opcional): activar, entrar con código o de re
   await admin.call('PUT', '/admin/settings', { totp_required_admins: '1' });
   assert.equal((await admin.call('GET', '/me')).body.must_setup_totp, true);
   await admin.call('PUT', '/admin/settings', { totp_required_admins: '0' });
+  // check en la ficha del usuario: se le exige y no puede quitárselo
+  assert.equal((await admin.call('PUT', `/admin/users/${r.body.id}`, { totp_required: true })).status, 200);
+  assert.equal((await admin.call('GET', '/admin/users')).body.find((x) => x.id === r.body.id).totp_required, 1);
+  const u5 = client(); await u5.login('tf@test.com', 'tfpass1234');
+  const me5 = (await u5.call('GET', '/me')).body;
+  assert.equal(me5.must_setup_totp, true); assert.equal(me5.totp_required, true);
+  const s5 = (await u5.call('POST', '/me/totp/setup')).body.secret.replace(/\s+/g, '');
+  assert.equal((await u5.call('POST', '/me/totp/enable', { code: totp.codeAt(s5) })).status, 200);
+  assert.equal((await u5.call('GET', '/me')).body.must_setup_totp, false);
+  assert.match((await u5.call('POST', '/me/totp/disable', { code: totp.codeAt(s5, Date.now() + 30e3) })).body.error, /administrador/);
+  await admin.call('PUT', `/admin/users/${r.body.id}`, { totp_required: false });
+  assert.equal((await u5.call('POST', '/me/totp/disable', { code: totp.codeAt(s5, Date.now() + 30e3) })).status, 200);
 });
 
 test('búsqueda: texto buscable al guardar, sin contraseñas, búsqueda global con permisos y por empresas', async () => {
