@@ -142,7 +142,7 @@ export async function renderHomeDashboard(content, ctx) {
       spark.append(h('i.kpi2-dot', { style: { left: `${pts[pts.length - 1][0]}%`, top: `${(pts[pts.length - 1][1] / 40) * 100}%` } }));
     }
     const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
-      w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? 'solo abiertos' : ''].filter(Boolean).join(' · ');
+      w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? `solo ${(src.open_label || 'abiertos').toLowerCase()}` : ''].filter(Boolean).join(' · ');
     clear(box,
       h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📊')),
       h('div.kpi2-value', fmtV(r.value)),
@@ -202,6 +202,7 @@ export async function renderHomeDashboard(content, ctx) {
         clear(groupBy, h('option', { value: '' }, 'Sin desglose'), h('option', { value: '_center', selected: (first ? w.group_by : groupBy.value) === '_center' }, 'Por centro'), opt(grp, first ? w.group_by : groupBy.value).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
         clear(filterF, opt(grp.concat(a.fields.filter((x) => x.type === 'text')), first ? w.filter_field : filterF.value, 'Sin filtro'));
         openLbl.hidden = !a.has_status;
+        openLbl.lastChild.textContent = a.open_label ? `Solo ${a.open_label.toLowerCase()}` : 'Solo abiertos (sin los cerrados o dados de baja)';
         field.parentElement && (field.parentElement.hidden = metric.value === 'count');
         if (first && !unit.value && w.unit === undefined) unit.value = '';
         drawFilter(first);

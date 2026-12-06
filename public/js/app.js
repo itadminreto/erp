@@ -392,7 +392,7 @@ function homeStats(a) {
     location.hash = '#/app/' + a.key;
   };
   const items = [
-    s.open !== undefined ? h('span.chip', { onclick: go({ state: 'open' }) }, `${s.open} abierto${s.open === 1 ? '' : 's'}`) : null,
+    s.open !== undefined ? h('span.chip', { onclick: go({ state: 'open' }) }, a.open_label ? `${s.open} ${a.open_label.toLowerCase()}` : `${s.open} abierto${s.open === 1 ? '' : 's'}`) : null,
     s.overdue ? h('span.chip.danger', { onclick: go({ state: s.open !== undefined ? 'open' : '', overdue: true }) }, `⚠ ${s.overdue} vencido${s.overdue === 1 ? '' : 's'}`) : null,
     s.mine ? h('span.chip', { onclick: go({ state: s.open !== undefined ? 'open' : '', mine: true }) }, `👤 ${s.mine} mío${s.mine === 1 ? '' : 's'}`) : null,
   ].filter(Boolean);

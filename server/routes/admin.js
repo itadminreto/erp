@@ -416,7 +416,7 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
   if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
@@ -434,6 +434,7 @@ router.put('/apps/:id', wrap(async (req, res) => {
     }
   }
   if ('state_filter' in d) d.state_filter = bool(d.state_filter);
+  for (const k of ['open_label', 'closed_label']) if (k in d) d[k] = String(d[k] || '').trim().slice(0, 40) || null;
   if ('center_kind' in d && !['', 'coste', 'trabajo'].includes(d.center_kind)) throw httpError(400, 'Tipo de centro no válido');
   const appF = Object.fromEntries((await appFields(before.id)).map((f) => [f.key, f]));
   if ('status_field' in d) { d.status_field = d.status_field || null; if (d.status_field && !(appF[d.status_field] && appF[d.status_field].type === 'select')) throw httpError(400, 'El campo de estado debe ser una lista desplegable de la aplicación'); }

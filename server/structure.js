@@ -7,7 +7,7 @@ const { FIELD_TYPES } = require('./fields');
 
 const FORMAT = 'erp-app-structure';
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
-const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'calendar_fields'];
+const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'calendar_fields', 'open_label', 'closed_label'];
 const FIELD_PROPS = ['label', 'type', 'options', 'required', 'unique_value', 'show_in_list', 'width', 'max_length', 'height', 'help'];
 const parse = (s, def) => { try { return s ? JSON.parse(s) : def; } catch { return def; } };
 

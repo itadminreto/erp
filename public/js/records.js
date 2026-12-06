@@ -88,6 +88,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     const i = choices.indexOf(v); return i < 0 ? '#94a3b8' : PALETTE[i % PALETTE.length];
   }
+  // cómo se llaman los dos estados en esta app (p. ej. Vehículos: «Activos» / «De baja»)
+  const OPEN_L = meta.app.open_label || 'Abiertos', CLOSED_L = meta.app.closed_label || 'Cerrados';
   const hasStatus = !!(meta.app.status_field && fieldsByKey[meta.app.status_field] && closedVals.length) && meta.app.state_filter !== 0;
   // la primera vez, las apps con estado se abren en «Abiertos» (p. ej. vehículos en activo, sin los de baja)
   if (!hasStatus) st.state = ''; // sin filtro de estado (p. ej. Vehículos): siempre todos
@@ -183,7 +185,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
 
   // ----- filtros rápidos (abiertos/cerrados, míos) y panel de filtros -----
   const stateSeg = hasStatus ? h('div.seg', { title: 'Mostrar según el estado', role: 'group', 'aria-label': 'Mostrar según el estado' },
-    [['open', 'Abiertos'], ['closed', 'Cerrados'], ['', 'Todos']].map(([v, l]) => h('button', { class: st.state === v ? 'on' : '', dataset: { v }, onclick: () => {
+    [['open', OPEN_L], ['closed', CLOSED_L], ['', 'Todos']].map(([v, l]) => h('button', { class: st.state === v ? 'on' : '', dataset: { v }, onclick: () => {
       st.state = v; st.page = 1; [...stateSeg.children].forEach((b) => b.classList.toggle('on', b.dataset.v === v)); load();
     } }, l))) : null;
   const mineBtn = hasOwner ? h('button.btn', { class: st.mine ? 'on-toggle' : '', title: [meta.app.owner_field && fieldsByKey[meta.app.owner_field] ? `asignados a mí en «${fieldsByKey[meta.app.owner_field].label}»` : '', groupFields.length ? 'asignados a mis grupos de trabajo' : ''].filter(Boolean).join(' o ').replace(/^./, (c) => 'Solo los ' + c), onclick: () => {
@@ -621,7 +623,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         df ? h('div.field', h('label', { for: 'rr-per' }, `${df.label}`), per, range) : null,
         gf && gOpts.length ? h('div.field', h('label', { for: 'rr-g' }, gf.label), gSel) : null,
         meta.centers.length > 1 ? h('div.field', h('label', { for: 'rr-c' }, 'Centro'), cSel) : null,
-        meta.app.status_field ? h('label.check', onlyOpen, 'Solo abiertos') : null,
+        meta.app.status_field ? h('label.check', onlyOpen, `Solo ${OPEN_L.toLowerCase()}`) : null,
         h('p.muted.small', cfg.kind === 'summary'
           ? `Calcula: ${(cfg.metrics || []).map(metricLabel).join(', ')}${cfg.rows_by ? ` · por ${dimLabel(cfg.rows_by).toLowerCase()}` : ''}${cfg.cols_by ? ` y ${dimLabel(cfg.cols_by).toLowerCase()}` : ''}`
           : `Campos: ${cfg.columns.map((k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k] ? fieldsByKey[k].label : k)).join(', ')}${(cfg.totals || []).length ? ` · Totales: ${cfg.totals.map((k) => (fieldsByKey[k] || {}).label || k).join(', ')}` : ''}`)),
@@ -1108,7 +1110,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         sorted ? h('span.sort', st.dir === 'asc' ? '▲' : '▼') : null);
       }),
       h('th.nosort', h('span.sr-only', 'Acciones')));
-    const recName = (r) => `Nº ${r.number}${r.data[meta.app.title_field] ? ', ' + String(r.data[meta.app.title_field]) : ''}${r.deleted_at ? ' (en la papelera)' : isClosed(r) ? ' (cerrado)' : ''}`;
+    const recName = (r) => `Nº ${r.number}${r.data[meta.app.title_field] ? ', ' + String(r.data[meta.app.title_field]) : ''}${r.deleted_at ? ' (en la papelera)' : isClosed(r) ? ` (${CLOSED_L.toLowerCase()})` : ''}`;
     const tbody = h('tbody', st.rows.map((r) => h('tr', { class: [r.deleted_at ? 'deleted' : '', isClosed(r) ? 'closed' : ''].join(' '), onclick: () => openRecord(r) },
       h('td.cb', { onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', dataset: { fk: 'sel-' + r.id }, 'aria-label': `Seleccionar ${recName(r)}`, checked: st.selected.has(r.id), onchange: (e) => { e.target.checked ? st.selected.add(r.id) : st.selected.delete(r.id); drawBulk(); } })),
       cols.map((c) => h('td', { class: c.key === meta.app.title_field ? 'wrap' : '', title: typeof cellValue(r, c.key, { reveal: false }) === 'string' ? cellValue(r, c.key) : '' }, cellValue(r, c.key))),
@@ -1239,8 +1241,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     clear(statsCard,
       h('div.st-tiles',
         tile('Registros', d.total, 'con los filtros actuales'),
-        d.open != null ? tile('Abiertos', d.open, pct(d.open)) : null,
-        d.closed != null ? tile('Cerrados', d.closed, pct(d.closed)) : null,
+        d.open != null ? tile(OPEN_L, d.open, pct(d.open)) : null,
+        d.closed != null ? tile(CLOSED_L, d.closed, pct(d.closed)) : null,
         d.overdue != null ? tile('Vencidos', d.overdue, d.overdue ? 'con una fecha de aviso pasada' : 'ninguno', d.overdue ? 'warn' : '') : null,
         tile('Nuevos (30 días)', d.last30, 'dados de alta')),
       h('div.st-grid2',
@@ -1249,7 +1251,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         d.by_owner ? chartCard(`Por ${d.by_owner.label.toLowerCase()}`, null, hbars(d.by_owner.items), rowsOf(d.by_owner.items)) : null,
         d.by_center && d.by_center.length > 1 ? chartCard('Por centro', null, hbars(d.by_center), rowsOf(d.by_center)) : null,
         d.by_dim ? chartCard(`Por ${d.by_dim.label.toLowerCase()}`, null, hbars(d.by_dim.items), rowsOf(d.by_dim.items), dimSel) : null),
-      h('p.muted.small', 'Los gráficos usan los mismos filtros que la lista (búsqueda, centro, abiertos/cerrados, míos y filtros). No incluyen la papelera.'));
+      h('p.muted.small', `Los gráficos usan los mismos filtros que la lista (búsqueda, centro, ${OPEN_L.toLowerCase()}/${CLOSED_L.toLowerCase()}, míos y filtros). No incluyen la papelera.`));
     announce(`Estadísticas: ${d.total} registros`);
   }
 

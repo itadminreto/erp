@@ -72,7 +72,7 @@ const VEHICULOS = {
   format: 'erp-app-structure', version: 1,
   app: {
     key: 'vehiculos', name: 'Vehículos', icon: '🚐', color: '#ef4444', description: 'Flota por centro de coste: ITV, seguros, tarjetas, revisiones, siniestros y traspasos',
-    title_field: 'matricula', status_field: 'estado', closed_values: ['Baja'], transfers: 1, center_kind: 'coste', state_filter: 0, calendar: 1,
+    title_field: 'matricula', status_field: 'estado', closed_values: ['Baja'], open_label: 'Activos', closed_label: 'De baja', transfers: 1, center_kind: 'coste', state_filter: 0, calendar: 1,
     // avisos por fecha: a los usuarios del centro del vehículo, 30 días antes y el mismo día (no a los dados de baja)
     rules: [
       { name: 'Próxima ITV', event: 'date', date_field: 'itv_proxima', days_before: 30, to_center: 1, email: 0, active: 1 },

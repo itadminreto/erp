@@ -536,6 +536,34 @@ async function init() {
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS status_field VARCHAR(50) NULL');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_values TEXT NULL');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS owner_field VARCHAR(50) NULL');
+  // cómo se llaman los dos estados en cada app (p. ej. Vehículos: «Activos» / «De baja»; vacío = «Abiertos» / «Cerrados»)
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS open_label VARCHAR(40) NULL');
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_label VARCHAR(40) NULL');
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_estado_v1'")).length) {
+    const [va] = await pool.query("SELECT id, status_field FROM apps WHERE `key` = 'vehiculos'");
+    if (va) {
+      await pool.query("UPDATE apps SET open_label = COALESCE(NULLIF(open_label, ''), 'Activos'), closed_label = COALESCE(NULLIF(closed_label, ''), 'De baja') WHERE id = ?", [va.id]);
+      // si el campo Estado aún tiene «Abierto / Cerrado», pasa a «Activo / Baja» (también en las fichas ya guardadas)
+      const sk = va.status_field || 'estado';
+      const [sf] = await pool.query("SELECT id, options FROM fields WHERE app_id = ? AND `key` = ? AND type = 'select'", [va.id, sk]);
+      let o = {}; try { o = JSON.parse((sf && sf.options) || '{}') || {}; } catch { o = {}; }
+      const ch = Array.isArray(o.choices) ? o.choices : [];
+      const map = { Abierto: 'Activo', Cerrado: 'Baja' };
+      if (sf && ch.some((c) => map[c])) {
+        const choices = [...new Set(ch.map((c) => map[c] || c))];
+        if (!choices.includes('Activo')) choices.unshift('Activo');
+        if (!choices.includes('Baja')) choices.push('Baja');
+        const colors = { ...(o.colors || {}) }; for (const [a, b] of Object.entries(map)) { if (colors[a] && !colors[b]) colors[b] = colors[a]; delete colors[a]; }
+        colors.Activo = '#10b981'; colors.Baja = '#94a3b8';
+        await pool.query('UPDATE fields SET options = ? WHERE id = ?', [JSON.stringify({ ...o, choices, colors }), sf.id]);
+        for (const [a, b] of Object.entries(map)) {
+          await pool.query(`UPDATE records SET data = JSON_SET(data, '$.${sk}', ?) WHERE app_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.${sk}')) = ?`, [b, va.id, a]);
+        }
+        await pool.query("UPDATE apps SET status_field = ?, closed_values = '[\"Baja\"]' WHERE id = ?", [sk, va.id]);
+      }
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_estado_v1', '1')");
+  }
   const stDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_status_v1'");
   if (!stDone.length) {
     await pool.query(`UPDATE apps SET status_field = 'estado', closed_values = '["Hecho","Cancelado"]', owner_field = 'asignado_a' WHERE \`key\` = 'recados'`);

@@ -526,13 +526,13 @@ router.put('/_home', wrap(async (req, res) => {
 /** Aplicaciones (también subapartados) que el usuario puede ver, con los campos que sirven para los paneles. */
 router.get('/_home/sources', wrap(async (req, res) => {
   const out = [];
-  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, status_field, closed_values FROM apps WHERE active = 1 ORDER BY sort, name')) {
+  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, status_field, closed_values, open_label FROM apps WHERE active = 1 ORDER BY sort, name')) {
     const g = await grantsFor(req.user, req.companyId, a.parent_app_id || a.id);
     if (!g.view.length) continue;
     const parent = a.parent_app_id ? await get('SELECT name FROM apps WHERE id = ?', a.parent_app_id) : null;
     const fields = (await appFields(a.id)).filter((f) => [...NUMERIC, 'date', 'datetime', ...GROUPABLE].includes(f.type))
       .map((f) => ({ key: f.key, label: f.label, type: f.type, choices: f.options.choices || null }));
-    out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, fields });
+    out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, open_label: a.open_label || null, fields });
   }
   res.json(out);
 }));

@@ -1045,6 +1045,16 @@ test('carga del maestro de vehículos de Delphi: simulación, ejecución, repeti
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('estados con nombre propio por app: Vehículos «Activos / De baja», editable y vacío = «Abiertos / Cerrados»', async () => {
+  const veh = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos');
+  assert.equal(veh.open_label, 'Activos'); assert.equal(veh.closed_label, 'De baja');
+  assert.equal((await admin.call('GET', '/apps/vehiculos')).body.app.closed_label, 'De baja');
+  assert.equal((await admin.call('PUT', `/admin/apps/${veh.id}`, { open_label: '  En servicio ', closed_label: '' })).status, 200);
+  const v2 = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos');
+  assert.equal(v2.open_label, 'En servicio'); assert.equal(v2.closed_label, null);
+  await admin.call('PUT', `/admin/apps/${veh.id}`, { open_label: 'Activos', closed_label: 'De baja' });
+});
+
 test('vehículos: marca y modelo de la lista maestra, centro de trabajo, documentos PDF y sin filtro de estado', async () => {
   const meta = (await admin.call('GET', '/apps/vehiculos')).body;
   assert.equal(meta.app.state_filter, 0, 'sin Abiertos/Cerrados/Todos');
