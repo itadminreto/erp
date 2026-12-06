@@ -208,8 +208,8 @@ En **Ajustes** del super admin:
 
 ## Trabajar sin conexión
 
-Activado por defecto (Ajustes generales → «📡 Permitir trabajar sin conexión»). Funciona en la app instalada o en
-el navegador cuando el ERP va por HTTPS:
+Activado por defecto (Ajustes generales → «📡 Permitir trabajar sin conexión»). Funciona en cualquier navegador,
+también cuando el ERP va por http (p. ej. `http://192.168.1.10`):
 - Lo que se ha abierto con red (listados, fichas) se guarda en el dispositivo y se puede consultar sin ella
   (o con el servidor caído). Se borra al cerrar sesión o si entra otra persona en ese dispositivo.
 - Las altas y modificaciones hechas sin red se guardan en el dispositivo («⏳ N cambios sin enviar», abajo a la
@@ -217,6 +217,10 @@ el navegador cuando el ERP va por HTTPS:
 - Control de conflictos (también con red): al guardar solo se envían los campos cambiados; si otra persona ha
   cambiado esos mismos campos desde que se abrió la ficha, no se pisa nada y se pregunta, campo a campo, con qué
   valor quedarse.
+- Con el ERP por **http**, todo lo anterior funciona mientras la pestaña siga abierta. Para poder **abrir o
+  recargar** el ERP sin red (o instalarlo como app) hace falta **HTTPS**: el navegador solo guarda la propia
+  aplicación en el dispositivo con HTTPS. Si se recarga sin red por http, los cambios pendientes no se pierden:
+  se envían la próxima vez que se abra el ERP con conexión.
 
 ## Verificación en dos pasos (doble factor)
 

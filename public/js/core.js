@@ -4,33 +4,82 @@ export { announce, pressable, a11yOn } from './a11y.js';
 export const state = { me: null, companyId: Number(localStorage.getItem('companyId')) || null, apps: [] };
 /** ¿Está activado el trabajo sin conexión (ajuste del administrador)? */
 // (antes de saber quién es, p. ej. al abrir sin red, vale lo de la última vez en este dispositivo)
-export const offlineOn = () => 'serviceWorker' in navigator && (state.me ? !!state.me.offline_mode : lsGet('erpOffline') === '1');
+// (no depende del service worker: la copia de los datos la guarda la propia página, así funciona también por http)
+export const offlineOn = () => 'indexedDB' in window && (state.me ? !!state.me.offline_mode : lsGet('erpOffline') === '1');
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 /** ¿El error es por falta de conexión (no una respuesta del servidor)? */
 export const isNetworkError = (e) => !!(e && (e.network || (!e.status && e instanceof TypeError)));
+
+// ---------- copia local de lo consultado (trabajo sin conexión) ----------
+// Cada consulta (GET) que responde bien se guarda en IndexedDB, por usuario y empresa; si luego no hay red
+// (o el servidor no responde), se devuelve lo guardado. Nunca se guardan contraseñas, archivos ni administración.
+const NO_DATA = /^\/(live|sync|migration|admin|login|logout|me\/totp|.*\/(files|download|export|pdf|password|preview|letterhead)\b)/;
+const DATA_MAX = 800;
+let cdbp = null, cPuts = 0;
+function cdb() {
+  if (!cdbp) {
+    cdbp = new Promise((ok, ko) => {
+      const r = indexedDB.open('erp-datos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('resp', { keyPath: 'k' }).createIndex('at', 'at');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => ko(r.error);
+    });
+    cdbp.catch(() => { cdbp = null; });
+  }
+  return cdbp;
+}
+const cacheKey = (path, co) => `${co || ''}|${path}`; // se borra al cambiar de usuario o cerrar sesión
+async function cacheGet(k) {
+  try { const d = await cdb(); return await new Promise((ok) => { const q = d.transaction('resp').objectStore('resp').get(k); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); } catch { return null; }
+}
+async function cachePut(k, data) {
+  try {
+    const d = await cdb();
+    const t = d.transaction('resp', 'readwrite'); const s = t.objectStore('resp');
+    s.put({ k, at: new Date().toISOString(), data });
+    if (++cPuts % 40 === 0) { // de vez en cuando se quitan las más antiguas
+      const c = s.count();
+      c.onsuccess = () => { let extra = c.result - DATA_MAX; if (extra <= 0) return; s.index('at').openCursor().onsuccess = (e) => { const cur = e.target.result; if (cur && extra-- > 0) { cur.delete(); cur.continue(); } }; };
+    }
+  } catch { /* sin almacenamiento: no pasa nada */ }
+}
+/** Borra la copia local de los datos (al cerrar sesión, cambiar de usuario o si se desactiva en Ajustes). */
+export async function clearDataCache() {
+  try { const d = await cdb(); d.transaction('resp', 'readwrite').objectStore('resp').clear(); } catch { /* nada */ }
+  try { if (window.caches) caches.delete('erp-datos'); } catch { /* copia de versiones anteriores */ }
+}
+// nginx responde 502/503/504 (página HTML) cuando el ERP no está en marcha: para el usuario es como no tener conexión
+const proxyDown = (res) => [502, 503, 504].includes(res.status) && !(res.headers.get('Content-Type') || '').includes('application/json');
+const setCached = (at) => {
+  if (at) { state.cachedAt = at; window.dispatchEvent(new CustomEvent('erp:cached', { detail: at })); }
+  else if (state.cachedAt) { state.cachedAt = null; window.dispatchEvent(new CustomEvent('erp:cached', { detail: null })); }
+};
 
 export async function api(path, { method = 'GET', body, raw = false, form, company } = {}) {
   const headers = { 'X-Requested-With': 'erp' };
   // registro de otra empresa abierto desde «Todas mis empresas»: sus peticiones van con su empresa
   const co = company || (state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId);
   if (co) headers['X-Company-Id'] = co;
-  // trabajo sin conexión: el service worker guarda una copia de las consultas para poder verlas sin red
-  if (method === 'GET' && !raw && offlineOn()) headers['X-Offline-Cache'] = '1';
+  const useCache = method === 'GET' && !raw && offlineOn() && !NO_DATA.test(path);
+  const ck = useCache && cacheKey(path, co);
   let payload;
   if (form) payload = form;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  let res;
-  try { res = await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' }); }
-  catch (e) { throw Object.assign(new Error('Sin conexión con el servidor'), { network: true, cause: e }); }
-  // respuesta guardada (sin conexión): se avisa de que puede no estar al día
-  const cachedAt = res.headers.get('X-Cached-At');
-  if (cachedAt) { state.cachedAt = cachedAt; window.dispatchEvent(new CustomEvent('erp:cached', { detail: cachedAt })); }
-  else if (state.cachedAt && res.status !== 504) { state.cachedAt = null; window.dispatchEvent(new CustomEvent('erp:cached', { detail: null })); }
-  if (res.status === 504 && res.headers.get('X-Offline') === '1') throw Object.assign(new Error('Sin conexión: esto no se ha abierto antes en este dispositivo'), { network: true });
+  let res, netErr = null;
+  try { res = await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' }); if (proxyDown(res)) netErr = new Error(`El servidor no responde (${res.status})`); }
+  catch (e) { netErr = e; }
+  if (netErr) {
+    // sin conexión: lo último guardado en este dispositivo, avisando de que puede no estar al día
+    const hit = ck && await cacheGet(ck);
+    if (hit) { setCached(hit.at); return hit.data; }
+    throw Object.assign(new Error(ck ? 'Sin conexión: esto no se ha abierto antes en este dispositivo' : 'Sin conexión con el servidor'), { network: true, cause: netErr });
+  }
+  if (res.ok && !raw) setCached(null);
   if (raw) { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); return res; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { location.hash = '#/login'; throw new Error(data.error || 'Sesión caducada'); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
+  if (ck) cachePut(ck, data);
   return data;
 }
 

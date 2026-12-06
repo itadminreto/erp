@@ -1,5 +1,5 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError, clearDataCache } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
@@ -265,10 +265,6 @@ window.addEventListener('erp:outbox', (e) => {
   outboxChip.classList.toggle('warn', conflicts > 0);
   outboxChip.textContent = conflicts ? `⚠ ${conflicts} cambio${conflicts === 1 ? '' : 's'} por revisar` : `⏳ ${count} cambio${count === 1 ? '' : 's'} sin enviar`;
 });
-function clearDataCache() {
-  try { if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'clear-data' }); } catch { /* nada */ }
-  try { if (window.caches) caches.delete('erp-datos'); } catch { /* nada */ }
-}
 
 // ----- Comunicaciones: mensajes sin leer (en el menú) y aviso de los nuevos -----
 let chatTimer = null, chatTick = null;
