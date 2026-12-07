@@ -179,7 +179,11 @@ export async function renderTemplateDesigner(root, appId, tplId) {
   const apps = await api('/admin/apps');
   const app = apps.find((a) => a.id === Number(appId));
   if (!app) return clear(root, h('div.empty', 'Aplicación no encontrada'));
-  const fields = app.fields.filter((f) => f.active);
+  // subapartado (p. ej. Ingresos de Fichas): también los datos del registro principal, como {{padre__nombre}}
+  const parentApp = app.parent_app_id ? apps.find((a) => a.id === app.parent_app_id) : null;
+  const pfields = parentApp ? parentApp.fields.filter((f) => f.active && !['image', 'file', 'signature', 'password'].includes(f.type))
+    .map((f) => ({ ...f, key: `padre__${f.key}`, label: `${parentApp.name}: ${f.label}`, _pkey: f.key })) : [];
+  const fields = [...app.fields.filter((f) => f.active), ...pfields];
   const fieldsByKey = Object.fromEntries(fields.map((f) => [f.key, f]));
   const children = apps.filter((a) => a.parent_app_id === app.id).map((c) => ({ key: c.key, name: c.name, fields: c.fields.filter((f) => f.active) }));
   let tpl = tplId && tplId !== 'nueva' ? await api(`/admin/templates/${tplId}`) : { id: null, name: `Parte de ${app.name.toLowerCase()}`, is_default: false, config: starter(app, fields) };
@@ -192,15 +196,19 @@ export async function renderTemplateDesigner(root, appId, tplId) {
   } catch { /* sin permiso para ver registros: vista sin datos */ }
   const company = (state.me.companies || []).find((c) => c.id === state.companyId) || {};
   const childData = {};
+  let sampleParent = null;
   async function loadSample(id) {
     sample = samples.find((r) => r.id === Number(id)) || null;
+    sampleParent = null;
+    if (sample && parentApp && sample.parent_id) { try { sampleParent = await api(`/apps/${parentApp.key}/records/${sample.parent_id}`); } catch { /* sin acceso */ } }
     for (const c of children) {
       childData[c.key] = { fields: c.fields, users: meta && meta.users, rows: [] };
       if (sample) { try { childData[c.key].rows = (await api(`/apps/${c.key}/records?parent=${sample.id}&size=50`)).rows || []; } catch { /* nada */ } }
     }
   }
   const ctx = () => ({ rec: sample, appKey: app.key, appName: app.name, fieldsByKey, company, children: childData, users: meta && meta.users, design: true,
-    text: (k) => (fieldsByKey[k] && sample ? fmtField(fieldsByKey[k], sample.data[k], { users: meta && meta.users }) : '') });
+    text: (k) => (fieldsByKey[k] && fieldsByKey[k]._pkey ? (sampleParent ? fmtField(fieldsByKey[k], sampleParent.data[fieldsByKey[k]._pkey], {}) : '')
+      : fieldsByKey[k] && sample ? fmtField(fieldsByKey[k], sample.data[k], { users: meta && meta.users }) : '') });
 
   // ----- estado: selección, deshacer, cambios -----
   let sel = null; // id del elemento seleccionado

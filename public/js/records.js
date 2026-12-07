@@ -5,7 +5,7 @@ import {
   announce, pressable, a11yOn, isNetworkError, offlineOn,
 } from './core.js';
 import { enqueue, opKey, conflictDialog, resolvedBody } from './outbox.js';
-import { outputTemplate } from './tpl.js';
+import { outputTemplate, fmtField } from './tpl.js';
 
 /**
  * Lo que el navegador sabía del registro al abrirlo: para que el servidor detecte si otro lo ha cambiado entretanto.
@@ -700,7 +700,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
   // ----- plantillas de impresión (diseñadas en Apps y campos) -----
   let tplList = null;
-  const templates = async () => (tplList ??= embedded || meta.parent_app ? [] : await api(`/apps/${key}/templates`).catch(() => []));
+  const templates = async () => (tplList ??= await api(`/apps/${key}/templates`).catch(() => []));
   const childMeta = {};
   /** Datos para dibujar la plantilla de un registro: textos, empresa del membrete y filas de los subapartados. */
   async function tplCtx(tp, rec, lh) {
@@ -712,8 +712,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         children[ch] = { rows, fields: childMeta[ch].fields, users: childMeta[ch].users };
       } catch { children[ch] = { rows: [], fields: [] }; }
     }
-    return { rec, appKey: key, appName: meta.app.name, fieldsByKey, company: (lh && lh.company) || (state.me.companies || []).find((c) => c.id === state.companyId) || {},
-      children, users: meta.users, text: (k) => (fieldsByKey[k] ? cellText(rec, k) : '') };
+    // subapartado: datos del registro principal ({{padre__nombre}}…), si el usuario puede verlo
+    let parent = null, pMeta = null;
+    if (meta.parent_app && rec.parent_id && JSON.stringify(tp.config).includes('padre__')) {
+      try { pMeta = childMeta[meta.parent_app.key] ??= await api(`/apps/${meta.parent_app.key}`); parent = await api(`/apps/${meta.parent_app.key}/records/${rec.parent_id}`); } catch { parent = null; }
+    }
+    const pText = (k) => { if (k === '_number') return parent ? String(parent.number ?? '') : ''; const f = parent && pMeta && pMeta.fields.find((x) => x.key === k); return f ? fmtField(f, parent.data[k], { users: pMeta.users }) : ''; };
+    const pfb = pMeta ? Object.fromEntries(pMeta.fields.map((f) => [`padre__${f.key}`, { ...f, key: `padre__${f.key}`, label: f.label }])) : {};
+    return { rec, appKey: key, appName: meta.app.name, fieldsByKey: { ...fieldsByKey, ...pfb }, company: (lh && lh.company) || (state.me.companies || []).find((c) => c.id === state.companyId) || {},
+      children, users: meta.users, text: (k) => (k.startsWith('padre__') ? pText(k.slice(7)) : fieldsByKey[k] ? cellText(rec, k) : '') };
   }
   const tplFilename = (tp, rec) => `${tp.name}_${rec ? rec.number : 'varios'}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
   async function useTemplate(tp, recs, pdf) {
@@ -1644,6 +1651,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       (transfersOn && !isNew ? [...centerOpts, ...allCenters.filter((c) => !centerOpts.some((x) => x.id === c.id))] : centerOpts).map((c) => h('option', { value: c.id, selected: rec ? rec.center_id === c.id : String(st.center) === String(c.id) }, `${c.code ? c.code + ' · ' : ''}${c.name}`)));
 
     const fieldEls = {};
+    let initialSnap = null; // datos al abrir (para saber si hay cambios sin guardar)
+    const suggesters = []; // campos de enlace que avisan si el registro ya existe (p. ej. «ya estuvo en RETO»)
     const lookupSelects = []; // campos «Lista maestra» (marca, modelo…)
     const groupSelects = []; // campos «Grupo de trabajo»: solo los grupos de la sede elegida
     for (const f of meta.fields) fieldEls[f.key] = buildField(f);
@@ -1849,7 +1858,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
 
     function buildActionButton(b) {
-      const allowed = { set_fields: editable, open_url: true, email: !!rec && P.email, print: !!rec, duplicate: P.create }[b.action];
+      const allowed = { set_fields: editable, open_url: true, email: !!rec && P.email, print: !!rec, duplicate: P.create, convert: !!rec && editable }[b.action];
       const btn = h('button.btn.act', { type: 'button', class: 'act-' + (b.color || 'primary'), disabled: !allowed,
         title: !allowed ? (b.action === 'set_fields' ? 'Sin permiso de edición' : b.action === 'email' && rec ? 'Tu rol no tiene permiso para enviar por correo' : 'Guarda el registro primero') : '' },
       b.icon ? h('span', b.icon) : null, b.label);
@@ -1871,6 +1880,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (b.attach_pdf !== false) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(rec))); }
             const r = await api(`/apps/${key}/records/${rec.id}/action/${b.id}`, { method: 'POST', body });
             toast(`Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.join(', ')}` : ''}`, 'ok');
+          } else if (b.action === 'convert') {
+            // p. ej. «Dar ingreso»: crea o actualiza la ficha (y el ingreso) con los datos guardados de este registro
+            if (initialSnap !== null && JSON.stringify(collect().data) !== initialSnap) return toast('Hay cambios sin guardar: pulsa Guardar y vuelve a abrirlo', 'error');
+            btn.disabled = true;
+            const r = await api(`/apps/${key}/records/${rec.id}/convert/${b.id}`, { method: 'POST', body: {} });
+            m.close();
+            const msg = `${r.app_name}: ${r.created ? 'nueva' : 'actualizada'} Nº ${r.number}${r.created ? '' : ` (ya existía, por ${r.by})`}${r.child ? ` · ${r.child.app_name} Nº ${r.child.number} registrado` : ''}`;
+            toast(msg, 'ok');
+            load(); onCountsChanged && onCountsChanged();
+            const go = await confirmDlg(`${msg}. ¿Abrir la ficha?`, { ok: 'Abrir', cancel: 'Seguir aquí', title: `✔ ${b.label}` });
+            if (go) { try { sessionStorage.setItem('openRec', JSON.stringify({ app: r.app, id: r.id })); } catch { /* nada */ } location.hash = '#/app/' + r.app; }
           } else if (b.action === 'print') {
             printRecord(rec);
           } else if (b.action === 'duplicate') {
@@ -1886,8 +1906,23 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       });
       return h('div.field.btn-cell', { class: 'w-' + (b.width || 'sm'), dataset: { key: 'btn:' + b.id, cond: b.condition ? '1' : '' } }, h('label', '\u00a0'), btn);
     }
+    /** Campo condicional (show_if): p. ej. «¿Cuáles?» solo si Alergias = «Sí». Si el campo del que depende está oculto, también. */
+    function shownByCond(f, depth = 0) {
+      const c = f.options && f.options.show_if;
+      if (!c || !c.field || !fieldsByKey[c.field] || depth > 5) return true;
+      const sf = fieldsByKey[c.field];
+      if (!shownByCond(sf, depth + 1)) return false;
+      const i = inputs[c.field];
+      const have = (sf.type === 'multiselect' && i ? [...i.selectedOptions].map((o) => o.value) : sf.type === 'checkbox' ? (i && i.checked ? ['sí'] : []) : [valueOf(c.field)])
+        .map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+      const want = (c.values || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+      if (!want.length) return have.length > 0;
+      return have.some((x) => want.includes(x) || (sf.type === 'checkbox' && want.some((w) => ['si', 'sí', '1'].includes(w))));
+    }
+    const condFields = meta.fields.filter((f) => f.options && f.options.show_if && fieldEls[f.key]);
     function evalButtons() {
       for (const [bk, b] of Object.entries(buttonsById)) fieldEls[bk].hidden = !conditionOk(b);
+      for (const f of condFields) fieldEls[f.key].hidden = !shownByCond(f);
     }
     // una rejilla por sección; en modo pestañas, una pestaña por sección con título
     const { groups, tabs: asTabs, labelSize, inputSize } = formGroups();
@@ -2214,11 +2249,32 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               !cur && !dis ? h('div', pin, dl) : null,
               !cur && dis ? h('div.muted', '—') : null);
           }
+          // aviso si ya existe: al escribir el DNI o el nombre se busca en la app enlazada y se ofrece vincularlo
+          const hint = h('div.link-hint', { hidden: true, role: 'status' });
+          const from = (f.options.suggest_from || []).filter((k) => fieldsByKey[k]);
+          if (from.length && !dis && la && la.can_view) {
+            suggesters.push(debounce(async (changed) => {
+              if (cur || (changed && !from.includes(changed))) return;
+              const seen = new Map();
+              for (const k of from) {
+                const q = String(valueOf(k) || '').trim();
+                if (q.length < 4) continue;
+                try { for (const x of (await api(`/apps/${la.key}/records?q=${encodeURIComponent(q)}&size=5`)).rows) seen.set(x.id, x); } catch { /* nada */ }
+              }
+              const list = [...seen.values()].slice(0, 4);
+              hint.hidden = !list.length;
+              clear(hint, list.length ? [h('strong', `⚠ Ya consta en ${la.name}:`),
+                list.map((x) => h('div.row', { style: { gap: '6px', alignItems: 'center' } },
+                  h('span', `${[x.data[la.title_field], ...(f.options.show || []).map((k) => x.data[k])].filter((v) => v != null && v !== '' && typeof v !== 'object').join(' ')} · Nº ${x.number}${x.center_name ? ` · ${x.center_code || x.center_name}` : ''}`),
+                  h('button.btn.sm', { type: 'button', onclick: () => { hint.hidden = true; choose(x.id); } }, 'Vincular'),
+                  h('a.btn.sm.ghost', { href: `#/app/${la.key}/${x.id}`, target: '_blank', rel: 'noopener' }, 'Ver historial ↗')))] : null);
+            }, 500));
+          }
           draw();
           if (cur && !cur.app_key && la && la.can_view) choose(cur.id); // copia de otro registro: se cargan sus datos
           inputs[f.key] = input;
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
-            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null), box,
+            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null), box, hint,
             h('div.help', f.help || (la ? `Datos de ${la.name}: no se copian, se muestran siempre actualizados.` : '')));
         }
         case 'password': {
@@ -2460,7 +2516,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     m.foot.hidden = false; footer.forEach((b) => m.foot.append(b));
     saveRef = m.foot.querySelector('.btn.primary');
     evalButtons();
+    initialSnap = editable && rec ? JSON.stringify(collect().data) : null;
     dataPane.addEventListener('input', evalButtons); dataPane.addEventListener('change', evalButtons);
+    if (suggesters.length) {
+      const run = (e) => { const el = e && e.target && e.target.closest && e.target.closest('[data-key]'); suggesters.forEach((fn) => fn(el ? el.dataset.key : null)); };
+      dataPane.addEventListener('change', run); dataPane.addEventListener('input', run);
+      if (isNew === false) run(null);
+    }
   }
 
   // ----- traspasos entre centros -----

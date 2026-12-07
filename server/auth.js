@@ -136,6 +136,11 @@ async function grantsFor(user, companyId, appId) {
   return grants;
 }
 
+/**
+ * App cuyos permisos se aplican: un subapartado usa los de su app padre, salvo que tenga permisos propios
+ * (p. ej. Curso clínico dentro de Fichas, que solo ve el personal sanitario).
+ */
+const permAppId = (app) => (app.parent_app_id && !app.own_perms ? app.parent_app_id : app.id);
 /** ¿Tiene permiso `perm` sobre el registro (o sobre un centro, si se pasa un objeto parcial)? */
 function can(grants, perm, user, rec = {}) {
   return (grants[perm] || []).some((g) =>
@@ -166,5 +171,5 @@ const verify = (p, h) => !!h && bcrypt.compareSync(p, h);
 
 module.exports = {
   PERMS, loadUser, requireAuth, requireSuper, createSession, destroySession, sessionConfig, resetSessionConfig, COOKIE, parseCookies,
-  grantsFor, can, summary, sqlFilter, userCompanies, hash, verify,
+  grantsFor, can, summary, sqlFilter, permAppId, userCompanies, hash, verify,
 };

@@ -176,14 +176,14 @@ async function resolveRefs(req, rows) {
   if (wanted.size && cos.length) {
     const apps = {}; const grants = {};
     for (const [token, w] of [...wanted].slice(0, 50)) {
-      if (!(w.key in apps)) apps[w.key] = await get('SELECT id, `key`, name, icon, title_field, status_field FROM apps WHERE `key` = ? AND active = 1', w.key);
+      if (!(w.key in apps)) apps[w.key] = await get('SELECT id, `key`, name, icon, title_field, status_field, parent_app_id, own_perms FROM apps WHERE `key` = ? AND active = 1', w.key);
       const a = apps[w.key]; if (!a) continue;
       const recs = await all(`SELECT id, number, company_id, center_id, created_by, data FROM records WHERE app_id = ? AND number = ? AND deleted_at IS NULL
         AND company_id IN (${cos.map(() => '?').join(',')})`, a.id, w.number, ...cos);
       recs.sort((x, y) => (y.company_id === req.companyId) - (x.company_id === req.companyId));
       for (const rec of recs) {
         const gk = `${rec.company_id}:${a.id}`;
-        if (!grants[gk]) grants[gk] = await grantsFor(req.user, rec.company_id, a.id);
+        if (!grants[gk]) grants[gk] = await grantsFor(req.user, rec.company_id, require('./auth').permAppId(a));
         if (!can(grants[gk], 'view', req.user, rec)) continue;
         let d = {}; try { d = JSON.parse(rec.data || '{}'); } catch { d = {}; }
         found[token] = { app: a.key, app_name: a.name, icon: a.icon || '📁', id: rec.id, number: rec.number, title: String(d[a.title_field] ?? '').slice(0, 120),

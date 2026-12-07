@@ -416,7 +416,7 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
   if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
@@ -434,6 +434,8 @@ router.put('/apps/:id', wrap(async (req, res) => {
     }
   }
   if ('state_filter' in d) d.state_filter = bool(d.state_filter);
+  if ('audit_reads' in d) d.audit_reads = bool(d.audit_reads);
+  if ('own_perms' in d) d.own_perms = before.parent_app_id ? bool(d.own_perms) : 0;
   for (const k of ['open_label', 'closed_label']) if (k in d) d[k] = String(d[k] || '').trim().slice(0, 40) || null;
   if ('center_kind' in d && !['', 'coste', 'trabajo'].includes(d.center_kind)) throw httpError(400, 'Tipo de centro no válido');
   const appF = Object.fromEntries((await appFields(before.id)).map((f) => [f.key, f]));
@@ -671,14 +673,15 @@ router.get('/templates/:id', wrap(async (req, res) => {
 async function templateInput(req, appId) {
   const app = await get('SELECT * FROM apps WHERE id = ?', appId);
   if (!app) throw httpError(404, 'Aplicación no encontrada');
-  if (app.parent_app_id) throw httpError(400, 'Las plantillas se hacen en la aplicación principal (los subapartados salen como tabla)');
   const b = req.body || {};
   const name = String(b.name || '').trim().slice(0, 150);
   if (!name) throw httpError(400, 'Pon un nombre a la plantilla');
   const kids = await all('SELECT id, `key` FROM apps WHERE parent_app_id = ? AND active = 1', app.id);
   const children = [];
   for (const k of kids) children.push({ key: k.key, fields: await appFields(k.id) });
-  const config = printtpl.cleanTemplate(b.config, await appFields(app.id), children);
+  // en un subapartado (p. ej. un ingreso) también se pueden usar los datos de su registro principal: {{padre__nombre}}
+  const parentFields = app.parent_app_id ? (await appFields(app.parent_app_id)).map((f) => ({ ...f, key: `padre__${f.key}` })) : [];
+  const config = printtpl.cleanTemplate(b.config, [...await appFields(app.id), ...parentFields], children);
   return { app, name, config, isDefault: !!b.is_default };
 }
 const clearDefault = (appId, keep) => run('UPDATE app_templates SET is_default = 0 WHERE app_id = ? AND id <> ?', appId, keep);
@@ -789,7 +792,7 @@ router.put('/apps/:id/design', wrap(async (req, res) => {
  * Acciones: set_fields (rellenar campos y, opcionalmente, guardar), open_url (enlace con {campo}),
  * email (enviar resumen por correo), print (imprimir ficha), duplicate (copiar a un registro nuevo).
  */
-const BUTTON_ACTIONS = ['set_fields', 'open_url', 'email', 'print', 'duplicate'];
+const BUTTON_ACTIONS = ['set_fields', 'open_url', 'email', 'print', 'duplicate', 'convert'];
 const BUTTON_COLORS = ['primary', 'ok', 'danger', 'warn', 'neutral'];
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 function cleanButton(b, byKey) {
@@ -811,6 +814,20 @@ function cleanButton(b, byKey) {
       .map((s) => ({ field: s.field, value: str(s.value, 200) }));
     if (!out.sets.length) throw httpError(400, `Botón «${out.label}»: indica al menos un campo a rellenar`);
     out.save = !!b.save;
+  }
+  if (out.action === 'convert') { // pasar a otra aplicación (p. ej. dar ingreso: crea o actualiza la ficha)
+    const KEY = /^[a-z][a-z0-9_]{0,49}$/;
+    out.target = KEY.test(String(b.target || '')) ? b.target : '';
+    if (!out.target) throw httpError(400, `Botón «${out.label}»: elige la aplicación de destino`);
+    out.child = KEY.test(String(b.child || '')) ? b.child : '';
+    out.match = (Array.isArray(b.match) ? b.match : []).map(String).filter((k) => byKey[k]).slice(0, 5);
+    out.link_field = byKey[b.link_field] && byKey[b.link_field].type === 'link' ? b.link_field : '';
+    out.center_field = byKey[b.center_field] && byKey[b.center_field].type === 'center' ? b.center_field : '';
+    out.sets = (Array.isArray(b.sets) ? b.sets : []).slice(0, 10).filter((s) => byKey[s.field] && ['select', 'text', 'checkbox', 'date'].includes(byKey[s.field].type)).map((s) => ({ field: s.field, value: str(s.value, 200) }));
+    // valores fijos en el destino (p. ej. Estado = En programa, también al reingresar)
+    for (const k of ['target_sets', 'child_sets']) {
+      out[k] = (Array.isArray(b[k]) ? b[k] : []).slice(0, 10).filter((s) => s && KEY.test(String(s.field || ''))).map((s) => ({ field: s.field, value: str(s.value, 200) }));
+    }
   }
   if (out.action === 'open_url') {
     out.url = str(b.url, 500);
@@ -858,7 +875,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -875,6 +892,12 @@ function fieldData(b, isNew, prevOptions = {}) {
     if ('protect' in b) o.protect = bool(b.protect) === 1;
     if ('public_fields' in b) o.public_fields = (Array.isArray(b.public_fields) ? b.public_fields : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 20);
     if ('show' in b) o.show = (Array.isArray(b.show) ? b.show : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 12);
+    if ('suggest_from' in b) o.suggest_from = (Array.isArray(b.suggest_from) ? b.suggest_from : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 4);
+    // campo condicional: solo se ve si otro campo tiene ciertos valores (p. ej. «¿Cuáles?» si Alergias = «Sí»)
+    if ('show_if' in b) {
+      const c = b.show_if && typeof b.show_if === 'object' ? b.show_if : null;
+      o.show_if = c && KEY_RE.test(String(c.field || '')) ? { field: String(c.field), values: (Array.isArray(c.values) ? c.values : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 30) } : undefined;
+    }
     d.options = JSON.stringify(o);
   }
   return d;

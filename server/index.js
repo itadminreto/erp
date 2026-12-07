@@ -284,9 +284,9 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
     n.done = !!n.done; n.gone = !!Number(n.gone);
     // ¿sigue pudiendo verlo? (p. ej. el vehículo se traspasó a otro centro)
     if (!n.gone && n.link_app && n.link_record) {
-      const lr = await get('SELECT r.center_id, r.created_by, a.id app_id, a.parent_app_id FROM records r JOIN apps a ON a.id = r.app_id WHERE r.id = ?', n.link_record);
+      const lr = await get('SELECT r.center_id, r.created_by, a.id app_id, a.parent_app_id, a.own_perms FROM records r JOIN apps a ON a.id = r.app_id WHERE r.id = ?', n.link_record);
       if (lr) {
-        const pa = lr.parent_app_id || lr.app_id;
+        const pa = require('./auth').permAppId({ id: lr.app_id, parent_app_id: lr.parent_app_id, own_perms: lr.own_perms });
         grantCache[pa] = grantCache[pa] || await gf(req.user, req.companyId, pa);
         n.no_access = !canDo(grantCache[pa], 'view', req.user, lr);
       }

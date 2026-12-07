@@ -538,6 +538,9 @@ async function init() {
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS owner_field VARCHAR(50) NULL');
   // cómo se llaman los dos estados en cada app (p. ej. Vehículos: «Activos» / «De baja»; vacío = «Abiertos» / «Cerrados»)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS open_label VARCHAR(40) NULL');
+  // subapartado con permisos propios por rol (p. ej. Curso clínico dentro de Fichas) y registro de cada consulta (datos sensibles)
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS own_perms TINYINT(1) NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS audit_reads TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_label VARCHAR(40) NULL');
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_estado_v1'")).length) {
     const [va] = await pool.query("SELECT id, status_field FROM apps WHERE `key` = 'vehiculos'");
@@ -808,6 +811,11 @@ async function init() {
       await pool.query('INSERT INTO app_reports (app_id, name, config) VALUES (?,?,?)', [rec.id, r.name, JSON.stringify(r.config)]);
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_recados_report_v1', '1')");
+  }
+  // Programa de fichas (Asociación Reto): pre-ingresos, fichas con estancias y datos sensibles aparte, PDF y roles. Una sola vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v1'")).length) {
+    await require('./templates/fichas_install').installFichas();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v1', '1')");
   }
   // El asistente de Recados pasa a preguntar todos los campos (menos firmas, imágenes y contraseñas). Una sola vez.
   const vaDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_voice_all_v1'");

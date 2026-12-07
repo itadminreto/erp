@@ -79,7 +79,7 @@ export async function api(path, { method = 'GET', body, raw = false, form, compa
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== '/login') { location.hash = '#/login'; throw new Error(data.error || 'Sesión caducada'); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
-  if (ck) cachePut(ck, data);
+  if (ck && !res.headers.get('X-Erp-Sensitive')) cachePut(ck, data);
   return data;
 }
 
@@ -302,7 +302,7 @@ export const PERM_LABELS = {
 };
 export const ACTION_LABELS = {
   create: ['Alta', 'ok'], update: ['Modificación', ''], delete: ['Papelera', 'danger'], restore: ['Restaurado', 'ok'], purge: ['Borrado definitivo', 'danger'],
-  reveal: ['Contraseña vista', 'warn'], share: ['Contraseña enviada', 'warn'], share_open: ['Enlace abierto', 'warn'], export: ['Exportación', ''], import: ['Importación', ''],
+  view: ['Consulta (datos sensibles)', 'warn'], reveal: ['Contraseña vista', 'warn'], share: ['Contraseña enviada', 'warn'], share_open: ['Enlace abierto', 'warn'], export: ['Exportación', ''], import: ['Importación', ''],
   backup: ['Copia de seguridad', 'ok'], email: ['Correo enviado', 'warn'], login: ['Acceso', ''], logout_forced: ['Desconexión forzada', 'warn'], login_failed: ['Acceso fallido', 'danger'], password: ['Cambio contraseña', 'warn'],
 };
 

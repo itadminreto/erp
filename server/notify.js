@@ -41,8 +41,8 @@ async function notify(userIds, n, { email = false } = {}) {
  * Los subapartados usan los permisos de su app padre.
  */
 async function usersWith(appId, companyId, centerId, perm = 'view') {
-  const app = await get('SELECT id, parent_app_id FROM apps WHERE id = ?', appId);
-  const permApp = app && app.parent_app_id ? app.parent_app_id : appId;
+  const app = await get('SELECT id, parent_app_id, own_perms FROM apps WHERE id = ?', appId);
+  const permApp = app ? require('./auth').permAppId(app) : appId;
   const col = perm === 'edit' ? 'rp.can_edit' : 'rp.can_view';
   const rows = await all(`SELECT DISTINCT a.user_id FROM user_assignments a
     JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
@@ -98,7 +98,7 @@ const daysBetween = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7
 const closedOf = (app) => { try { return app.status_field ? JSON.parse(app.closed_values || '[]').map(plain) : []; } catch { return []; } };
 
 /** Reglas por fecha activas, con su app. */
-const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.icon app_icon, a.title_field, a.parent_app_id, a.status_field, a.closed_values
+const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.icon app_icon, a.title_field, a.parent_app_id, a.own_perms, a.status_field, a.closed_values
   FROM notify_rules r JOIN apps a ON a.id = r.app_id AND a.active = 1 WHERE r.event = 'date' AND r.active = 1 AND r.date_field IS NOT NULL`);
 
 /**

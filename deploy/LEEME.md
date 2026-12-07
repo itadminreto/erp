@@ -241,6 +241,32 @@ Cada aplicación puede tener sus propias plantillas para imprimir o sacar PDF de
 - La plantilla marcada **por defecto** es la que usan los botones Imprimir y PDF de la ficha. Las demás salen en el menú «📄 ▾» de la ficha y en «🖨 Con plantilla» al seleccionar varias fichas en la lista (una página por ficha).
 - Si una aplicación no tiene plantillas, se sigue imprimiendo la ficha estándar de siempre. Las plantillas entran en las copias de seguridad y en la réplica.
 
+## Programa de fichas (Asociación Reto)
+
+Al actualizar se instalan solas dos aplicaciones nuevas:
+
+- **Pre-ingresos**: datos iniciales (aunque estén incompletos), derivación, documentos aportados, valoración y **centro asignado** (puede ser de otra comunidad). Cuando el estado es «Aprobado» aparece el botón **🏠 Dar ingreso**: crea la ficha en el centro asignado (o actualiza la que ya exista con el mismo DNI), abre una estancia nueva y deja el pre-ingreso como «Ingresado». Al escribir el nombre, el apellido o el DNI avisa si esa persona ya tiene ficha, con un enlace a su historial.
+- **Fichas**: datos iniciales, personales, contacto, ingreso y sociales, con subapartados:
+  - **Estancias** (historial de ingresos): normas de ingreso y protección de datos firmadas, inventario de pertenencias con fotos y firma, y la baja (voluntaria, terapéutica o traslado) con la devolución de pertenencias y, si se niega a firmar, 2 testigos.
+  - **Incidencias**: problemas en estancias anteriores (lo ve quien atiende un nuevo ingreso).
+  - **Autorizados**: familiares a los que se puede informar.
+  - **Curso clínico** y **Situación jurídica**: datos sensibles **aparte**, con **permisos propios** (no los de Fichas) y **cada consulta queda en la auditoría** («Consulta (datos sensibles)»). Se guardan en registros separados unidos solo por el Nº de ficha. Además, el navegador **no guarda copia** de ellos para trabajar sin conexión.
+
+Todos los apartados tienen su espacio de observaciones, y los campos condicionales («¿Cuáles?», «¿Por qué?»…) solo aparecen si se marca «Sí».
+
+Plantillas PDF incluidas: **Autorización a familiares** (en Fichas), **Baja voluntaria** e **Inventario de pertenencias** (en Estancias). Se pueden retocar en *Apps y campos › Plantillas*.
+
+**Roles**: se crean cuatro roles propuestos que hay que **asignar a los usuarios** de la empresa de Reto (los roles genéricos no ven fichas):
+
+| Rol | Ve |
+|---|---|
+| Fichas · Acogida | Pre-ingresos, fichas, estancias, incidencias y autorizados (alta y edición). Sin datos médicos ni judiciales. |
+| Fichas · Sanitario | Curso clínico (alta y edición) y consulta de fichas, estancias e incidencias. |
+| Fichas · Jurídico | Situación jurídica (alta y edición) y consulta de fichas, estancias e incidencias. |
+| Fichas · Consulta | Solo ver, sin datos médicos ni judiciales. |
+
+Se pueden cambiar en *Roles y políticas*: «Curso clínico 🔒» y «Situación jurídica 🔒» aparecen como filas propias. Cualquier otro subapartado puede tener permisos propios marcando «Permisos propios por rol» en sus propiedades.
+
 ## Pasar a producción
 
 En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:

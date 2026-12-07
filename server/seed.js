@@ -153,7 +153,8 @@ async function seed() {
     // Clientes (se guardan solos desde Recados)
     await require('./clientes').ensureClientes();
 
-    const apps = await all('SELECT id FROM apps WHERE parent_app_id IS NULL');
+    // los roles genéricos no entran en el Programa de fichas (datos de personas): tiene sus propios roles
+    const apps = await all("SELECT id FROM apps WHERE parent_app_id IS NULL AND `key` NOT IN ('fichas', 'preingresos')");
     const cols = PERMS.map((p) => 'can_' + p);
     for (const [name, desc, perms] of ROLES) {
       const roleId = Number((await run('INSERT INTO roles (name, description) VALUES (?,?)', name, desc)).lastInsertRowid);

@@ -3,8 +3,8 @@ const express = require('express');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
-const { grantsFor, can, summary, sqlFilter } = require('../auth');
-const { appFields, normalize, toText } = require('../fields');
+const { grantsFor, can, summary, sqlFilter, permAppId } = require('../auth');
+const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
 const { encrypt, decrypt, shortCode } = require('../crypto');
 const { audit, diff } = require('../audit');
@@ -78,10 +78,14 @@ router.param('appKey', async (req, res, next, key) => {
     if (!req.companyId) return res.status(403).json({ error: 'No tienes ninguna empresa asignada' });
     req.appDef = app;
     req.fields = await appFields(app.id);
-    // un subapartado (p. ej. Revisiones de Vehículos) usa los permisos de su app padre
+    // un subapartado (p. ej. Revisiones de Vehículos) usa los permisos de su app padre, salvo que tenga permisos propios
+    // (p. ej. Curso clínico dentro de Fichas): entonces, además, solo ve el título del registro padre quien puede ver la app padre
     if (app.parent_app_id) req.parentApp = await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id);
-    req.grants = await grantsFor(req.user, req.companyId, req.parentApp ? req.parentApp.id : app.id);
+    req.grants = await grantsFor(req.user, req.companyId, permAppId(app));
+    if (req.parentApp && app.own_perms) req.parentGrants = await grantsFor(req.user, req.companyId, req.parentApp.id);
     if (!req.grants.view.length) return res.status(403).json({ error: 'Sin acceso a esta aplicación' });
+    // datos sensibles (curso clínico, jurídico…): el navegador no guarda copia para trabajar sin conexión
+    if (app.audit_reads) res.set({ 'Cache-Control': 'no-store', 'X-Erp-Sensitive': '1' });
   } catch (e) { return next(e); }
   next();
 });
@@ -95,8 +99,8 @@ router.use('/:appKey/records/:id', async (req, res, next) => {
     if (!req.appDef || !/^\d{1,10}$/.test(req.params.id) || !req.companies || req.companies.length < 2) return next();
     const r = await get('SELECT company_id FROM records WHERE id = ? AND app_id = ?', Number(req.params.id), req.appDef.id);
     if (r && r.company_id !== req.companyId && req.companies.some((c) => c.id === r.company_id)) {
-      const g = await grantsFor(req.user, r.company_id, req.parentApp ? req.parentApp.id : req.appDef.id);
-      if (g.view.length) { req.companyId = r.company_id; req.grants = g; }
+      const g = await grantsFor(req.user, r.company_id, permAppId(req.appDef));
+      if (g.view.length) { req.companyId = r.company_id; req.grants = g; if (req.parentGrants) req.parentGrants = await grantsFor(req.user, r.company_id, req.parentApp.id); }
     }
   } catch (e) { return next(e); }
   next();
@@ -127,6 +131,7 @@ async function getRecord(req, id) {
 /** Título del registro padre (p. ej. la matrícula del vehículo) para mostrarlo en el subapartado. */
 function parentTitle(req, r) {
   if (!req.parentApp || !r.parent_data) return '';
+  if (req.parentGrants && !req.parentGrants.view.length) return ''; // datos separados: sin acceso a la app padre solo se ve el Nº
   try { return String(JSON.parse(r.parent_data)[req.parentApp.title_field] ?? ''); } catch { return ''; }
 }
 function serialize(req, r, full = true) {
@@ -226,9 +231,10 @@ function buildData(req, input, existing, ctx) {
   }
   // códigos QR: cada registro tiene el suyo (y su código de 6 cifras si el campo está protegido)
   for (const f of req.fields.filter((x) => x.type === 'qr')) data[f.key] = require('../qr').fill(f, data[f.key], regenQr.has(f.key));
+  const byKey = Object.fromEntries(req.fields.map((x) => [x.key, x]));
   for (const f of req.fields) {
     const v = data[f.key];
-    if (f.required && (v === undefined || v === '' || v === null || (Array.isArray(v) && !v.length))) errors.push(`${f.label}: obligatorio`);
+    if (f.required && condShown(f, { ...(existing || {}), ...data }, byKey) && (v === undefined || v === '' || v === null || (Array.isArray(v) && !v.length))) errors.push(`${f.label}: obligatorio`);
   }
   if (errors.length) throw httpError(400, errors.join(' · '));
   return data;
@@ -424,7 +430,7 @@ router.get('/_due', wrap(async (req, res) => {
   const to = D.test(req.query.to || '') ? req.query.to : notify.ymd(new Date(), 60);
   const items = [];
   for (const rule of await notify.dateRules()) {
-    const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+    const g = await grantsFor(req.user, req.companyId, permAppId({ id: rule.app_id, parent_app_id: rule.parent_app_id, own_perms: rule.own_perms }));
     if (!g.view.length) continue;
     const f = sqlFilter(g, 'view', req.user, 'r');
     for (const r of await notify.dueRecords(rule, from, to, `r.company_id = ? AND ${f.sql}`, [req.companyId, ...f.params])) {
@@ -446,7 +452,7 @@ async function dueTarget(req) {
   if (!rule) throw httpError(404, 'Aviso no encontrado');
   const rec = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ?', Number(b.record_id), rule.app_id, req.companyId);
   if (!rec) throw httpError(404, 'Registro no encontrado');
-  const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+  const g = await grantsFor(req.user, req.companyId, permAppId({ id: rule.app_id, parent_app_id: rule.parent_app_id, own_perms: rule.own_perms }));
   if (!can(g, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso para modificar ese registro');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.due || ''))) throw httpError(400, 'Fecha no válida');
   const d = JSON.parse(rec.data || '{}');
@@ -480,7 +486,7 @@ router.get('/_due/done', wrap(async (req, res) => {
   const rules = Object.fromEntries((await require('../notify').dateRules()).map((x) => [x.id, x]));
   for (const x of rows) {
     const rule = rules[x.rule_id]; if (!rule) continue;
-    const g = await grantsFor(req.user, req.companyId, rule.parent_app_id || rule.app_id);
+    const g = await grantsFor(req.user, req.companyId, permAppId({ id: rule.app_id, parent_app_id: rule.parent_app_id, own_perms: rule.own_perms }));
     if (!can(g, 'view', req.user, x)) continue;
     let title = String(JSON.parse(x.data || '{}')[rule.title_field] || `Nº ${x.number}`);
     if (rule.parent_app_id && x.parent_id) {
@@ -526,8 +532,8 @@ router.put('/_home', wrap(async (req, res) => {
 /** Aplicaciones (también subapartados) que el usuario puede ver, con los campos que sirven para los paneles. */
 router.get('/_home/sources', wrap(async (req, res) => {
   const out = [];
-  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, status_field, closed_values, open_label FROM apps WHERE active = 1 ORDER BY sort, name')) {
-    const g = await grantsFor(req.user, req.companyId, a.parent_app_id || a.id);
+  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, own_perms, status_field, closed_values, open_label FROM apps WHERE active = 1 ORDER BY sort, name')) {
+    const g = await grantsFor(req.user, req.companyId, permAppId(a));
     if (!g.view.length) continue;
     const parent = a.parent_app_id ? await get('SELECT name FROM apps WHERE id = ?', a.parent_app_id) : null;
     const fields = (await appFields(a.id)).filter((f) => [...NUMERIC, 'date', 'datetime', ...GROUPABLE].includes(f.type))
@@ -569,7 +575,7 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   const w = cleanWidget({ ...(req.body || {}), type: 'kpi' });
   const app = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', w.app);
   if (!app || !req.companyId) throw httpError(404, 'Aplicación no encontrada');
-  const g = await grantsFor(req.user, req.companyId, app.parent_app_id || app.id);
+  const g = await grantsFor(req.user, req.companyId, permAppId(app));
   if (!g.view.length) throw httpError(403, 'Sin acceso a esa aplicación');
   const fields = await appFields(app.id);
   const fk = (k, types) => { const f = fields.find((x) => x.key === k); return f && (!types || types.includes(f.type)) ? f : null; };
@@ -648,7 +654,15 @@ router.get('/:appKey', wrap(async (req, res) => {
   res.json({
     app: req.appDef, fields: req.fields, perms: summary(req.grants),
     // subapartados (Revisiones, Siniestros… dentro de Vehículos) y app padre
-    children: await all('SELECT id, `key`, name, icon, color, title_field FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.appDef.id),
+    // (los que tienen permisos propios, solo si el usuario puede verlos: p. ej. Curso clínico solo para el personal sanitario)
+    children: await (async () => {
+      const out = [];
+      for (const c of await all('SELECT id, `key`, name, icon, color, title_field, own_perms, audit_reads FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.appDef.id)) {
+        if (c.own_perms && !(await grantsFor(req.user, req.companyId, c.id)).view.length) continue;
+        out.push(c);
+      }
+      return out;
+    })(),
     company_centers: await companyCenters(req.companyId),
     lookups: await (async () => {
       const lists = [...new Set(req.fields.filter((f) => f.type === 'lookup' && f.options.list).map((f) => f.options.list))];
@@ -660,14 +674,21 @@ router.get('/:appKey', wrap(async (req, res) => {
     link_apps: await (async () => {
       const out = {};
       for (const f of req.fields.filter((x) => x.type === 'link' && x.options.app)) {
-        const t = await get('SELECT id, `key`, name, icon, title_field, parent_app_id FROM apps WHERE `key` = ? AND active = 1', f.options.app);
+        const t = await get('SELECT id, `key`, name, icon, title_field, parent_app_id, own_perms FROM apps WHERE `key` = ? AND active = 1', f.options.app);
         if (!t) continue;
-        const g = await grantsFor(req.user, req.companyId, t.parent_app_id || t.id);
+        const g = await grantsFor(req.user, req.companyId, permAppId(t));
         out[f.key] = { key: t.key, name: t.name, icon: t.icon, title_field: t.title_field, can_view: g.view.length > 0 };
       }
       return out;
     })(),
-    siblings: req.parentApp ? await all('SELECT id, `key`, name, icon FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.parentApp.id) : [],
+    siblings: req.parentApp ? await (async () => {
+      const out = [];
+      for (const c of await all('SELECT id, `key`, name, icon, own_perms FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.parentApp.id)) {
+        if (c.id !== req.appDef.id && (await grantsFor(req.user, req.companyId, permAppId(c))).view.length === 0) continue;
+        out.push(c);
+      }
+      return out;
+    })() : [],
     parent_app: req.parentApp ? { id: req.parentApp.id, key: req.parentApp.key, name: req.parentApp.name, icon: req.parentApp.icon, title_field: req.parentApp.title_field } : null,
     can_create_without_center: can(req.grants, 'create', req.user, { center_id: null }),
     can_view_without_center: can(req.grants, 'view', req.user, { center_id: null }),
@@ -706,7 +727,7 @@ async function scopeCompanies(req, q, needPerm = null) {
   if (q.companies !== 'all' || !req.companies || req.companies.length < 2) {
     return needPerm && !req.grants[needPerm].length ? [] : [{ id: req.companyId, grants: req.grants }];
   }
-  const appId = req.parentApp ? req.parentApp.id : req.appDef.id;
+  const appId = permAppId(req.appDef);
   const out = [];
   for (const c of req.companies) {
     const g = c.id === req.companyId ? req.grants : await grantsFor(req.user, c.id, appId);
@@ -905,6 +926,8 @@ router.get('/:appKey/records', wrap(async (req, res) => {
 
 router.get('/:appKey/records/:id', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
+  // datos sensibles (p. ej. curso clínico): queda anotado quién consulta cada registro
+  if (req.appDef.audit_reads) await audit(req, { entity: 'record', entityId: rec.id, appId: req.appDef.id, companyId: req.companyId, action: 'view', summary: `Consulta de ${req.appDef.name} Nº ${rec.number}` });
   req.linkInfo = await resolveLinks(req, [rec]);
   res.json(serialize(req, rec));
 }));
@@ -1034,7 +1057,7 @@ async function resolveLinks(req, rows) {
     const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', f.options.app);
     if (!target) continue;
     const recs = await all(`SELECT id, number, center_id, created_by, data, deleted_at FROM records WHERE app_id = ? AND company_id = ? AND id IN (${ids.map(() => '?').join(',')})`, target.id, req.companyId, ...ids);
-    const grants = await grantsFor(req.user, req.companyId, target.parent_app_id || target.id);
+    const grants = await grantsFor(req.user, req.companyId, permAppId(target));
     const tf = await appFields(target.id);
     const show = (f.options.show || []).map((k) => tf.find((x) => x.key === k)).filter((x) => x && !['password', 'signature', 'image', 'file'].includes(x.type));
     if (show.length && !maps) {
@@ -1072,7 +1095,7 @@ async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
         || (/^\d+$/.test(s) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', target.id, req.companyId, Number(s)) : null);
     }
     if (!rec) { errs.push(`${f.label}: «${s}» no encontrado en ${target.name}`); continue; }
-    const grants = await grantsFor(req.user, req.companyId, target.parent_app_id || target.id);
+    const grants = await grantsFor(req.user, req.companyId, permAppId(target));
     if (!can(grants, 'view', req.user, rec)) { errs.push(`${f.label}: no tienes acceso a ese registro de ${target.name}`); continue; }
     data[f.key] = rec.id;
   }
@@ -1606,6 +1629,114 @@ router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) =>
   const html = e.html && e.logo ? e.html.replace('cid:logo@erp', `data:${e.logo[1]};base64,${e.logo[2]}`) : e.html;
   res.json({ to: e.to, cc: e.cc, subject: e.subject, message: e.message, html, text: e.text, files: e.files, parte: e.parte, review: b.review !== false });
 }));
+/**
+ * Acción «Pasar a otra aplicación» (p. ej. en Pre-ingresos, «Dar ingreso»): busca el registro de destino (por el campo
+ * de enlace o por DNI…) y si no existe lo crea; copia los datos que tienen la misma clave en las dos apps (los que vienen
+ * rellenos actualizan los que ya tenía: p. ej. el estado civil); opcionalmente añade un registro en un subapartado del
+ * destino (el ingreso, con su fecha, casa…); y deja el origen enlazado y con los valores indicados (Estado = Ingresado).
+ * Usa los permisos del usuario en cada app.
+ */
+const COPY_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'email', 'phone', 'url', 'select', 'multiselect', 'checkbox', 'docid', 'center', 'color', 'iban', 'lookup', 'user'];
+async function asApp(req, app) {
+  const r = Object.create(req);
+  r.appDef = app; r.fields = await appFields(app.id); r.linkInfo = {};
+  r.parentApp = app.parent_app_id ? await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id) : null;
+  r.grants = await grantsFor(req.user, req.companyId, permAppId(app)); r.parentGrants = undefined;
+  return r;
+}
+function layoutButton(req, action) {
+  let layout = {};
+  try { layout = req.appDef.form_layout ? JSON.parse(req.appDef.form_layout) : {}; } catch { layout = {}; }
+  const item = (layout.items || []).find((x) => x && x.button && x.button.id === req.params.bid);
+  if (!item || item.button.action !== action) throw httpError(404, 'Acción no encontrada');
+  return item.button;
+}
+router.post('/:appKey/records/:id/convert/:bid', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  if (rec.deleted_at) throw httpError(400, 'El registro está en la papelera');
+  const b = layoutButton(req, 'convert');
+  if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso de edición');
+  const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1 AND parent_app_id IS NULL', b.target);
+  if (!target) throw httpError(400, 'La aplicación de destino no existe');
+  const T = await asApp(req, target);
+  const childApp = b.child ? await get('SELECT * FROM apps WHERE `key` = ? AND active = 1 AND parent_app_id = ?', b.child, target.id) : null;
+  const C = childApp ? await asApp(req, childApp) : null;
+  const src = JSON.parse(rec.data || '{}');
+  const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  /** Datos del origen con la misma clave y tipo que en el destino (solo los rellenos). */
+  const pickFor = (fields) => {
+    const o = {};
+    for (const tf of fields) {
+      const sf = req.fields.find((x) => x.key === tf.key);
+      if (!sf || sf.type !== tf.type || !COPY_TYPES.includes(tf.type) || empty(src[tf.key])) continue;
+      if (tf.type === 'lookup' && (sf.options.list !== tf.options.list)) continue;
+      const ch = (tf.options.choices || []).map((c) => String(c).toLowerCase());
+      if (tf.type === 'select' && ch.length && !ch.includes(String(src[tf.key]).toLowerCase())) continue;
+      if (tf.type === 'multiselect' && ch.length) { const v = (Array.isArray(src[tf.key]) ? src[tf.key] : []).filter((x) => ch.includes(String(x).toLowerCase())); if (v.length) o[tf.key] = v; continue; }
+      o[tf.key] = src[tf.key];
+    }
+    return o;
+  };
+  // centro del destino: el del campo indicado (p. ej. «Centro asignado») o el del propio registro
+  const cf = b.center_field && req.fields.find((x) => x.key === b.center_field && x.type === 'center');
+  const centerId = cf && src[cf.key] ? Number(src[cf.key]) : rec.center_id;
+  // ¿ya existe? por el campo de enlace del origen o por los campos de búsqueda (DNI…)
+  let existing = null, by = '';
+  const lf = b.link_field && req.fields.find((x) => x.key === b.link_field && x.type === 'link');
+  if (lf && src[lf.key]) { existing = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(src[lf.key]), target.id, req.companyId); by = 'enlace'; }
+  for (const mk of (b.match || [])) {
+    if (existing) break;
+    if (!/^[a-z][a-z0-9_]*$/.test(mk) || empty(src[mk]) || !T.fields.some((x) => x.key === mk)) continue;
+    const norm = (s) => String(s).toUpperCase().replace(/[\s.-]/g, '');
+    existing = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+      AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${mk}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, target.id, req.companyId, norm(src[mk]));
+    if (existing) by = (req.fields.find((x) => x.key === mk) || {}).label || mk;
+  }
+  const users = await activeUsers();
+  const ctxFor = async (cid) => ({ users, groups: await companyGroups(req.companyId), centerId: cid, centers: await companyCenters(req.companyId) });
+  const out = { app: target.key, app_name: target.name, created: !existing, by };
+  await tx(async () => {
+    const vals = pickFor(T.fields);
+    for (const s of b.target_sets || []) if (T.fields.some((x) => x.key === s.field)) vals[s.field] = s.value;
+    if (existing) {
+      if (!can(T.grants, 'edit', req.user, existing)) throw httpError(403, `No tienes permiso para modificar ${target.name} Nº ${existing.number}`);
+      const cid = centerId || existing.center_id;
+      if (cid !== existing.center_id && !can(T.grants, 'edit', req.user, { center_id: cid })) throw httpError(403, `No tienes permiso en el centro de destino de ${target.name}`);
+      const data = buildData(T, vals, JSON.parse(existing.data || '{}'), await ctxFor(cid));
+      await checkUnique(T, data, existing.id);
+      await updateRecord(T, existing, cid, data, `Actualizado desde ${req.appDef.name} Nº ${rec.number}`);
+      if (cid !== existing.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', cid, existing.id);
+      out.id = existing.id; out.number = existing.number;
+    } else {
+      if (!can(T.grants, 'create', req.user, { center_id: centerId })) throw httpError(403, `No tienes permiso para dar de alta en ${target.name} en ese centro`);
+      const data = buildData(T, vals, {}, await ctxFor(centerId));
+      await checkUnique(T, data);
+      out.id = await insertRecord(T, centerId, data, `Alta desde ${req.appDef.name} Nº ${rec.number}`);
+      out.number = (await get('SELECT number FROM records WHERE id = ?', out.id)).number;
+    }
+    if (C) {
+      const parent = await get('SELECT * FROM records WHERE id = ?', out.id);
+      if (!can(C.grants, 'create', req.user, { center_id: parent.center_id, created_by: parent.created_by })) throw httpError(403, `No tienes permiso para añadir en ${childApp.name}`);
+      const cvals = pickFor(C.fields);
+      // valores de la estancia que no vengan del origen (p. ej. Situación = En curso; fecha de ingreso = hoy si no se indicó)
+      for (const s of b.child_sets || []) if (C.fields.some((x) => x.key === s.field) && empty(cvals[s.field])) cvals[s.field] = s.value === '{hoy}' ? new Date().toISOString().slice(0, 10) : s.value;
+      const cdata = buildData(C, cvals, {}, await ctxFor(parent.center_id));
+      await checkUnique(C, cdata);
+      const cid = await insertRecord(C, parent.center_id, cdata, `Alta desde ${req.appDef.name} Nº ${rec.number}`, parent.id);
+      out.child = { app: childApp.key, app_name: childApp.name, id: cid, number: (await get('SELECT number FROM records WHERE id = ?', cid)).number };
+    }
+    // el origen queda enlazado y con los valores de la acción (p. ej. Estado = Ingresado)
+    const upd = {};
+    if (lf) upd[lf.key] = out.id;
+    for (const s of b.sets || []) if (req.fields.some((x) => x.key === s.field)) upd[s.field] = s.value;
+    if (Object.keys(upd).length) {
+      const sdata = buildData(req, upd, src, await ctxFor(rec.center_id));
+      await updateRecord(req, rec, rec.center_id, sdata, `${b.label}: ${target.name} Nº ${out.number}`);
+    }
+  });
+  res.json(out);
+}));
+
 router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   const b = emailButton(req);

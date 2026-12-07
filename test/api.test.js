@@ -2760,3 +2760,67 @@ test('plantillas de impresión: validación, una sola por defecto, visibles en l
   assert.equal((await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body.length, 1);
   assert.equal((await admin.call('DELETE', `/admin/templates/${t1.body.id}`)).status, 200);
 });
+
+test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha), datos sensibles con permisos propios y consultas registradas', async () => {
+  const A = (m, u, b) => admin.call(m, u, b, { company: ids.company });
+  const apps = (await A('GET', '/admin/apps')).body;
+  const byKey = Object.fromEntries(apps.map((a) => [a.key, a]));
+  for (const k of ['preingresos', 'fichas', 'fichas_estancias', 'fichas_incidencias', 'fichas_autorizados', 'fichas_clinico', 'fichas_juridico']) assert.ok(byKey[k], `falta ${k}`);
+  assert.equal(byKey.fichas_clinico.own_perms, 1); assert.equal(byKey.fichas_clinico.audit_reads, 1);
+  const roles = (await A('GET', '/admin/roles')).body.roles;
+  for (const n of ['Fichas · Acogida', 'Fichas · Sanitario', 'Fichas · Jurídico', 'Fichas · Consulta']) assert.ok(roles.some((r) => r.name === n), `falta el rol ${n}`);
+  // los roles genéricos no ven fichas
+  const ed = roles.find((r) => r.name === 'Editor');
+  assert.ok(!(await db.get('SELECT 1 x FROM role_permissions WHERE role_id = ? AND app_id = ? AND can_view = 1', ed.id, byKey.fichas.id)));
+  // plantillas PDF instaladas
+  assert.ok((await A('GET', '/apps/fichas_estancias/templates')).body.some((t) => t.name === 'Baja voluntaria'));
+  assert.ok((await A('GET', '/apps/fichas/templates')).body.some((t) => t.name === 'Autorización a familiares'));
+
+  // pre-ingreso con datos incompletos (sin DNI) y campo condicional obligatorio solo si se muestra
+  const p = await A('POST', '/apps/preingresos/records', { center_id: ids.c1, data: { fecha: '2026-12-01', nombre: 'Pedro', apellido1: 'Pérez', estado_civil: 'Soltero/a', derivacion: 'No' } });
+  assert.equal(p.status, 201, JSON.stringify(p.body));
+  await A('PUT', `/apps/preingresos/records/${p.body.id}`, { data: { estado: 'Aprobado', centro: ids.c2, casa: 'Casa 1', fecha_ingreso: '2026-12-03', dni: '12345678Z' } });
+  // dar ingreso: crea la ficha en el centro asignado, con una estancia, y el pre-ingreso queda Ingresado y enlazado
+  let cv = await A('POST', `/apps/preingresos/records/${p.body.id}/convert/daringreso`, {});
+  assert.equal(cv.status, 200, JSON.stringify(cv.body));
+  assert.equal(cv.body.created, true); assert.ok(cv.body.child && cv.body.child.app === 'fichas_estancias');
+  const ficha = (await A('GET', `/apps/fichas/records/${cv.body.id}`)).body;
+  assert.equal(ficha.center_id, ids.c2); assert.equal(ficha.data.nombre, 'Pedro'); assert.equal(ficha.data.estado, 'En programa');
+  assert.equal(ficha.data.estado_civil, 'Soltero/a'); assert.equal(ficha.data.casa, 'Casa 1');
+  const est = (await A('GET', `/apps/fichas_estancias/records/${cv.body.child.id}`)).body;
+  assert.equal(est.data.fecha_ingreso, '2026-12-03'); assert.equal(Number(est.data.centro), ids.c2); assert.equal(est.data.situacion, 'En curso');
+  const pre = (await A('GET', `/apps/preingresos/records/${p.body.id}`)).body;
+  assert.equal(pre.data.estado, 'Ingresado'); assert.equal(Number(pre.data.ficha), cv.body.id);
+  // reingreso meses después: nuevo pre-ingreso con el mismo DNI → actualiza la misma ficha (estado civil) y abre otra estancia
+  await A('PUT', `/apps/fichas/records/${cv.body.id}`, { data: { estado: 'Baja', fecha_baja: '2027-01-10' } });
+  const p2 = await A('POST', '/apps/preingresos/records', { center_id: ids.c1, data: { fecha: '2027-05-01', nombre: 'Pedro', apellido1: 'Pérez', dni: '12345678-z', estado_civil: 'Casado/a', estado: 'Aprobado', centro: ids.c1, fecha_ingreso: '2027-05-02' } });
+  cv = await A('POST', `/apps/preingresos/records/${p2.body.id}/convert/daringreso`, {});
+  assert.equal(cv.status, 200, JSON.stringify(cv.body));
+  assert.equal(cv.body.created, false); assert.equal(cv.body.id, ficha.id);
+  const f2 = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body;
+  assert.equal(f2.data.estado_civil, 'Casado/a'); assert.equal(f2.data.estado, 'En programa'); assert.ok(!f2.data.fecha_baja);
+  assert.equal((await A('GET', `/apps/fichas_estancias/records?parent=${ficha.id}`)).body.rows.length, 2);
+
+  // datos sensibles: Acogida no ve el curso clínico; Sanitario sí, y cada consulta queda registrada
+  const rid = (n) => roles.find((r) => r.name === n).id;
+  await A('POST', '/admin/users', { name: 'Acogida', email: 'acogida@test.com', password: 'acogida1234', assignments: [{ company_id: ids.company, role_id: rid('Fichas · Acogida') }] });
+  await A('POST', '/admin/users', { name: 'Sanitaria', email: 'sanitaria@test.com', password: 'sanitaria1234', assignments: [{ company_id: ids.company, role_id: rid('Fichas · Sanitario') }] });
+  const acog = client(); await acog.login('acogida@test.com', 'acogida1234');
+  const san = client(); await san.login('sanitaria@test.com', 'sanitaria1234');
+  const cl = await san.call('POST', '/apps/fichas_clinico/records', { parent_id: ficha.id, data: { fecha: '2027-05-03', adicciones: ['Cocaína', 'Alcohol'], alergia_medicamentos: 'Sí', alergia_medicamentos_cual: 'Penicilina' } });
+  assert.equal(cl.status, 201, JSON.stringify(cl.body));
+  assert.equal((await acog.call('GET', `/apps/fichas_clinico/records/${cl.body.id}`)).status, 403);
+  assert.equal((await acog.call('POST', '/apps/fichas_clinico/records', { parent_id: ficha.id, data: { fecha: '2027-05-03' } })).status, 403);
+  const accMeta = (await acog.call('GET', '/apps/fichas')).body;
+  assert.ok(!(accMeta.children || []).some((c) => c.key === 'fichas_clinico'), 'Acogida no ve el apartado clínico');
+  assert.ok((accMeta.children || []).some((c) => c.key === 'fichas_incidencias'));
+  assert.equal((await acog.call('GET', `/apps/fichas/records/${ficha.id}`)).status, 200, 'Acogida ve la ficha');
+  assert.equal((await san.call('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'X' } })).status, 403, 'Sanitario solo consulta la ficha');
+  assert.equal((await san.call('GET', `/apps/fichas_clinico/records/${cl.body.id}`)).status, 200);
+  const raw = await fetch(`${base}/api/apps/fichas_clinico/records/${cl.body.id}`, { headers: { 'X-Requested-With': 'erp', cookie: san.cookie() } });
+  assert.equal(raw.headers.get('x-erp-sensitive'), '1', 'sin copia sin conexión'); assert.equal(raw.headers.get('cache-control'), 'no-store');
+  const au = (await A('GET', `/admin/audit?q=${encodeURIComponent('Consulta de Curso clínico')}`)).body;
+  assert.ok(au.rows.some((r) => r.action === 'view' && r.user_name === 'Sanitaria'), 'la consulta queda en la auditoría');
+  // el jurídico tampoco lo ve Sanitario
+  assert.equal((await san.call('POST', '/apps/fichas_juridico/records', { parent_id: ficha.id, data: { fecha: '2027-05-03' } })).status, 403);
+});

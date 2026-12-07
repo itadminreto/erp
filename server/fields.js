@@ -25,6 +25,23 @@ async function appFields(appId, includeInactive = false) {
 
 const YES = ['1', 'si', 'sí', 's', 'yes', 'y', 'true', 'x', 'verdadero'];
 
+/**
+ * Campo condicional (options.show_if = { field, values }): solo se muestra (y solo es obligatorio) si el otro campo
+ * tiene alguno de esos valores (en selección múltiple, si tiene marcado alguno); sin valores, si no está vacío.
+ * Ej.: «¿Cuáles?» solo si Alergias = «Sí». Encadenado: si el campo del que depende está oculto, este también.
+ */
+function condShown(f, data, byKey, depth = 0) {
+  const c = f.options && f.options.show_if;
+  if (!c || !c.field || !byKey[c.field] || depth > 5) return true;
+  const src = byKey[c.field];
+  if (!condShown(src, data, byKey, depth + 1)) return false;
+  const raw = data[c.field];
+  const have = (Array.isArray(raw) ? raw : raw === true ? ['sí'] : raw === false || raw == null || raw === '' ? [] : [raw]).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  const want = (Array.isArray(c.values) ? c.values : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  if (!want.length) return have.length > 0;
+  return have.some((x) => want.includes(x) || (src.type === 'checkbox' && ['si', 'sí', '1'].includes(x) && want.some((w) => ['si', 'sí', '1'].includes(w))));
+}
+
 function toDateStr(v) {
   if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
   const s = String(v).trim();
@@ -227,4 +244,4 @@ function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, lin
   }
 }
 
-module.exports = { FIELD_TYPES, appFields, parseField, normalize, toText, normIban, normIp };
+module.exports = { condShown, FIELD_TYPES, appFields, parseField, normalize, toText, normIban, normIp };

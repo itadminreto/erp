@@ -224,7 +224,9 @@ export async function renderUsers(root) {
 // ---------- roles y políticas ----------
 export async function renderRoles(root) {
   const [data, allApps] = await Promise.all([api('/admin/roles'), api('/admin/apps')]);
-  const apps = allApps.filter((a) => !a.parent_app_id); // los subapartados usan los permisos de su app
+  // los subapartados usan los permisos de su app, salvo los que tienen permisos propios (p. ej. Curso clínico)
+  const apps = allApps.filter((a) => !a.parent_app_id).flatMap((a) => [a, ...allApps.filter((c) => c.parent_app_id === a.id && c.own_perms)]);
+  const appLabel = (a) => { const p = a.parent_app_id && allApps.find((x) => x.id === a.parent_app_id); return `${a.icon || ''} ${p ? p.name + ' › ' : ''}${a.name}${a.audit_reads ? ' 🔒' : ''}`; };
   const cols = [...data.perms.map((p) => 'can_' + p), 'only_own'];
   const box = h('div.grid-cards', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))' } });
   clear(root, head('Roles y políticas', 'Define, por aplicación, qué puede hacer cada rol: ver, crear, editar, borrar, papelera, contraseñas, importar/exportar…',
@@ -255,7 +257,7 @@ export async function renderRoles(root) {
     const byApp = Object.fromEntries((r ? r.permissions : []).map((p) => [p.app_id, p]));
     const cbs = {};
     const table = h('table.perm-table', h('thead', h('tr', h('th', 'Aplicación'), cols.map((c) => h('th', { title: c }, PERM_LABELS[c.replace(/^can_/, '')] || c)))),
-      h('tbody', apps.map((a) => h('tr', h('td', `${a.icon || ''} ${a.name}`), cols.map((c) => {
+      h('tbody', apps.map((a) => h('tr', h('td', { title: a.own_perms ? 'Subapartado con permisos propios' : '' }, appLabel(a)), cols.map((c) => {
         const cb = h('input', { type: 'checkbox', checked: !!(byApp[a.id] && byApp[a.id][c]) });
         (cbs[a.id] = cbs[a.id] || {})[c] = cb;
         return h('td', cb);
@@ -384,7 +386,7 @@ export async function renderAppsAdmin(root, onChange) {
       rulesBox,
       clientBox,
       reportsBox,
-      !a.parent_app_id ? templatesBox(a) : null));
+      templatesBox(a)));
     const activeFields = a.fields.filter((f) => f.active);
     // avisos automáticos de la app
     const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar', date: 'Por fecha (ITV, vencimientos…)' };
@@ -584,6 +586,9 @@ export async function renderAppsAdmin(root, onChange) {
       ...(a.parent_app_id ? [] : [
         { key: 'center_kind', label: 'Centros que usa', type: 'select', value: a.center_kind || '', options: [{ value: '', label: 'Cualquier centro' }, { value: 'coste', label: 'Solo centros de coste (y «trabajo y coste»)' }, { value: 'trabajo', label: 'Solo centros de trabajo (y «trabajo y coste»)' }] },
         { key: 'transfers', label: 'Traspasos entre centros (los acepta el centro de destino)', type: 'checkbox', value: !!a.transfers }]),
+      ...(a.parent_app_id ? [{ key: 'own_perms', label: 'Permisos propios por rol (no los de la app principal)', type: 'checkbox', value: !!a.own_perms,
+        help: 'Para datos que no debe ver todo el que ve la app principal (p. ej. el curso clínico o la situación jurídica). Se asignan en Roles y políticas; quien no tenga acceso no ve la pestaña. Quien tenga este subapartado pero no la app principal solo ve el Nº del registro, nunca el nombre.' }] : []),
+      { key: 'audit_reads', label: '🔒 Datos sensibles: registrar cada consulta en la auditoría', type: 'checkbox', value: !!a.audit_reads, help: 'Queda anotado quién abre cada registro y cuándo (además de los cambios, que se registran siempre).' },
       { key: 'state_filter', label: `Mostrar el filtro «${a.open_label || 'Abiertos'} / ${a.closed_label || 'Cerrados'} / Todos» en la lista`, type: 'checkbox', value: a.state_filter !== 0 },
       { key: 'calendar', label: 'Vista calendario (necesita algún campo de fecha)', type: 'checkbox', value: !!a.calendar },
       { key: 'calendar_fields', label: 'Datos que se ven en cada trabajo del calendario', type: 'multiselect',
@@ -642,9 +647,14 @@ export async function renderAppsAdmin(root, onChange) {
         .map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: sel.has(x.key) }), x.label)) : h('div.muted.small', 'Elige primero la aplicación'));
     };
     linkSel.onchange = drawShow; drawShow();
+    const curSug = new Set((f && f.options && f.options.suggest_from) || []);
+    const sugBox = h('div.stack', { style: { gap: '4px', maxHeight: '160px', overflow: 'auto' } },
+      ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => ['text', 'docid', 'phone', 'email'].includes(x.type))
+        .map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: curSug.has(x.key) }), x.label)));
     const linkBox = h('div.stack', { style: { gap: '8px' } },
       h('div.field', h('label', 'Aplicación de la que se elige el registro'), linkSel, h('div.help', 'P. ej. en Recados, un campo «Vehículo» que apunta a Vehículos. Se guarda solo la referencia: los datos no se duplican.')),
-      h('div.field', h('label', 'Datos suyos que se muestran en el formulario'), showBox, h('div.help', 'Se ven en solo lectura y siempre actualizados. Quien no tenga acceso a esa aplicación solo verá el Nº.')));
+      h('div.field', h('label', 'Datos suyos que se muestran en el formulario'), showBox, h('div.help', 'Se ven en solo lectura y siempre actualizados. Quien no tenga acceso a esa aplicación solo verá el Nº.')),
+      h('div.field', h('label', 'Avisar si ya existe al escribir…'), sugBox, h('div.help', 'P. ej. DNI y nombre: al escribirlos se busca en esa aplicación y, si ya está, se ofrece vincularlo y ver su historial.')));
     // documento de identidad: tipos admitidos
     const DOCS = [['dni', 'DNI (8 números y letra)'], ['nie', 'NIE (extranjeros: X/Y/Z, 7 números y letra)'], ['cif', 'CIF / NIF de empresa'], ['pas', 'Pasaporte (de cualquier país)']];
     const curAllowed = (f && f.options && f.options.allowed && f.options.allowed.length) ? f.options.allowed : ['dni', 'nie', 'pas'];
@@ -665,6 +675,21 @@ export async function renderAppsAdmin(root, onChange) {
       h('label.check', qrProtect, h('span', h('strong', '🔒 Proteger con código'), h('span.muted.small', ' — además del QR, el cliente tiene que escribir un código de 6 cifras que va impreso a su lado'))),
       h('div.field', h('label', 'Datos que ve el cliente al escanearlo'), qrPub, h('div.help', 'Sin marcar ninguno: el título, el estado y las fechas. Nunca se enseñan contraseñas, firmas, fotos, documentos, DNI ni cuentas.')),
       h('div.help', 'Cada registro tiene su propio QR (se genera solo al guardarlo) y sale en el parte impreso y en el PDF. Dirección que lleva el QR: «URL pública» de Ajustes (o la de este servidor).'));
+    // campo condicional: solo se ve si otro campo (lista, selección múltiple o Sí/No) tiene ciertos valores
+    const condSrc = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => ['select', 'multiselect', 'checkbox'].includes(x.type) && (!f || x.key !== f.key));
+    const curIf = (f && f.options && f.options.show_if) || {};
+    const ifSel = h('select', h('option', { value: '' }, '— Siempre visible —'), condSrc.map((x) => h('option', { value: x.key, selected: curIf.field === x.key }, x.label)));
+    const ifVals = h('div.stack', { style: { gap: '4px', maxHeight: '180px', overflow: 'auto' } });
+    const drawIf = () => {
+      const s = condSrc.find((x) => x.key === ifSel.value);
+      const sel = new Set(ifSel.value === curIf.field ? curIf.values || [] : []);
+      const opts = !s ? [] : s.type === 'checkbox' ? ['Sí'] : (s.options && s.options.choices) || [];
+      clear(ifVals, s ? opts.map((v) => h('label.check', h('input', { type: 'checkbox', value: v, checked: sel.has(v) }), v)) : null);
+      ifVals.hidden = !s;
+    };
+    ifSel.onchange = drawIf; drawIf();
+    const ifBox = h('div.field', h('label', 'Mostrar solo si…'), ifSel, ifVals,
+      h('div.help', 'P. ej. «¿Cuáles?» solo si Alergias es «Sí». Sin marcar ningún valor: si el otro campo no está vacío. Si está oculto, no es obligatorio.'));
     const plateHelp = h('div.help', 'Se comprueba el formato: 1234 BCD, antiguas (M-1234-AB), ciclomotores (C 1234 BCD) o extranjeras eligiendo el país (Francia, Portugal, Alemania…). Se ve con su bandera.');
     const sync = () => {
       docBox.hidden = type.value !== 'docid'; plateHelp.hidden = type.value !== 'plate'; qrBox.hidden = type.value !== 'qr';
@@ -681,14 +706,15 @@ export async function renderAppsAdmin(root, onChange) {
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
-        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
+        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, ifBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
         h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked } : {}),
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
-          ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
+          ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value), suggest_from: [...sugBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
-          ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value) } : {}) };
+          ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
+          show_if: ifSel.value ? { field: ifSel.value, values: [...ifVals.querySelectorAll('input:checked')].map((x) => x.value) } : null };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
         if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');
         if (f) body.active = active.checked; else if (key.value) body.key = key.value;
@@ -1180,12 +1206,14 @@ export async function renderFormDesigner(root, appId) {
   // ----- botones de acción -----
   const ACTIONS = {
     set_fields: 'Rellenar campos (y guardar)', open_url: 'Abrir enlace (mapa, llamar, WhatsApp, web…)', email: 'Enviar por correo', print: 'Imprimir parte', duplicate: 'Duplicar registro',
+    convert: 'Pasar a otra aplicación (p. ej. dar ingreso: crea o actualiza la ficha)',
   };
   const COLORS = { primary: 'Principal', ok: 'Verde', warn: 'Naranja', danger: 'Rojo', neutral: 'Gris' };
   const describe = (b) => {
     if (b.action === 'set_fields') return `Rellena ${(b.sets || []).map((x) => (byKey[x.field] || {}).label + ' = ' + (x.value || 'vacío')).join(', ')}${b.save ? ' y guarda' : ''}`;
     if (b.action === 'open_url') return `Abre ${b.url}`;
     if (b.action === 'email') return `Envía correo a ${[b.to_field ? `{${b.to_field}}` : '', b.to_fixed].filter(Boolean).join(', ')}`;
+    if (b.action === 'convert') { const t = apps.find((a) => a.key === b.target); const c = apps.find((a) => a.key === b.child); return `Crea o actualiza en ${t ? t.name : b.target}${c ? ` y añade en ${c.name}` : ''}`; }
     return ACTIONS[b.action];
   };
   function buttonCard(k) {
@@ -1275,6 +1303,17 @@ export async function renderFormDesigner(root, appId) {
         up.value = ''; loadFiles();
       } });
       loadFiles();
+      // pasar a otra aplicación
+      const tops = apps.filter((a) => !a.parent_app_id && a.id !== app.id);
+      const cvTarget = h('select', h('option', { value: '' }, '— Elige la aplicación —'), tops.map((a) => h('option', { value: a.key, selected: b.target === a.key }, `${a.icon || ''} ${a.name}`)));
+      const cvChild = h('select');
+      const fillChild = () => { const t = tops.find((a) => a.key === cvTarget.value); clear(cvChild, h('option', { value: '' }, '— Ninguno —'), t ? apps.filter((a) => a.parent_app_id === t.id).map((a) => h('option', { value: a.key, selected: b.child === a.key }, a.name)) : null); };
+      cvTarget.onchange = fillChild; fillChild();
+      const cvMatch = h('select', fieldOpts((f) => ['docid', 'text', 'phone', 'email'].includes(f.type), '— No buscar —')); cvMatch.value = (b.match || [])[0] || '';
+      const cvLink = h('select', fieldOpts((f) => f.type === 'link', '— Ninguno —')); cvLink.value = b.link_field || '';
+      const cvCenter = h('select', fieldOpts((f) => f.type === 'center', '— El centro del propio registro —')); cvCenter.value = b.center_field || '';
+      const cvSetF = h('select', fieldOpts((f) => ['select', 'text', 'checkbox', 'date'].includes(f.type), '— Nada —')); cvSetF.value = (b.sets && b.sets[0] && b.sets[0].field) || '';
+      const cvSetV = h('input', { value: (b.sets && b.sets[0] && b.sets[0].value) || '', placeholder: 'p. ej. Ingresado' });
       // condición
       const cField = h('select', fieldOpts(() => true, '— Mostrar siempre —')); cField.value = b.condition ? b.condition.field : '';
       const cOp = h('select', [['eq', 'es igual a'], ['ne', 'es distinto de'], ['empty', 'está vacío'], ['filled', 'tiene valor']].map(([k, l]) => h('option', { value: k, selected: b.condition && b.condition.op === k }, l)));
@@ -1305,6 +1344,11 @@ export async function renderFormDesigner(root, appId) {
           h('p.help', 'Necesita el correo saliente (SMTP) configurado en Ajustes. Las respuestas llegan al correo de quien lo envía.')),
         print: h('p.muted', 'Imprime el parte del registro (debe estar guardado).'),
         duplicate: h('p.muted', 'Abre un registro nuevo con los mismos datos (sin fotos, firmas ni contraseñas).'),
+        convert: h('div.stack',
+          h('div.two-col', h('div.field', h('label', 'Aplicación de destino'), cvTarget), h('div.field', h('label', 'Añadir además en su subapartado'), cvChild)),
+          h('div.two-col', h('div.field', h('label', 'Si ya existe, encontrarlo por'), cvMatch), h('div.field', h('label', 'Guardar el enlace en el campo'), cvLink)),
+          h('div.two-col', h('div.field', h('label', 'Centro del destino'), cvCenter), h('div.field', h('label', 'Después, poner en este registro'), h('div.row', { style: { flexWrap: 'nowrap' } }, cvSetF, cvSetV))),
+          h('p.help', 'Se copian los datos que tienen la misma clave en las dos aplicaciones (los rellenos actualizan los del destino si ya existía). Se usan los permisos de quien lo pulsa. El registro debe estar guardado.')),
       };
       const actionBox = h('div');
       const sync = () => { clear(actionBox, blocks[action.value]); cOpSync(); };
@@ -1324,8 +1368,10 @@ export async function renderFormDesigner(root, appId) {
           if (action.value === 'set_fields' && !sets.length) return toast('Elige al menos un campo a rellenar', 'error');
           if (action.value === 'open_url' && !/^(https?:\/\/|tel:|mailto:|sms:)/i.test(url.value.trim())) return toast('El enlace debe empezar por https://, tel:, mailto: o sms:', 'error');
           if (action.value === 'email' && !toField.value && !toFixed.value.trim()) return toast('Indica a quién se envía', 'error');
+          if (action.value === 'convert' && !cvTarget.value) return toast('Elige la aplicación de destino', 'error');
+          if (action.value === 'convert') Object.assign(b, { target: cvTarget.value, child: cvChild.value, match: cvMatch.value ? [cvMatch.value] : [], link_field: cvLink.value, center_field: cvCenter.value });
           Object.assign(b, { label: label.value.trim(), icon: icon.value.trim(), color: color.value, action: action.value, confirm: confirmTxt.value.trim(),
-            sets, save: save.checked, url: url.value.trim(), to_field: toField.value, to_fixed: toFixed.value.trim(), subject: subject.value, body: body.value, attach_pdf: attachPdf.checked,
+            sets: action.value === 'convert' ? (cvSetF.value ? [{ field: cvSetF.value, value: cvSetV.value }] : []) : sets, save: save.checked, url: url.value.trim(), to_field: toField.value, to_fixed: toFixed.value.trim(), subject: subject.value, body: body.value, attach_pdf: attachPdf.checked,
             cc_fixed: ccFixed.value.trim(), style: style.value, outro: outro.value, skip_empty: skipEmpty.checked, review: review.checked, sign_name: signName.checked,
             fields: action.value === 'email' ? [...fieldList.children].filter((el) => el.querySelector('input').checked).map((el) => el.dataset.k) : b.fields,
             files: action.value === 'email' ? [...fileSel].filter((id) => appFiles.some((x) => x.id === id)).map((id) => ({ id, name: appFiles.find((x) => x.id === id).name })) : b.files,

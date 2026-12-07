@@ -1115,3 +1115,6 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .tpl-pos input, .tpl-props input[type=number] { width: 100%; }
 .tpl-cols { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
 @media (max-width: 1000px) { .tpl-layout { grid-template-columns: 1fr; } .tpl-palette, .tpl-props { position: static; max-height: none; } .tpl-palette { display: flex; flex-wrap: wrap; gap: 6px; } .tpl-add { width: auto; margin: 0; } }
+
+/* aviso «ya consta» en un campo de enlace (p. ej. pre-ingreso de alguien que ya estuvo) */
+.link-hint { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); display: grid; gap: 6px; font-size: .88rem; }
