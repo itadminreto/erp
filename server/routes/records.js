@@ -721,7 +721,11 @@ router.get('/:appKey', wrap(async (req, res) => {
         const t = await get('SELECT id, `key`, name, icon, title_field, parent_app_id, own_perms FROM apps WHERE `key` = ? AND active = 1', f.options.app);
         if (!t) continue;
         const g = await grantsFor(req.user, req.companyId, permAppId(t));
-        out[f.key] = { key: t.key, name: t.name, icon: t.icon, title_field: t.title_field, can_view: g.view.length > 0 };
+        // campos de documento (DNI / NIE / pasaporte) y los que se muestran, para enseñarlos en las sugerencias al buscar
+        const tf = await appFields(t.id);
+        const docs = tf.filter((x) => x.type === 'docid').map((x) => x.key);
+        const extra = (f.options.show || []).filter((k) => !docs.includes(k) && tf.some((x) => x.key === k && !['password', 'signature', 'image', 'file'].includes(x.type))).slice(0, 2);
+        out[f.key] = { key: t.key, name: t.name, icon: t.icon, title_field: t.title_field, can_view: g.view.length > 0, doc_fields: docs, extra_fields: extra };
       }
       return out;
     })(),

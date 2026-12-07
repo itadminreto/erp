@@ -2898,6 +2898,9 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.deepEqual(cv2.child_vals['fichas_clinico.adicciones'].sort(), ['Alcohol', 'Cocaína']);
   assert.equal(cv2.region, 'Cantabria');
   assert.equal((await acog.call('GET', '/apps/fichas/records?child_vals=fichas_clinico.adicciones')).status, 403);
+  // buscar la ficha desde el pre-ingreso por DNI escrito de cualquier forma (el buscador quita puntos y guiones)
+  assert.deepEqual((await A('GET', '/apps/preingresos')).body.link_apps.ficha.doc_fields, ['dni']);
+  assert.ok((await A('GET', '/apps/fichas/records?q=12345678z')).body.rows.some((r) => r.id === ficha.id));
   // trazabilidad: al vincular la ficha en un pre-ingreso nuevo se ven sus ingresos y se recuperan sus datos
   const lk = (await A('GET', `/apps/preingresos/link/ficha/${ficha.id}`)).body;
   assert.equal(lk.history.total, 3, JSON.stringify(lk.history));

@@ -2338,23 +2338,44 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           let cur = v ? ((rec && rec.links && rec.links[f.key]) || { id: Number(v), title: `#${v}`, show: [] }) : null;
           input = { tagName: 'LINK', get value() { return cur ? cur.id : ''; }, set value(x) { if (!x) { cur = null; draw(); } else if (/^\d+$/.test(String(x))) choose(Number(x), false); } };
           const box = h('div.link-field');
-          const found = new Map();
-          const dl = h('datalist', { id: 'dl-link-' + f.key });
-          const pin = h('input', { id: 'f-' + f.key, list: dl.id, autocomplete: 'off', disabled: dis || !la || !la.can_view,
-            placeholder: !la ? 'Aplicación enlazada no disponible' : la.can_view ? `Busca en ${la.name}…` : `Sin acceso a ${la.name}`,
+          // buscador propio (no un datalist: el navegador oculta las sugerencias que no contienen lo escrito, y el DNI no está en el título)
+          const sugg = h('div.sugg', { role: 'listbox', hidden: true, id: 'sg-link-' + f.key, 'aria-label': la ? `Resultados en ${la.name}` : 'Resultados' });
+          let items = []; let active = -1; let seq = 0;
+          const closeS = () => { sugg.hidden = true; active = -1; pin.removeAttribute('aria-activedescendant'); pin.setAttribute('aria-expanded', 'false'); };
+          const docOf = (x) => (la.doc_fields || []).map((k) => x.data[k]).filter((d) => d && typeof d !== 'object').map((d) => { const i = V.docInfo(d); return i.number ? `${V.KINDS[i.kind] || 'Doc.'} ${i.number}` : String(d); });
+          const drawS = () => {
+            clear(sugg, items.length ? items.map((x, i) => h('div.sugg-item', { role: 'option', id: `sg-link-${f.key}-${i}`, class: i === active ? 'on' : '', 'aria-selected': String(i === active),
+              onmousedown: (e) => { e.preventDefault(); closeS(); choose(x.id); } },
+            h('strong', `${String(x.data[la.title_field] || '')} ${(la.extra_fields || []).map((k) => x.data[k]).filter((v) => v != null && v !== '' && typeof v !== 'object').join(' ')}`.trim() || `Nº ${x.number}`),
+            h('span.muted.small', [...docOf(x), `Nº ${x.number}`, x.center_code || x.center_name || ''].filter(Boolean).join(' · '))))
+              : h('div.muted.small', { style: { padding: '7px 10px' } }, 'Sin resultados'));
+            sugg.hidden = false; pin.setAttribute('aria-expanded', 'true');
+            if (active >= 0) pin.setAttribute('aria-activedescendant', `sg-link-${f.key}-${active}`); else pin.removeAttribute('aria-activedescendant');
+          };
+          const pin = h('input', { id: 'f-' + f.key, type: 'search', autocomplete: 'off', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': sugg.id,
+            disabled: dis || !la || !la.can_view,
+            placeholder: !la ? 'Aplicación enlazada no disponible' : la.can_view ? `Busca en ${la.name}: nombre, Nº o ${(la.doc_fields || []).length ? 'DNI / NIE / pasaporte' : 'código'}…` : `Sin acceso a ${la.name}`,
             'aria-label': `${f.label}: buscar en ${la ? la.name : ''}`,
             oninput: debounce(async () => {
-              const q = pin.value.trim();
-              if (found.has(q)) return choose(found.get(q));
-              if (q.length < 2) return;
+              let q = pin.value.trim();
+              if (q.length < 2) { items = []; closeS(); return; }
+              // parece un documento (tiene cifras): sin puntos, guiones, espacios ni prefijo de país, como se guarda en el índice
+              if (/\d/.test(q) && !/\s\D{3,}/.test(q)) q = q.replace(/^[A-Z]{2}:/i, '').replace(/[^0-9A-Za-z]/g, '');
+              const my = ++seq;
               try {
                 const res = await api(`/apps/${la.key}/records?q=${encodeURIComponent(q)}&size=15`);
-                found.clear();
-                clear(dl, res.rows.map((x) => { const t = `${String(x.data[la.title_field] || 'Nº ' + x.number)} · Nº ${x.number}`; found.set(t, x.id); return h('option', { value: t }); }));
-                if (found.has(pin.value.trim())) choose(found.get(pin.value.trim()));
-              } catch { /* sin resultados */ }
+                if (my !== seq) return;
+                items = res.rows; active = items.length ? 0 : -1; drawS();
+              } catch { items = []; closeS(); }
             }, 250),
-            onchange: () => { const q = pin.value.trim(); if (found.has(q)) choose(found.get(q)); } });
+            onkeydown: (e) => {
+              if (sugg.hidden || !items.length) return;
+              if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; drawS(); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; drawS(); }
+              else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); const x = items[active]; closeS(); choose(x.id); }
+              else if (e.key === 'Escape') { e.stopPropagation(); closeS(); }
+            },
+            onblur: () => setTimeout(closeS, 150) });
           async function choose(id, recover = true) {
             try {
               cur = await api(`/apps/${key}/link/${f.key}/${id}`); pin.value = ''; draw(); announce(`${f.label}: ${cur.title}`);
@@ -2388,7 +2409,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
                     h('tbody', cur.history.rows.map((r) => h('tr', r.map((v) => h('td', v || '—'))))))) : h('div.muted.small', 'Sin ingresos anteriores')) : null,
                 cur.can_view === false ? h('div.muted.small', 'No tienes acceso a ese registro') : null)
                 : null,
-              !cur && !dis ? h('div', pin, dl) : null,
+              !cur && !dis ? h('div', { style: { position: 'relative' } }, pin, sugg) : null,
               !cur && dis ? h('div.muted', '—') : null);
           }
           // aviso si ya existe: al escribir el DNI o el nombre se busca en la app enlazada y se ofrece vincularlo
