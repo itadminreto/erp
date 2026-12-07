@@ -859,6 +859,12 @@ async function init() {
       WHERE k.list_key = 'casa' AND NOT EXISTS (SELECT 1 FROM houses h WHERE h.center_id = c.id AND h.name = k.value)`);
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_houses_v1', '1')");
   }
+  // Fichas v5: las estancias son las líneas de cada ingreso y se ven dentro de la ficha; la casa, las fechas y el estado de la
+  // ficha se rellenan solos desde ellas; motivo, vía de acceso y derivación pasan de la ficha a cada estancia.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v5'")).length) {
+    await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v5', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

@@ -168,6 +168,13 @@ function serialize(req, r, full = true) {
 }
 
 /** Valida y normaliza el payload de un registro. `existing` = datos actuales (cifrados). */
+/** Campos «se rellenan solos» (options.readonly, p. ej. la casa y las fechas de la ficha, que vienen de su estancia): lo que mande el usuario se ignora. */
+function dropReadonly(req, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const out = { ...input };
+  for (const f of req.fields) if (f.options && f.options.readonly) delete out[f.key];
+  return out;
+}
 function buildData(req, input, existing, ctx) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw httpError(400, 'Datos no válidos');
   const data = { ...(existing || {}) };
@@ -1236,7 +1243,7 @@ function conflictsOf(req, rec, body) {
   const fields = [];
   for (const [k, was] of Object.entries(base.values && typeof base.values === 'object' ? base.values : {})) {
     const f = req.fields.find((x) => x.key === k);
-    if (!f || ['password', 'qr'].includes(f.type) || !(k in input)) continue;
+    if (!f || ['password', 'qr'].includes(f.type) || (f.options && f.options.readonly) || !(k in input)) continue;
     if (sameVal(cur[k], was)) continue; // el otro no lo ha tocado
     if (sameVal(cur[k], input[k])) continue; // los dos han puesto lo mismo
     fields.push({ key: k, label: f.label, type: f.type, base: was ?? null, theirs: cur[k] ?? null, mine: input[k] ?? null });
@@ -1471,7 +1478,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
     if (!can(req.grants, 'create', req.user, { center_id: centerId, created_by: p.created_by })) throw httpError(403, 'Sin permiso para añadir en ese centro');
   } else await checkCenter(req, centerId, 'create');
   const groups = await companyGroups(req.companyId);
-  const data = buildData(req, body.data || {}, {}, { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
+  const data = buildData(req, dropReadonly(req, body.data || {}), {}, { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
   await checkLookups(req, data, {}, centerId);
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
@@ -1511,7 +1518,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   const conflict = conflictsOf(req, rec, body);
   if (conflict) return res.status(409).json(conflict);
   const groups = await companyGroups(req.companyId);
-  const data = buildData(req, body.data || {}, JSON.parse(rec.data), { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
+  const data = buildData(req, dropReadonly(req, body.data || {}), JSON.parse(rec.data), { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
   await checkLookups(req, data, JSON.parse(rec.data), centerId, rec.center_id);
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
@@ -1690,7 +1697,7 @@ router.delete('/:appKey/records/:id/purge', wrap(async (req, res) => { const r =
 
 /** Campos que se pueden cambiar en bloque: los comunes (no únicos ni identificadores de cada registro). */
 const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
-const bulkable = (req, f) => f && BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== req.appDef.title_field;
+const bulkable = (req, f) => f && BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== req.appDef.title_field && !(f.options && f.options.readonly);
 router.post('/:appKey/bulk', wrap(async (req, res) => {
   const { action } = req.body || {};
   const ids = Array.isArray((req.body || {}).ids) ? req.body.ids : [];

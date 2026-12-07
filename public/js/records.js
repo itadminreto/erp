@@ -1484,7 +1484,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
 
   // ----- cambiar un dato en varios registros a la vez -----
   const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
-  const bulkFields = () => meta.fields.filter((f) => BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== meta.app.title_field);
+  const bulkFields = () => meta.fields.filter((f) => BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== meta.app.title_field && !(f.options && f.options.readonly));
   function bulkSet() {
     const ids = [...st.selected];
     const fsel = h('select', { id: 'bk-field' }, h('option', { value: '' }, '— Elige el dato —'), bulkFields().map((f) => h('option', { value: f.key }, f.label)));
@@ -1649,7 +1649,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     for (const k of Object.keys(buttonsById)) delete buttonsById[k];
     for (const it of Array.isArray(layout.items) ? layout.items : []) {
       if (it && typeof it === 'object' && it.button) { const k = 'btn:' + it.button.id; buttonsById[k] = it.button; groups[groups.length - 1].keys.push(k); }
-      else if (it && typeof it === 'object' && 'section' in it) groups.push({ title: String(it.section || 'Sección'), keys: [] });
+      else if (it && typeof it === 'object' && 'section' in it) groups.push({ title: String(it.section || 'Sección'), keys: [], child: typeof it.child === 'string' ? it.child : null });
       else if (typeof it === 'string' && fieldsByKey[it] && !seen.has(it)) { groups[groups.length - 1].keys.push(it); seen.add(it); }
     }
     groups[groups.length - 1].keys.push(...meta.fields.map((f) => f.key).filter((k) => !seen.has(k))); // campos nuevos, al final
@@ -1666,7 +1666,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         g.keys = fieldsOnly;
       }
     }
-    return { groups: groups.filter((g) => g.keys.length), tabs: !!layout.tabs, labelSize: layout.label_size, inputSize: layout.input_size };
+    return { groups: groups.filter((g) => g.keys.length || g.child), tabs: !!layout.tabs, labelSize: layout.label_size, inputSize: layout.input_size };
   }
 
   // ----- formulario de registro -----
@@ -2026,19 +2026,42 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const btnKeys = groups.flatMap((g) => g.keys.filter((k) => k.startsWith('btn:') && fieldEls[k]));
     const actionBar = btnKeys.length ? h('div.rec-actions', { role: 'toolbar', 'aria-label': 'Acciones' }, btnKeys.map((k) => fieldEls[k])) : null;
     const hasFields = (g) => g.keys.some((k) => !k.startsWith('btn:'));
+    // subapartado dentro de una sección (p. ej. las Estancias en la ficha): sus líneas como historial, se añaden y se cierran ahí
+    const inlineChildren = new Set();
+    function childBox(g) {
+      const c = g && g.child && (meta.children || []).find((x) => x.key === g.child);
+      if (!c) return null;
+      inlineChildren.add(c.key);
+      if (!rec) return h('div.inline-child.muted.small', `${c.icon || ''} ${c.name}: guarda primero para poder añadirlas.`);
+      const box = h('div.inline-child');
+      const wrap = h('div.inline-child-wrap', h('h4.inline-child-title', `${c.icon || ''} ${c.name}`, c.description ? h('span.muted.small', ` · ${c.description}`) : null), box);
+      // al guardar o cerrar una línea, lo que viene de ella (estado, casa, fechas…) se ve al momento en la ficha
+      const refresh = async () => {
+        try {
+          const fresh = await api(`/apps/${key}/records/${rec.id}`);
+          for (const f of meta.fields) {
+            if (!(f.options && f.options.readonly) || !inputs[f.key]) continue;
+            rec.data[f.key] = fresh.data[f.key];
+            try { inputs[f.key].value = fresh.data[f.key] ?? ''; } catch { /* campo sin valor editable */ }
+          }
+        } catch { /* se verá al reabrir */ }
+      };
+      renderApp(box, c.key, refresh, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }).catch(toastErr);
+      return wrap;
+    }
     const titled = groups.map((g, i) => ({ g, i })).filter((x) => x.g.title);
     let showSection = () => {};
     let formBody;
     if (asTabs && titled.length >= 2) {
       const btns = titled.map(({ g, i }) => h('button', { type: 'button', onclick: () => showSection(i) }, g.title));
-      const panes = titled.map(({ i }) => h('div.sec-pane.form-card', grids[i]));
+      const panes = titled.map(({ i }) => h('div.sec-pane.form-card', grids[i], childBox(groups[i])));
       showSection = (i) => titled.forEach((t, n) => { const on = t.i === i; btns[n].classList.toggle('active', on); panes[n].hidden = !on; });
       formBody = [groups[0].title || !hasFields(groups[0]) ? null : h('section.form-card', grids[0]), h('div.form-subtabs', btns), panes];
       showSection(titled[0].i);
     } else {
       const many = groups.filter(hasFields).length > 1;
       formBody = groups.map((g, i) => (hasFields(g) ? h('section.form-card',
-        g.title || many ? h('h3.form-card-title', g.title || 'Datos generales') : null, grids[i]) : null));
+        g.title || many ? h('h3.form-card-title', g.title || 'Datos generales') : null, grids[i], childBox(g)) : g.child ? h('section.form-card', g.title ? h('h3.form-card-title', g.title) : null, childBox(g)) : null));
     }
 
     function buildField(f) {
@@ -2049,9 +2072,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         if (d === '{ahora}') return f.type === 'date' ? day : f.type === 'datetime' ? `${day}T${now.toTimeString().slice(0, 5)}` : now.toTimeString().slice(0, 5);
         if (d === '{usuario}') return f.type === 'user' ? String(state.me.id) : state.me.name;
         return d; };
-      const v = rec ? rec.data[f.key] : (f.key in prefill ? prefill[f.key] : defVal());
+      let v = rec ? rec.data[f.key] : f.options && f.options.readonly ? '' : (f.key in prefill ? prefill[f.key] : defVal());
+      // línea nueva dentro de una ficha (p. ej. una estancia): su campo «Centro» empieza con el centro de la ficha
+      if (!rec && embedded && f.type === 'center' && !v && opts.parent.center_id) v = String(opts.parent.center_id);
       let input; let extra = null;
-      const dis = !editable;
+      const dis = !editable || !!(f.options && f.options.readonly); // «se rellena solo» (p. ej. desde la estancia)
       switch (f.type) {
         case 'textarea': input = h('textarea', { value: v || '', disabled: dis }); break;
         case 'number': input = h('input', { type: 'number', step: '1', value: v ?? '', disabled: dis }); break;
@@ -2553,11 +2578,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const historyPane = h('div', { hidden: true });
 
     // pestañas: Datos · subapartados (Revisiones, Siniestros…) · Traspasos · Historial
-    let tabs = null;
+    let tabs = null; let defsKeys = [];
     const extraPanes = [];
     if (rec) {
       const defs = [{ label: 'Datos', pane: dataPane }];
       for (const c of meta.children || []) {
+        if (inlineChildren.has(c.key)) continue; // ya se ve dentro de los datos
         const pane = h('div', { hidden: true });
         defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
       }
@@ -2567,6 +2593,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         const btns = defs.map((d, i) => h('button', { class: i === 0 ? 'active' : '', onclick: () => switchTab(i) }, d.label));
         tabs = h('div.tabs', btns);
         defs.slice(1).forEach((d) => { if (d.pane !== historyPane) extraPanes.push(d.pane); });
+        defsKeys = defs.map((d) => d.key || '');
         var switchTab = (i) => {
           defs.forEach((d, n) => { btns[n].classList.toggle('active', n === i); d.pane.hidden = n !== i; });
           if (defs[i].load) defs[i].load().catch?.(toastErr);
@@ -2585,7 +2612,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     m.el.classList.add('rec-modal');
     if (editable) attachClientSuggest(m.el);
     // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña
-    if (tab && typeof switchTab === 'function') { const i = (rec && meta.children || []).findIndex((c) => c.key === tab); if (i >= 0) switchTab(i + 1); }
+    if (tab && typeof switchTab === 'function') { const i = defsKeys.indexOf(tab); if (i > 0) switchTab(i); }
     const footer = [];
     if (rec && rec.deleted_at) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));

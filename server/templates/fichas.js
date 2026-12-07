@@ -19,7 +19,8 @@ const list = { show_in_list: 1 };
 const si = (field, values, extra = {}) => ({ ...extra, options: { ...(extra.options || {}), show_if: { field, values } } });
 const obs = (key, label = 'Observaciones') => f(key, label, 'textarea', 'full', { height: 2 });
 const layout = (secs) => ({ tabs: false, items: secs.flatMap(([title, keys]) => [{ section: title }, ...keys]) });
-const layoutTabs = (secs) => ({ tabs: true, items: secs.flatMap(([title, keys]) => [{ section: title }, ...keys]) });
+// [título, campos, subapartado que se ve dentro de esa sección (p. ej. las estancias)]
+const layoutTabs = (secs) => ({ tabs: true, items: secs.flatMap(([title, keys, child]) => [{ section: title, ...(child ? { child } : {}) }, ...keys]) });
 
 const SI_NO = ['Sí', 'No'];
 const SI_NO_DESC = ['Sí', 'No', 'Desconoce'];
@@ -97,13 +98,13 @@ const SITUACION_ECONOMICA = ['Sin ingresos', 'Trabajador en activo', 'Trabajador
   'Pensión no contributiva', 'Pensión contributiva', 'Pensión de viudedad', 'Pensión de jubilación', 'Pensión de orfandad', 'Otros'];
 
 const fichaFields = [
-  // Datos iniciales (los de la estancia actual; el historial completo está en «Estancias»)
-  f('estado', 'Estado', 'select', 'sm', { ...list, help: 'Se actualiza solo desde la estancia más reciente', options: { choices: ['En programa', 'Voluntario', 'Baja'],
-    colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa' } }),
-  f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { list: 'casa', depends_on: '_center' } }),
-  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', list),
-  f('hora_ingreso', 'Hora de ingreso', 'text', 'xs'),
-  f('fecha_baja', 'Fecha de baja', 'date', 'sm'),
+  // Ingreso actual: se rellenan solos desde su estancia (una línea por ingreso en «Estancias»); aquí no se escriben
+  f('estado', 'Estado', 'select', 'sm', { ...list, help: 'Del ingreso más reciente (se cambia en su estancia)', options: { readonly: true, choices: ['En programa', 'Voluntario', 'Baja'],
+    colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' } } }),
+  f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { readonly: true, list: 'casa', depends_on: '_center' } }),
+  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { ...list, options: { readonly: true } }),
+  f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { options: { readonly: true } }),
+  f('fecha_baja', 'Fecha de baja', 'date', 'sm', { options: { readonly: true } }),
   f('foto', 'Foto', 'image', 'sm'),
   obs('obs_iniciales'),
   // Datos personales
@@ -132,11 +133,7 @@ const fichaFields = [
   f('madre_telefono', 'Teléfono de la madre', 'phone', 'sm'),
   ...contacto(),
   obs('obs_contacto', 'Observaciones (las personas autorizadas a recibir información están en «Autorizados»)'),
-  // Ingreso
-  f('motivo_ingreso', 'Motivo de ingreso', 'multiselect', 'lg', sel(['Desintoxicación', 'Recaída', 'Situación de calle', 'Prevención', 'Otros'])),
-  f('via_acceso', 'Vía de acceso', 'multiselect', 'lg', sel(['Iniciativa propia', 'Derivación: hospital', 'Derivación: albergue', 'Derivación: servicios sociales', 'Orden judicial', 'Otros'])),
-  f('derivacion_quien', 'Profesional y/o institución que deriva', 'text', 'lg'),
-  obs('obs_ingreso'),
+  // (motivo, vía de acceso y derivación son de cada ingreso: están en «Estancias»)
   // Datos sociales
   f('estado_civil', 'Estado civil', 'select', 'sm', sel(ESTADO_CIVIL)),
   f('num_hijos', 'Número de hijos', 'number', 'xs'),
@@ -164,6 +161,10 @@ const estanciaFields = [
     options: { choices: ['En programa', 'Voluntario', 'Baja'], colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa',
       set_if: { field: 'fecha_baja', value: 'Baja' }, to_parent: 'estado', on_transfer_open: '{copiar}' } }),
   f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('etapa', ['Voluntario'], { options: { on_transfer_open: '{copiar}' } })),
+  // de este ingreso (cambian de una vez a otra)
+  f('motivo_ingreso', 'Motivo de ingreso', 'multiselect', 'lg', sel(['Desintoxicación', 'Recaída', 'Situación de calle', 'Prevención', 'Otros'])),
+  f('via_acceso', 'Vía de acceso', 'multiselect', 'lg', sel(['Iniciativa propia', 'Derivación: hospital', 'Derivación: albergue', 'Derivación: servicios sociales', 'Orden judicial', 'Otros'])),
+  f('derivacion_quien', 'Profesional y/o institución que deriva', 'text', 'lg'),
   obs('obs_ingreso'),
   // Normas de ingreso
   f('normas_entregadas', 'Se le han leído y entregado las normas de ingreso', 'checkbox', 'lg'),
@@ -300,10 +301,9 @@ const FICHAS = {
     ],
     transfers: 1, no_company_move: 1, // cambio de centro: lo acepta el centro de destino (y se cierra la estancia con «Traslado»)
     form_layout: layoutTabs([
-      ['Datos iniciales', ['estado', 'casa', 'fecha_ingreso', 'hora_ingreso', 'fecha_baja', 'foto', 'obs_iniciales']],
-      ['Datos personales', ['nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales']],
+      ['Ingresos', ['estado', 'casa', 'fecha_ingreso', 'hora_ingreso', 'fecha_baja', 'obs_iniciales'], 'fichas_estancias'],
+      ['Datos personales', ['foto', 'nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales']],
       ['Contacto y familia', ['telefono', 'telefono2', 'email', ...DOM_KEYS, 'padre', 'padre_telefono', 'madre', 'madre_telefono', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'obs_contacto']],
-      ['Ingreso', ['motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso']],
       ['Datos sociales', ['estado_civil', 'num_hijos', 'situacion_familiar', 'situacion_familiar_otros', 'tutelado', 'tutor', 'apoyo_familiar', 'idiomas', 'estudios', 'situacion_economica', 'profesion', 'obs_sociales']],
     ]),
     fields: fichaFields,
@@ -329,7 +329,7 @@ const FICHAS = {
         single_open: 1, // una sola estancia en curso por persona
         fields: estanciaFields,
         form_layout: layout([
-          ['Ingreso', ['fecha_ingreso', 'hora_ingreso', 'centro', 'casa', 'situacion', 'etapa', 'voluntario_desde', 'obs_ingreso']],
+          ['Ingreso', ['fecha_ingreso', 'hora_ingreso', 'centro', 'casa', 'situacion', 'etapa', 'voluntario_desde', 'motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso']],
           ['Normas de ingreso y protección de datos', ['normas_entregadas', 'normas_documento', 'normas_firma', 'proteccion_datos_firma', 'obs_normas']],
           ['Pertenencias al ingresar', ['pertenencias', 'pertenencias_fotos', 'pertenencias_firma', 'obs_pertenencias']],
           ['Baja', ['fecha_baja', 'hora_baja', 'tipo_baja', 'motivo_terapeutica', 'motivo_otros', 'traslado_fecha', 'traslado_centro', 'pertenencias_devueltas',
@@ -532,4 +532,7 @@ const ROLES = [
     { preingresos: P(1), fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_autorizados: P(1) }],
 ];
 
-module.exports = { FICHAS, PREINGRESOS, TEMPLATES, ROLES, DAR_INGRESO };
+// campos que estaban en la ficha y ahora son de cada estancia (sus datos se pasan a la última estancia al actualizar)
+const RETIRED = { fichas: ['motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso'] };
+
+module.exports = { RETIRED, FICHAS, PREINGRESOS, TEMPLATES, ROLES, DAR_INGRESO };

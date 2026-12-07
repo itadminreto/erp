@@ -1121,3 +1121,6 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 
 /* aviso «ya consta» en un campo de enlace (p. ej. pre-ingreso de alguien que ya estuvo) */
 .link-hint { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); display: grid; gap: 6px; font-size: .88rem; }
+/* subapartado dentro de una sección de la ficha (p. ej. Estancias: una línea por ingreso) */
+.inline-child-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.inline-child-title { margin: 0 0 8px; font-size: 14px; }

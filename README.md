@@ -414,8 +414,14 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
 - **Datos maestros**: *Municipios* del INE
   por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
 - Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
-- **Estancias**: solo una en curso por persona (para abrir otra hay que dar la baja); la persona puede pasar a **voluntario**
-  en la misma estancia y casa; el estado, la casa y las fechas de la ficha se actualizan solos desde la estancia más reciente.
+- **Estancias = una línea por ingreso** (como las revisiones de un vehículo), dentro de la propia ficha, en la pestaña
+  **Ingresos**: cada línea guarda su fecha y hora de ingreso, centro, casa, motivo, vía de acceso, derivación, normas, pertenencias
+  y, al salir, la **baja** (fecha, tipo, firmas). Al poner la fecha de baja la línea queda **Finalizada** y se conserva como
+  historial; si la persona vuelve, se añade otra línea (solo puede haber una en curso). El estado, la casa y las fechas que se
+  ven arriba en la ficha **se rellenan solos** desde la línea más reciente (no se escriben a mano). La persona puede pasar a
+  **voluntario** en la misma estancia y casa.
+- Para que el motor lo haga en cualquier app: un campo con `readonly` en sus opciones no se escribe a mano (lo rellenan sus
+  subapartados), y una sección del diseño con `child` muestra ese subapartado dentro de ella en lugar de en una pestaña aparte.
 - **Traslado entre sedes** como en vehículos: el centro de destino lo acepta; al aceptarlo se cierra la estancia (baja por
   traslado) y se abre otra en el destino. Las fichas no se pasan a otra empresa.
 - **Tratamientos**: medicamento del vademécum, dosis, pauta y vía; **administraciones**: cuándo, si se administró y quién.

@@ -2898,6 +2898,20 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.deepEqual(cv2.child_vals['fichas_clinico.adicciones'].sort(), ['Alcohol', 'Cocaína']);
   assert.equal(cv2.region, 'Cantabria');
   assert.equal((await acog.call('GET', '/apps/fichas/records?child_vals=fichas_clinico.adicciones')).status, 403);
+  // la casa, las fechas y el estado de la ficha vienen de sus estancias: lo que se mande al guardar la ficha se ignora
+  const before = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data;
+  const ro = await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { estado: 'Voluntario', fecha_ingreso: '2000-01-01', casa: 'Otra', tarjeta_sanitaria: 'TS1' } });
+  assert.equal(ro.status, 200, JSON.stringify(ro.body));
+  assert.equal(ro.body.data.estado, before.estado);
+  assert.equal(ro.body.data.fecha_ingreso, before.fecha_ingreso);
+  assert.equal(ro.body.data.casa, before.casa);
+  assert.equal(ro.body.data.tarjeta_sanitaria, 'TS1');
+  assert.equal((await A('POST', '/apps/fichas/bulk', { action: 'set', ids: [ficha.id], field: 'estado', value: 'Baja' })).status, 400);
+  // las estancias se ven dentro de la ficha; motivo, vía de acceso y derivación son de cada estancia
+  const fm = (await A('GET', '/apps/fichas')).body;
+  assert.ok(JSON.parse(fm.app.form_layout).items.some((it) => it && it.child === 'fichas_estancias'));
+  assert.ok(!fm.fields.some((x) => x.key === 'via_acceso'));
+  assert.ok((await A('GET', '/apps/fichas_estancias')).body.fields.some((x) => x.key === 'via_acceso'));
   // buscar la ficha desde el pre-ingreso por DNI escrito de cualquier forma (el buscador quita puntos y guiones)
   assert.deepEqual((await A('GET', '/apps/preingresos')).body.link_apps.ficha.doc_fields, ['dni']);
   assert.ok((await A('GET', '/apps/fichas/records?q=12345678z')).body.rows.some((r) => r.id === ficha.id));
