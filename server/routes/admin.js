@@ -32,7 +32,7 @@ const strip = (r) => { if (r) delete r.logo; return r; };
 // ---------- campos dinámicos de empresas y centros ----------
 const ENTITIES = { companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo' };
 // Claves reservadas (columnas fijas) que no pueden usarse como campo dinámico
-const RESERVED = ['id', 'name', 'cif', 'address', 'email', 'phone', 'notes', 'active', 'code', 'kind', 'company_id', 'center_id', 'logo', 'extra', 'created_at', 'deleted_at'];
+const RESERVED = ['id', 'name', 'cif', 'address', 'email', 'phone', 'notes', 'active', 'code', 'kind', 'company_id', 'center_id', 'logo', 'extra', 'region', 'created_at', 'deleted_at'];
 const entityFields = async (entity, inactive = false) =>
   (await all(`SELECT * FROM entity_fields WHERE entity = ? ${inactive ? '' : 'AND active = 1'} ORDER BY sort, id`, entity)).map(parseField);
 const parseExtra = (r) => { if (r) { try { r.extra = r.extra ? JSON.parse(r.extra) : {}; } catch { r.extra = {}; } } return r; };
@@ -197,7 +197,7 @@ crud('work_groups', 'work_groups', ['center_id', 'code', 'name', 'notes', 'activ
     if ('active' in d) d.active = bool(d.active);
   },
 });
-crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'notes', 'active'], {
+crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'region', 'notes', 'active'], {
   orderBy: 'company_name, centers.code, centers.name',
   listSql: 'SELECT centers.*, companies.name company_name FROM centers JOIN companies ON companies.id = centers.company_id',
   labelOf: (r) => `${r.code ? r.code + ' · ' : ''}${r.name}`,
@@ -205,6 +205,7 @@ crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'no
     if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio');
     if (!before && !d.company_id) throw httpError(400, 'La empresa es obligatoria');
     if ('kind' in d && !['trabajo', 'coste', 'ambos'].includes(d.kind)) throw httpError(400, 'Tipo de centro no válido');
+    if ('region' in d) d.region = String(d.region || '').trim().slice(0, 80) || null;
     if ('active' in d) d.active = bool(d.active);
     if ('company_id' in d) d.company_id = Number(d.company_id);
   },

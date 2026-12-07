@@ -63,7 +63,7 @@ const companyUsers = (req) => all(`SELECT DISTINCT u.id, u.name, u.email, u.phon
   LEFT JOIN user_assignments a ON a.user_id = u.id AND a.company_id = ?
   WHERE u.deleted_at IS NULL AND u.active = 1 AND (a.id IS NOT NULL OR u.id = ?) ORDER BY u.name`, req.companyId, req.user.id);
 const closedValues = (app) => { try { const v = JSON.parse(app.closed_values || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
-const companyCenters = (companyId) => all('SELECT id, code, name, kind FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY code, name', companyId);
+const companyCenters = (companyId) => all('SELECT id, code, name, kind, region FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY code, name', companyId);
 /** Centros que el usuario puede ver en esta app (los de sus asignaciones; todos si tiene acceso a toda la empresa). */
 /** ¿El centro es del tipo que usa la app? (p. ej. Vehículos solo en centros de coste: «coste» o «ambos»). */
 const kindOk = (app, c) => !app.center_kind || c.kind === app.center_kind || c.kind === 'ambos';
@@ -113,7 +113,7 @@ const linksOf = (req, raw) => {
   for (const [k, m] of Object.entries(req.linkInfo)) if (m[Number(d[k])]) o[k] = m[Number(d[k])];
   return o;
 };
-const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
+const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, c.region center_region, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
   p.number parent_number, p.data parent_data, (SELECT co.name FROM companies co WHERE co.id = r.company_id) company_name,
   (SELECT t.to_center FROM record_transfers t WHERE t.record_id = r.id AND t.status = 'pending' LIMIT 1) transfer_to
   FROM records r LEFT JOIN centers c ON c.id = r.center_id LEFT JOIN records p ON p.id = r.parent_id
@@ -147,7 +147,7 @@ function serialize(req, r, full = true) {
   }
   const g = (req.grantsByCompany && req.grantsByCompany[r.company_id]) || req.grants, u = req.user; // con varias empresas, los permisos de la suya
   return {
-    id: r.id, number: r.number, center_id: r.center_id, center_name: r.center_name, center_code: r.center_code,
+    id: r.id, number: r.number, center_id: r.center_id, center_name: r.center_name, center_code: r.center_code, center_region: r.center_region || '',
     company_id: r.company_id, company_name: r.company_name,
     data: out,
     ...(r.parent_id ? { parent_id: r.parent_id, parent_number: r.parent_number, parent_title: parentTitle(req, r) } : {}),
@@ -758,6 +758,52 @@ async function scopeCompanies(req, q, needPerm = null) {
   return out;
 }
 
+/**
+ * Condición SQL de un filtro sobre un campo. Operadores: eq (es / contiene, según el tipo), not (no es), in (uno de,
+ * separados por «|»), empty (1 = vacío, 0 = con valor), from / to (fechas), agemin / agemax (edad en años cumplidos
+ * a partir de una fecha), min / max (números) y has / hasnot (listas de varias opciones).
+ */
+function fieldCond(f, op, v, alias) {
+  v = String(v ?? '');
+  if (v === '') return null;
+  const x = jv(f.key, alias);
+  const isDate = ['date', 'datetime'].includes(f.type);
+  const exact = ['select', 'user', 'group', 'center', 'lookup'].includes(f.type);
+  if (op === 'empty') {
+    const e = f.type === 'multiselect' ? `COALESCE(JSON_LENGTH(${alias}.data, '$.${f.key}'), 0) = 0` : `COALESCE(${x}, '') = ''`;
+    return { sql: v === '1' ? e : `NOT (${e})`, params: [] };
+  }
+  if (isDate && (op === 'from' || op === 'to')) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw httpError(400, 'Fecha de filtro no válida');
+    return { sql: `LEFT(${x}, 10) ${op === 'from' ? '>=' : '<='} ?`, params: [v] };
+  }
+  if (isDate && (op === 'agemin' || op === 'agemax')) {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 150) throw httpError(400, 'Edad de filtro no válida');
+    return { sql: `(COALESCE(${x}, '') <> '' AND TIMESTAMPDIFF(YEAR, LEFT(${x}, 10), CURDATE()) ${op === 'agemin' ? '>=' : '<='} ?)`, params: [n] };
+  }
+  if (op === 'min' || op === 'max') {
+    const n = Number(v.replace(',', '.'));
+    if (!Number.isFinite(n)) throw httpError(400, 'Número de filtro no válido');
+    return { sql: `(COALESCE(${x}, '') <> '' AND CAST(${x} AS DECIMAL(20,6)) ${op === 'min' ? '>=' : '<='} ?)`, params: [n] };
+  }
+  if (f.type === 'multiselect') {
+    const vals = op === 'in' ? v.split('|').filter(Boolean) : [v];
+    const one = `JSON_CONTAINS(COALESCE(JSON_EXTRACT(${alias}.data, '$.${f.key}'), JSON_ARRAY()), JSON_QUOTE(?))`;
+    const sql = `(${vals.map(() => one).join(' OR ')})`;
+    return { sql: op === 'not' || op === 'hasnot' ? `NOT ${sql}` : sql, params: vals };
+  }
+  if (f.type === 'checkbox') return { sql: `${x} = ?`, params: [v === '1' || v === 'true' ? 'true' : 'false'] };
+  if (['number', 'decimal'].includes(f.type) && op === 'eq') return { sql: `CAST(${x} AS DECIMAL(20,6)) = ?`, params: [Number(v.replace(',', '.'))] };
+  if (op === 'in') {
+    const vals = v.split('|').filter(Boolean).slice(0, 100);
+    if (!vals.length) return null;
+    return { sql: `COALESCE(${x}, '') IN (${vals.map(() => '?').join(',')})`, params: vals };
+  }
+  if (op === 'not') return exact ? { sql: `COALESCE(${x}, '') <> ?`, params: [v] } : { sql: `COALESCE(${x}, '') NOT LIKE ?`, params: [`%${v}%`] };
+  return exact ? { sql: `${x} = ?`, params: [v] } : { sql: `${x} LIKE ?`, params: [`%${v}%`] };
+}
+
 async function listQuery(req, q, needPerm = null) {
   const where = ['r.app_id = ?'];
   const params = [req.appDef.id];
@@ -820,29 +866,45 @@ async function listQuery(req, q, needPerm = null) {
     where.push(`LEFT(${jv(f.key)}, 10) BETWEEN ? AND ?`);
     params.push(ok(q.from) ? q.from : '0000-01-01', ok(q.to) ? q.to : '9999-12-31');
   }
-  // filtros por columna: f_<campo>=valor
-  for (const [k, v] of Object.entries(q)) {
-    if (!k.startsWith('f_') || v === '') continue;
-    // rango de fechas: f_<campo>__from / __to (AAAA-MM-DD), f_<campo>__empty=1 (sin fecha) o =0 (con fecha)
-    const rm = k.match(/^f_([a-z][a-z0-9_]*)__(from|to|empty)$/);
-    if (rm) {
-      const df = req.fields.find((x) => x.key === rm[1] && ['date', 'datetime'].includes(x.type));
-      if (!df) continue;
-      if (rm[2] === 'empty') { where.push(v === '1' ? `COALESCE(${jv(df.key)}, '') = ''` : `COALESCE(${jv(df.key)}, '') <> ''`); continue; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) throw httpError(400, 'Fecha de filtro no válida');
-      where.push(`LEFT(${jv(df.key)}, 10) ${rm[2] === 'from' ? '>=' : '<='} ?`); params.push(String(v));
-      continue;
-    }
-    const key = k.slice(2);
-    const f = req.fields.find((x) => x.key === key);
+  // filtros por columna: f_<campo>[__operador]=valor (varios del mismo tipo se suman con Y)
+  for (const [k, raw] of Object.entries(q)) {
+    if (!k.startsWith('f_')) continue;
+    const m = k.slice(2).match(/^([a-z][a-z0-9_]*?)(?:__([a-z]+))?$/);
+    if (!m) continue;
+    const f = req.fields.find((x) => x.key === m[1]);
     if (!f || f.type === 'password') continue;
-    if (f.type === 'checkbox') {
-      where.push(`${jv(key)} = ?`); params.push(v === '1' || v === 'true' ? 'true' : 'false');
-    } else if (['select', 'user', 'group', 'center', 'lookup'].includes(f.type)) {
-      where.push(`${jv(key)} = ?`); params.push(String(v));
-    } else {
-      where.push(`${jv(key)} LIKE ?`); params.push(`%${v}%`);
+    for (const v of [].concat(raw)) {
+      const c = fieldCond(f, m[2] || 'eq', v, 'r');
+      if (c) { where.push(c.sql); params.push(...c.params); }
     }
+  }
+  // comunidad autónoma (u otra zona) del centro: region=<nombre>
+  if (q.region) { where.push('c.region = ?'); params.push(String(q.region)); }
+  // filtros por un subapartado: c.<app hija>.<campo>[__operador]=valor → tiene algún registro hijo que cumple
+  // (p. ej. «consume cocaína» en el curso clínico). Solo si el usuario puede ver ese subapartado.
+  const childConds = new Map();
+  for (const [k, raw] of Object.entries(q)) {
+    const m = k.match(/^c\.([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*?)(?:__([a-z]+))?$/);
+    if (!m) continue;
+    if (!childConds.has(m[1])) childConds.set(m[1], []);
+    for (const v of [].concat(raw)) childConds.get(m[1]).push([m[2], m[3] || 'eq', v]);
+  }
+  for (const [ck, conds] of childConds) {
+    const ca = await get('SELECT * FROM apps WHERE `key` = ? AND parent_app_id = ? AND active = 1', ck, req.appDef.id);
+    if (!ca) throw httpError(400, 'Subapartado no válido en el filtro');
+    const g = await grantsFor(req.user, req.companyId, permAppId(ca));
+    if (!g.view.length) throw httpError(403, `No tienes acceso a ${ca.name}: no puedes filtrar por sus datos`);
+    const cf = await appFields(ca.id);
+    const fv = sqlFilter(g, 'view', req.user, 'ch');
+    const sub = ['ch.parent_id = r.id', 'ch.app_id = ?', 'ch.deleted_at IS NULL', fv.sql];
+    const sp = [ca.id, ...fv.params];
+    for (const [fk, op, v] of conds) {
+      const f = cf.find((x) => x.key === fk);
+      if (!f || f.type === 'password') throw httpError(400, 'Campo de filtro no válido');
+      const c = fieldCond(f, op, v, 'ch');
+      if (c) { sub.push(c.sql); sp.push(...c.params); }
+    }
+    where.push(`EXISTS (SELECT 1 FROM records ch WHERE ${sub.join(' AND ')})`); params.push(...sp);
   }
   let order = 'r.updated_at DESC';
   const dir = q.dir === 'asc' ? 'ASC' : 'DESC';
@@ -936,12 +998,52 @@ router.get('/:appKey/records', wrap(async (req, res) => {
   const total = (await get(`SELECT COUNT(*) n FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${where}`, ...params)).n;
   const rows = await all(`${SELECT_REC} WHERE ${where} ORDER BY ${order}, r.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   req.linkInfo = await resolveLinks(req, rows);
+  const childVals = await childValues(req, rows, req.query.child_vals);
   // con varias empresas: nombres de los usuarios de todas (para los campos «Usuario» de registros de otra empresa)
   const userNames = req.scopeCompanies && req.scopeCompanies.length > 1 ? Object.fromEntries((await all(`SELECT DISTINCT u.id, u.name FROM users u
     LEFT JOIN user_assignments a ON a.user_id = u.id AND a.company_id IN (${req.scopeCompanies.map(() => '?').join(',')})
     WHERE a.user_id IS NOT NULL OR u.is_superadmin = 1`, ...req.scopeCompanies)).map((u) => [u.id, u.name])) : undefined;
-  res.json({ total, page, size, rows: rows.map((r) => serialize(req, r, false)), ...(userNames ? { user_names: userNames } : {}) });
+  res.json({ total, page, size, rows: rows.map((r) => ({ ...serialize(req, r, false), ...(childVals ? { child_vals: childVals.get(r.id) || {} } : {}) })), ...(userNames ? { user_names: userNames } : {}) });
 }));
+/**
+ * Valores de campos de los subapartados de cada registro (p. ej. los consumos del curso clínico), para los informes
+ * agrupados por ellos: ?child_vals=fichas_clinico.adicciones,… → { 'fichas_clinico.adicciones': [valores sin repetir] }.
+ * Solo de los subapartados que el usuario puede ver; si son datos sensibles, la consulta queda registrada.
+ */
+async function childValues(req, rows, spec) {
+  if (!spec || !rows.length) return null;
+  const want = new Map();
+  for (const x of String(spec).split(',').slice(0, 5)) {
+    const m = x.trim().match(/^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$/);
+    if (!m) throw httpError(400, 'Subapartado no válido');
+    if (!want.has(m[1])) want.set(m[1], []);
+    want.get(m[1]).push(m[2]);
+  }
+  const out = new Map(rows.map((r) => [r.id, {}]));
+  for (const [ck, keys] of want) {
+    const ca = await get('SELECT * FROM apps WHERE `key` = ? AND parent_app_id = ? AND active = 1', ck, req.appDef.id);
+    if (!ca) throw httpError(400, 'Subapartado no válido');
+    const g = await grantsFor(req.user, req.companyId, permAppId(ca));
+    if (!g.view.length) throw httpError(403, `No tienes acceso a ${ca.name}`);
+    const cf = await appFields(ca.id);
+    for (const k of keys) if (!cf.some((f) => f.key === k && f.type !== 'password')) throw httpError(400, 'Campo no válido');
+    const fv = sqlFilter(g, 'view', req.user, 'ch');
+    const ids = rows.map((r) => r.id);
+    const kids = await all(`SELECT ch.parent_id, ch.data FROM records ch WHERE ch.app_id = ? AND ch.deleted_at IS NULL AND ch.parent_id IN (${ids.map(() => '?').join(',')}) AND ${fv.sql}`,
+      ca.id, ...ids, ...fv.params);
+    for (const k of keys) for (const r of rows) out.get(r.id)[`${ck}.${k}`] = [];
+    for (const kd of kids) {
+      const d = JSON.parse(kd.data || '{}');
+      for (const k of keys) {
+        const arr = out.get(kd.parent_id)[`${ck}.${k}`];
+        for (const v of [].concat(d[k] ?? [])) if (v !== '' && v != null && typeof v !== 'object' && !arr.includes(String(v))) arr.push(String(v));
+      }
+    }
+    if (ca.audit_reads) await audit(req, { entity: 'app', entityId: ca.id, appId: ca.id, companyId: req.companyId, action: 'view',
+      summary: `Consulta de ${ca.name} (${keys.join(', ')}) para un informe de ${rows.length} registro${rows.length === 1 ? '' : 's'} de ${req.appDef.name}` });
+  }
+  return out;
+}
 
 router.get('/:appKey/records/:id', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);

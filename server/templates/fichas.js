@@ -6,6 +6,10 @@
 // SITUACION JURIDICA y CURSO CLINICO). Se instala con importStructure() y installFichas().
 
 const { COUNTRIES } = require('../validators');
+// informes: bases para los listados y los resúmenes (recuentos)
+const LISTA = { kind: 'list', columns: ['_num', 'nombre', 'apellido1', 'apellido2', 'dni', 'casa', 'fecha_ingreso', 'estado'], group_by: '', page_per_group: false,
+  date_field: '', period: '', sort: 'apellido1', dir: 'asc', layout: 'table', landscape: false, only_open: false, blank_cols: [], signature: '', notes: '', filters: [] };
+const RESUMEN = { kind: 'summary', columns: [], metrics: [{ fn: 'count' }], rows_by: '', cols_by: '', date_field: 'fecha_ingreso', period: '', only_open: true, landscape: false, filters: [], notes: '' };
 const PROVINCIAS = require('./municipios.json').provincias.map((p) => p.name);
 
 const f = (key, label, type, width = 'md', extra = {}) => ({ key, label, type, width, show_in_list: 0, required: 0, unique_value: 0, height: 1, options: {}, ...extra });
@@ -290,8 +294,18 @@ const FICHAS = {
     ]),
     fields: fichaFields,
     reports: [
-      { name: 'Personas en programa por centro', config: { columns: ['_number', 'nombre', 'apellido1', 'apellido2', 'dni', 'casa', 'fecha_ingreso', 'estado'],
-        group_by: '_center', page_per_group: false, date_field: '', period: '', sort: 'apellido1', dir: 'asc', layout: 'table', landscape: false, only_open: true, blank_cols: [], signature: '', notes: '' } },
+      { name: 'Personas en programa por centro', config: { ...LISTA, group_by: '_center', only_open: true } },
+      { name: 'Personas por casa', config: { ...LISTA, columns: ['_num', 'nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'fecha_ingreso', 'estado'], group_by: 'casa', only_open: true } },
+      { name: 'Mujeres en programa', config: { ...LISTA, group_by: '_center', only_open: true, filters: [{ t: 'sexo', op: 'eq', v: 'Mujer' }] } },
+      { name: 'Personas de 65 años o más', config: { ...LISTA, columns: ['_num', 'nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'casa', 'estado'], group_by: '_center', only_open: true, filters: [{ t: 'fecha_nacimiento', op: 'agemin', v: '65' }] } },
+      { name: 'Personas extranjeras', config: { ...LISTA, columns: ['_num', 'nombre', 'apellido1', 'apellido2', 'dni', 'nacionalidad', 'casa', 'estado'], group_by: 'nacionalidad', only_open: true, filters: [{ t: 'nacionalidad', op: 'not', v: 'España' }] } },
+      { name: 'Resumen por nacionalidad', config: { ...RESUMEN, rows_by: 'nacionalidad', cols_by: 'sexo' } },
+      { name: 'Resumen por edad y sexo', config: { ...RESUMEN, rows_by: 'age:fecha_nacimiento', cols_by: 'sexo' } },
+      { name: 'Resumen por centro y estado', config: { ...RESUMEN, rows_by: '_center', cols_by: 'estado', only_open: false } },
+      { name: 'Resumen por comunidad autónoma', config: { ...RESUMEN, rows_by: '_region', cols_by: 'sexo' } },
+      { name: 'Resumen por casa', config: { ...RESUMEN, rows_by: 'casa', cols_by: 'sexo' } },
+      { name: 'Resumen por consumos', config: { ...RESUMEN, rows_by: 'child:fichas_clinico.adicciones', cols_by: 'sexo',
+        notes: 'Una persona con varios consumos cuenta en cada uno, así que la suma de filas puede ser mayor que el total de personas.' } },
     ],
     children: [
       {

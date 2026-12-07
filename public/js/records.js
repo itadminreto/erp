@@ -34,6 +34,7 @@ function baseOf(rec, body) {
 }
 import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
+import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 import V from './validators.js';
 
 const MASK = '••••••••';
@@ -56,12 +57,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const fieldsByKey = Object.fromEntries(meta.fields.map((f) => [f.key, f]));
   const usersById = { ...Object.fromEntries(Object.entries(meta.user_names || {}).map(([id, name]) => [id, { id: Number(id), name }])), ...Object.fromEntries(meta.users.map((u) => [u.id, u])) };
   const P = meta.perms;
-  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '', calMode: 'month', calDay: '', allCo: false };
+  const st = { q: '', center: '', trash: false, sort: '', dir: 'desc', page: 1, size: 50, selected: new Set(), rows: [], total: 0, filters: {}, adv: [], state: '', mine: false, overdue: false, view: 'list', calMonth: '', calField: '', colorField: '', calMode: 'month', calDay: '', allCo: false };
   const persistKey = `view:${key}`;
   if (!embedded) try { Object.assign(st, JSON.parse(sessionStorage.getItem(persistKey) || '{}'), { selected: new Set(), page: 1 }); } catch { /* sin estado previo */ }
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
-  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
+  const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
   const dateFields = meta.app.calendar && !embedded ? meta.fields.filter((f) => ['date', 'datetime'].includes(f.type)) : [];
@@ -226,7 +227,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
   }
   /** Pasa los filtros a la URL (los atajos de fecha se calculan en el momento: «Hoy» siempre es hoy). */
+  let advTargets = null; // destinos de las condiciones avanzadas (se cargan al abrir los filtros)
   function appendFilters(qs) {
+    condQS(st.adv, qs);
     for (const [k, v] of Object.entries(st.filters)) {
       if (v === '' || v === undefined) continue;
       const m = k.match(/^(.+)__(p|from|to)$/);
@@ -242,22 +245,29 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const f = st.filters[key + '__from'], t = st.filters[key + '__to'];
     return f && t ? `${fmtDate(f)} – ${fmtDate(t)}` : f ? `desde ${fmtDate(f)}` : t ? `hasta ${fmtDate(t)}` : 'cualquiera';
   };
-  const filterBtn = filterable.length || dateFilterable.length ? h('button.btn', { onclick: () => openFilters() }, '⚲ ', h('span.lbl', 'Filtros'), h('span.badge', { hidden: true })) : null;
+  const filterBtn = true ? h('button.btn', { onclick: () => openFilters() }, '⚲ ', h('span.lbl', 'Filtros'), h('span.badge', { hidden: true })) : null;
   const activeBar = h('div.active-filters');
+  if (!Array.isArray(st.adv)) st.adv = [];
+  if (st.adv.length) filterTargets(meta).then((t) => { advTargets = t; drawActiveFilters(); }).catch(() => {});
   const filterText = (k, v) => { const f = fieldsByKey[k]; if (!f) return v; return f.type === 'user' ? (usersById[v] ? usersById[v].name : v) : f.type === 'group' ? groupLabel(groupsById[v]) || v : f.type === 'center' ? companyCenterName(v) : f.type === 'checkbox' ? (v === '1' ? 'Sí' : 'No') : v; };
   function drawActiveFilters() {
     const act = Object.entries(st.filters).filter(([k, v]) => v !== '' && fieldsByKey[k]);
     const dact = dateFilterable.filter((f) => st.filters[f.key + '__p']);
     const removeDate = (f) => { for (const x of ['__p', '__from', '__to']) delete st.filters[f.key + x]; st.page = 1; drawActiveFilters(); load(); };
-    if (filterBtn) { const bd = filterBtn.querySelector('.badge'); bd.hidden = !(act.length + dact.length); bd.textContent = act.length + dact.length; }
+    const nAct = act.length + dact.length + st.adv.length;
+    if (filterBtn) { const bd = filterBtn.querySelector('.badge'); bd.hidden = !nAct; bd.textContent = nAct; }
     clear(activeBar, st.overdue ? h('span.chip.filter-chip', '⚠ Solo vencidos', h('button', { title: 'Quitar filtro', 'aria-label': 'Quitar filtro: solo vencidos', onclick: () => { st.overdue = false; st.page = 1; drawActiveFilters(); load(); } }, '✕')) : null,
       act.map(([k, v]) => h('span.chip.filter-chip', `${fieldsByKey[k].label}: ${filterText(k, v)}`,
       h('button', { title: 'Quitar filtro', 'aria-label': `Quitar filtro ${fieldsByKey[k].label}: ${filterText(k, v)}`, onclick: () => { delete st.filters[k]; st.page = 1; drawActiveFilters(); load(); } }, '✕'))),
+    advTargets ? st.adv.map((c, i) => h('span.chip.filter-chip', condText(c, advTargets),
+      h('button', { title: 'Quitar condición', 'aria-label': `Quitar condición ${condText(c, advTargets)}`, onclick: () => { st.adv.splice(i, 1); st.page = 1; drawActiveFilters(); load(); } }, '✕'))) : null,
     dact.map((f) => h('span.chip.filter-chip', `📅 ${f.label}: ${presetText(f.key)}`,
       h('button', { title: 'Quitar filtro', 'aria-label': `Quitar filtro ${f.label}: ${presetText(f.key)}`, onclick: () => removeDate(f) }, '✕'))),
-    act.length + dact.length > 1 ? h('button.btn.sm.ghost', { onclick: () => { st.filters = {}; st.page = 1; drawActiveFilters(); load(); } }, 'Quitar todos') : null);
+    nAct > 1 ? h('button.btn.sm.ghost', { onclick: () => { st.filters = {}; st.adv = []; st.page = 1; drawActiveFilters(); load(); } }, 'Quitar todos') : null);
   }
-  function openFilters() {
+  async function openFilters() {
+    try { advTargets = advTargets || await filterTargets(meta); } catch (e) { return toastErr(e); }
+    const conds = conditionsEditor(advTargets, st.adv, { title: 'Más condiciones', hint: 'Ej.: Nacionalidad no es España · Fecha de nacimiento, edad mínima 65 · Adicciones incluye Cocaína' });
     const sels = {};
     const content = h('div.two-col', filterable.map((f) => {
       const cur = st.filters[f.key] ?? '';
@@ -285,11 +295,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       content.append(h('div.field', { style: { gridColumn: '1 / -1' } }, h('label', { for: p.id }, `📅 ${f.label}`),
         h('div.date-filter', p, range)));
     }
+    content.append(h('div', { style: { gridColumn: '1 / -1' } }, conds.el));
     const m = modal({ title: '⚲ Filtros', size: '', content,
       footer: [h('button.btn.ghost', { onclick: () => { Object.values(sels).forEach((x) => { x.value = ''; }); Object.values(dsel).forEach((x) => { x.p.value = ''; x.p.dispatchEvent(new Event('change')); }); } }, 'Limpiar'), h('div.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
         h('button.btn.primary', { onclick: () => {
           st.filters = Object.fromEntries(Object.entries(sels).map(([k, x]) => [k, x.value]).filter(([, v]) => v !== ''));
+          st.adv = conds.value();
           for (const [k, x] of Object.entries(dsel)) {
             if (!x.p.value) continue;
             if (x.p.value === 'range' && !x.from.value && !x.to.value) continue;
@@ -400,6 +412,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const parts = [];
     if (st.center) { const c = meta.centers.find((x) => String(x.id) === String(st.center)); parts.push(c ? c.name : 'Sin centro'); }
     if (st.q) parts.push(`búsqueda «${st.q}»`);
+    if (advTargets) for (const c of st.adv) parts.push(condText(c, advTargets));
     return parts.join(' · ');
   }
   // ----- informes (listados configurables) -----
@@ -441,8 +454,31 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const fmtMetric = (m, v) => (v === null ? '—' : m.fn === 'count' ? numFmt(null, v, 0) : numFmt(fieldsByKey[m.field], v, m.fn === 'avg' ? 2 : undefined));
   const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   /** Clave (ordenable) y etiqueta de un registro para una dimensión del resumen. */
+  const AGE_BANDS = [[0, 17, 'Menos de 18'], [18, 25, '18 a 25'], [26, 35, '26 a 35'], [36, 45, '36 a 45'], [46, 55, '46 a 55'], [56, 65, '56 a 65'], [66, 200, 'Más de 65']];
+  /** Claves de un registro en una dimensión: varias si es un campo de varias opciones (cuenta en cada una). */
+  function dimKeys(dim, r) {
+    const cm = String(dim || '').match(/^child:(.+)$/);
+    if (cm) {
+      const v = ((r.child_vals || {})[cm[1]] || []);
+      return v.length ? v.map((x) => [x.toLocaleLowerCase('es'), x === 'true' ? 'Sí' : x === 'false' ? 'No' : x]) : [['~', '(sin datos)']];
+    }
+    const f = fieldsByKey[dim];
+    if (f && f.type === 'multiselect') {
+      const v = Array.isArray(r.data[dim]) ? r.data[dim].filter((x) => x !== '' && x != null) : [];
+      return v.length ? v.map((x) => [String(x).toLocaleLowerCase('es'), String(x)]) : [['~', '(sin valor)']];
+    }
+    return [dimKey(dim, r)];
+  }
   function dimKey(dim, r) {
     if (!dim) return ['', 'Total'];
+    if (dim === '_region') return r.center_region ? [r.center_region.toLocaleLowerCase('es'), r.center_region] : ['~', '(sin comunidad)'];
+    const am = dim.match(/^age:(.+)$/);
+    if (am) {
+      const a = ageOf(r.data[am[1]]);
+      if (a == null) return ['~', '(sin fecha)'];
+      const b = AGE_BANDS.find(([lo, hi]) => a >= lo && a <= hi) || AGE_BANDS[AGE_BANDS.length - 1];
+      return [String(b[0]).padStart(3, '0'), b[2]];
+    }
     const m = dim.match(/^date:([^:]+):([a-z]+)$/);
     if (m) {
       const d = String(r.data[m[1]] || '').slice(0, 10);
@@ -464,20 +500,34 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     return ['', ''];
   }
-  const dimLabel = (dim) => (summaryDims(meta.fields).find(([k]) => k === dim) || [, dim === '' ? 'Total' : dim])[1];
+  let childDefs = []; // subapartados con sus campos (para agrupar informes por sus datos)
+  const loadChildDefs = async () => {
+    if (!(meta.children || []).length || childDefs.length) return childDefs;
+    advTargets = advTargets || await filterTargets(meta);
+    const by = new Map();
+    for (const x of advTargets.list) if (x.t.includes('.')) { const ck = x.t.split('.')[0]; if (!by.has(ck)) by.set(ck, { key: ck, name: x.meta.app.name, fields: [] }); by.get(ck).fields.push(x.f); }
+    childDefs = [...by.values()];
+    return childDefs;
+  };
+  const dimLabel = (dim) => (summaryDims(meta.fields, childDefs).find(([k]) => k === dim) || [, dim === '' ? 'Total' : dim])[1];
+  /** Pide a la vez los datos de los subapartados por los que agrupa el informe. */
+  const childValsParam = (cfg, qs) => {
+    const ks = [cfg.rows_by, cfg.cols_by].map((d) => String(d || '').match(/^child:(.+)$/)).filter(Boolean).map((m) => m[1]);
+    if (ks.length) qs.set('child_vals', ks.join(','));
+  };
   /** Tabla del resumen: filas (y columnas si es cruzado) con sus cálculos y la fila de total. */
   function computeSummary(rows, cfg) {
     const metrics = (cfg.metrics || []).length ? cfg.metrics : [{ fn: 'count' }];
     const byRow = new Map();
-    for (const r of rows) { const [k, l] = dimKey(cfg.rows_by, r); if (!byRow.has(k)) byRow.set(k, { label: l, rows: [] }); byRow.get(k).rows.push(r); }
+    for (const r of rows) for (const [k, l] of dimKeys(cfg.rows_by, r)) { if (!byRow.has(k)) byRow.set(k, { label: l, rows: [] }); byRow.get(k).rows.push(r); }
     const rowList = [...byRow.entries()].sort((a, b) => (a[0] === '~') - (b[0] === '~') || a[0].localeCompare(b[0], 'es', { numeric: true }));
     const rowsHead = cfg.rows_by ? dimLabel(cfg.rows_by) : '';
     if (cfg.cols_by) { // tabla cruzada: una columna por valor, con el primer cálculo
       const m = metrics[0];
       const colMap = new Map();
-      for (const r of rows) { const [k, l] = dimKey(cfg.cols_by, r); if (!colMap.has(k)) colMap.set(k, l); }
+      for (const r of rows) for (const [k, l] of dimKeys(cfg.cols_by, r)) { if (!colMap.has(k)) colMap.set(k, l); }
       const colList = [...colMap.entries()].sort((a, b) => (a[0] === '~') - (b[0] === '~') || a[0].localeCompare(b[0], 'es', { numeric: true }));
-      const cell = (rs, ck) => calc(rs.filter((r) => dimKey(cfg.cols_by, r)[0] === ck), m);
+      const cell = (rs, ck) => calc(rs.filter((r) => dimKeys(cfg.cols_by, r).some(([k]) => k === ck)), m);
       return {
         title: metricLabel(m), metrics: [m],
         head: [rowsHead || ' ', ...colList.map(([, l]) => l), 'Total'],
@@ -587,7 +637,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
   /** Imprimir eligiendo campos: lo que se ve ahora (filtros, búsqueda, selección) con los campos elegidos. */
   async function adhocReport() {
-    const res = await editReport({ fields: meta.fields, app: meta.app, mode: 'print', canSave: state.me.is_superadmin,
+    try { await loadChildDefs(); } catch { /* sin subapartados */ }
+    const res = await editReport({ fields: meta.fields, app: meta.app, mode: 'print', canSave: state.me.is_superadmin, children: childDefs,
       defaults: { columns: columns.slice(), sort: st.sort ? (Object.keys(META_COLS).find((k) => META_COLS[k].sortKey === st.sort) || st.sort) : '', dir: st.dir || 'asc', landscape: columns.length > 6 } });
     if (!res) return;
     if (res.action === 'saveas') {
@@ -605,6 +656,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (st.trash) qs.set('trash', '1');
       qs.set('sort', sortParam(res.config.sort)); qs.set('dir', res.config.dir);
       if (res.config.only_open) qs.set('state', 'open');
+      childValsParam(res.config, qs);
       let rows = await fetchAllRows(qs);
       if (st.selected.size) rows = rows.filter((x) => st.selected.has(x.id));
       await outputReport(res.action, meta.app.name, filterSummary(), reportBody(rows, res.config), res.config.landscape, { rows, cfg: res.config });
@@ -626,9 +678,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const gSel = h('select', { id: 'rr-g' }, h('option', { value: '' }, 'Todos'), gOpts.map(([v, l]) => h('option', { value: v }, l)));
     const cSel = h('select', { id: 'rr-c' }, h('option', { value: '' }, 'Todos los centros'), meta.centers.map((c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, `${c.code ? c.code + ' · ' : ''}${c.name}`)));
     const onlyOpen = h('input', { type: 'checkbox', checked: !!cfg.only_open });
+    // condiciones: las guardadas en el informe y las que se añadan ahora (nacionalidad, edad, consumos…)
+    const targets = advTargets = advTargets || await filterTargets(meta);
+    const conds = conditionsEditor(targets, cfg.filters || [], { title: 'Condiciones', hint: 'Se cumplen todas. Ej.: Sexo es Mujer · Fecha de nacimiento, edad mínima 65' });
+    const keep = h('input', { type: 'checkbox' });
     let action = null;
-    const m = modal({ title: `📄 ${rp.name}`, size: 'sm',
+    const m = modal({ title: `📄 ${rp.name}`,
       content: h('div.stack',
+        conds.el,
+        state.me.is_superadmin ? h('label.check', keep, 'Guardar estas condiciones en el informe') : null,
         df ? h('div.field', h('label', { for: 'rr-per' }, `${df.label}`), per, range) : null,
         gf && gOpts.length ? h('div.field', h('label', { for: 'rr-g' }, gf.label), gSel) : null,
         meta.centers.length > 1 ? h('div.field', h('label', { for: 'rr-c' }, 'Centro'), cSel) : null,
@@ -646,7 +704,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           if (cSel.value) qs.set('center', cSel.value);
           if (onlyOpen.checked) qs.set('state', 'open');
           if (gf && gSel.value) qs.set('f_' + gf.key, gSel.value);
-          const sub = [];
+          const cl = conds.value();
+          condQS(cl, qs);
+          if (keep.checked && rp.id) {
+            try { await api(`/admin/reports/${rp.id}`, { method: 'PUT', body: { name: rp.name, config: { ...cfg, filters: cl } } }); rp.config = { ...cfg, filters: cl }; toast('Condiciones guardadas en el informe', 'ok'); } catch (e) { toastErr(e); }
+          }
+          const sub = cl.map((c) => condText(c, targets)).filter(Boolean);
           let single = false;
           if (df && per.value) {
             const r = per.value === 'range' ? { from: from.value, to: to.value } : presetRange(per.value);
@@ -658,6 +721,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           if (cSel.value) sub.push(cSel.selectedOptions[0].textContent);
           if (gf && gSel.value) sub.push(`${gf.label}: ${gSel.selectedOptions[0].textContent}`);
           qs.set('sort', sortParam(cfg.sort)); qs.set('dir', cfg.dir || 'asc');
+          childValsParam(cfg, qs);
+          await loadChildDefs().catch(() => {});
           const rows = await fetchAllRows(qs);
           await outputReport(action, rp.name, sub.join(' · '), reportBody(rows, cfg, { timeOnly: single }), cfg.landscape, { rows, cfg });
         } catch (e) { toastErr(e); }
@@ -2315,7 +2380,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               if (cur || (changed && !from.includes(changed))) return;
               const seen = new Map();
               for (const k of from) {
-                const q = String(valueOf(k) || '').trim();
+                let q = String(valueOf(k) || '').trim();
+                // documento: se busca por su parte numérica, así coincide aunque se guardara con guiones, puntos o en minúsculas
+                if (['docid', 'plate'].includes(fieldsByKey[k].type)) { q = q.replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); const m = q.match(/\d{5,}/); if (m) q = m[0]; }
                 if (q.length < 4) continue;
                 try { for (const x of (await api(`/apps/${la.key}/records?q=${encodeURIComponent(q)}&size=5`)).rows) seen.set(x.id, x); } catch { /* nada */ }
               }

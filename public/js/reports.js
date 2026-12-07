@@ -12,10 +12,14 @@ export const REPORT_PERIODS = [['', 'Sin filtro de fecha'], ['today', 'Hoy'], ['
 export const BUCKETS = { day: 'día', week: 'semana', month: 'mes', quarter: 'trimestre', year: 'año' };
 export const FNS = { count: 'Número de registros', sum: 'Suma', avg: 'Media', min: 'Mínimo', max: 'Máximo' };
 const NUMERIC = ['number', 'decimal'];
-const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center'];
+const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center', 'multiselect'];
 /** Opciones para agrupar un resumen: total, centro, campos de lista y fechas por día/semana/mes/trimestre/año. */
-export function summaryDims(fields) {
-  const out = [['_center', 'Centro'], ...fields.filter((f) => SUM_GROUP_TYPES.includes(f.type)).map((f) => [f.key, f.label])];
+export function summaryDims(fields, children = []) {
+  const out = [['_center', 'Centro'], ['_region', 'Comunidad autónoma (del centro)'], ...fields.filter((f) => SUM_GROUP_TYPES.includes(f.type)).map((f) => [f.key, f.label])];
+  // edad por tramos a partir de una fecha (nacimiento)
+  for (const f of fields.filter((x) => x.type === 'date' && x.options && x.options.show_age)) out.push([`age:${f.key}`, `Edad por tramos (${f.label.toLowerCase()})`]);
+  // datos de los subapartados (p. ej. los consumos del curso clínico): cada persona cuenta en cada valor que tenga
+  for (const c of children) for (const f of (c.fields || []).filter((x) => x.active !== 0 && ['select', 'multiselect', 'lookup', 'checkbox'].includes(x.type))) out.push([`child:${c.key}.${f.key}`, `${c.name} › ${f.label}`]);
   for (const f of fields.filter((x) => ['date', 'datetime'].includes(x.type))) {
     for (const [b, l] of Object.entries(BUCKETS)) out.push([`date:${f.key}:${b}`, `${f.label}, por ${l}`]);
   }
@@ -27,7 +31,7 @@ export function summaryDims(fields) {
  * `report`: { name, config } a editar (o null); `mode`: 'admin' (con nombre, para guardar) o 'print' (imprimir ahora).
  * Devuelve { name, config, action } con action = 'save' | 'print' | 'pdf' | 'saveas', o null si se cancela.
  */
-export function editReport({ fields, app, report = null, mode = 'admin', defaults = {}, canSave = false }) {
+export function editReport({ fields, app, report = null, mode = 'admin', defaults = {}, canSave = false, children = [] }) {
   return new Promise((resolve) => {
     const c = { kind: 'list', columns: [], totals: [], rows_by: '', cols_by: '', metrics: [], group_by: '', page_per_group: false, date_field: '', period: '', sort: '', dir: 'asc', layout: 'table',
       landscape: false, only_open: false, blank_cols: [], signature: '', notes: '', ...defaults, ...(report ? report.config : {}) };
@@ -91,7 +95,7 @@ export function editReport({ fields, app, report = null, mode = 'admin', default
     const metricsBox = h('div.stack', { style: { gap: '6px' } },
       h('label.check', countCb, FNS.count),
       numFields.length ? metricRows : h('p.muted.small', 'Esta aplicación no tiene campos numéricos: solo se puede contar registros.'));
-    const dims = summaryDims(fields);
+    const dims = summaryDims(fields, children);
     const rowsSel = sel('rows', [['', 'Total general (una sola fila)'], ...dims], c.rows_by);
     const colsSel = sel('cols', [['', 'Sin columnas (solo filas)'], ...dims], c.cols_by);
     // al agrupar por una fecha, el periodo se aplica a esa misma fecha

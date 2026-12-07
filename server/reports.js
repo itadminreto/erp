@@ -5,7 +5,7 @@ const META_COLS = ['_num', '_center', '_created_at', '_updated_at', '_updated_by
 const GROUP_TYPES = ['select', 'user', 'group', 'checkbox'];
 const PERIODS = ['', 'today', 'tomorrow', 'week', 'next7', 'month', 'prev_month', 'quarter', 'year', 'prev_year', 'future', 'past'];
 // informes numéricos (resumen): filas por un campo o por fecha (día, semana, mes, trimestre, año), columnas opcionales y cálculos
-const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center'];
+const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center', 'multiselect'];
 const BUCKETS = ['day', 'week', 'month', 'quarter', 'year'];
 const FNS = ['count', 'sum', 'avg', 'min', 'max'];
 const NUMERIC = ['number', 'decimal'];
@@ -28,7 +28,10 @@ function cleanReport(input, fields, app) {
   const dim = (v, allowDate) => {
     const x = str(v, 80);
     if (!x) return '';
-    if (x === '_center') return x;
+    if (x === '_center' || x === '_region') return x;
+    if (/^child:[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(x)) return x; // dato de un subapartado (se comprueba al consultarlo)
+    const a = x.match(/^age:([a-z][a-z0-9_]*)$/);
+    if (a) { if (!byKey[a[1]] || byKey[a[1]].type !== 'date') throw err('Agrupación por edad no válida'); return x; }
     const m = x.match(/^date:([a-z][a-z0-9_]*):([a-z]+)$/);
     if (m) {
       if (!allowDate || !byKey[m[1]] || !['date', 'datetime'].includes(byKey[m[1]].type) || !BUCKETS.includes(m[2])) throw err('Agrupación por fecha no válida');
@@ -54,8 +57,13 @@ function cleanReport(input, fields, app) {
   if (sort && !(okCol(sort) || (byKey[sort] && ['date', 'datetime'].includes(byKey[sort].type)))) throw err('Campo de orden no válido');
   const blank = (Array.isArray(c.blank_cols) ? c.blank_cols : String(c.blank_cols || '').split(','))
     .map((x) => str(x, 40)).filter(Boolean).slice(0, 6);
+  // condiciones fijas del informe: { t: campo | hija.campo | _region, op, v }
+  const OPS = ['eq', 'not', 'in', 'like', 'notlike', 'has', 'hasnot', 'from', 'to', 'agemin', 'agemax', 'min', 'max', 'empty', 'filled'];
+  const filters = (Array.isArray(c.filters) ? c.filters : []).slice(0, 20)
+    .map((x) => ({ t: str(x && x.t, 120), op: String(x && x.op), v: str(x && x.v, 2000) }))
+    .filter((x) => /^(_region|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)$/.test(x.t) && OPS.includes(x.op) && (x.t.includes('.') || x.t === '_region' || byKey[x.t]));
   return {
-    kind, columns, totals,
+    kind, columns, totals, filters,
     rows_by: rowsBy, cols_by: colsBy, metrics,
     group_by: groupBy,
     page_per_group: !!c.page_per_group && !!groupBy,

@@ -2869,4 +2869,32 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.ok(au.rows.some((r) => r.action === 'view' && r.user_name === 'Sanitaria'), 'la consulta queda en la auditoría');
   // el jurídico tampoco lo ve Sanitario
   assert.equal((await san.call('POST', '/apps/fichas_juridico/records', { parent_id: ficha.id, data: { fecha: '2027-05-03' } })).status, 403);
+
+  // informes exhaustivos: condiciones por edad, nacionalidad, sexo, comunidad del centro y datos del curso clínico
+  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { sexo: 'Hombre', fecha_nacimiento: '1950-03-01', nacionalidad: 'Marruecos' } })).status, 200);
+  const n = async (qs, who = A) => { const r = await who('GET', `/apps/fichas/records?${qs}`); return r.status === 200 ? r.body.rows.filter((x) => x.id === ficha.id).length : r.status; };
+  assert.equal(await n('f_fecha_nacimiento__agemin=65'), 1);
+  assert.equal(await n('f_fecha_nacimiento__agemax=30'), 0);
+  assert.equal(await n(`f_nacionalidad__not=${encodeURIComponent('España')}`), 1);
+  assert.equal(await n('f_nacionalidad__in=Francia|Marruecos'), 1);
+  assert.equal(await n('f_sexo=Mujer'), 0);
+  assert.equal(await n('f_sexo__empty=0'), 1);
+  assert.equal(await n(`c.fichas_clinico.adicciones=${encodeURIComponent('Cocaína')}`), 1);
+  assert.equal(await n('c.fichas_clinico.adicciones=Heroína'), 0);
+  assert.equal(await n(`c.fichas_clinico.adicciones__hasnot=${encodeURIComponent('Cocaína')}`), 0);
+  assert.equal(await n(`c.fichas_clinico.adicciones=${encodeURIComponent('Cocaína')}`, (m, u) => acog.call(m, u)), 403, 'sin acceso al curso clínico no se filtra por él');
+  await A('PUT', `/admin/centers/${ids.c2}`, { region: 'Cantabria' });
+  assert.equal(await n('region=Cantabria'), 1);
+  assert.equal(await n('region=Galicia'), 0);
+  const cv2 = (await A('GET', `/apps/fichas/records?child_vals=fichas_clinico.adicciones&f_dni=12345678Z`)).body.rows[0];
+  assert.deepEqual(cv2.child_vals['fichas_clinico.adicciones'].sort(), ['Alcohol', 'Cocaína']);
+  assert.equal(cv2.center_region, 'Cantabria');
+  assert.equal((await acog.call('GET', '/apps/fichas/records?child_vals=fichas_clinico.adicciones')).status, 403);
+  // los informes guardan sus condiciones y se agrupan por edad, comunidad o datos del curso clínico
+  const rep = await A('POST', `/admin/apps/${byKey.fichas.id}/reports`, { name: 'Prueba consumos', config: { kind: 'summary', metrics: [{ fn: 'count' }], rows_by: 'child:fichas_clinico.adicciones', cols_by: 'age:fecha_nacimiento',
+    filters: [{ t: 'sexo', op: 'eq', v: 'Hombre' }, { t: 'fichas_clinico.adicciones', op: 'has', v: 'Alcohol' }, { t: '_region', op: 'eq', v: 'Cantabria' }, { t: 'x; DROP', op: 'eq', v: '1' }] } });
+  assert.equal(rep.status, 201, JSON.stringify(rep.body));
+  assert.equal(rep.body.config.filters.length, 3); assert.equal(rep.body.config.rows_by, 'child:fichas_clinico.adicciones');
+  const fr = (await A('GET', '/apps/fichas/reports')).body.map((r) => r.name);
+  for (const nm of ['Resumen por nacionalidad', 'Resumen por consumos', 'Personas de 65 años o más', 'Mujeres en programa']) assert.ok(fr.includes(nm), `falta el informe ${nm}`);
 });

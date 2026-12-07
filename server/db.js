@@ -826,6 +826,17 @@ async function init() {
     await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v2', '1')");
   }
+  // Fichas v3: informes por nacionalidad, edad, sexo, casa, comunidad y consumos; arregla la columna Nº del primero
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v3'")).length) {
+    await pool.query(`UPDATE app_reports SET config = REPLACE(config, '"_number"', '"_num"') WHERE config LIKE '%"_number"%'`);
+    await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v3', '1')");
+  }
+  // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
+    await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_search_docid', '1')");
+  }
   // El asistente de Recados pasa a preguntar todos los campos (menos firmas, imágenes y contraseñas). Una sola vez.
   const vaDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_voice_all_v1'");
   if (!vaDone.length) {
@@ -897,6 +908,7 @@ const MIGRATIONS = [
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo MEDIUMTEXT NULL',
   'ALTER TABLE apps ADD COLUMN IF NOT EXISTS form_layout LONGTEXT NULL', // diseño del formulario (secciones, pestañas)
   'ALTER TABLE centers ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
+  'ALTER TABLE centers ADD COLUMN IF NOT EXISTS region VARCHAR(80) NULL',
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
 ];
 

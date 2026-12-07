@@ -110,10 +110,12 @@ export function renderCompanies(root, onChange) {
 }
 
 export async function renderCenters(root) {
-  const companies = await api('/admin/companies');
+  const [companies, provs] = await Promise.all([api('/admin/companies'), api('/admin/catalog-provincias').catch(() => [])]);
+  const regions = [...new Set(provs.map((p) => p.ccaa).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   return simpleEntity(root, {
     title: 'Centros de trabajo / coste', sub: 'Los registros de cada aplicación se asignan a un centro y los permisos pueden limitarse por centro', path: 'centers', newLabel: 'Nuevo centro', entity: 'centers',
     columns: [{ key: 'company_name', label: 'Empresa' }, { key: 'code', label: 'Código' }, { key: 'name', label: 'Nombre' },
+      { key: 'region', label: 'Comunidad' },
       { label: 'Tipo', render: (r) => h('span.chip', { trabajo: 'Centro de trabajo', coste: 'Centro de coste', ambos: 'Trabajo y coste' }[r.kind] || r.kind) },
       { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activo' : 'Inactivo') }],
     form: [
@@ -121,6 +123,7 @@ export async function renderCenters(root) {
       { key: 'code', label: 'Código', placeholder: 'CC01' }, { key: 'name', label: 'Nombre *' },
       { key: 'kind', label: 'Tipo', type: 'select', value: 'trabajo', options: [{ value: 'trabajo', label: 'Centro de trabajo' }, { value: 'coste', label: 'Centro de coste' }, { value: 'ambos', label: 'Trabajo y coste' }] },
       { key: 'address', label: 'Dirección' },
+      { key: 'region', label: 'Comunidad autónoma', type: 'select', value: '', options: [{ value: '', label: '—' }, ...regions.map((r) => ({ value: r, label: r }))] },
       { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activo', type: 'checkbox', value: true }],
   });
 }
@@ -466,7 +469,7 @@ export async function renderAppsAdmin(root, onChange) {
     loadRules();
     // informes / listados imprimibles de la app
     const editRep = async (rp) => {
-      const res = await editReport({ fields: activeFields, app: a, report: rp, mode: 'admin' });
+      const res = await editReport({ fields: activeFields, app: a, report: rp, mode: 'admin', children: apps.filter((x) => x.parent_app_id === a.id && x.active) });
       if (!res) return;
       try {
         if (rp) await api(`/admin/reports/${rp.id}`, { method: 'PUT', body: { name: res.name, config: res.config } });
