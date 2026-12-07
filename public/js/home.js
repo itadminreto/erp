@@ -3,12 +3,14 @@
 import { api, h, clear, toast, toastErr, modal, confirmDlg, sortable, state, fmtDate, announce } from './core.js';
 import { avisosHomeCard } from './notifications.js';
 import { renderSystemPanel } from './system.js';
+import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 
 export const PERIODS = { '': 'Todo', today: 'Hoy', week: 'Esta semana', month: 'Este mes', prev_month: 'Mes anterior', year: 'Este año', last30: 'Últimos 30 días', next30: 'Próximos 30 días' };
 const METRICS = { count: 'Número de registros', sum: 'Suma de', avg: 'Media de', min: 'Mínimo de', max: 'Máximo de' };
 const SIZES = { sm: 'Pequeño', md: 'Mediano', lg: 'Ancho (toda la fila)' };
 const TYPES = {
-  kpi: ['📊', 'Total de una aplicación', 'Suma, recuento o media: coste de vehículos, importe de recados… con periodo, filtro y desglose.'],
+  kpi: ['📊', 'Total de una aplicación', 'Recuento, suma o media con periodo, condiciones y desglose: personas por casa, coste de vehículos…'],
+  list: ['📋', 'Lista de registros', 'Los registros que cumplen unas condiciones: personas de una casa, pendientes de aceptar…'],
   due: ['📅', 'Próximos vencimientos', 'ITV, seguros, documentos… según los avisos por fecha.'],
   avisos: ['🔔', 'Avisos', 'Avisos sin leer y traspasos por aceptar.'],
   apps: ['🗂', 'Accesos a las aplicaciones', 'Tarjetas con abiertos, vencidos y míos.'],
@@ -17,8 +19,15 @@ const TYPES = {
   system: ['🖥', 'Sistema', 'Base de datos, memoria, disco y sesiones (solo super admin).'],
 };
 const uid = () => Math.random().toString(36).slice(2, 10);
-const defaults = () => [{ id: uid(), type: 'avisos', size: 'lg' }, ...(state.me.is_superadmin ? [{ id: uid(), type: 'system', size: 'lg' }] : []),
-  { id: uid(), type: 'voice', size: 'lg' }, { id: uid(), type: 'apps', size: 'lg' }];
+/** Inicio por defecto: avisos, los paneles de cada programa al que tiene acceso (Fichas, Pre-ingresos…) y los accesos. */
+const defaults = async () => {
+  let progs = [];
+  try { progs = (await sources()).filter((a) => !a.parent).flatMap((a) => a.home || []).map((w) => ({ ...w, id: uid() })); } catch { /* sin datos */ }
+  return [{ id: uid(), type: 'avisos', size: 'lg' }, ...(state.me.is_superadmin ? [{ id: uid(), type: 'system', size: 'lg' }] : []),
+    ...progs, { id: uid(), type: 'voice', size: 'lg' }, { id: uid(), type: 'apps', size: 'lg' }];
+};
+const metaCache = {};
+const appMeta = async (key) => (metaCache[key] = metaCache[key] || api('/apps/' + key));
 const num = (v, dec) => Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: 'always' });
 
 let sourcesCache = null;
@@ -31,9 +40,10 @@ export async function renderHomeDashboard(content, ctx) {
   const company = state.me.companies.find((c) => c.id === state.companyId);
   let cfg = { widgets: null };
   try { cfg = await api('/apps/_home'); } catch { /* sin empresa */ }
-  let widgets = cfg.widgets || defaults();
-  let editing = false;
   sourcesCache = null;
+  for (const k of Object.keys(metaCache)) delete metaCache[k];
+  let widgets = cfg.widgets || await defaults();
+  let editing = false;
   const grid = h('div.dash-grid');
   const save = async () => {
     try { const r = await api('/apps/_home', { method: 'PUT', body: { widgets } }); widgets = r.widgets; } catch (e) { toastErr(e); }
@@ -43,18 +53,34 @@ export async function renderHomeDashboard(content, ctx) {
   const resetBtn = h('button.btn.ghost', { onclick: async () => {
     if (!(await confirmDlg('¿Volver al inicio por defecto? Se quitan tus paneles.'))) return;
     await api('/apps/_home', { method: 'PUT', body: { reset: true } }).catch(toastErr);
-    widgets = defaults(); draw();
+    widgets = await defaults(); draw();
   } }, 'Restablecer');
+  // super admin: los paneles de una app pasan a ser el inicio por defecto de quien use ese programa
+  const progBtn = h('button.btn.ghost', { title: 'Los paneles de una aplicación pasan a ser el inicio por defecto de quien tenga acceso a ella', onclick: async () => {
+    const keys = [...new Set(widgets.filter((w) => w.app).map((w) => w.app))];
+    const src = (await sources()).filter((a) => keys.includes(a.key) && !a.parent);
+    if (!src.length) return toast('Añade antes algún panel de totales o lista de una aplicación', 'error');
+    const sel = h('select', { id: 'pd-app' }, src.map((a) => h('option', { value: a.key }, `${a.icon || ''} ${a.name}`)));
+    const m = modal({ title: '🏠 Inicio por defecto de un programa', size: 'sm',
+      content: h('div.stack', h('div.field', h('label', { for: 'pd-app' }, 'Aplicación'), sel),
+        h('p.muted.small', 'Quien tenga acceso a esta aplicación y no haya personalizado su inicio verá estos paneles (los de esta aplicación, en este orden). Cada persona los puede cambiar después.')),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
+        try {
+          const r = await api('/apps/_home/app-default', { method: 'PUT', body: { app: sel.value, widgets: widgets.filter((w) => w.app === sel.value) } });
+          m.close(); sourcesCache = null; toast(`Guardado: ${r.widgets.length} panel${r.widgets.length === 1 ? '' : 'es'} por defecto`, 'ok');
+        } catch (e) { toastErr(e); }
+      } }, 'Guardar')] });
+  } }, '🏠 Usar como inicio de un programa');
   clear(content,
     h('div.page-head', h('div.title', h('div', h('h1', `Hola, ${state.me.name.split(' ')[0]}`), h('div.muted', company ? company.name : 'Sin empresa asignada'))),
-      h('div.btn-group', addBtn, resetBtn, editBtn)),
+      h('div.btn-group', addBtn, state.me.is_superadmin ? progBtn : null, resetBtn, editBtn)),
     grid);
   let sorter = null;
 
   function draw() {
     editBtn.textContent = editing ? '✔ Hecho' : '✎ Personalizar inicio';
     editBtn.classList.toggle('primary', editing);
-    addBtn.hidden = !editing; resetBtn.hidden = !editing;
+    addBtn.hidden = !editing; resetBtn.hidden = !editing; progBtn.hidden = !editing;
     grid.classList.toggle('editing', editing);
     if (sorter) { sorter.destroy(); sorter = null; }
     clear(grid, widgets.map(card));
@@ -100,6 +126,7 @@ export async function renderHomeDashboard(content, ctx) {
       case 'note': return clear(body, h('div.card.card-pad.dash-note', w.title ? h('h2', w.title) : null, h('div', { style: { whiteSpace: 'pre-wrap' } }, w.text || '')));
       case 'due': return fillDue(w, body);
       case 'kpi': return fillKpi(w, body);
+      case 'list': return fillList(w, body);
       default: return null;
     }
   }
@@ -141,7 +168,9 @@ export async function renderHomeDashboard(content, ctx) {
       // punto final (aparte, para que no se deforme al estirar la gráfica)
       spark.append(h('i.kpi2-dot', { style: { left: `${pts[pts.length - 1][0]}%`, top: `${(pts[pts.length - 1][1] / 40) * 100}%` } }));
     }
-    const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
+    let condTxt = [];
+    if ((w.conds || []).length) { try { const t = await filterTargets(await appMeta(w.app)); condTxt = w.conds.map((c) => condText(c, t)).filter(Boolean); } catch { /* nada */ } }
+    const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', ...condTxt, w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
       w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? `solo ${(src.open_label || 'abiertos').toLowerCase()}` : ''].filter(Boolean).join(' · ');
     clear(box,
       h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📊')),
@@ -151,7 +180,46 @@ export async function renderHomeDashboard(content, ctx) {
       r.groups.length ? h('div.kpi2-bars', r.groups.map((g) => h('div.kpi2-bar', { title: `${g.label}: ${fmtV(g.value)}` },
         h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label), h('span.kpi2-num', fmtV(g.value))),
         h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max * 100)}%` } }))))) : null,
-      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}` }, `${src.name} →`)));
+      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}`, onclick: () => openWith(w) }, `${src.name} →`)));
+  }
+  /** Abre la aplicación con las condiciones del panel ya aplicadas en el listado. */
+  function openWith(w) {
+    try {
+      const k = `view:${w.app}`; const cur = JSON.parse(sessionStorage.getItem(k) || '{}');
+      sessionStorage.setItem(k, JSON.stringify({ ...cur, adv: w.conds || [], filters: {}, state: w.only_open ? 'open' : '', q: '', page: 1, view: 'list' }));
+    } catch { /* sin almacenamiento */ }
+  }
+
+  async function fillList(w, body) {
+    const src = (await sources()).find((a) => a.key === w.app);
+    if (!src) return clear(body, h('div.card.card-pad.muted', 'Sin acceso a la aplicación de este panel'));
+    const meta = await appMeta(w.app);
+    const qs = condQS(w.conds || [], new URLSearchParams());
+    if (w.only_open) qs.set('state', 'open');
+    qs.set('size', w.limit || 10);
+    if (w.sort) { qs.set('sort', w.sort); qs.set('dir', w.dir || 'desc'); }
+    const r = await api(`/apps/${w.app}/records?${qs}`);
+    const byKey = Object.fromEntries(meta.fields.map((f) => [f.key, f]));
+    const cols = (w.columns && w.columns.length ? w.columns : [meta.app.title_field]).filter((k) => k === '_center' || byKey[k]);
+    const cell = (row, k) => {
+      if (k === '_center') return row.center_code || row.center_name || '';
+      const f = byKey[k]; const v = row.data[k];
+      if (v === '' || v == null) return '';
+      if (f.type === 'date') return fmtDate(v);
+      if (f.type === 'datetime') return `${fmtDate(String(v).slice(0, 10))} ${String(v).slice(11, 16)}`;
+      if (f.type === 'center') { const c = (meta.company_centers || []).find((x) => String(x.id) === String(v)); return c ? c.code || c.name : v; }
+      if (f.type === 'user') { const u = (meta.users || []).find((x) => String(x.id) === String(v)); return u ? u.name : ''; }
+      if (Array.isArray(v)) return v.filter((x) => typeof x !== 'object').join(', ');
+      if (typeof v === 'object') return '';
+      return f.type === 'checkbox' ? (v === true || v === 'true' ? 'Sí' : 'No') : String(v);
+    };
+    const lbl = (k) => (k === '_center' ? 'Centro' : byKey[k].label);
+    clear(body, h('div.card.card-pad.dash-list',
+      h('div.row', { style: { alignItems: 'baseline' } }, h('h2', { style: { flex: 1 } }, `${src.icon || '📋'} ${w.title || src.name}`), h('span.chip', `${r.total}`)),
+      r.rows.length ? h('div.table-wrap', h('table.tbl', h('thead', h('tr', cols.map((k) => h('th', lbl(k))))),
+        h('tbody', r.rows.map((row) => h('tr', { tabindex: 0, style: { cursor: 'pointer' }, onclick: () => { location.hash = `#/app/${w.app}/${row.id}`; },
+          onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/app/${w.app}/${row.id}`; } }, cols.map((k) => h('td', cell(row, k)))))))) : h('p.muted', 'No hay registros que cumplan las condiciones.'),
+      h('div.kpi2-foot', h('span', r.total > r.rows.length ? `${r.rows.length} de ${r.total}` : ''), h('a', { href: '#/app/' + w.app, onclick: () => openWith(w) }, 'Ver todos →'))));
   }
 
   async function fillDue(w, body) {
@@ -167,12 +235,21 @@ export async function renderHomeDashboard(content, ctx) {
   }
 
   async function addWidget() {
+    // paneles sugeridos según los programas a los que tiene acceso (los que trae cada aplicación y uno por centro)
+    let progs = [];
+    try { progs = (await sources()).filter((a) => !a.parent); } catch { /* nada */ }
+    const sugg = progs.map((a) => ({ a, list: (a.home && a.home.length ? a.home : a.has_status ? [{ type: 'kpi', size: 'sm', app: a.key, metric: 'count', only_open: true, group_by: '_center', title: `${a.name}: ${(a.open_label || 'abiertos').toLowerCase()} por centro` }] : []) }))
+      .filter((x) => x.list.length);
+    const addOne = async (w0) => { m.close(); widgets.push({ ...w0, id: uid() }); await save(); draw(); toast(`Añadido: ${w0.title || TYPES[w0.type][1]}`, 'ok'); };
+    const suggBox = sugg.length ? h('div.stack', { style: { gap: '6px', marginTop: '6px' } }, h('h3', { style: { margin: '4px 0' } }, 'Sugeridos para tus programas'),
+      sugg.map(({ a, list }) => h('div', h('div.muted.small', `${a.icon || ''} ${a.name}`), h('div.row', { style: { gap: '6px', flexWrap: 'wrap', marginTop: '4px' } },
+        list.map((w0) => h('button.btn.sm', { onclick: () => addOne(w0) }, `${TYPES[w0.type][0]} ${w0.title || a.name}`)))))) : null;
     const m = modal({ title: '＋ Añadir panel', size: 'sm',
-      content: h('div.stack', { style: { gap: '8px' } }, Object.entries(TYPES).filter(([k]) => k !== 'system' || state.me.is_superadmin).map(([k, [ico, name, desc]]) =>
+      content: h('div.stack', { style: { gap: '8px' } }, suggBox, sugg.length ? h('h3', { style: { margin: '8px 0 0' } }, 'O crea uno a tu medida') : null, Object.entries(TYPES).filter(([k]) => k !== 'system' || state.me.is_superadmin).map(([k, [ico, name, desc]]) =>
         h('button.btn.dash-type', { onclick: async () => {
           m.close();
-          const w = { id: uid(), type: k, size: k === 'kpi' ? 'sm' : k === 'due' || k === 'note' ? 'md' : 'lg' };
-          if (['kpi', 'due', 'note'].includes(k)) { const ok = await editWidget(w, true); if (!ok) return; } else { widgets.push(w); await save(); draw(); }
+          const w = { id: uid(), type: k, size: k === 'kpi' ? 'sm' : ['due', 'note', 'list'].includes(k) ? 'md' : 'lg' };
+          if (['kpi', 'list', 'due', 'note'].includes(k)) { const ok = await editWidget(w, true); if (!ok) return; } else { widgets.push(w); await save(); draw(); }
         } }, h('span.ico', { 'aria-hidden': 'true' }, ico), h('span', h('strong', name), h('br'), h('span.muted.small', desc))))) });
   }
 
@@ -187,44 +264,71 @@ export async function renderHomeDashboard(content, ctx) {
       const app = h('select', { id: 'w-app' }, src.map((a) => h('option', { value: a.key, selected: a.key === w.app }, `${a.icon || ''} ${a.name}`)));
       const metric = h('select', { id: 'w-metric' }, Object.entries(METRICS).map(([k, l]) => h('option', { value: k, selected: (w.metric || 'count') === k }, k === 'count' ? l : `${l}…`)));
       const field = h('select', { id: 'w-field' }); const dateF = h('select', { id: 'w-datef' }); const groupBy = h('select', { id: 'w-group' });
-      const filterF = h('select', { id: 'w-ff' }); const filterBox = h('div');
+      // condiciones (casa, comunidad, edad, datos de un subapartado…); un filtro antiguo pasa a ser una condición
+      const condsBox = h('div'); let conds = null;
+      const initConds = (w.conds && w.conds.length) ? w.conds : w.filter_field ? [{ t: w.filter_field, op: 'eq', v: w.filter_value || '' }] : [];
+      const drawConds = async (first) => {
+        clear(condsBox, h('p.muted.small', 'Cargando campos…'));
+        try { const t = await filterTargets(await appMeta(app.value)); conds = conditionsEditor(t, first ? initConds : [], { title: 'Condiciones', hint: 'Ej.: Casa es Casa Norte · Comunidad autónoma es Cantabria' }); clear(condsBox, conds.el); } catch (e) { clear(condsBox, h('p.muted.small', e.message)); }
+      };
       const period = h('select', { id: 'w-period' }, Object.entries(PERIODS).map(([k, l]) => h('option', { value: k, selected: (w.period || '') === k }, l)));
       const onlyOpen = h('input', { type: 'checkbox', checked: !!w.only_open }); const openLbl = h('label.check', onlyOpen, 'Solo abiertos (sin los cerrados o dados de baja)');
       const unit = h('input', { id: 'w-unit', value: w.unit ?? '', placeholder: 'Ej.: €', maxLength: 10 });
       const color = h('input', { id: 'w-color', type: 'color', value: w.color || '#4f46e5' });
-      let fv = null;
       const sync = (first) => {
         const a = src.find((x) => x.key === app.value) || src[0]; if (!a) return;
         const opt = (list, cur, none) => [none ? h('option', { value: '' }, none) : null, ...list.map((x) => h('option', { value: x.key, selected: x.key === cur }, x.label))];
         clear(field, opt(a.fields.filter((x) => ['number', 'decimal'].includes(x.type)), first ? w.field : field.value));
         clear(dateF, h('option', { value: '_created_at' }, 'Fecha de alta'), opt(a.fields.filter((x) => ['date', 'datetime'].includes(x.type)), first ? w.date_field : dateF.value));
         const grp = a.fields.filter((x) => ['select', 'lookup', 'user', 'center', 'group', 'checkbox'].includes(x.type));
-        clear(groupBy, h('option', { value: '' }, 'Sin desglose'), h('option', { value: '_center', selected: (first ? w.group_by : groupBy.value) === '_center' }, 'Por centro'), opt(grp, first ? w.group_by : groupBy.value).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
-        clear(filterF, opt(grp.concat(a.fields.filter((x) => x.type === 'text')), first ? w.filter_field : filterF.value, 'Sin filtro'));
+        const gcur = first ? w.group_by : groupBy.value;
+        clear(groupBy, h('option', { value: '' }, 'Sin desglose'), h('option', { value: '_center', selected: gcur === '_center' }, 'Por centro'),
+          h('option', { value: '_region', selected: gcur === '_region' }, 'Por comunidad autónoma (del centro)'), opt(grp, gcur).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
+        drawConds(first);
         openLbl.hidden = !a.has_status;
         openLbl.lastChild.textContent = a.open_label ? `Solo ${a.open_label.toLowerCase()}` : 'Solo abiertos (sin los cerrados o dados de baja)';
         field.parentElement && (field.parentElement.hidden = metric.value === 'count');
         if (first && !unit.value && w.unit === undefined) unit.value = '';
-        drawFilter(first);
       };
-      const drawFilter = (first) => {
-        const a = src.find((x) => x.key === app.value) || src[0];
-        const f = a && a.fields.find((x) => x.key === filterF.value);
-        const cur = first ? w.filter_value || '' : (fv ? fv.value : '');
-        fv = !f ? null : f.choices ? h('select', { id: 'w-fv' }, f.choices.map((c) => h('option', { value: c, selected: c === cur }, c)))
-          : f.type === 'checkbox' ? h('select', { id: 'w-fv' }, h('option', { value: 'true', selected: cur === 'true' }, 'Sí'), h('option', { value: 'false', selected: cur === 'false' }, 'No'))
-            : h('input', { id: 'w-fv', value: cur });
-        clear(filterBox, fv ? fld('Igual a', fv) : null);
-      };
-      app.onchange = () => sync(false); metric.onchange = () => sync(false); filterF.onchange = () => drawFilter(false);
+      app.onchange = () => sync(false); metric.onchange = () => sync(false);
       field.onchange = () => { const a = src.find((x) => x.key === app.value); const f = a && a.fields.find((x) => x.key === field.value); if (f && f.type === 'decimal' && !unit.value) unit.value = '€'; };
       extra = [fld('Aplicación', app), fld('Qué calcular', metric), fld('Campo', field),
         h('div.row', { style: { gap: '10px', alignItems: 'flex-end' } }, h('div.grow', fld('Periodo', period)), h('div.grow', fld('Según la fecha', dateF))),
-        fld('Filtrar por', filterF), filterBox, openLbl, fld('Desglose', groupBy, 'Muestra barras con los 10 mayores.'),
+        condsBox, openLbl, fld('Desglose', groupBy, 'Muestra barras con los 10 mayores (30 si el panel es ancho). Ej.: por casa para ver cuántas personas hay en cada una.'),
         h('div.row', { style: { gap: '10px' } }, h('div.grow', fld('Unidad', unit)), fld('Color', color))];
       setTimeout(() => sync(true));
       read = () => ({ app: app.value, metric: metric.value, field: metric.value === 'count' ? '' : field.value, period: period.value, date_field: dateF.value,
-        filter_field: filterF.value, filter_value: fv ? fv.value : '', only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, unit: unit.value, color: color.value });
+        filter_field: '', filter_value: '', conds: conds ? conds.value() : initConds, only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, unit: unit.value, color: color.value });
+    } else if (w.type === 'list') {
+      const src = (await sources()).filter((a) => !a.parent);
+      const app = h('select', { id: 'w-app' }, src.map((a) => h('option', { value: a.key, selected: a.key === w.app }, `${a.icon || ''} ${a.name}`)));
+      const condsBox = h('div'); const colsBox = h('div.cols-pick', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px' } });
+      const sort = h('select', { id: 'w-sort' }); const dir = h('select', { id: 'w-dir' }, h('option', { value: 'desc', selected: w.dir !== 'asc' }, 'De más reciente a más antiguo / de mayor a menor'), h('option', { value: 'asc', selected: w.dir === 'asc' }, 'Al revés'));
+      const limit = h('input', { id: 'w-limit', type: 'number', min: 3, max: 50, value: w.limit || 10 });
+      const onlyOpen = h('input', { type: 'checkbox', checked: w.only_open !== false && (w.only_open || !w.app) }); const openLbl = h('label.check', onlyOpen, 'Solo abiertos');
+      let conds = null; let colChecks = [];
+      const syncL = async (first) => {
+        const a = src.find((x) => x.key === app.value) || src[0]; if (!a) return;
+        openLbl.hidden = !a.has_status; openLbl.lastChild.textContent = `Solo ${(a.open_label || 'abiertos').toLowerCase()}`;
+        clear(condsBox, h('p.muted.small', 'Cargando campos…'));
+        const m = await appMeta(a.key);
+        const t = await filterTargets(m);
+        conds = conditionsEditor(t, first ? (w.conds || []) : [], { title: 'Condiciones', hint: 'Ej.: Casa es Casa Norte · Estado es Voluntario' });
+        clear(condsBox, conds.el);
+        const usable = m.fields.filter((f) => !['password', 'signature', 'image', 'file', 'qr', 'textarea', 'link', 'group'].includes(f.type));
+        const curCols = first && w.columns && w.columns.length ? w.columns : [m.app.title_field].filter(Boolean);
+        colChecks = [['_center', 'Centro'], ...usable.map((f) => [f.key, f.label])].map(([k, l]) => { const cb = h('input', { type: 'checkbox', value: k, checked: curCols.includes(k) }); return [cb, h('label.check.small', cb, l)]; });
+        clear(colsBox, colChecks.map((x) => x[1]));
+        const sortable2 = usable.filter((f) => ['date', 'datetime', 'number', 'decimal', 'text', 'select', 'lookup'].includes(f.type));
+        clear(sort, h('option', { value: 'updated_at', selected: (first ? w.sort : '') === 'updated_at' }, 'Última modificación'), h('option', { value: 'created_at', selected: (first ? w.sort : '') === 'created_at' }, 'Fecha de alta'),
+          sortable2.map((f) => h('option', { value: f.key, selected: (first ? w.sort : '') === f.key }, f.label)));
+      };
+      app.onchange = () => syncL(false);
+      extra = [fld('Aplicación', app), condsBox, openLbl, h('div.field', h('label', 'Columnas (hasta 6)'), colsBox),
+        h('div.row', { style: { gap: '10px', alignItems: 'flex-end' } }, h('div.grow', fld('Ordenar por', sort)), h('div.grow', fld('Orden', dir))), fld('Cuántos mostrar', limit)];
+      setTimeout(() => syncL(true));
+      read = () => ({ app: app.value, conds: conds ? conds.value() : (w.conds || []), only_open: onlyOpen.checked && !openLbl.hidden,
+        columns: colChecks.filter(([cb]) => cb.checked).map(([cb]) => cb.value).slice(0, 6), sort: sort.value, dir: dir.value, limit: Number(limit.value) || 10 });
     } else if (w.type === 'due') {
       const days = h('input', { id: 'w-days', type: 'number', min: 1, max: 365, value: w.days || 30 });
       extra = [fld('Días hacia adelante', days, 'Se basan en los avisos por fecha de cada aplicación (Apps y campos → Avisos automáticos).')];
@@ -241,7 +345,7 @@ export async function renderHomeDashboard(content, ctx) {
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
           const vals = read();
           if (w.type === 'kpi' && vals.metric !== 'count' && !vals.field) return toast('Elige el campo numérico (o «Número de registros»)', 'error');
-          if (w.type === 'kpi' && !vals.app) return toast('Elige la aplicación', 'error');
+          if (['kpi', 'list'].includes(w.type) && !vals.app) return toast('Elige la aplicación', 'error');
           Object.assign(w, vals, { title: title.value.trim(), size: size.value });
           if (isNew) widgets.push(w);
           ok = true; m.close(); await save(); draw();

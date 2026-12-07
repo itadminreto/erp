@@ -504,7 +504,7 @@ router.get('/_due/done', wrap(async (req, res) => {
 }));
 
 // ---------- inicio configurable: paneles de cada usuario (totales, recuentos, vencimientos…) ----------
-const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'due', 'note'];
+const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'list', 'due', 'note'];
 const NUMERIC = ['number', 'decimal'];
 const GROUPABLE = ['select', 'lookup', 'user', 'center', 'group', 'checkbox', 'text'];
 /** Limpia la configuración de un panel (solo claves y valores conocidos). */
@@ -516,7 +516,13 @@ function cleanWidget(w) {
   if (w.type === 'kpi') {
     Object.assign(o, { app: s(w.app, 60), metric: ['count', 'sum', 'avg', 'min', 'max'].includes(w.metric) ? w.metric : 'count', field: s(w.field, 50),
       period: s(w.period, 12), date_field: s(w.date_field, 50), only_open: !!w.only_open, group_by: s(w.group_by, 50),
-      filter_field: s(w.filter_field, 50), filter_value: s(w.filter_value, 200), unit: s(w.unit, 10), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '' });
+      filter_field: s(w.filter_field, 50), filter_value: s(w.filter_value, 200), unit: s(w.unit, 10), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '',
+      conds: cleanConds(w.conds) });
+  }
+  if (w.type === 'list') { // lista de registros: «Personas en la Casa Norte», «Pre-ingresos pendientes»…
+    Object.assign(o, { app: s(w.app, 60), conds: cleanConds(w.conds), only_open: !!w.only_open,
+      columns: (Array.isArray(w.columns) ? w.columns : []).map((k) => s(k, 50)).filter((k) => /^[a-z_][a-z0-9_]*$/.test(k)).slice(0, 6),
+      limit: Math.min(Math.max(Number(w.limit) || 10, 3), 50), sort: s(w.sort, 50), dir: w.dir === 'asc' ? 'asc' : 'desc' });
   }
   if (w.type === 'due') o.days = Math.min(Math.max(Number(w.days) || 30, 1), 365);
   if (w.type === 'note') o.text = s(w.text, 2000);
@@ -537,15 +543,28 @@ router.put('/_home', wrap(async (req, res) => {
 /** Aplicaciones (también subapartados) que el usuario puede ver, con los campos que sirven para los paneles. */
 router.get('/_home/sources', wrap(async (req, res) => {
   const out = [];
-  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, own_perms, status_field, closed_values, open_label FROM apps WHERE active = 1 ORDER BY sort, name')) {
+  for (const a of await all('SELECT id, `key`, name, icon, parent_app_id, own_perms, status_field, closed_values, open_label, home_widgets FROM apps WHERE active = 1 ORDER BY sort, name')) {
     const g = await grantsFor(req.user, req.companyId, permAppId(a));
     if (!g.view.length) continue;
     const parent = a.parent_app_id ? await get('SELECT name FROM apps WHERE id = ?', a.parent_app_id) : null;
     const fields = (await appFields(a.id)).filter((f) => [...NUMERIC, 'date', 'datetime', ...GROUPABLE].includes(f.type))
       .map((f) => ({ key: f.key, label: f.label, type: f.type, choices: f.options.choices || null }));
-    out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, open_label: a.open_label || null, fields });
+    let home = [];
+    try { home = (JSON.parse(a.home_widgets || '[]') || []).map(cleanWidget).filter(Boolean); } catch { /* nada */ }
+    out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, open_label: a.open_label || null, fields,
+      parent: !!a.parent_app_id, home });
   }
   res.json(out);
+}));
+/** El super admin guarda unos paneles como inicio por defecto de quien usa una app (su programa). */
+router.put('/_home/app-default', wrap(async (req, res) => {
+  if (!req.user.is_superadmin) throw httpError(403, 'Solo el super admin');
+  const app = await get('SELECT id, name FROM apps WHERE `key` = ? AND parent_app_id IS NULL', String((req.body || {}).app || ''));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  const widgets = (Array.isArray(req.body.widgets) ? req.body.widgets : []).slice(0, 20).map(cleanWidget).filter(Boolean);
+  await run('UPDATE apps SET home_widgets = ? WHERE id = ?', widgets.length ? JSON.stringify(widgets) : null, app.id);
+  await audit(req, { entity: 'apps', entityId: app.id, action: 'update', appId: app.id, summary: `Inicio por defecto de ${app.name}: ${widgets.length} panel${widgets.length === 1 ? '' : 'es'}` });
+  res.json({ widgets });
 }));
 /** Rango de fechas de un periodo (fechas locales AAAA-MM-DD). */
 function periodRange(period, now = new Date()) {
@@ -587,6 +606,9 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   const jv = (k) => `JSON_VALUE(r.data, '$.${k}')`;
   const f = sqlFilter(g, 'view', req.user, 'r');
   const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql]; const params = [app.id, req.companyId, ...f.params];
+  // condiciones del panel (casa, comunidad, edad, datos de un subapartado…)
+  const cw = await condsWhere(req.user, req.companyId, app, fields, w.conds);
+  where.push(...cw.where); params.push(...cw.params);
   // periodo sobre una fecha del registro (o la de alta)
   const range = periodRange(w.period);
   const df = w.date_field === '_created_at' || !w.date_field ? null : fk(w.date_field, ['date', 'datetime']);
@@ -608,7 +630,7 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   }
   const baseSql = where.join(' AND '); const baseParams = params.slice();
   const valueIn = async (rg) => {
-    const x = await get(`SELECT ${expr} v, COUNT(*) n FROM records r WHERE ${baseSql}${rg ? ` AND ${dateCol} BETWEEN ? AND ?` : ''}`, ...baseParams, ...(rg || []));
+    const x = await get(`SELECT ${expr} v, COUNT(*) n FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${baseSql}${rg ? ` AND ${dateCol} BETWEEN ? AND ?` : ''}`, ...baseParams, ...(rg || []));
     return { v: x.v === null ? 0 : Number(x.v), n: Number(x.n) };
   };
   if (range) { where.push(`${dateCol} BETWEEN ? AND ?`); params.push(...range); }
@@ -624,11 +646,11 @@ router.post('/_home/kpi', wrap(async (req, res) => {
     out.prev_label = PERIOD_PREV_LABEL[w.period];
   }
   // desglose por centro o por un campo (los 10 mayores)
-  const gb = w.group_by === '_center' ? '_center' : fk(w.group_by, GROUPABLE) ? w.group_by : '';
+  const gb = ['_center', '_region'].includes(w.group_by) ? w.group_by : fk(w.group_by, GROUPABLE) ? w.group_by : '';
   if (gb) {
-    const col = gb === '_center' ? 'r.center_id' : jv(gb);
-    const rows = await all(`SELECT ${col} k, ${expr} v FROM records r WHERE ${whereSql} GROUP BY ${col} ORDER BY v DESC LIMIT 10`, ...params);
-    const gf = gb === '_center' ? { type: 'center' } : fk(gb);
+    const col = gb === '_center' ? 'r.center_id' : gb === '_region' ? 'c.region' : jv(gb);
+    const rows = await all(`SELECT ${col} k, ${expr} v FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${whereSql} GROUP BY ${col} ORDER BY v DESC LIMIT ${w.size === 'lg' ? 30 : 10}`, ...params);
+    const gf = gb === '_center' ? { type: 'center' } : gb === '_region' ? { type: 'text' } : fk(gb);
     const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
     const centers = Object.fromEntries((await all('SELECT id, name FROM centers WHERE company_id = ?', req.companyId)).map((c) => [c.id, c]));
     const groups = gf.type === 'group' ? await groupsMap(req.companyId) : {};
@@ -804,6 +826,54 @@ function fieldCond(f, op, v, alias) {
   return exact ? { sql: `${x} = ?`, params: [v] } : { sql: `${x} LIKE ?`, params: [`%${v}%`] };
 }
 
+/** EXISTS sobre los registros de un subapartado que cumplen las condiciones (solo si el usuario puede verlo). */
+async function childExists(user, companyId, parentApp, ck, conds) {
+  const ca = await get('SELECT * FROM apps WHERE `key` = ? AND parent_app_id = ? AND active = 1', ck, parentApp.id);
+  if (!ca) throw httpError(400, 'Subapartado no válido en el filtro');
+  const g = await grantsFor(user, companyId, permAppId(ca));
+  if (!g.view.length) throw httpError(403, `No tienes acceso a ${ca.name}: no puedes filtrar por sus datos`);
+  const cf = await appFields(ca.id);
+  const fv = sqlFilter(g, 'view', user, 'ch');
+  const sub = ['ch.parent_id = r.id', 'ch.app_id = ?', 'ch.deleted_at IS NULL', fv.sql];
+  const sp = [ca.id, ...fv.params];
+  for (const [fk, op, v] of conds) {
+    const f = cf.find((x) => x.key === fk);
+    if (!f || f.type === 'password') throw httpError(400, 'Campo de filtro no válido');
+    const c = fieldCond(f, op, v, 'ch');
+    if (c) { sub.push(c.sql); sp.push(...c.params); }
+  }
+  return { sql: `EXISTS (SELECT 1 FROM records ch WHERE ${sub.join(' AND ')})`, params: sp };
+}
+/** Operador de pantalla → operador del filtro (y su valor): «contiene», «incluye», «tiene valor»… */
+const UI_OP = { like: 'eq', has: 'eq', notlike: 'not' };
+/**
+ * Condiciones guardadas ({ t, op, v }: campo, hija.campo o _region) → SQL sobre «r» (y «c», el centro).
+ * Las usan los paneles del inicio; los listados reciben lo mismo en la URL.
+ */
+async function condsWhere(user, companyId, app, fields, conds) {
+  const where = [], params = [];
+  const childConds = new Map();
+  for (const x of conds || []) {
+    let op = UI_OP[x.op] || x.op, v = String(x.v ?? '');
+    if (x.op === 'empty') v = '1'; else if (x.op === 'filled') { op = 'empty'; v = '0'; }
+    if (x.t === '_region') { if (v) { where.push('c.region = ?'); params.push(v); } continue; }
+    const m = String(x.t).match(/^(?:([a-z][a-z0-9_]*)\.)?([a-z][a-z0-9_]*)$/);
+    if (!m) continue;
+    if (m[1]) { if (!childConds.has(m[1])) childConds.set(m[1], []); childConds.get(m[1]).push([m[2], op, v]); continue; }
+    const f = fields.find((y) => y.key === m[2]);
+    if (!f || f.type === 'password') continue;
+    const c = fieldCond(f, op, v, 'r');
+    if (c) { where.push(c.sql); params.push(...c.params); }
+  }
+  for (const [ck, cs] of childConds) { const c = await childExists(user, companyId, app, ck, cs); where.push(c.sql); params.push(...c.params); }
+  return { where, params };
+}
+/** Condiciones válidas para guardar (paneles, informes). */
+const COND_OPS = ['eq', 'not', 'in', 'like', 'notlike', 'has', 'hasnot', 'from', 'to', 'agemin', 'agemax', 'min', 'max', 'empty', 'filled'];
+const cleanConds = (list) => (Array.isArray(list) ? list : []).slice(0, 12)
+  .map((x) => ({ t: String((x && x.t) || '').slice(0, 120), op: String((x && x.op) || ''), v: String((x && x.v) ?? '').slice(0, 2000) }))
+  .filter((x) => /^(_region|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?)$/.test(x.t) && COND_OPS.includes(x.op));
+
 async function listQuery(req, q, needPerm = null) {
   const where = ['r.app_id = ?'];
   const params = [req.appDef.id];
@@ -890,21 +960,8 @@ async function listQuery(req, q, needPerm = null) {
     for (const v of [].concat(raw)) childConds.get(m[1]).push([m[2], m[3] || 'eq', v]);
   }
   for (const [ck, conds] of childConds) {
-    const ca = await get('SELECT * FROM apps WHERE `key` = ? AND parent_app_id = ? AND active = 1', ck, req.appDef.id);
-    if (!ca) throw httpError(400, 'Subapartado no válido en el filtro');
-    const g = await grantsFor(req.user, req.companyId, permAppId(ca));
-    if (!g.view.length) throw httpError(403, `No tienes acceso a ${ca.name}: no puedes filtrar por sus datos`);
-    const cf = await appFields(ca.id);
-    const fv = sqlFilter(g, 'view', req.user, 'ch');
-    const sub = ['ch.parent_id = r.id', 'ch.app_id = ?', 'ch.deleted_at IS NULL', fv.sql];
-    const sp = [ca.id, ...fv.params];
-    for (const [fk, op, v] of conds) {
-      const f = cf.find((x) => x.key === fk);
-      if (!f || f.type === 'password') throw httpError(400, 'Campo de filtro no válido');
-      const c = fieldCond(f, op, v, 'ch');
-      if (c) { sub.push(c.sql); sp.push(...c.params); }
-    }
-    where.push(`EXISTS (SELECT 1 FROM records ch WHERE ${sub.join(' AND ')})`); params.push(...sp);
+    const c = await childExists(req.user, req.companyId, req.appDef, ck, conds);
+    where.push(c.sql); params.push(...c.params);
   }
   let order = 'r.updated_at DESC';
   const dir = q.dir === 'asc' ? 'ASC' : 'DESC';

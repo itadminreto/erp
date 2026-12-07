@@ -284,6 +284,15 @@ const FICHAS = {
     key: 'fichas', name: 'Fichas', icon: '🪪', color: '#0d9488',
     description: 'Personas del programa de rehabilitación: datos personales y sociales, estancias, incidencias y datos sensibles separados',
     title_field: 'nombre', status_field: 'estado', closed_values: ['Baja'], open_label: 'En programa', closed_label: 'De baja', state_filter: 1,
+    // inicio por defecto de quien tiene acceso a las fichas (cada persona lo puede cambiar)
+    home_widgets: [
+      { id: 'fx_casas', type: 'kpi', size: 'md', title: 'Personas en programa por casa', app: 'fichas', metric: 'count', only_open: true, group_by: 'casa', color: '#0d9488' },
+      { id: 'fx_centros', type: 'kpi', size: 'sm', title: 'Por centro', app: 'fichas', metric: 'count', only_open: true, group_by: '_center', color: '#0d9488' },
+      { id: 'fx_ccaa', type: 'kpi', size: 'sm', title: 'Por comunidad autónoma', app: 'fichas', metric: 'count', only_open: true, group_by: '_region', color: '#0891b2' },
+      { id: 'fx_volunt', type: 'kpi', size: 'sm', title: 'Voluntarios', app: 'fichas', metric: 'count', group_by: 'casa', conds: [{ t: 'estado', op: 'eq', v: 'Voluntario' }], color: '#7c3aed' },
+      { id: 'fx_ingresos', type: 'kpi', size: 'sm', title: 'Ingresos este mes', app: 'fichas', metric: 'count', period: 'month', date_field: 'fecha_ingreso', group_by: '_center', color: '#16a34a' },
+      { id: 'fx_ultimos', type: 'list', size: 'md', title: 'Últimos ingresos', app: 'fichas', only_open: true, columns: ['nombre', 'apellido1', 'casa', 'fecha_ingreso'], sort: 'fecha_ingreso', dir: 'desc', limit: 8 },
+    ],
     transfers: 1, no_company_move: 1, // cambio de centro: lo acepta el centro de destino (y se cierra la estancia con «Traslado»)
     form_layout: layoutTabs([
       ['Datos iniciales', ['estado', 'casa', 'fecha_ingreso', 'hora_ingreso', 'fecha_baja', 'foto', 'obs_iniciales']],
@@ -436,6 +445,9 @@ const PREINGRESOS = {
     key: 'preingresos', name: 'Pre-ingresos', icon: '📝', color: '#f59e0b',
     description: 'Solicitudes de ingreso: datos iniciales, valoración, centro asignado y paso a ficha',
     title_field: 'nombre', status_field: 'estado', closed_values: ['No admitido', 'Ingresado'], open_label: 'Pendientes', closed_label: 'Resueltos', state_filter: 1,
+    home_widgets: [
+      { id: 'pi_pend', type: 'list', size: 'md', title: 'Pre-ingresos pendientes', app: 'preingresos', only_open: true, columns: ['fecha', 'nombre', 'apellido1', 'estado'], sort: 'fecha', dir: 'desc', limit: 8 },
+    ],
     form_layout: layout([
       ['Datos de la persona', ['fecha', 'nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'nacionalidad', ...DOM_KEYS, 'telefono', 'ficha', 'obs_datos']],
       ['Derivación y situación', ['derivacion', 'derivacion_quien', 'estado_civil', 'patologia_dual', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'problema', 'ingresos_anteriores', 'ingresos_anteriores_com', 'obs_situacion']],

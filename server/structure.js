@@ -7,7 +7,7 @@ const { FIELD_TYPES } = require('./fields');
 
 const FORMAT = 'erp-app-structure';
 const KEY_RE = /^[a-z][a-z0-9_]{0,40}$/;
-const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move'];
+const APP_PROPS = ['title_field', 'calendar', 'status_field', 'closed_values', 'owner_field', 'number_start', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move', 'home_widgets'];
 const FIELD_PROPS = ['label', 'type', 'options', 'required', 'unique_value', 'show_in_list', 'width', 'max_length', 'height', 'help'];
 const parse = (s, def) => { try { return s ? JSON.parse(s) : def; } catch { return def; } };
 
@@ -17,7 +17,7 @@ async function exportStructure(appId) {
   if (!a) throw Object.assign(new Error('Aplicación no encontrada'), { status: 404 });
   const one = async (app) => ({
     key: app.key, name: app.name, icon: app.icon, color: app.color, description: app.description || '',
-    ...Object.fromEntries(APP_PROPS.map((k) => [k, ['closed_values', 'voice_fields', 'calendar_fields'].includes(k) ? parse(app[k], null) : app[k]])),
+    ...Object.fromEntries(APP_PROPS.map((k) => [k, ['closed_values', 'voice_fields', 'calendar_fields', 'home_widgets'].includes(k) ? parse(app[k], null) : app[k]])),
     form_layout: parse(app.form_layout, null),
     fields: (await all('SELECT * FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', app.id)).map((f) => ({
       key: f.key, ...Object.fromEntries(FIELD_PROPS.map((k) => [k, k === 'options' ? parse(f.options, {}) : f[k]])),
@@ -101,7 +101,7 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
     const props = {};
     for (const k of APP_PROPS) {
       if (t[k] === undefined || t[k] === null) continue;
-      props[k] = ['closed_values', 'voice_fields', 'calendar_fields'].includes(k) ? JSON.stringify(t[k]) : ['calendar', 'transfers', 'state_filter', 'timeline', 'own_perms', 'audit_reads', 'single_open', 'no_company_move'].includes(k) ? (t[k] ? 1 : 0) : t[k];
+      props[k] = ['closed_values', 'voice_fields', 'calendar_fields', 'home_widgets'].includes(k) ? (t[k] == null ? null : JSON.stringify(t[k])) : ['calendar', 'transfers', 'state_filter', 'timeline', 'own_perms', 'audit_reads', 'single_open', 'no_company_move'].includes(k) ? (t[k] ? 1 : 0) : t[k];
     }
     // el diseño (secciones) se aplica si la app no tiene uno propio con secciones, o si se pide
     const lay = parse(app.form_layout, {});

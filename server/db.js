@@ -543,6 +543,7 @@ async function init() {
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS audit_reads TINYINT(1) NOT NULL DEFAULT 0');
   // subapartado con un solo registro abierto a la vez por registro padre (p. ej. una estancia en curso por persona)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS single_open TINYINT(1) NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS home_widgets LONGTEXT NULL'); // paneles de inicio por defecto de quien usa la app
   // sin «Pasar a otra empresa» (p. ej. Fichas: todo es de una misma entidad)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS no_company_move TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_label VARCHAR(40) NULL');

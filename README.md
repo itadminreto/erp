@@ -235,8 +235,19 @@ Cada usuario pulsa **✎ Personalizar inicio** y añade, configura (⚙), mueve 
 
 - **Total de una aplicación**: número de registros, suma, media, mínimo o máximo de un campo numérico
   (p. ej. *suma del valor de compra de los vehículos*, *suma del importe de los recados*), con periodo (hoy, semana, mes, año…
-  según la fecha de alta o cualquier fecha del registro), filtro por un campo, «solo abiertos» y desglose en barras por centro o por campo.
+  según la fecha de alta o cualquier fecha del registro), condiciones, «solo abiertos» y desglose en barras por centro, comunidad o campo.
 - **Próximos vencimientos**, **Avisos**, **Accesos a las aplicaciones**, **Recogida por voz**, **Nota** y **Sistema** (super admin).
+
+- **Lista de registros**: los registros de una aplicación que cumplen unas condiciones (p. ej. *personas de la Casa Norte*,
+  *pre-ingresos pendientes*), con las columnas, el orden y cuántos mostrar; «Ver todos →» abre el listado ya filtrado.
+
+Los totales y las listas admiten **condiciones** (las mismas que en Filtros e informes: «Casa es…», «Comunidad autónoma es…»,
+edad mínima, datos de un subapartado…) y el desglose puede ser **por comunidad autónoma** del centro.
+
+**Inicio por programa.** Cada aplicación puede traer sus paneles por defecto: quien no ha personalizado su inicio ve los de los
+programas a los que tiene acceso (p. ej. Fichas: personas en programa por casa, por centro y por comunidad, voluntarios,
+ingresos del mes y últimos ingresos; Pre-ingresos: pendientes). En «＋ Añadir panel» salen como **Sugeridos para tus programas**.
+El super admin, en modo personalizar, puede guardar los paneles de una aplicación como **inicio por defecto de ese programa**.
 
 Con periodo, cada total se compara con el **periodo anterior** (▲/▼ %) y muestra una **minigráfica de los últimos 6 periodos**. Los totales solo cuentan lo que ese usuario puede ver (sus centros). Sin personalizar, el inicio es el de siempre; «Restablecer» vuelve a él.
 
@@ -382,6 +393,32 @@ campos, agrupar, apaisado, columnas en blanco y firma) y los **informes guardado
 (p. ej. por grupo de trabajo, una hoja por grupo), campo de fecha y periodo por defecto (hoy, mañana, semana…),
 solo abiertos, tabla o fichas, columnas en blanco para rellenar a mano y firma. Al lanzarlo se elige día/periodo,
 grupo y centro, y se imprime o descarga en PDF. Recados trae **«Parte diario por grupo»** (citas de hoy).
+
+**Condiciones (filtros avanzados).** En **⚲ Filtros** de cada listado y al lanzar cualquier informe se añaden condiciones
+«campo · condición · valor» que se cumplen todas a la vez: *es / no es / es uno de*, *contiene*, *incluye / no incluye*
+(listas de varias opciones), *desde / hasta*, **edad mínima / máxima** (sobre una fecha de nacimiento), *mayor / menor que*,
+*vacío / con valor*. También por la **comunidad autónoma del centro** (se pone en Centros) y por los datos de un **subapartado**
+(p. ej. *Curso clínico › Adicciones incluye Cocaína*), solo si el usuario puede ver ese subapartado. El super admin puede
+**guardar las condiciones en el informe**. Los resúmenes se agrupan además por **edad por tramos**, **comunidad autónoma**,
+listas de varias opciones (cada valor cuenta) y datos de un subapartado (la consulta de datos sensibles queda en la auditoría).
+
+## Programa de fichas (Asociación Reto)
+
+Aplicaciones **Pre-ingresos** y **Fichas** con sus subapartados (Estancias, Incidencias, Autorizados, Curso clínico, Jurídico,
+**Tratamientos** y **Administraciones de medicación**), roles propios (Acogida, Sanitario, Jurídico, Consulta, **Medicación**)
+y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se instala y actualiza solo al arrancar.
+
+- **Datos maestros**: *Casas* (cada una asignada a un centro; el formulario solo ofrece las del centro), *Municipios* del INE
+  por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
+- Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
+- **Estancias**: solo una en curso por persona (para abrir otra hay que dar la baja); la persona puede pasar a **voluntario**
+  en la misma estancia y casa; el estado, la casa y las fechas de la ficha se actualizan solos desde la estancia más reciente.
+- **Traslado entre sedes** como en vehículos: el centro de destino lo acepta; al aceptarlo se cierra la estancia (baja por
+  traslado) y se abre otra en el destino. Las fichas no se pasan a otra empresa.
+- **Tratamientos**: medicamento del vademécum, dosis, pauta y vía; **administraciones**: cuándo, si se administró y quién.
+- El aviso «ya consta en Fichas» del pre-ingreso funciona con el nombre, el Nº y el **DNI escrito de cualquier forma**.
+- Informes incluidos: por centro, por casa, mujeres, 65 años o más, extranjeros y resúmenes por nacionalidad, edad y sexo,
+  centro y estado, comunidad, casa y consumos.
 
 ## Grupos de trabajo por sede
 

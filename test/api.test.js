@@ -2897,4 +2897,26 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(rep.body.config.filters.length, 3); assert.equal(rep.body.config.rows_by, 'child:fichas_clinico.adicciones');
   const fr = (await A('GET', '/apps/fichas/reports')).body.map((r) => r.name);
   for (const nm of ['Resumen por nacionalidad', 'Resumen por consumos', 'Personas de 65 años o más', 'Mujeres en programa']) assert.ok(fr.includes(nm), `falta el informe ${nm}`);
+
+  // inicio por programa: quien ve las fichas recibe sus paneles; los totales admiten condiciones y desglose por comunidad
+  const srcs = (await A('GET', '/apps/_home/sources')).body;
+  const fsrc = srcs.find((x) => x.key === 'fichas');
+  assert.ok(fsrc.home.some((w) => w.type === 'kpi' && w.group_by === 'casa'), 'paneles por defecto de Fichas');
+  assert.ok((await acog.call('GET', '/apps/_home/sources')).body.find((x) => x.key === 'fichas').home.length, 'también para Acogida');
+  const kpi = async (w, who = A) => (await who('POST', '/apps/_home/kpi', { app: 'fichas', metric: 'count', ...w })).body;
+  assert.equal((await kpi({ conds: [{ t: 'fecha_nacimiento', op: 'agemin', v: '65' }, { t: 'nacionalidad', op: 'eq', v: 'Marruecos' }] })).value, 1);
+  assert.equal((await kpi({ conds: [{ t: 'nacionalidad', op: 'eq', v: 'Francia' }] })).value, 0);
+  assert.equal((await kpi({ conds: [{ t: '_region', op: 'eq', v: 'Cantabria' }] })).value, 1);
+  assert.equal((await kpi({ conds: [{ t: 'fichas_clinico.adicciones', op: 'has', v: 'Cocaína' }] })).value, 1);
+  const byRegion = await kpi({ group_by: '_region' });
+  assert.ok(byRegion.groups.some((g) => g.label === 'Cantabria' && g.value === 1), JSON.stringify(byRegion.groups));
+  assert.equal((await A('POST', '/apps/_home/kpi', { app: 'fichas', conds: [{ t: 'fichas_clinico.adicciones', op: 'has', v: 'Cocaína' }] })).status, 200);
+  assert.equal((await acog.call('POST', '/apps/_home/kpi', { app: 'fichas', conds: [{ t: 'fichas_clinico.adicciones', op: 'has', v: 'Cocaína' }] })).status, 403);
+  // panel de lista y paneles guardados como inicio de un programa (solo el super admin)
+  const hw = (await A('PUT', '/apps/_home', { widgets: [{ type: 'list', app: 'fichas', conds: [{ t: 'casa', op: 'eq', v: 'Casa 1' }, { t: 'bad key', op: 'eq', v: 'x' }], columns: ['nombre', 'casa', 'x y'], limit: 500 }] })).body.widgets[0];
+  assert.equal(hw.type, 'list'); assert.equal(hw.conds.length, 1); assert.deepEqual(hw.columns, ['nombre', 'casa']); assert.equal(hw.limit, 50);
+  assert.equal((await acog.call('PUT', '/apps/_home/app-default', { app: 'fichas', widgets: [] })).status, 403);
+  const pd = await A('PUT', '/apps/_home/app-default', { app: 'fichas', widgets: [{ type: 'kpi', app: 'fichas', metric: 'count', group_by: 'casa', title: 'Mi panel' }] });
+  assert.equal(pd.status, 200);
+  assert.equal((await acog.call('GET', '/apps/_home/sources')).body.find((x) => x.key === 'fichas').home[0].title, 'Mi panel');
 });
