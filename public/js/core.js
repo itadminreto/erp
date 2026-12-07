@@ -495,3 +495,14 @@ export function webcamPhoto() {
 }
 export const canUseWebcam = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
   && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+/** Ejemplos de búsqueda según las aplicaciones del usuario (no hablar de matrículas a quien solo ve fichas). */
+export function searchHint() {
+  const keys = new Set((state.apps || []).map((a) => a.key));
+  const parts = ['Nº', 'nombre'];
+  if (keys.has('fichas') || keys.has('preingresos') || keys.has('clientes')) parts.push('DNI');
+  parts.push('teléfono');
+  if (keys.has('vehiculos')) parts.push('matrícula');
+  if (keys.has('clientes') || keys.has('recados')) parts.push('cliente');
+  return parts.join(', ') + '…';
+}

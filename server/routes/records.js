@@ -232,6 +232,11 @@ function buildData(req, input, existing, ctx) {
   // códigos QR: cada registro tiene el suyo (y su código de 6 cifras si el campo está protegido)
   for (const f of req.fields.filter((x) => x.type === 'qr')) data[f.key] = require('../qr').fill(f, data[f.key], regenQr.has(f.key));
   const byKey = Object.fromEntries(req.fields.map((x) => [x.key, x]));
+  // valores automáticos: p. ej. Situación = «Finalizada» en cuanto hay fecha de baja
+  for (const f of req.fields.filter((x) => x.options && x.options.set_if && x.options.set_if.field)) {
+    const src = data[f.options.set_if.field];
+    if (src !== undefined && src !== null && src !== '' && !(Array.isArray(src) && !src.length)) data[f.key] = f.options.set_if.value;
+  }
   for (const f of req.fields) {
     const v = data[f.key];
     if (f.required && condShown(f, { ...(existing || {}), ...data }, byKey) && (v === undefined || v === '' || v === null || (Array.isArray(v) && !v.length))) errors.push(`${f.label}: obligatorio`);
@@ -633,6 +638,15 @@ router.post('/_home/kpi', wrap(async (req, res) => {
 }));
 
 // plantillas de impresión de la app (las diseña el super admin en Apps y campos)
+/** Búsqueda en una lista maestra de un campo de esta app (municipios, vademécum…), mientras se escribe. */
+router.get('/:appKey/lookup/:field', wrap(async (req, res) => {
+  const f = req.fields.find((x) => x.key === req.params.field && x.type === 'lookup' && x.options.list);
+  if (!f) throw httpError(404, 'Campo no encontrado');
+  const { searchValues, hasParent } = require('../catalog');
+  const parent = f.options.depends_on || hasParent(f.options.list) ? String(req.query.parent ?? '') : null;
+  const rows = await searchValues(f.options.list, req.query.q, parent, 40);
+  res.json(rows.map((r) => r.value));
+}));
 router.get('/:appKey/templates', wrap(async (req, res) => {
   const rows = await all('SELECT id, name, config, is_default FROM app_templates WHERE app_id = ? AND deleted_at IS NULL ORDER BY is_default DESC, name', req.appDef.id);
   res.json(rows.map((r) => ({ id: r.id, name: r.name, is_default: !!r.is_default, config: JSON.parse(r.config) })));
@@ -665,10 +679,15 @@ router.get('/:appKey', wrap(async (req, res) => {
     })(),
     company_centers: await companyCenters(req.companyId),
     lookups: await (async () => {
-      const lists = [...new Set(req.fields.filter((f) => f.type === 'lookup' && f.options.list).map((f) => f.options.list))];
+      // las listas largas (municipios, vademécum) no se mandan: se buscan al escribir
+      const { LISTS } = require('../catalog');
+      const lists = [...new Set(req.fields.filter((f) => f.type === 'lookup' && f.options.list && !(LISTS[f.options.list] || {}).large).map((f) => f.options.list))];
       if (!lists.length) return {};
       const rows = await all(`SELECT list_key, value, parent FROM catalog WHERE active = 1 AND list_key IN (${lists.map(() => '?').join(',')}) ORDER BY value`, ...lists);
-      return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l).map((x) => ({ value: x.value, parent: x.parent }))]));
+      // casas: solo las de los centros de esta empresa
+      const cIds = new Set((await companyCenters(req.companyId)).map((c) => String(c.id)));
+      return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l && ((LISTS[l] || {}).parent_kind !== 'center' || cIds.has(String(x.parent))))
+        .map((x) => ({ value: x.value, parent: x.parent }))]));
     })(),
     // «Registro de otra aplicación»: app enlazada de cada campo (y si el usuario puede ver registros suyos)
     link_apps: await (async () => {
@@ -962,7 +981,42 @@ async function storeImages(req, recId, data) {
   return data;
 }
 
+/** ¿El registro está abierto (su estado no es de los «cerrados»)? */
+const isOpenData = (app, data) => !app.status_field || !closedValues(app).includes(String((data || {})[app.status_field] ?? ''));
+/**
+ * Subapartado con «uno abierto a la vez» (p. ej. Estancias: no se puede abrir otra mientras siga una en curso).
+ */
+async function checkSingleOpen(req, parentId, data, exceptId = 0) {
+  if (!req.appDef.single_open || !parentId || !req.appDef.status_field || !isOpenData(req.appDef, data)) return;
+  for (const r of await all('SELECT id, number, data FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL AND id <> ?', req.appDef.id, parentId, exceptId)) {
+    if (isOpenData(req.appDef, JSON.parse(r.data || '{}'))) {
+      const one = req.appDef.name.toLowerCase().replace(/s$/, '');
+      throw httpError(409, `Ya tiene una ${one} abierta (Nº ${r.number}): ciérrala (fecha de baja) antes de abrir otra`);
+    }
+  }
+}
+/**
+ * Campos que pasan al registro padre (p. ej. la casa y las fechas de la estancia a la ficha), solo desde el más reciente.
+ */
+async function syncToParent(req, id, parentId, data) {
+  const fs = req.fields.filter((f) => f.options && f.options.to_parent && /^[a-z][a-z0-9_]*$/.test(f.options.to_parent));
+  if (!parentId || !fs.length) return;
+  const last = await get('SELECT MAX(id) m FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL', req.appDef.id, parentId);
+  if (!last || Number(last.m) !== Number(id)) return;
+  const p = await get('SELECT id, data FROM records WHERE id = ?', parentId);
+  if (!p) return;
+  const pd = JSON.parse(p.data || '{}'); const changes = [];
+  for (const f of fs) {
+    const v = data[f.key] ?? '';
+    if (String(pd[f.options.to_parent] ?? '') !== String(v)) { changes.push({ field: f.options.to_parent, from: pd[f.options.to_parent] ?? '', to: v }); pd[f.options.to_parent] = v; }
+  }
+  if (!changes.length) return;
+  await run('UPDATE records SET data = ?, search_text = NULL, updated_at = UTC_TIMESTAMP(), updated_by = ? WHERE id = ?', JSON.stringify(pd), req.user.id, parentId);
+  await audit(req, { entity: 'record', entityId: parentId, action: 'update', appId: req.appDef.parent_app_id, companyId: req.companyId,
+    summary: `Actualizado desde ${req.appDef.name}`, changes });
+}
 async function insertRecord(req, centerId, data, summaryText, parentId = null) {
+  await checkSingleOpen(req, parentId, data);
   const number = await nextNumber(req.appDef.id, req.companyId);
   const id = Number((await run(`INSERT INTO records (app_id, company_id, number, center_id, parent_id, data, search_text, created_by, updated_by) VALUES (?,?,?,?,?,?,?,?,?)`,
     req.appDef.id, req.companyId, number, centerId, parentId, JSON.stringify(data), searchText(req.fields, data), req.user.id, req.user.id)).lastInsertRowid);
@@ -970,17 +1024,20 @@ async function insertRecord(req, centerId, data, summaryText, parentId = null) {
   await require('../qr').index(id, req.fields, data);
   await audit(req, { entity: 'record', entityId: id, action: 'create', appId: req.appDef.id, companyId: req.companyId,
     summary: `${summaryText} · Nº ${number}`, changes: diff({}, { ...auditView(req, data), _centro: centerId }, pwKeysOf(req)) });
+  await syncToParent(req, id, parentId, data);
   return id;
 }
 async function updateRecord(req, rec, centerId, data, summaryText) {
   const changes = diff({ ...auditView(req, JSON.parse(rec.data)), _centro: rec.center_id }, { ...auditView(req, data), _centro: centerId }, pwKeysOf(req));
   if (!changes.length) return false;
+  await checkSingleOpen(req, rec.parent_id, data, rec.id);
   await run(`UPDATE records SET data = ?, search_text = ?, center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?`,
     JSON.stringify(data), searchText(req.fields, data), centerId, req.user.id, rec.id);
   await storeImages(req, rec.id, data);
   await require('../qr').index(rec.id, req.fields, data);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
     summary: summaryText || `Modificación (${changes.length} campo/s)`, changes });
+  await syncToParent(req, rec.id, rec.parent_id, data);
   return true;
 }
 
@@ -1027,16 +1084,19 @@ async function findParent(req, ref) {
  * Campos «Lista maestra» (marcas, modelos…): el valor tiene que estar en la lista (y en la de su campo padre, p. ej.
  * el modelo dentro de la marca). Los valores antiguos que no estén se respetan mientras no se cambien.
  */
-async function checkLookups(req, data, existing = {}) {
+async function checkLookups(req, data, existing = {}, centerId = null, oldCenterId = centerId) {
   const errs = [];
   for (const f of req.fields.filter((x) => x.type === 'lookup' && x.options.list)) {
     const v = data[f.key];
     if (v === '' || v === null || v === undefined) continue;
     const dep = f.options.depends_on;
-    const parent = dep ? String(data[dep] ?? '') : '';
-    if (existing && existing[f.key] === v && (!dep || existing[dep] === data[dep])) continue;
+    // «_center»: depende del centro del propio registro (p. ej. la casa de una ficha)
+    const parent = dep === '_center' ? String(centerId ?? '') : dep ? String(data[dep] ?? '') : '';
+    const sameParent = !dep || (dep === '_center' ? String(oldCenterId ?? '') === parent : existing[dep] === data[dep]);
+    if (existing && existing[f.key] === v && sameParent) continue;
     const row = await get('SELECT value FROM catalog WHERE list_key = ? AND parent = ? AND value = ? AND active = 1', f.options.list, parent, String(v));
-    if (!row) errs.push(`${f.label}: «${v}» no está en la lista${dep ? ` de ${parent || '(sin ' + dep + ')'}` : ''} (el administrador puede añadirlo en Listas maestras)`);
+    const depName = dep === '_center' ? 'este centro' : parent || `(sin ${(req.fields.find((x) => x.key === dep) || {}).label || dep})`;
+    if (!row) errs.push(`${f.label}: «${v}» no está en la lista${dep ? ` de ${dep === '_center' || (req.fields.find((x) => x.key === dep) || {}).type === 'center' ? (dep === '_center' ? 'este centro' : 'ese centro') : depName}` : ''} (el administrador puede añadirlo en Listas maestras)`);
     else data[f.key] = row.value; // con las mayúsculas de la lista
   }
   if (errs.length) throw httpError(400, errs.join(' · '));
@@ -1188,7 +1248,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   } else await checkCenter(req, centerId, 'create');
   const groups = await companyGroups(req.companyId);
   const data = buildData(req, body.data || {}, {}, { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
-  await checkLookups(req, data, {});
+  await checkLookups(req, data, {}, centerId);
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
   // cliente nuevo: se guarda solo si el usuario ha dicho que sí (y si no existe ya)
@@ -1228,7 +1288,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   if (conflict) return res.status(409).json(conflict);
   const groups = await companyGroups(req.companyId);
   const data = buildData(req, body.data || {}, JSON.parse(rec.data), { users: await activeUsers(), groups, centerId, centers: await companyCenters(req.companyId) });
-  await checkLookups(req, data, JSON.parse(rec.data));
+  await checkLookups(req, data, JSON.parse(rec.data), centerId, rec.center_id);
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
   await tx(async () => {
@@ -1270,6 +1330,7 @@ async function moveTargets(req) {
 router.get('/:appKey/move-targets', wrap(async (req, res) => { res.json(req.parentApp ? [] : await moveTargets(req)); }));
 router.post('/:appKey/records/:id/move-company', wrap(async (req, res) => {
   if (req.parentApp) throw httpError(400, `Se pasa con su ${req.parentApp.name.toLowerCase().replace(/s$/, '')}`);
+  if (req.appDef.no_company_move) throw httpError(400, `${req.appDef.name} no se pasa a otra empresa`);
   const rec = await getRecord(req, req.params.id);
   if (rec.deleted_at) throw httpError(400, 'El registro está en la papelera');
   if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso para modificarlo');
@@ -1349,6 +1410,7 @@ router.post('/:appKey/transfers/:tid/:action(accept|reject|cancel)', wrap(async 
     if (action === 'accept') {
       await run('UPDATE records SET center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', t.to_center, req.user.id, t.record_id);
       await run('UPDATE records SET center_id = ? WHERE parent_id = ?', t.to_center, t.record_id); // y sus subapartados
+      await transferOpenChildren(req, t.record_id, t.from_center, t.to_center);
     }
     const verb = { accept: 'aceptado', reject: 'rechazado', cancel: 'anulado' }[action];
     await audit(req, { entity: 'record', entityId: t.record_id, action: 'transfer', appId: req.appDef.id, companyId: req.companyId,
@@ -1421,7 +1483,7 @@ router.post('/:appKey/bulk', wrap(async (req, res) => {
         if (!can(req.grants, 'edit', req.user, rec)) throw new Error('sin permiso de edición');
         const before = JSON.parse(rec.data);
         const data = buildData(req, { [f.key]: value }, before, { users, groups, centerId: rec.center_id, centers });
-        await checkLookups(req, data, before);
+        await checkLookups(req, data, before, rec.center_id);
         checkGroups(req, data, rec.center_id, groups);
         const did = await tx(() => updateRecord(req, rec, rec.center_id, data, `Cambio en bloque: ${f.label}`));
         if (did) { changed++; await safeRules(req, 'update', await getRecord(req, id), data, before); } else same++;
@@ -1637,6 +1699,38 @@ router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) =>
  * Usa los permisos del usuario en cada app.
  */
 const COPY_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'email', 'phone', 'url', 'select', 'multiselect', 'checkbox', 'docid', 'center', 'color', 'iban', 'lookup', 'user'];
+/**
+ * Al aceptar un traspaso: en los subapartados con «uno abierto a la vez» (p. ej. Estancias) se cierra el abierto y se
+ * abre otro en el centro de destino. Qué se pone lo dicen las opciones de cada campo:
+ * on_transfer_close / on_transfer_open = valor o {hoy}, {ahora}, {destino}, {origen}, {copiar}.
+ */
+async function transferOpenChildren(req, recordId, fromCenter, toCenter) {
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const hm = now.toTimeString().slice(0, 5);
+  const tok = (v, old, f) => (v === '{hoy}' ? day : v === '{ahora}' ? (f.type === 'datetime' ? `${day}T${hm}` : hm) : v === '{destino}' ? toCenter
+    : v === '{origen}' ? fromCenter : v === '{copiar}' ? old[f.key] : v);
+  for (const child of await all('SELECT * FROM apps WHERE parent_app_id = (SELECT app_id FROM records WHERE id = ?) AND single_open = 1 AND active = 1', recordId)) {
+    const C = await asApp(req, child);
+    const rows = await all('SELECT * FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL ORDER BY id DESC', child.id, recordId);
+    const open = rows.find((r) => isOpenData(child, JSON.parse(r.data || '{}')));
+    if (!open) continue;
+    const old = JSON.parse(open.data || '{}');
+    const ctx = { users: await activeUsers(), groups: await companyGroups(req.companyId), centerId: toCenter, centers: await companyCenters(req.companyId) };
+    const closeVals = {}; const openVals = {};
+    for (const f of C.fields) {
+      if (f.options.on_transfer_close !== undefined) closeVals[f.key] = tok(f.options.on_transfer_close, old, f);
+      if (f.options.on_transfer_open !== undefined) openVals[f.key] = tok(f.options.on_transfer_open, old, f);
+    }
+    if (!Object.keys(closeVals).length) continue;
+    const dest = await get('SELECT name FROM centers WHERE id = ?', toCenter);
+    await updateRecord(C, open, toCenter, buildData(C, closeVals, old, ctx), `Traspaso a ${dest ? dest.name : 'otro centro'}: ${child.name.toLowerCase().replace(/s$/, '')} cerrada`);
+    if (Object.keys(openVals).length) {
+      const data = buildData(C, openVals, {}, ctx);
+      await insertRecord(C, toCenter, data, `Traspaso desde otro centro: ${child.name.toLowerCase().replace(/s$/, '')} nueva`, recordId);
+    }
+  }
+}
 async function asApp(req, app) {
   const r = Object.create(req);
   r.appDef = app; r.fields = await appFields(app.id); r.linkInfo = {};
@@ -1996,7 +2090,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             const newCenter = centerId === undefined ? existing.center_id : centerId;
             if (newCenter !== existing.center_id) await checkCenter(req, newCenter, 'edit');
             const data = buildData(req, input, JSON.parse(existing.data), { users, groups, centerId: newCenter, centers: allCenters });
-            await checkLookups(req, data, JSON.parse(existing.data));
+            await checkLookups(req, data, JSON.parse(existing.data), newCenter, existing.center_id);
             await checkLinks(req, data, JSON.parse(existing.data), { byId: false });
             checkGroups(req, data, newCenter, groups);
             await checkUnique(req, data, existing.id);
@@ -2007,7 +2101,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             const p = await findParent(req, parentRef);
             if (!can(req.grants, 'create', req.user, { center_id: p.center_id })) throw new Error('sin permiso en el centro de ' + (p.title || 'ese registro'));
             const data = buildData(req, input, {}, { users, groups, centerId: p.center_id, centers: allCenters });
-            await checkLookups(req, data, {});
+            await checkLookups(req, data, {}, p.center_id);
             await checkLinks(req, data, {}, { byId: false });
             await checkUnique(req, data);
             await insertRecord(req, p.center_id, data, 'Alta por importación', p.id);
@@ -2016,7 +2110,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             const cId = centerId === undefined ? (default_center ? Number(default_center) : null) : centerId;
             await checkCenter(req, cId, 'create');
             const data = buildData(req, input, {}, { users, groups, centerId: cId, centers: allCenters });
-            await checkLookups(req, data, {});
+            await checkLookups(req, data, {}, cId);
             await checkLinks(req, data, {}, { byId: false });
             checkGroups(req, data, cId, groups);
             await checkUnique(req, data);

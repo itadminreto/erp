@@ -7,6 +7,15 @@ import {
 import { enqueue, opKey, conflictDialog, resolvedBody } from './outbox.js';
 import { outputTemplate, fmtField } from './tpl.js';
 
+/** Edad en años cumplidos a partir de una fecha AAAA-MM-DD (null si no hay fecha válida). */
+export function ageOf(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ''));
+  if (!m) return null;
+  const t = new Date(); let a = t.getFullYear() - Number(m[1]);
+  if (t.getMonth() + 1 < Number(m[2]) || (t.getMonth() + 1 === Number(m[2]) && t.getDate() < Number(m[3]))) a--;
+  return a >= 0 && a < 130 ? a : null;
+}
+
 /**
  * Lo que el navegador sabía del registro al abrirlo: para que el servidor detecte si otro lo ha cambiado entretanto.
  * Además, los campos que el usuario no ha tocado se quitan de lo que se envía (así no se pisan los cambios de otro).
@@ -361,7 +370,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (c === '_parent') return r.parent_title || (r.parent_number ? `Nº ${r.parent_number}` : '');
     if (fieldsByKey[c] && fieldsByKey[c].type === 'file') { const v = r.data[c]; return Array.isArray(v) ? v.map((x) => x.name).join(', ') : v && v.count ? `${v.count} documento(s)` : ''; }
     const f = fieldsByKey[c];
-    if (f && f.type === 'date') return fmtDate(r.data[c]);
+    if (f && f.type === 'date') return fmtDate(r.data[c]) + (f.options && f.options.show_age && ageOf(r.data[c]) !== null ? ` (${ageOf(r.data[c])} años)` : '');
     if (f && f.type === 'password') return r.data[c] ? '••••••' : '';
     if (f && f.type === 'signature') return r.data[c] && (r.data[c].signed || r.data[c].img) ? `Firmado ${fmtDateTime(r.data[c].at)}` : '';
     if (f && f.type === 'image') { const n = Array.isArray(r.data[c]) ? r.data[c].length : (r.data[c] && r.data[c].count) || 0; return n ? `${n} imagen${n > 1 ? 'es' : ''}` : ''; }
@@ -1068,7 +1077,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           try { const { value } = await api(`/apps/${key}/records/${r.id}/password/${c}`); span.textContent = value; span.classList.remove('pw-mask'); span.removeAttribute('role'); span.removeAttribute('aria-label'); e.target.replaceWith(h('button.btn.ghost.sm', { title: 'Copiar', onclick: (ev) => { ev.stopPropagation(); copy(value); } }, '📋')); } catch (err) { toastErr(err); }
         } }, '👁'));
       }
-      case 'date': { const d = dueState(r, f); return d ? h('span.due', { class: d, title: d === 'over' ? 'Vencido' : 'Vence pronto' }, d === 'over' ? h('span', { 'aria-hidden': 'true' }, '⚠ ') : '', fmtDate(v), h('span.sr-only', d === 'over' ? ' (vencido)' : ' (vence pronto)')) : fmtDate(v); }
+      case 'date': { if (f.options && f.options.show_age && ageOf(v) !== null) return `${fmtDate(v)} · ${ageOf(v)} años`; const d = dueState(r, f); return d ? h('span.due', { class: d, title: d === 'over' ? 'Vencido' : 'Vence pronto' }, d === 'over' ? h('span', { 'aria-hidden': 'true' }, '⚠ ') : '', fmtDate(v), h('span.sr-only', d === 'over' ? ' (vencido)' : ' (vence pronto)')) : fmtDate(v); }
       case 'datetime': return fmtDateTime(v);
       case 'checkbox': return v ? '✔ Sí' : 'No';
       case 'user': return usersById[v] ? usersById[v].name : `#${v}`;
@@ -1427,7 +1436,16 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       switch (f.type) {
         case 'select': el = h('select', opt((f.options.choices || []).map((c) => [c, c]))); break;
         case 'multiselect': el = h('select', { multiple: true, size: Math.min(8, (f.options.choices || []).length || 3) }, (f.options.choices || []).map((c) => h('option', { value: c }, c))); break;
-        case 'lookup': el = h('select', opt(((meta.lookups || {})[f.options.list] || []).map((x) => [x.value, x.parent ? `${x.value} (${x.parent})` : x.value]))); break;
+        case 'lookup': {
+          const lk = (meta.lookups || {})[f.options.list];
+          if (!lk) { el = h('input', { type: 'text', placeholder: 'Contiene…' }); break; } // lista larga (municipios, vademécum)
+          const depT = f.options.depends_on === '_center' ? 'center' : (fieldsByKey[f.options.depends_on] || {}).type;
+          const pName = (p) => (depT === 'center' ? ((meta.company_centers || []).find((c) => String(c.id) === String(p)) || {}).name || null : p);
+          const seenV = new Set();
+          el = h('select', opt(lk.filter((x) => depT !== 'center' || pName(x.parent)).filter((x) => { const k = `${x.value}|${x.parent}`; if (seenV.has(k)) return false; seenV.add(k); return true; })
+            .map((x) => [x.value, x.parent ? `${x.value} (${pName(x.parent)})` : x.value])));
+          break;
+        }
         case 'user': el = h('select', opt(meta.users.map((u) => [u.id, u.name]))); break;
         case 'group': el = h('select', opt((meta.groups || []).filter((g) => g.active).map((g) => [g.id, groupLabel(g)]))); break;
         case 'center': el = h('select', opt((meta.company_centers || []).filter((c) => !f.options.kind || c.kind === f.options.kind || c.kind === 'ambos').map((c) => [c.id, `${c.code ? c.code + ' · ' : ''}${c.name}`]))); break;
@@ -1669,13 +1687,22 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     };
     fillGroups();
     centerSelect.addEventListener('change', fillGroups);
-    const fillLookup = ({ f, input }) => {
+    /** Valor del que depende una lista maestra: otro campo o el centro del propio registro («_center»). null = no depende. */
+    const lookupParent = (f) => {
       const dep = f.options.depends_on;
-      const parentVal = dep && inputs[dep] ? inputs[dep].value : '';
+      if (!dep) return null;
+      if (dep === '_center') return centerSelect.value || (rec && rec.center_id ? String(rec.center_id) : '');
+      return inputs[dep] ? String(inputs[dep].value ?? '') : '';
+    };
+    const fillLookup = ({ f, input, large }) => {
+      const dep = f.options.depends_on;
+      const depLabel = dep === '_center' ? 'el centro' : fieldsByKey[dep] ? fieldsByKey[dep].label.toLowerCase() : '';
+      if (large) { if (dep && !input.disabled) input.placeholder = lookupParent(f) ? 'Escribe para buscar…' : `Elige antes ${depLabel}`; return; }
+      const parentVal = dep ? lookupParent(f) : '';
       const cur = input.value || input.dataset.current;
       const all = ((meta.lookups || {})[f.options.list] || []).filter((x) => !dep || x.parent.toLowerCase() === String(parentVal).toLowerCase());
       const hit = all.find((x) => x.value.toLowerCase() === String(cur).toLowerCase());
-      clear(input, h('option', { value: '' }, dep && !parentVal ? `— Elige antes ${fieldsByKey[dep] ? fieldsByKey[dep].label.toLowerCase() : ''} —` : '—'),
+      clear(input, h('option', { value: '' }, dep && !parentVal ? `— Elige antes ${depLabel} —` : '—'),
         cur && !hit ? h('option', { value: cur, selected: true }, `${cur} (valor antiguo)`) : null,
         all.map((x) => h('option', { value: x.value, selected: hit && hit.value === x.value }, x.value)));
       input.dataset.current = '';
@@ -1683,7 +1710,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     lookupSelects.forEach(fillLookup);
     for (const ls of lookupSelects) {
       const dep = ls.f.options.depends_on;
-      if (dep && inputs[dep] && inputs[dep].addEventListener) inputs[dep].addEventListener('change', () => { ls.input.value = ''; fillLookup(ls); });
+      const src = dep === '_center' ? centerSelect : inputs[dep];
+      if (dep && src && src.addEventListener) src.addEventListener('change', () => { ls.input.value = ''; fillLookup(ls); });
     }
     // al elegir un grupo sin sede, se pone la sede del grupo
     for (const sel of groupSelects) sel.addEventListener('change', () => {
@@ -1949,14 +1977,30 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
 
     function buildField(f) {
-      const v = rec ? rec.data[f.key] : (f.key in prefill ? prefill[f.key] : (f.type === 'checkbox' ? false : ''));
+      // valor por defecto de los nuevos: {hoy}, {ahora}, {usuario} o un texto fijo (p. ej. «En curso»)
+      const defVal = () => { const d = f.options && f.options.default; if (!d) return f.type === 'checkbox' ? false : '';
+        const now = new Date(); const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        if (d === '{hoy}') return f.type === 'datetime' ? `${day}T${now.toTimeString().slice(0, 5)}` : day;
+        if (d === '{ahora}') return f.type === 'date' ? day : f.type === 'datetime' ? `${day}T${now.toTimeString().slice(0, 5)}` : now.toTimeString().slice(0, 5);
+        if (d === '{usuario}') return f.type === 'user' ? String(state.me.id) : state.me.name;
+        return d; };
+      const v = rec ? rec.data[f.key] : (f.key in prefill ? prefill[f.key] : defVal());
       let input; let extra = null;
       const dis = !editable;
       switch (f.type) {
         case 'textarea': input = h('textarea', { value: v || '', disabled: dis }); break;
         case 'number': input = h('input', { type: 'number', step: '1', value: v ?? '', disabled: dis }); break;
         case 'decimal': input = h('input', { type: 'number', step: 'any', value: v ?? '', disabled: dis }); break;
-        case 'date': input = h('input', { type: 'date', value: v || '', disabled: dis }); break;
+        case 'date': {
+          input = h('input', { type: 'date', value: v || '', disabled: dis });
+          if (f.options && f.options.show_age) { // edad calculada (no se guarda: siempre al día)
+            const ageEl = h('span.chip', { 'aria-live': 'polite' });
+            const upd = () => { const a = ageOf(input.value); ageEl.textContent = a === null ? '' : `${a} años`; ageEl.hidden = a === null; };
+            input.addEventListener('input', upd); input.addEventListener('change', upd); upd();
+            extra = ageEl;
+          }
+          break;
+        }
         case 'datetime': input = h('input', { type: 'datetime-local', value: v || '', disabled: dis }); break;
         case 'email': input = h('input', { type: 'email', value: v || '', disabled: dis }); break;
 
@@ -2074,6 +2118,20 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           break;
         }
         case 'lookup': { // lista maestra; si depende de otro campo (modelo → marca), solo sus valores
+          if (!((meta.lookups || {})[f.options.list])) {
+            // lista larga (municipios, vademécum): se escribe y se eligen las coincidencias que da el servidor
+            const dl = h('datalist', { id: `dl-${f.key}-${Math.random().toString(36).slice(2, 7)}` });
+            input = h('input', { type: 'text', value: v || '', disabled: dis, autocomplete: 'off', list: dl.id, placeholder: 'Escribe para buscar…' });
+            extra = dl;
+            input.addEventListener('input', debounce(async () => {
+              const q = input.value.trim();
+              if (q.length < 2) return;
+              const parent = lookupParent(f);
+              try { const vals = await api(`/apps/${key}/lookup/${f.key}?q=${encodeURIComponent(q)}${parent !== null ? `&parent=${encodeURIComponent(parent)}` : ''}`); clear(dl, vals.map((x) => h('option', { value: x }))); } catch { /* sin sugerencias */ }
+            }, 250));
+            lookupSelects.push({ f, input, large: true });
+            break;
+          }
           input = h('select', { disabled: dis });
           input.dataset.current = v || '';
           lookupSelects.push({ f, input });
@@ -2427,7 +2485,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (rec.can.purge) footer.push(h('button.btn.danger', { onclick: () => purgeRec(rec, () => m.close()) }, 'Eliminar definitivamente'));
     } else if (rec && rec.can.delete) footer.push(h('button.btn.danger', { onclick: () => deleteRec(rec, () => m.close()) }, '🗑️ Papelera'));
     // pasar a otra empresa (p. ej. una línea o un vehículo que cambia de empresa)
-    if (rec && !rec.deleted_at && !isChild && rec.can.edit && (state.me.companies || []).length > 1) {
+    if (rec && !rec.deleted_at && !isChild && !meta.app.no_company_move && rec.can.edit && (state.me.companies || []).length > 1) {
       footer.push(h('button.btn', { title: 'Pasar este registro a otra empresa', onclick: () => moveCompany(rec, () => m.close()) }, '⇆ Otra empresa'));
     }
     if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', onclick: () => printRecord(rec) }, '🖨 Imprimir'),

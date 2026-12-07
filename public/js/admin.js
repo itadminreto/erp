@@ -585,9 +585,12 @@ export async function renderAppsAdmin(root, onChange) {
         help: 'Ctrl+clic para marcar varios. Los campos obligatorios se preguntan siempre.' },
       ...(a.parent_app_id ? [] : [
         { key: 'center_kind', label: 'Centros que usa', type: 'select', value: a.center_kind || '', options: [{ value: '', label: 'Cualquier centro' }, { value: 'coste', label: 'Solo centros de coste (y «trabajo y coste»)' }, { value: 'trabajo', label: 'Solo centros de trabajo (y «trabajo y coste»)' }] },
-        { key: 'transfers', label: 'Traspasos entre centros (los acepta el centro de destino)', type: 'checkbox', value: !!a.transfers }]),
+        { key: 'transfers', label: 'Traspasos entre centros (los acepta el centro de destino)', type: 'checkbox', value: !!a.transfers },
+        { key: 'no_company_move', label: 'Sin «Pasar a otra empresa»', type: 'checkbox', value: !!a.no_company_move, help: 'Para apps de una sola entidad (p. ej. Fichas).' }]),
       ...(a.parent_app_id ? [{ key: 'own_perms', label: 'Permisos propios por rol (no los de la app principal)', type: 'checkbox', value: !!a.own_perms,
         help: 'Para datos que no debe ver todo el que ve la app principal (p. ej. el curso clínico o la situación jurídica). Se asignan en Roles y políticas; quien no tenga acceso no ve la pestaña. Quien tenga este subapartado pero no la app principal solo ve el Nº del registro, nunca el nombre.' }] : []),
+      ...(a.parent_app_id ? [{ key: 'single_open', label: 'Solo uno abierto a la vez por registro (p. ej. una estancia en curso)', type: 'checkbox', value: !!a.single_open,
+        help: 'No deja abrir otro mientras haya uno abierto (según el campo de estado y sus valores cerrados).' }] : []),
       { key: 'audit_reads', label: '🔒 Datos sensibles: registrar cada consulta en la auditoría', type: 'checkbox', value: !!a.audit_reads, help: 'Queda anotado quién abre cada registro y cuándo (además de los cambios, que se registran siempre).' },
       { key: 'state_filter', label: `Mostrar el filtro «${a.open_label || 'Abiertos'} / ${a.closed_label || 'Cerrados'} / Todos» en la lista`, type: 'checkbox', value: a.state_filter !== 0 },
       { key: 'calendar', label: 'Vista calendario (necesita algún campo de fecha)', type: 'checkbox', value: !!a.calendar },
@@ -625,12 +628,15 @@ export async function renderAppsAdmin(root, onChange) {
     const multiple = cb(f && f.options && f.options.multiple);
     const dueAlert = cb(f && f.options && f.options.due_alert);
     const dueLbl = h('label.check', dueAlert, 'Avisar de vencimiento (en rojo si ya pasó, en naranja si faltan 3 días o menos)');
+    const showAge = cb(f && f.options && f.options.show_age);
+    const ageLbl = h('label.check', showAge, 'Mostrar la edad (fecha de nacimiento)');
+    const defInput = h('input', { value: (f && f.options && f.options.default) || '', placeholder: 'p. ej. {hoy}, {ahora}, {usuario} o un texto' });
     const multipleLbl = h('label.check', multiple, 'Permitir varias imágenes (hasta 20)');
     // lista maestra (marcas, modelos…) y, si depende de otro campo, cuál; tipo de centro
-    const appFieldsNow = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => x.type === 'lookup' && (!f || x.key !== f.key));
+    const appFieldsNow = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => ['lookup', 'select', 'center'].includes(x.type) && (!f || x.key !== f.key));
     const listSel = h('select', h('option', { value: '' }, '— Elige la lista —'));
     api('/admin/catalog').then((ls) => ls.forEach((l) => listSel.append(h('option', { value: l.key, selected: f && f.options && f.options.list === l.key }, l.label)))).catch(() => {});
-    const depSel = h('select', h('option', { value: '' }, '— No depende de otro campo —'), appFieldsNow.map((x) => h('option', { value: x.key, selected: f && f.options && f.options.depends_on === x.key }, x.label)));
+    const depSel = h('select', h('option', { value: '' }, '— No depende de otro campo —'), h('option', { value: '_center', selected: f && f.options && f.options.depends_on === '_center' }, 'El centro del registro (p. ej. las casas)'), appFieldsNow.map((x) => h('option', { value: x.key, selected: f && f.options && f.options.depends_on === x.key }, x.label)));
     const lookupBox = h('div.stack', { style: { gap: '8px' } }, h('div.field', h('label', 'Lista maestra'), listSel, h('div.help', 'Se mantiene en Super admin → Listas maestras.')),
       h('div.field', h('label', 'Depende de'), depSel, h('div.help', 'P. ej. el modelo depende de la marca: solo se ofrecen los modelos de la marca elegida.')));
     const kindSel = h('select', [['', 'Cualquier centro'], ['trabajo', 'Centros de trabajo'], ['coste', 'Centros de coste']].map(([v, l]) => h('option', { value: v, selected: ((f && f.options && f.options.kind) || '') === v }, l)));
@@ -699,17 +705,17 @@ export async function renderAppsAdmin(root, onChange) {
       kindBox.hidden = type.value !== 'center';
       choicesField.hidden = !['select', 'multiselect'].includes(type.value);
       multipleLbl.hidden = type.value !== 'image';
-      dueLbl.hidden = type.value !== 'date';
+      dueLbl.hidden = type.value !== 'date'; ageLbl.hidden = type.value !== 'date';
       maxLenField.hidden = !['text', 'textarea', 'email', 'phone', 'url', 'password'].includes(type.value);
     };
     type.onchange = sync; sync();
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
-        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, ifBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help),
-        h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, f ? h('label.check', active, 'Activo') : null)),
+        h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, ifBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help), h('div.field', h('label', 'Valor por defecto (registros nuevos)'), defInput, h('div.help', '{hoy}: la fecha de hoy · {ahora}: fecha y hora · {usuario}: quien lo crea · o un valor fijo')),
+        h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, ageLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-        const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked } : {}),
+        const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked, show_age: showAge.checked } : {}), default: defInput.value,
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
           ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value), suggest_from: [...sugBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
@@ -1469,6 +1475,102 @@ export async function renderFormDesigner(root, appId) {
 // ---------- listas maestras (marcas y modelos de vehículo…) ----------
 export async function renderCatalog(root) {
   const lists = await api('/admin/catalog');
+  const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['casa', '🏠 Casas'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']].filter(([k]) => k === 'vehiculos' || lists.some((l) => l.key === k));
+  let tab = 'vehiculos';
+  try { tab = sessionStorage.getItem('catalogTab') || 'vehiculos'; } catch { /* sin almacenamiento */ }
+  if (!TABS.some(([k]) => k === tab)) tab = 'vehiculos';
+  const body = h('div');
+  const bar = h('div.seg', { role: 'tablist', style: { marginBottom: '12px' } });
+  const draw = () => {
+    clear(bar, TABS.map(([k, l]) => h('button', { type: 'button', role: 'tab', class: k === tab ? 'active' : '', 'aria-selected': String(k === tab),
+      onclick: () => { tab = k; try { sessionStorage.setItem('catalogTab', k); } catch { /* nada */ } draw(); } }, l)));
+    clear(body);
+    if (tab === 'vehiculos') renderPairCatalog(body, lists);
+    else renderSimpleCatalog(body, lists.find((l) => l.key === tab));
+  };
+  clear(root, bar, body);
+  draw();
+}
+
+/** Listas sencillas o largas: casas (por centro), municipios (por provincia) y medicamentos (vademécum). */
+async function renderSimpleCatalog(root, list) {
+  const L = list.key;
+  const info = {
+    casa: 'Casas de acogida de cada centro: son las que se pueden elegir en las fichas, estancias y pre-ingresos de ese centro. Una casa que se cierra se desactiva (los registros la conservan).',
+    municipio: 'Municipios de España por provincia (INE). Se eligen al escribir en los campos de ciudad o municipio.',
+    medicamento: 'Vademécum: medicamentos comercializados en España (AEMPS · CIMA). Se eligen al escribir en los tratamientos, para que no se escriban mal.',
+  }[L] || '';
+  const parentSel = h('select', { 'aria-label': list.parent_kind === 'center' ? 'Centro' : 'Provincia' });
+  const q = h('input', { type: 'search', placeholder: `Buscar ${list.singular}…`, 'aria-label': `Buscar ${list.singular}` });
+  const box = h('div'); const status = h('div.muted.small');
+  const tools = [];
+  if (L === 'medicamento') {
+    const cimaBtn = h('button.btn', { title: 'Descarga del CIMA de la AEMPS los medicamentos comercializados que falten (tarda un par de minutos)' }, '⬇ Actualizar desde la AEMPS');
+    const poll = async () => {
+      try {
+        const j = await api('/admin/catalog/medicamento/cima');
+        cimaBtn.disabled = j.running;
+        status.textContent = j.running ? `Descargando del CIMA… página ${j.page} de ${j.pages || '?'} · ${j.added} nuevos` : j.error ? j.error : j.done_at ? `Última actualización: ${fmtDateTime(j.done_at)} · ${j.added} nuevos` : '';
+        if (j.running) setTimeout(poll, 2500); else if (j.done_at) load();
+      } catch { /* nada */ }
+    };
+    cimaBtn.onclick = async () => { try { await api('/admin/catalog/medicamento/cima', { method: 'POST' }); poll(); } catch (e) { toastErr(e); } };
+    tools.push(cimaBtn); poll();
+  }
+  clear(root, head(`📚 ${list.label}`, info, ...tools),
+    h('section.card.card-pad', h('div.row', { style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+      list.parent_kind ? parentSel : null, h('div.search', { style: { flex: 1, minWidth: '200px' } }, q),
+      h('button.btn.primary.sm', { onclick: add }, `＋ Añadir ${list.singular}`)), status, h('div', { style: { marginTop: '8px' } }, box)));
+  if (list.parent_kind === 'center') {
+    const cs = await api('/admin/centers');
+    const cos = await api('/admin/companies').catch(() => []);
+    const coName = Object.fromEntries((Array.isArray(cos) ? cos : cos.rows || []).map((c) => [c.id, c.name]));
+    const byCo = {};
+    for (const c of cs.filter((x) => !x.deleted_at)) (byCo[c.company_id] ||= []).push(c);
+    clear(parentSel, h('option', { value: '' }, '— Elige el centro —'), Object.entries(byCo).map(([co, list2]) => h('optgroup', { label: coName[co] || `Empresa ${co}` },
+      list2.map((c) => h('option', { value: c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`)))));
+  } else if (list.parent_kind === 'provincia') {
+    const ps = await api('/admin/catalog-provincias');
+    clear(parentSel, h('option', { value: '' }, '— Elige la provincia —'), ps.map((p) => h('option', { value: p.name }, `${p.name} (${p.ccaa})`)));
+  }
+  try { const last = sessionStorage.getItem('catalogParent:' + L); if (last && [...parentSel.options].some((o) => o.value === last)) parentSel.value = last; } catch { /* nada */ }
+  parentSel.onchange = () => { try { sessionStorage.setItem('catalogParent:' + L, parentSel.value); } catch { /* nada */ } load(); };
+  q.oninput = debounce(load, 250);
+  async function load() {
+    if (list.parent_kind && !parentSel.value) { clear(box, h('div.muted', list.parent_kind === 'center' ? 'Elige un centro para ver sus casas.' : 'Elige una provincia (o escribe para buscar en todas).')); if (!q.value.trim()) return; }
+    const params = new URLSearchParams({ q: q.value.trim(), limit: '300' });
+    if (list.parent_kind && parentSel.value) params.set('parent', parentSel.value);
+    let rows;
+    try { rows = await api(`/admin/catalog/${L}?${params}`); } catch (e) { return toastErr(e); }
+    const pLabel = (p) => (list.parent_kind === 'center' ? ([...parentSel.options].find((o) => o.value === String(p)) || {}).textContent || p : p);
+    clear(box, rows.length ? h('div.catalog-list', rows.map((it) => h('div.catalog-row', { style: it.active ? {} : { opacity: 0.55 } },
+      h('span.catalog-pick', h('strong', it.value), !parentSel.value && it.parent ? h('span.muted.small', ` ${pLabel(it.parent)}`) : null, it.active ? null : h('span.chip', { style: { marginLeft: '6px' } }, 'Desactivada')),
+      h('button.btn.sm.ghost', { title: 'Renombrar (también en los registros)', onclick: () => rename(it) }, '✎'),
+      h('button.btn.sm.ghost', { title: it.active ? 'Desactivar: deja de salir en los formularios' : 'Activar', onclick: () => toggle(it) }, it.active ? '⏸' : '▶'),
+      h('button.btn.sm.ghost', { title: 'Eliminar (solo si nadie la usa)', onclick: () => del(it) }, '🗑'))))
+      : h('div.muted', q.value.trim() ? 'Nada coincide' : `Todavía no hay ${list.label.toLowerCase()} aquí`),
+    rows.length >= 300 ? h('div.muted.small', 'Se muestran los 300 primeros: escribe para afinar') : null);
+  }
+  async function add() {
+    if (list.parent_kind && !parentSel.value) return toast(list.parent_kind === 'center' ? 'Elige primero el centro' : 'Elige primero la provincia', 'error');
+    const r = await promptDlg(`Nueva ${list.singular}`, [{ key: 'v', label: list.singular[0].toUpperCase() + list.singular.slice(1), value: q.value.trim() }]);
+    if (!r || !r.v.trim()) return;
+    try { await api(`/admin/catalog/${L}`, { method: 'POST', body: { value: r.v.trim(), parent: parentSel.value } }); toast(`Añadida «${r.v.trim()}»`, 'ok'); load(); } catch (e) { toastErr(e); }
+  }
+  async function rename(it) {
+    const r = await promptDlg('Renombrar', [{ key: 'v', label: 'Nombre', value: it.value }]);
+    if (!r || !r.v.trim() || r.v.trim() === it.value) return;
+    try { const x = await api(`/admin/catalog/item/${it.id}`, { method: 'PUT', body: { value: r.v.trim() } }); toast(`Renombrada (${x.records} registros actualizados)`, 'ok'); load(); } catch (e) { toastErr(e); }
+  }
+  async function toggle(it) { try { await api(`/admin/catalog/item/${it.id}`, { method: 'PUT', body: { active: !it.active } }); load(); } catch (e) { toastErr(e); } }
+  async function del(it) {
+    if (!(await confirmDlg(`¿Eliminar «${it.value}»?`))) return;
+    try { await api(`/admin/catalog/item/${it.id}`, { method: 'DELETE' }); toast('Eliminado', 'ok'); load(); } catch (e) { toastErr(e); }
+  }
+  load();
+}
+
+async function renderPairCatalog(root, lists) {
   const parentList = lists.find((l) => !l.parent) || lists[0];
   const childList = lists.find((l) => l.parent === parentList.key);
   let parents = [], children = [], unknownP = [], unknownC = [], current = null, filter = '';

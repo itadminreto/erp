@@ -416,7 +416,7 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
   if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
@@ -435,6 +435,8 @@ router.put('/apps/:id', wrap(async (req, res) => {
   }
   if ('state_filter' in d) d.state_filter = bool(d.state_filter);
   if ('audit_reads' in d) d.audit_reads = bool(d.audit_reads);
+  if ('no_company_move' in d) d.no_company_move = bool(d.no_company_move);
+  if ('single_open' in d) d.single_open = before.parent_app_id ? bool(d.single_open) : 0;
   if ('own_perms' in d) d.own_perms = before.parent_app_id ? bool(d.own_perms) : 0;
   for (const k of ['open_label', 'closed_label']) if (k in d) d[k] = String(d[k] || '').trim().slice(0, 40) || null;
   if ('center_kind' in d && !['', 'coste', 'trabajo'].includes(d.center_kind)) throw httpError(400, 'Tipo de centro no válido');
@@ -488,14 +490,27 @@ router.post('/structure', wrap(async (req, res) => {
 const catalog = require('../catalog');
 const checkList = (l) => { if (!catalog.LISTS[l]) throw httpError(404, 'Lista no encontrada'); return l; };
 router.get('/catalog', wrap(async (req, res) => res.json(Object.entries(catalog.LISTS).map(([key, d]) => ({ key, ...d })))));
-router.get('/catalog/:list', wrap(async (req, res) => res.json((await catalog.listValues(checkList(req.params.list))).items)));
+router.get('/catalog/:list', wrap(async (req, res) => {
+  const list = checkList(req.params.list);
+  // listas largas o con padre (casas de un centro, municipios de una provincia): búsqueda
+  if (catalog.LISTS[list].large || catalog.LISTS[list].parent_kind) {
+    const parent = req.query.parent !== undefined ? String(req.query.parent) : null;
+    return res.json(await catalog.searchValues(list, req.query.q, parent, req.query.limit || 200, false));
+  }
+  res.json((await catalog.listValues(list)).items);
+}));
+/** Provincias (para elegir la de cada municipio). */
+router.get('/catalog-provincias', wrap(async (req, res) => res.json(require('../templates/municipios.json').provincias)));
 router.get('/catalog/:list/unknown', wrap(async (req, res) => res.json(await catalog.unknownValues(checkList(req.params.list)))));
 router.post('/catalog/:list', wrap(async (req, res) => {
   const list = checkList(req.params.list);
   const value = String((req.body || {}).value || '').trim().slice(0, 150);
-  const parent = catalog.LISTS[list].parent ? String((req.body || {}).parent || '').trim() : '';
+  const L = catalog.LISTS[list];
+  const parent = catalog.hasParent(list) ? String((req.body || {}).parent || '').trim() : '';
   if (!value) throw httpError(400, 'Escribe el valor');
-  if (catalog.LISTS[list].parent && !(await get('SELECT id FROM catalog WHERE list_key = ? AND value = ?', catalog.LISTS[list].parent, parent))) throw httpError(400, 'Elige primero a qué pertenece');
+  if (L.parent && !(await get('SELECT id FROM catalog WHERE list_key = ? AND value = ?', L.parent, parent))) throw httpError(400, 'Elige primero a qué pertenece');
+  if (L.parent_kind === 'center' && !(await get('SELECT id FROM centers WHERE id = ? AND deleted_at IS NULL', Number(parent) || 0))) throw httpError(400, 'Elige el centro');
+  if (L.parent_kind === 'provincia' && !require('../templates/municipios.json').provincias.some((p) => p.name === parent)) throw httpError(400, 'Elige la provincia');
   if (await get('SELECT id FROM catalog WHERE list_key = ? AND parent = ? AND value = ?', list, parent, value)) throw httpError(409, 'Ya está en la lista');
   await catalog.addValues(list, [[value, parent]]);
   await audit(req, { entity: 'catalog', action: 'create', summary: `${catalog.LISTS[list].label}: añadido «${value}»${parent ? ` (${parent})` : ''}` });
@@ -505,6 +520,12 @@ router.post('/catalog/:list', wrap(async (req, res) => {
 router.put('/catalog/item/:id', wrap(async (req, res) => {
   const it = await get('SELECT * FROM catalog WHERE id = ?', Number(req.params.id));
   if (!it) throw httpError(404, 'No encontrado');
+  // activar / desactivar (p. ej. una casa que se cierra: deja de salir en los formularios, los registros la conservan)
+  if ((req.body || {}).active !== undefined && (req.body || {}).value === undefined) {
+    await run('UPDATE catalog SET active = ? WHERE id = ?', req.body.active ? 1 : 0, it.id);
+    await audit(req, { entity: 'catalog', action: 'update', summary: `${catalog.LISTS[it.list_key] ? catalog.LISTS[it.list_key].label : it.list_key}: «${it.value}» ${req.body.active ? 'activado' : 'desactivado'}` });
+    return res.json({ ok: true });
+  }
   const value = String((req.body || {}).value || '').trim().slice(0, 150);
   if (!value) throw httpError(400, 'Escribe el valor');
   const dup = await get('SELECT id FROM catalog WHERE list_key = ? AND parent = ? AND value = ? AND id <> ?', it.list_key, it.parent, value, it.id);
@@ -512,7 +533,7 @@ router.put('/catalog/item/:id', wrap(async (req, res) => {
   const n = await tx(async () => {
     await run('UPDATE catalog SET value = ? WHERE id = ?', value, it.id);
     for (const c of catalog.childOf(it.list_key)) await run('UPDATE catalog SET parent = ? WHERE list_key = ? AND parent = ?', value, c, it.value);
-    return catalog.replaceInRecords(it.list_key, it.value, value, catalog.LISTS[it.list_key].parent ? it.parent : null);
+    return catalog.replaceInRecords(it.list_key, it.value, value, catalog.hasParent(it.list_key) ? it.parent : null);
   });
   await audit(req, { entity: 'catalog', action: 'update', summary: `${catalog.LISTS[it.list_key].label}: «${it.value}» → «${value}» (${n} registros)` });
   res.json({ ok: true, records: n });
@@ -545,6 +566,34 @@ router.delete('/catalog/item/:id', wrap(async (req, res) => {
   for (const c of catalog.childOf(it.list_key)) await run('DELETE FROM catalog WHERE list_key = ? AND parent = ?', c, it.value);
   await audit(req, { entity: 'catalog', action: 'delete', summary: `${catalog.LISTS[it.list_key].label}: eliminado «${it.value}»` });
   res.json({ ok: true });
+}));
+/** Vademécum: descarga los medicamentos comercializados del CIMA (AEMPS) en segundo plano. */
+const cimaJob = { running: false, added: 0, page: 0, pages: 0, error: '', done_at: null };
+router.get('/catalog/medicamento/cima', wrap(async (req, res) => res.json(cimaJob)));
+router.post('/catalog/medicamento/cima', wrap(async (req, res) => {
+  if (cimaJob.running) return res.status(202).json(cimaJob);
+  Object.assign(cimaJob, { running: true, added: 0, page: 0, pages: 0, error: '', done_at: null });
+  (async () => {
+    try {
+      for (let page = 1; ; page++) {
+        let d = null;
+        for (let i = 0; i < 4 && !d; i++) {
+          try {
+            const r = await fetch(`https://cima.aemps.es/cima/rest/medicamentos?comerc=1&pagina=${page}`, { signal: AbortSignal.timeout(60000) });
+            if (!r.ok) throw new Error(`CIMA respondió ${r.status}`);
+            d = await r.json();
+          } catch (e) { if (i === 3) throw e; await new Promise((ok) => setTimeout(ok, 3000 * (i + 1))); }
+        }
+        const names = (Array.isArray(d.resultados) ? d.resultados : []).map((m) => String(m.nombre || '').replace(/\s+/g, ' ').trim()).filter((n) => n && n.length <= 150);
+        cimaJob.added += await catalog.bulkAdd('medicamento', names.map((n) => [n, '']));
+        cimaJob.page = page; cimaJob.pages = Math.ceil((Number(d.totalFilas) || 0) / (Number(d.tamanioPagina) || 200));
+        if (page >= cimaJob.pages) break;
+      }
+      await audit(req, { entity: 'catalog', action: 'import', summary: `Vademécum actualizado desde el CIMA (AEMPS): ${cimaJob.added} medicamentos nuevos` });
+    } catch (e) { cimaJob.error = `No se pudo descargar del CIMA: ${e.message}`; }
+    cimaJob.running = false; cimaJob.done_at = new Date().toISOString();
+  })();
+  res.status(202).json(cimaJob);
 }));
 /** Importar pares «Marca;Modelo» (CSV pegado o fichero). */
 router.post('/catalog/:list/import', wrap(async (req, res) => {
@@ -875,14 +924,16 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from', 'show_age', 'default'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
     if ('multiple' in b) o.multiple = bool(b.multiple) === 1;
     if ('due_alert' in b) o.due_alert = bool(b.due_alert) === 1;
     if ('list' in b) { if (b.list && !require('../catalog').LISTS[b.list]) throw httpError(400, 'Lista maestra no válida'); o.list = b.list || undefined; }
-    if ('depends_on' in b) o.depends_on = KEY_RE.test(String(b.depends_on || '')) ? b.depends_on : undefined;
+    if ('depends_on' in b) o.depends_on = KEY_RE.test(String(b.depends_on || '')) || b.depends_on === '_center' ? b.depends_on : undefined; // «_center»: el centro del registro
+    if ('show_age' in b) o.show_age = bool(b.show_age) === 1 || undefined; // fecha de nacimiento: muestra la edad
+    if ('default' in b) o.default = String(b.default ?? '').trim().slice(0, 100) || undefined; // valor de los nuevos ({hoy}, {ahora}, {usuario}…)
     if ('kind' in b) o.kind = ['trabajo', 'coste'].includes(b.kind) ? b.kind : undefined;
     // «Registro de otra aplicación»: app enlazada y campos suyos que se muestran (sin copiarlos)
     if ('link_app' in b) o.app = KEY_RE.test(String(b.link_app || '')) ? b.link_app : undefined;

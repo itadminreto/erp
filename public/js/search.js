@@ -1,11 +1,11 @@
 // Búsqueda global (Ctrl+K o «/»): busca a la vez en todas las aplicaciones y empresas a las que tienes acceso.
-import { api, h, clear, modal, debounce, fmtDateTime, state } from './core.js';
+import { api, h, clear, modal, debounce, fmtDateTime, state, searchHint } from './core.js';
 
 let open = false;
 export function openSearch(initial = '') {
   if (open) return;
   open = true;
-  const inp = h('input.gs-input', { type: 'search', placeholder: 'Nº, matrícula, teléfono, cliente, dirección…', 'aria-label': 'Buscar en todas las aplicaciones', autocomplete: 'off', value: initial,
+  const inp = h('input.gs-input', { type: 'search', placeholder: searchHint(), 'aria-label': 'Buscar en todas las aplicaciones', autocomplete: 'off', value: initial,
     role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'gs-list', 'aria-autocomplete': 'list' });
   const list = h('div.gs-list', { id: 'gs-list', role: 'listbox', 'aria-label': 'Resultados' });
   const status = h('div.muted.small.gs-status', { role: 'status' });

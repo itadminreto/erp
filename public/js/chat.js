@@ -1,7 +1,7 @@
 // Comunicaciones: chat interno. Conversaciones directas y grupos; con quién se puede hablar lo decide
 // cada rol (Roles y políticas → Comunicaciones). Los mensajes llegan al momento (o, sin conexión en tiempo real,
 // cada pocos segundos). Admite adjuntos (fotos, PDF…) y enlaces a registros escribiendo «#app/número».
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, state, announce, debounce, imageViewer, prepareImage } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, state, announce, debounce, imageViewer, prepareImage, searchHint } from './core.js';
 
 const MAX_FILES = 5, MAX_FILE = 15 * 1024 * 1024;
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -53,7 +53,7 @@ function attachments(files) {
 function pickRecord() {
   return new Promise((resolve) => {
     let done = null;
-    const q = h('input', { type: 'search', placeholder: 'Nº, matrícula, cliente…', 'aria-label': 'Buscar registro' });
+    const q = h('input', { type: 'search', placeholder: searchHint(), 'aria-label': 'Buscar registro' });
     const box = h('div.chat-pick', { role: 'list' });
     const run = debounce(async () => {
       const t = q.value.trim();

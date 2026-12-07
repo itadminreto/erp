@@ -7,7 +7,16 @@ const { all, get, run } = require('./db');
 const LISTS = {
   vehiculo_marca: { label: 'Marcas de vehículo', singular: 'marca' },
   vehiculo_modelo: { label: 'Modelos de vehículo', singular: 'modelo', parent: 'vehiculo_marca' },
+  // casas de acogida: cada una pertenece a un centro (parent = id del centro)
+  casa: { label: 'Casas', singular: 'casa', parent_kind: 'center' },
+  // listas largas: en el formulario se buscan al escribir (no se cargan enteras)
+  municipio: { label: 'Municipios', singular: 'municipio', parent_kind: 'provincia', large: true },
+  medicamento: { label: 'Medicamentos (vademécum)', singular: 'medicamento', large: true },
 };
+/** ¿La lista cuelga de otra cosa (lista padre, centro o provincia)? */
+const hasParent = (list) => !!(LISTS[list] && (LISTS[list].parent || LISTS[list].parent_kind));
+/** Condición SQL del «padre» de un campo: otro campo del registro o el centro del propio registro. */
+const parentExpr = (dep) => (dep === '_center' ? 'CAST(center_id AS CHAR)' : `JSON_VALUE(data, '$.${dep}')`);
 const childOf = (list) => Object.keys(LISTS).filter((k) => LISTS[k].parent === list);
 
 /** Campos (de cualquier app) que usan la lista: { app_id, key, depends_on }. */
@@ -22,7 +31,7 @@ async function listValues(list) {
   const items = await all('SELECT id, value, parent, active FROM catalog WHERE list_key = ? ORDER BY parent, value', list);
   const uses = {};
   for (const f of await fieldsUsing(list)) {
-    const rows = await all(`SELECT JSON_VALUE(data, '$.${f.key}') v, ${f.depends_on ? `JSON_VALUE(data, '$.${f.depends_on}')` : "''"} p, COUNT(*) n
+    const rows = await all(`SELECT JSON_VALUE(data, '$.${f.key}') v, ${f.depends_on ? parentExpr(f.depends_on) : "''"} p, COUNT(*) n
       FROM records WHERE app_id = ? AND deleted_at IS NULL AND COALESCE(JSON_VALUE(data, '$.${f.key}'), '') <> '' GROUP BY v, p`, f.app_id);
     for (const r of rows) { const k = `${String(r.p || '').toLowerCase()}|${String(r.v).toLowerCase()}`; uses[k] = (uses[k] || 0) + Number(r.n); }
   }
@@ -45,7 +54,7 @@ async function unknownValues(list) {
   const fields = await fieldsUsing(list);
   for (const u of out) {
     for (const f of fields) {
-      const r = await get(`SELECT JSON_VALUE(data, '$.${f.key}') v ${f.depends_on ? `, JSON_VALUE(data, '$.${f.depends_on}') p` : ''} FROM records
+      const r = await get(`SELECT JSON_VALUE(data, '$.${f.key}') v ${f.depends_on ? `, ${parentExpr(f.depends_on)} p` : ''} FROM records
         WHERE app_id = ? AND LOWER(JSON_VALUE(data, '$.${f.key}')) = ? LIMIT 1`, f.app_id, u.value);
       if (r) { u.value = r.v; if (r.p) u.parent = r.p; break; }
     }
@@ -64,7 +73,7 @@ async function replaceInRecords(list, from, to, parent = '') {
   let n = 0;
   for (const f of await fieldsUsing(list)) {
     const r = await run(`UPDATE records SET search_text = NULL, data = JSON_SET(data, '$.${f.key}', ?) WHERE app_id = ? AND JSON_VALUE(data, '$.${f.key}') = ?
-      ${f.depends_on && parent !== null ? `AND COALESCE(JSON_VALUE(data, '$.${f.depends_on}'), '') = ?` : ''}`, to, f.app_id, from, ...(f.depends_on && parent !== null ? [parent] : []));
+      ${f.depends_on && parent !== null ? `AND COALESCE(${parentExpr(f.depends_on)}, '') = ?` : ''}`, to, f.app_id, from, ...(f.depends_on && parent !== null ? [parent] : []));
     n += Number(r.changes || 0);
   }
   return n;
@@ -120,14 +129,14 @@ function suggestFor(value, candidates, alias = {}) {
 
 /** Unifica `from` en `to` (registros y lista). Devuelve los registros cambiados. */
 async function mergeValues(list, from, to, parent = '') {
-  const hasParent = !!LISTS[list].parent;
-  const target = await get('SELECT * FROM catalog WHERE list_key = ? AND parent = ? AND value = ?', list, hasParent ? parent : '', to);
+  const withParent = hasParent(list);
+  const target = await get('SELECT * FROM catalog WHERE list_key = ? AND parent = ? AND value = ?', list, withParent ? parent : '', to);
   if (!target) throw Object.assign(new Error(`«${to}» no está en la lista`), { status: 400 });
   let total = 0;
   for (const variant of new Set([from, String(from).toUpperCase(), String(from).toLowerCase()])) {
-    total += await replaceInRecords(list, variant, target.value, hasParent ? parent : null);
+    total += await replaceInRecords(list, variant, target.value, withParent ? parent : null);
   }
-  const old = await get('SELECT * FROM catalog WHERE list_key = ? AND parent = ? AND value = ? AND id <> ?', list, hasParent ? parent : '', from, target.id);
+  const old = await get('SELECT * FROM catalog WHERE list_key = ? AND parent = ? AND value = ? AND id <> ?', list, withParent ? parent : '', from, target.id);
   if (old) {
     for (const c of childOf(list)) {
       for (const m of await all('SELECT * FROM catalog WHERE list_key = ? AND parent = ?', c, old.value)) {
@@ -140,4 +149,28 @@ async function mergeValues(list, from, to, parent = '') {
   return total;
 }
 
-module.exports = { LISTS, childOf, fieldsUsing, listValues, unknownValues, replaceInRecords, addValues, suggestFor, mergeValues, plain };
+/** Inserta muchos valores de golpe (municipios, vademécum): [[valor, padre], …]. Devuelve cuántos son nuevos. */
+async function bulkAdd(list, pairs) {
+  let n = 0;
+  for (let i = 0; i < pairs.length; i += 500) {
+    const chunk = pairs.slice(i, i + 500).map(([v, p = '']) => [String(v || '').trim().slice(0, 150), String(p || '').trim().slice(0, 150)]).filter(([v]) => v);
+    if (!chunk.length) continue;
+    const r = await run(`INSERT IGNORE INTO catalog (list_key, value, parent) VALUES ${chunk.map(() => '(?,?,?)').join(',')}`, ...chunk.flatMap(([v, p]) => [list, v, p]));
+    n += Number(r.changes || 0);
+  }
+  return n;
+}
+
+/** Búsqueda en una lista (las largas no se mandan enteras): primero los que empiezan por el texto. */
+async function searchValues(list, q, parent = null, limit = 30, activeOnly = true) {
+  const t = String(q || '').trim().slice(0, 80);
+  const where = ['list_key = ?']; const params = [list];
+  if (activeOnly) where.push('active = 1');
+  if (parent !== null && parent !== undefined) { where.push('parent = ?'); params.push(String(parent)); }
+  const words = t.split(/\s+/).filter(Boolean).slice(0, 5);
+  for (const w of words) { where.push('value LIKE ?'); params.push(`%${w.replace(/[%_\\]/g, '\\$&')}%`); }
+  return all(`SELECT id, value, parent, active FROM catalog WHERE ${where.join(' AND ')}
+    ORDER BY (value LIKE ?) DESC, value LIMIT ${Math.min(Math.max(Number(limit) || 30, 1), 500)}`, ...params, `${t.replace(/[%_\\]/g, '\\$&')}%`);
+}
+
+module.exports = { LISTS, hasParent, parentExpr, bulkAdd, searchValues, childOf, fieldsUsing, listValues, unknownValues, replaceInRecords, addValues, suggestFor, mergeValues, plain };

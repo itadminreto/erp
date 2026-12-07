@@ -6,6 +6,7 @@
 // SITUACION JURIDICA y CURSO CLINICO). Se instala con importStructure() y installFichas().
 
 const { COUNTRIES } = require('../validators');
+const PROVINCIAS = require('./municipios.json').provincias.map((p) => p.name);
 
 const f = (key, label, type, width = 'md', extra = {}) => ({ key, label, type, width, show_in_list: 0, required: 0, unique_value: 0, height: 1, options: {}, ...extra });
 const sel = (choices, more = {}) => ({ options: { choices, ...more } });
@@ -20,20 +21,37 @@ const SI_NO = ['Sí', 'No'];
 const SI_NO_DESC = ['Sí', 'No', 'Desconoce'];
 const ESTADO_CIVIL = ['Soltero/a', 'Casado/a', 'Pareja de hecho', 'Separado/a', 'Divorciado/a', 'Viudo/a'];
 const PAISES = [...new Set(['España', ...Object.values(COUNTRIES).sort((a, b) => a.localeCompare(b, 'es')), 'Otro'])];
+const PARENTESCO = ['Padre', 'Madre', 'Hijo/a', 'Hermano/a', 'Pareja', 'Cónyuge', 'Abuelo/a', 'Tío/a', 'Primo/a', 'Sobrino/a', 'Amigo/a', 'Profesional / trabajador social', 'Otro'];
+const EXTRANJERO = PAISES.filter((p) => p !== 'España');
+/** Domicilio desglosado (calle, piso, CP, provincia y municipio de la lista del INE). */
+const domicilio = () => [
+  f('domicilio', 'Calle / plaza y número', 'text', 'lg'),
+  f('dom_piso', 'Piso / puerta', 'text', 'xs'),
+  f('dom_cp', 'C.P.', 'text', 'xs'),
+  f('dom_provincia', 'Provincia', 'select', 'sm', sel(PROVINCIAS)),
+  f('dom_municipio', 'Municipio', 'lookup', 'md', { options: { list: 'municipio', depends_on: 'dom_provincia' } }),
+];
+const DOM_KEYS = ['domicilio', 'dom_piso', 'dom_cp', 'dom_provincia', 'dom_municipio'];
+/** Persona de contacto con su parentesco y teléfono. */
+const contacto = () => [
+  f('contacto', 'Persona de contacto', 'text', 'md'),
+  f('contacto_parentesco', 'Parentesco / relación', 'select', 'sm', sel(PARENTESCO)),
+  f('contacto_telefono', 'Teléfono de contacto', 'phone', 'sm'),
+];
 const DOCUMENTOS = ['DNI / NIE / Pasaporte', 'Tarjeta sanitaria', 'Informe médico', 'Informe social', 'Empadronamiento', 'Documentos judiciales', 'Permiso de residencia', 'Otros'];
 
 // ---------------------------------------------------------------- PRE-INGRESOS
 // Las claves coinciden con las de la ficha: al dar ingreso se copian (y si la persona ya tiene ficha, se actualiza).
 const preFields = [
-  f('fecha', 'Fecha', 'date', 'sm', { required: 1, show_in_list: 1 }),
+  f('fecha', 'Fecha', 'date', 'sm', { required: 1, show_in_list: 1, options: { default: '{hoy}' } }),
   f('nombre', 'Nombre', 'text', 'md', { required: 1, show_in_list: 1 }),
   f('apellido1', 'Primer apellido', 'text', 'md', { required: 1, show_in_list: 1 }),
   f('apellido2', 'Segundo apellido', 'text', 'md'),
   f('dni', 'DNI / NIE / Pasaporte', 'docid', 'sm', { ...list, help: 'No obligatorio: muchas personas llegan sin documentación' }),
-  f('fecha_nacimiento', 'Fecha de nacimiento', 'date', 'sm'),
-  f('nacionalidad', 'Nacionalidad', 'text', 'sm'),
-  f('domicilio', 'Domicilio', 'text', 'lg'),
-  f('telefono', 'Teléfono', 'text', 'sm', list),
+  f('fecha_nacimiento', 'Fecha de nacimiento', 'date', 'sm', { options: { show_age: true } }),
+  f('nacionalidad', 'Nacionalidad', 'select', 'sm', sel(PAISES)),
+  ...domicilio(),
+  f('telefono', 'Teléfono', 'phone', 'sm', list),
   f('ficha', 'Ficha de la persona', 'link', 'md', { help: 'Se rellena sola al dar ingreso. Si al escribir el nombre o el DNI ya existe una ficha, se avisa.',
     options: { app: 'fichas', show: ['apellido1', 'apellido2', 'dni', 'estado'], suggest_from: ['dni', 'nombre', 'apellido1'] } }),
   obs('obs_datos'),
@@ -42,7 +60,7 @@ const preFields = [
   f('derivacion_quien', 'Profesional y/o institución que deriva', 'text', 'lg', si('derivacion', ['Sí'])),
   f('estado_civil', 'Estado civil', 'select', 'sm', { ...sel(ESTADO_CIVIL), help: 'Se pasa a la ficha al dar ingreso (y la actualiza si ya existía)' }),
   f('patologia_dual', 'Patología dual', 'select', 'sm', sel(SI_NO)),
-  f('contacto', 'Persona de contacto y teléfono', 'text', 'lg'),
+  ...contacto(),
   f('problema', 'Problema que motiva la intervención', 'textarea', 'full', { height: 3 }),
   f('ingresos_anteriores', 'Ingresos anteriores en Reto', 'select', 'sm', sel(SI_NO)),
   f('ingresos_anteriores_com', 'Comentario sobre ingresos anteriores', 'text', 'lg', si('ingresos_anteriores', ['Sí'])),
@@ -57,7 +75,7 @@ const preFields = [
     colors: { Pendiente: '#f59e0b', Aprobado: '#0ea5e9', 'No admitido': '#94a3b8', Ingresado: '#10b981' } } }),
   f('valoracion', 'Valoración (historial de ingresos, motivo de la decisión)', 'textarea', 'full', { height: 2 }),
   f('centro', 'Centro asignado', 'center', 'md', { ...list, help: 'Puede ser de otra comunidad: la ficha se crea en ese centro' }),
-  f('casa', 'Casa', 'text', 'sm'),
+  f('casa', 'Casa', 'lookup', 'sm', { options: { list: 'casa', depends_on: 'centro' } }),
   f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', list),
   f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm' }),
   obs('obs_valoracion'),
@@ -71,9 +89,9 @@ const SITUACION_ECONOMICA = ['Sin ingresos', 'Trabajador en activo', 'Trabajador
 
 const fichaFields = [
   // Datos iniciales (los de la estancia actual; el historial completo está en «Estancias»)
-  f('estado', 'Estado', 'select', 'sm', { ...list, options: { choices: ['En programa', 'Voluntario', 'Baja'],
-    colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' } } }),
-  f('casa', 'Casa', 'text', 'sm', list),
+  f('estado', 'Estado', 'select', 'sm', { ...list, help: 'Se actualiza solo desde la estancia más reciente', options: { choices: ['En programa', 'Voluntario', 'Baja'],
+    colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa' } }),
+  f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { list: 'casa', depends_on: '_center' } }),
   f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', list),
   f('hora_ingreso', 'Hora de ingreso', 'text', 'xs'),
   f('fecha_baja', 'Fecha de baja', 'date', 'sm'),
@@ -85,21 +103,25 @@ const fichaFields = [
   f('apellido2', 'Segundo apellido', 'text', 'md', list),
   f('dni', 'DNI / NIE / Pasaporte', 'docid', 'sm', { ...list, unique_value: 1 }),
   f('sexo', 'Sexo', 'select', 'xs', sel(['Hombre', 'Mujer'])),
-  f('fecha_nacimiento', 'Fecha de nacimiento', 'date', 'sm'),
-  f('ciudad_nacimiento', 'Ciudad de nacimiento', 'text', 'sm'),
-  f('pais_nacimiento', 'País de nacimiento', 'select', 'sm', sel(PAISES)),
-  f('nacionalidad', 'Nacionalidad', 'text', 'sm'),
+  f('fecha_nacimiento', 'Fecha de nacimiento', 'date', 'sm', { options: { show_age: true } }),
+  f('pais_nacimiento', 'País de nacimiento', 'select', 'sm', { options: { choices: PAISES, default: 'España' } }),
+  f('provincia_nacimiento', 'Provincia de nacimiento', 'select', 'sm', si('pais_nacimiento', ['España'], sel(PROVINCIAS))),
+  f('ciudad_nacimiento', 'Municipio de nacimiento', 'lookup', 'md', si('pais_nacimiento', ['España'], { options: { list: 'municipio', depends_on: 'provincia_nacimiento' } })),
+  f('ciudad_nacimiento_ext', 'Ciudad de nacimiento', 'text', 'md', si('pais_nacimiento', EXTRANJERO)),
+  f('nacionalidad', 'Nacionalidad', 'select', 'sm', sel(PAISES)),
   f('tarjeta_sanitaria', 'Nº tarjeta sanitaria', 'text', 'sm'),
   f('nss', 'Nº Seguridad Social', 'text', 'sm'),
   obs('obs_personales'),
   // Contacto y familia
-  f('telefono', 'Teléfono 1', 'text', 'sm'),
-  f('telefono2', 'Teléfono 2', 'text', 'sm'),
+  f('telefono', 'Teléfono 1', 'phone', 'sm'),
+  f('telefono2', 'Teléfono 2', 'phone', 'sm'),
   f('email', 'Email', 'email', 'md'),
-  f('domicilio', 'Dirección', 'text', 'lg'),
+  ...domicilio(),
   f('padre', 'Nombre del padre', 'text', 'md'),
+  f('padre_telefono', 'Teléfono del padre', 'phone', 'sm'),
   f('madre', 'Nombre de la madre', 'text', 'md'),
-  f('contacto', 'Persona/s de contacto', 'text', 'lg'),
+  f('madre_telefono', 'Teléfono de la madre', 'phone', 'sm'),
+  ...contacto(),
   obs('obs_contacto', 'Observaciones (las personas autorizadas a recibir información están en «Autorizados»)'),
   // Ingreso
   f('motivo_ingreso', 'Motivo de ingreso', 'multiselect', 'lg', sel(['Desintoxicación', 'Recaída', 'Situación de calle', 'Prevención', 'Otros'])),
@@ -123,11 +145,16 @@ const fichaFields = [
 
 // ---------------------------------------------------------------- ESTANCIAS (historial de ingresos)
 const estanciaFields = [
-  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { required: 1, show_in_list: 1 }),
-  f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm' }),
-  f('centro', 'Centro', 'center', 'md', list),
-  f('casa', 'Casa', 'text', 'sm', list),
-  f('situacion', 'Situación', 'select', 'sm', { ...list, options: { choices: ['En curso', 'Finalizada'], colors: { 'En curso': '#10b981', Finalizada: '#94a3b8' } } }),
+  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { required: 1, show_in_list: 1, options: { default: '{hoy}', to_parent: 'fecha_ingreso', on_transfer_open: '{hoy}' } }),
+  f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm', options: { default: '{ahora}', to_parent: 'hora_ingreso', on_transfer_open: '{ahora}' } }),
+  f('centro', 'Centro', 'center', 'md', { ...list, options: { on_transfer_open: '{destino}' } }),
+  f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { list: 'casa', depends_on: 'centro', to_parent: 'casa' } }),
+  f('situacion', 'Situación', 'select', 'sm', { ...list, help: 'Pasa a «Finalizada» sola al poner la fecha de baja',
+    options: { choices: ['En curso', 'Finalizada'], colors: { 'En curso': '#10b981', Finalizada: '#94a3b8' }, default: 'En curso', set_if: { field: 'fecha_baja', value: 'Finalizada' }, on_transfer_open: 'En curso' } }),
+  f('etapa', 'La persona está', 'select', 'sm', { ...list, help: 'Al terminar el programa puede seguir en la casa como voluntario, sin cerrar la estancia',
+    options: { choices: ['En programa', 'Voluntario', 'Baja'], colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa',
+      set_if: { field: 'fecha_baja', value: 'Baja' }, to_parent: 'estado', on_transfer_open: '{copiar}' } }),
+  f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('etapa', ['Voluntario'], { options: { on_transfer_open: '{copiar}' } })),
   obs('obs_ingreso'),
   // Normas de ingreso
   f('normas_entregadas', 'Se le han leído y entregado las normas de ingreso', 'checkbox', 'lg'),
@@ -141,13 +168,13 @@ const estanciaFields = [
   f('pertenencias_firma', 'Firma de conformidad con el inventario', 'signature', 'md'),
   obs('obs_pertenencias'),
   // Baja
-  f('fecha_baja', 'Fecha de baja', 'date', 'sm', list),
-  f('hora_baja', 'Hora de baja', 'text', 'xs', { help: 'hh:mm' }),
-  f('tipo_baja', 'Tipo de baja', 'select', 'sm', { ...list, ...sel(['Voluntaria', 'Terapéutica', 'Traslado']) }),
-  f('motivo_terapeutica', 'Baja terapéutica', 'select', 'sm', si('tipo_baja', ['Terapéutica'], sel(['Salida del centro', 'Voluntario', 'Contratado', 'Otros']))),
+  f('fecha_baja', 'Fecha de baja', 'date', 'sm', { ...list, options: { to_parent: 'fecha_baja', on_transfer_close: '{hoy}' } }),
+  f('hora_baja', 'Hora de baja', 'text', 'xs', { help: 'hh:mm', options: { on_transfer_close: '{ahora}' } }),
+  f('tipo_baja', 'Tipo de baja', 'select', 'sm', { ...list, options: { choices: ['Voluntaria', 'Terapéutica', 'Traslado'], on_transfer_close: 'Traslado' } }),
+  f('motivo_terapeutica', 'Baja terapéutica', 'select', 'sm', si('tipo_baja', ['Terapéutica'], sel(['Salida del centro', 'Contratado', 'Otros']))),
   f('motivo_otros', '¿Qué otro motivo?', 'text', 'lg', si('motivo_terapeutica', ['Otros'])),
-  f('traslado_fecha', 'Fecha del traslado', 'date', 'sm', si('tipo_baja', ['Traslado'])),
-  f('traslado_centro', 'Centro de destino', 'center', 'md', si('tipo_baja', ['Traslado'])),
+  f('traslado_fecha', 'Fecha del traslado', 'date', 'sm', si('tipo_baja', ['Traslado'], { options: { on_transfer_close: '{hoy}' } })),
+  f('traslado_centro', 'Centro de destino', 'center', 'md', si('tipo_baja', ['Traslado'], { options: { on_transfer_close: '{destino}' } })),
   f('pertenencias_devueltas', 'Se le devuelven todas sus pertenencias, objetos de valor y documentación', 'checkbox', 'full', si('tipo_baja', [])),
   f('baja_firma', 'Firma de la persona', 'signature', 'md', si('tipo_baja', [])),
   f('se_niega', 'Se niega a firmar (firman 2 testigos)', 'checkbox', 'md', si('tipo_baja', [])),
@@ -253,10 +280,11 @@ const FICHAS = {
     key: 'fichas', name: 'Fichas', icon: '🪪', color: '#0d9488',
     description: 'Personas del programa de rehabilitación: datos personales y sociales, estancias, incidencias y datos sensibles separados',
     title_field: 'nombre', status_field: 'estado', closed_values: ['Baja'], open_label: 'En programa', closed_label: 'De baja', state_filter: 1,
+    transfers: 1, no_company_move: 1, // cambio de centro: lo acepta el centro de destino (y se cierra la estancia con «Traslado»)
     form_layout: layoutTabs([
       ['Datos iniciales', ['estado', 'casa', 'fecha_ingreso', 'hora_ingreso', 'fecha_baja', 'foto', 'obs_iniciales']],
-      ['Datos personales', ['nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'ciudad_nacimiento', 'pais_nacimiento', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales']],
-      ['Contacto y familia', ['telefono', 'telefono2', 'email', 'domicilio', 'padre', 'madre', 'contacto', 'obs_contacto']],
+      ['Datos personales', ['nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales']],
+      ['Contacto y familia', ['telefono', 'telefono2', 'email', ...DOM_KEYS, 'padre', 'padre_telefono', 'madre', 'madre_telefono', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'obs_contacto']],
       ['Ingreso', ['motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso']],
       ['Datos sociales', ['estado_civil', 'num_hijos', 'situacion_familiar', 'situacion_familiar_otros', 'tutelado', 'tutor', 'apoyo_familiar', 'idiomas', 'estudios', 'situacion_economica', 'profesion', 'obs_sociales']],
     ]),
@@ -270,9 +298,10 @@ const FICHAS = {
         key: 'fichas_estancias', name: 'Estancias', icon: '🏠', color: '#10b981',
         description: 'Historial de ingresos: centro, casa, normas firmadas, pertenencias al entrar y la baja con su devolución',
         title_field: 'casa', status_field: 'situacion', closed_values: ['Finalizada'], open_label: 'En curso', closed_label: 'Finalizadas', timeline: 1,
+        single_open: 1, // una sola estancia en curso por persona
         fields: estanciaFields,
         form_layout: layout([
-          ['Ingreso', ['fecha_ingreso', 'hora_ingreso', 'centro', 'casa', 'situacion', 'obs_ingreso']],
+          ['Ingreso', ['fecha_ingreso', 'hora_ingreso', 'centro', 'casa', 'situacion', 'etapa', 'voluntario_desde', 'obs_ingreso']],
           ['Normas de ingreso y protección de datos', ['normas_entregadas', 'normas_documento', 'normas_firma', 'proteccion_datos_firma', 'obs_normas']],
           ['Pertenencias al ingresar', ['pertenencias', 'pertenencias_fotos', 'pertenencias_firma', 'obs_pertenencias']],
           ['Baja', ['fecha_baja', 'hora_baja', 'tipo_baja', 'motivo_terapeutica', 'motivo_otros', 'traslado_fecha', 'traslado_centro', 'pertenencias_devueltas',
@@ -312,6 +341,42 @@ const FICHAS = {
         form_layout: layout([['Persona autorizada', ['nombre', 'dni', 'parentesco', 'telefono', 'fecha', 'documento', 'observaciones']]]),
       },
       {
+        key: 'fichas_tratamientos', name: 'Tratamientos', icon: '💊', color: '#db2777',
+        description: 'Medicación que toma (del vademécum de la AEMPS), dosis y pauta. Datos sensibles: permisos propios y registro de consultas',
+        title_field: 'medicamento', status_field: 'situacion', closed_values: ['Finalizado'], open_label: 'En curso', closed_label: 'Finalizados',
+        own_perms: 1, audit_reads: 1,
+        fields: [
+          f('medicamento', 'Medicamento', 'lookup', 'lg', { required: 1, show_in_list: 1, help: 'Escribe parte del nombre o del principio activo (p. ej. «diazepam 5»)', options: { list: 'medicamento' } }),
+          f('dosis', 'Dosis', 'text', 'sm', { required: 1, show_in_list: 1, help: 'p. ej. 1 comprimido, 5 mg, 10 ml' }),
+          f('pauta', 'Pauta (cuándo)', 'multiselect', 'lg', { ...list, ...sel(['Ayunas', 'Desayuno', 'Comida', 'Merienda', 'Cena', 'Al acostarse', 'Si precisa', 'Otra']) }),
+          f('pauta_otra', 'Otra pauta', 'text', 'md', si('pauta', ['Otra'])),
+          f('via', 'Vía', 'select', 'sm', sel(['Oral', 'Sublingual', 'Inhalada', 'Tópica', 'Subcutánea', 'Intramuscular', 'Oftálmica', 'Ótica', 'Nasal', 'Rectal', 'Otra'])),
+          f('fecha_inicio', 'Desde', 'date', 'sm', { ...list, options: { default: '{hoy}' } }),
+          f('fecha_fin', 'Hasta', 'date', 'sm', list),
+          f('situacion', 'Situación', 'select', 'sm', { ...list, options: { choices: ['En curso', 'Finalizado'], colors: { 'En curso': '#10b981', Finalizado: '#94a3b8' },
+            default: 'En curso', set_if: { field: 'fecha_fin', value: 'Finalizado' } } }),
+          f('prescrito_por', 'Prescrito por (médico / centro de salud)', 'text', 'md'),
+          f('receta', 'Receta / informe', 'file', 'lg'),
+          obs('observaciones'),
+        ],
+        form_layout: layout([['Tratamiento', ['medicamento', 'dosis', 'pauta', 'pauta_otra', 'via', 'fecha_inicio', 'fecha_fin', 'situacion', 'prescrito_por', 'receta', 'observaciones']]]),
+      },
+      {
+        key: 'fichas_administraciones', name: 'Administración de medicación', icon: '🕒', color: '#be185d',
+        description: 'Cada toma: si se ha administrado, cuándo y quién la ha administrado',
+        title_field: 'medicamento', own_perms: 1, audit_reads: 1, timeline: 1,
+        fields: [
+          f('fecha', 'Fecha y hora', 'datetime', 'sm', { required: 1, show_in_list: 1, options: { default: '{ahora}' } }),
+          f('medicamento', 'Medicamento', 'lookup', 'lg', { required: 1, show_in_list: 1, options: { list: 'medicamento' } }),
+          f('dosis', 'Dosis', 'text', 'sm', list),
+          f('administrado', '¿Se ha administrado?', 'select', 'sm', { required: 1, show_in_list: 1, options: { choices: ['Sí', 'No: la rechaza', 'No: no estaba', 'No: otro motivo'],
+            colors: { Sí: '#10b981', 'No: la rechaza': '#ef4444', 'No: no estaba': '#f59e0b', 'No: otro motivo': '#94a3b8' }, default: 'Sí' } }),
+          f('administrado_por', 'Administrado por', 'user', 'md', { required: 1, show_in_list: 1, options: { default: '{usuario}' } }),
+          obs('observaciones'),
+        ],
+        form_layout: layout([['Toma', ['fecha', 'medicamento', 'dosis', 'administrado', 'administrado_por', 'observaciones']]]),
+      },
+      {
         key: 'fichas_clinico', name: 'Curso clínico', icon: '🩺', color: '#e11d48',
         description: 'Datos médicos y de consumos: aparte, con permisos propios y registro de quién los consulta',
         title_field: 'fecha', own_perms: 1, audit_reads: 1, timeline: 1,
@@ -348,7 +413,7 @@ const DAR_INGRESO = {
   target: 'fichas', child: 'fichas_estancias', match: ['dni'], link_field: 'ficha', center_field: 'centro',
   sets: [{ field: 'estado', value: 'Ingresado' }],
   target_sets: [{ field: 'estado', value: 'En programa' }, { field: 'fecha_baja', value: '' }],
-  child_sets: [{ field: 'situacion', value: 'En curso' }, { field: 'fecha_ingreso', value: '{hoy}' }],
+  child_sets: [{ field: 'situacion', value: 'En curso' }, { field: 'etapa', value: 'En programa' }, { field: 'fecha_ingreso', value: '{hoy}' }],
 };
 
 const PREINGRESOS = {
@@ -358,8 +423,8 @@ const PREINGRESOS = {
     description: 'Solicitudes de ingreso: datos iniciales, valoración, centro asignado y paso a ficha',
     title_field: 'nombre', status_field: 'estado', closed_values: ['No admitido', 'Ingresado'], open_label: 'Pendientes', closed_label: 'Resueltos', state_filter: 1,
     form_layout: layout([
-      ['Datos de la persona', ['fecha', 'nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'nacionalidad', 'domicilio', 'telefono', 'ficha', 'obs_datos']],
-      ['Derivación y situación', ['derivacion', 'derivacion_quien', 'estado_civil', 'patologia_dual', 'contacto', 'problema', 'ingresos_anteriores', 'ingresos_anteriores_com', 'obs_situacion']],
+      ['Datos de la persona', ['fecha', 'nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'nacionalidad', ...DOM_KEYS, 'telefono', 'ficha', 'obs_datos']],
+      ['Derivación y situación', ['derivacion', 'derivacion_quien', 'estado_civil', 'patologia_dual', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'problema', 'ingresos_anteriores', 'ingresos_anteriores_com', 'obs_situacion']],
       ['Documentos', ['documentos', 'documentos_com', 'documentos_archivos', 'obs_documentos']],
       ['Valoración y centro asignado', ['estado', 'valoracion', 'centro', 'casa', 'fecha_ingreso', 'hora_ingreso', { button: DAR_INGRESO }, 'obs_valoracion']],
     ]),
@@ -387,12 +452,12 @@ const AUTORIZACION = {
   ] },
 };
 const BAJA_VOLUNTARIA = {
-  name: 'Baja voluntaria', app: 'fichas_estancias',
+  name: 'Baja voluntaria', app: 'fichas_estancias', refresh: true,
   config: { page: { size: 'A4', orientation: 'portrait' }, font: 'sans', elements: [
     { id: 'logo', type: 'logo', x: 15, y: 12, w: 40, h: 18 },
     T('ref', 120, 14, 75, 6, 'N.º Ref.: {{padre___number}}', { size: 10, align: 'right' }),
     T('tit', 15, 40, 180, 10, 'BAJA VOLUNTARIA', { size: 14, bold: true, align: 'center' }),
-    T('p1', 15, 58, 180, 20, 'D/Dña. {{padre__nombre}} {{padre__apellido1}} {{padre__apellido2}} con DNI/Pasaporte {{padre__dni}} y domicilio en {{padre__domicilio}}', { size: 11 }),
+    T('p1', 15, 58, 180, 20, 'D/Dña. {{padre__nombre}} {{padre__apellido1}} {{padre__apellido2}} con DNI/Pasaporte {{padre__dni}} y domicilio en {{padre__domicilio}} {{padre__dom_piso}}, C.P. {{padre__dom_cp}} {{padre__dom_municipio}} ({{padre__dom_provincia}})', { size: 11 }),
     T('man', 15, 82, 180, 8, 'MANIFIESTA:', { size: 11, bold: true }),
     T('p2', 15, 92, 180, 30, 'Que a las {{hora_baja}} horas del día {{fecha_baja}} abandona de forma voluntaria el programa de rehabilitación psicosocial de {{_empresa}}, llevando consigo todas sus pertenencias, objetos de valor y documentación, que le son entregados y recibe de conformidad.', { size: 11 }),
     T('p3', 15, 126, 180, 10, 'En todo caso respetará el derecho a la confidencialidad de los datos según la legislación vigente.', { size: 11 }),
@@ -426,7 +491,10 @@ const ROLES = [
   ['Fichas · Acogida', 'Pre-ingresos, fichas, estancias, incidencias y autorizados. No ve datos médicos ni judiciales.',
     { preingresos: P(1, 1, 1), fichas: P(1, 1, 1), fichas_estancias: P(1, 1, 1), fichas_incidencias: P(1, 1, 1), fichas_autorizados: P(1, 1, 1) }],
   ['Fichas · Sanitario', 'Curso clínico (datos médicos y de consumos) y consulta de las fichas.',
-    { fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_clinico: P(1, 1, 1, 0, { view_history: 1 }) }],
+    { fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_clinico: P(1, 1, 1, 0, { view_history: 1 }),
+      fichas_tratamientos: P(1, 1, 1, 0, { view_history: 1 }), fichas_administraciones: P(1, 1, 1, 0, { view_history: 1 }) }],
+  ['Fichas · Medicación', 'Ver los tratamientos y registrar cada toma (quién la da y cuándo). Se suma a Acogida para el personal de las casas.',
+    { fichas: P(1), fichas_tratamientos: P(1), fichas_administraciones: P(1, 1) }],
   ['Fichas · Jurídico', 'Situación jurídica (condenas, juicios, órdenes) y consulta de las fichas.',
     { fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_juridico: P(1, 1, 1, 0, { view_history: 1 }) }],
   ['Fichas · Consulta', 'Solo ver pre-ingresos, fichas, estancias e incidencias. Sin datos médicos ni judiciales.',
