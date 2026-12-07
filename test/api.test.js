@@ -2777,9 +2777,15 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.ok((await A('GET', '/apps/fichas/templates')).body.some((t) => t.name === 'Autorización a familiares'));
 
   // casas: datos maestros asignados a centros; el formulario solo admite las del centro
-  assert.equal((await A('POST', '/admin/catalog/casa', { value: 'Casa 1', parent: ids.c2 })).status, 201);
-  assert.equal((await A('POST', '/admin/catalog/casa', { value: 'Casa Norte', parent: ids.c1 })).status, 201);
-  assert.equal((await A('POST', '/admin/catalog/casa', { value: 'Casa 2', parent: 999999 })).status, 400, 'centro inexistente');
+  // casas: su propio apartado (como los grupos de trabajo); la lista de los formularios se mantiene sola
+  const casa1 = await A('POST', '/admin/houses', { center_id: ids.c2, name: 'Casa 1', region: 'Cantabria' });
+  assert.equal(casa1.status, 201, JSON.stringify(casa1.body));
+  assert.equal((await A('POST', '/admin/houses', { center_id: ids.c1, name: 'Casa Norte' })).status, 201);
+  assert.equal((await A('POST', '/admin/houses', { center_id: 999999, name: 'Casa 2' })).status, 400, 'centro inexistente');
+  assert.equal((await A('POST', '/admin/houses', { center_id: ids.c2, name: 'Casa 1' })).status, 409, 'repetida en el centro');
+  assert.equal((await A('POST', '/admin/catalog/casa', { value: 'Casa X', parent: ids.c2 })).status, 400, 'ya no se dan de alta en las listas maestras');
+  const tmpCasa = (await A('POST', '/admin/houses', { center_id: ids.c2, name: 'Casa Temporal' })).body;
+  assert.equal((await A('DELETE', `/admin/houses/${tmpCasa.id}`)).status, 200);
   const casasC2 = (await A('GET', `/admin/catalog/casa?parent=${ids.c2}`)).body;
   assert.ok(casasC2.some((c) => c.value === 'Casa 1') && !casasC2.some((c) => c.value === 'Casa Norte'));
   // vademécum y municipios: listas grandes que se buscan al escribir
@@ -2883,13 +2889,25 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(await n('c.fichas_clinico.adicciones=Heroína'), 0);
   assert.equal(await n(`c.fichas_clinico.adicciones__hasnot=${encodeURIComponent('Cocaína')}`), 0);
   assert.equal(await n(`c.fichas_clinico.adicciones=${encodeURIComponent('Cocaína')}`, (m, u) => acog.call(m, u)), 403, 'sin acceso al curso clínico no se filtra por él');
-  await A('PUT', `/admin/centers/${ids.c2}`, { region: 'Cantabria' });
+  // la comunidad autónoma es la de su casa
+  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${open[0].id}`, { data: { casa: 'Casa 1' } })).status, 200);
+  assert.equal((await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data.casa, 'Casa 1');
   assert.equal(await n('region=Cantabria'), 1);
   assert.equal(await n('region=Galicia'), 0);
   const cv2 = (await A('GET', `/apps/fichas/records?child_vals=fichas_clinico.adicciones&f_dni=12345678Z`)).body.rows[0];
   assert.deepEqual(cv2.child_vals['fichas_clinico.adicciones'].sort(), ['Alcohol', 'Cocaína']);
-  assert.equal(cv2.center_region, 'Cantabria');
+  assert.equal(cv2.region, 'Cantabria');
   assert.equal((await acog.call('GET', '/apps/fichas/records?child_vals=fichas_clinico.adicciones')).status, 403);
+  // trazabilidad: al vincular la ficha en un pre-ingreso nuevo se ven sus ingresos y se recuperan sus datos
+  const lk = (await A('GET', `/apps/preingresos/link/ficha/${ficha.id}`)).body;
+  assert.equal(lk.history.total, 3, JSON.stringify(lk.history));
+  assert.ok(lk.history.columns.includes('Fecha de baja'));
+  assert.ok(lk.history.rows.some((r) => r.includes('Traslado')), JSON.stringify(lk.history.rows));
+  assert.equal(lk.fill.fecha_nacimiento, '1950-03-01'); assert.equal(lk.fill.nacionalidad, 'Marruecos'); assert.ok(!('fecha_ingreso' in lk.fill));
+  // renombrar una casa la cambia en los registros; cerrarla deja de ofrecerla
+  assert.equal((await A('PUT', `/admin/houses/${casa1.body.id}`, { name: 'Casa Uno' })).status, 200);
+  assert.equal((await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data.casa, 'Casa Uno');
+  assert.equal(await n('region=Cantabria'), 1);
   // los informes guardan sus condiciones y se agrupan por edad, comunidad o datos del curso clínico
   const rep = await A('POST', `/admin/apps/${byKey.fichas.id}/reports`, { name: 'Prueba consumos', config: { kind: 'summary', metrics: [{ fn: 'count' }], rows_by: 'child:fichas_clinico.adicciones', cols_by: 'age:fecha_nacimiento',
     filters: [{ t: 'sexo', op: 'eq', v: 'Hombre' }, { t: 'fichas_clinico.adicciones', op: 'has', v: 'Alcohol' }, { t: '_region', op: 'eq', v: 'Cantabria' }, { t: 'x; DROP', op: 'eq', v: '1' }] } });

@@ -242,7 +242,7 @@ Cada usuario pulsa **✎ Personalizar inicio** y añade, configura (⚙), mueve 
   *pre-ingresos pendientes*), con las columnas, el orden y cuántos mostrar; «Ver todos →» abre el listado ya filtrado.
 
 Los totales y las listas admiten **condiciones** (las mismas que en Filtros e informes: «Casa es…», «Comunidad autónoma es…»,
-edad mínima, datos de un subapartado…) y el desglose puede ser **por comunidad autónoma** del centro.
+edad mínima, datos de un subapartado…) y el desglose puede ser **por comunidad autónoma** de la casa.
 
 **Inicio por programa.** Cada aplicación puede traer sus paneles por defecto: quien no ha personalizado su inicio ve los de los
 programas a los que tiene acceso (p. ej. Fichas: personas en programa por casa, por centro y por comunidad, voluntarios,
@@ -397,7 +397,7 @@ grupo y centro, y se imprime o descarga en PDF. Recados trae **«Parte diario po
 **Condiciones (filtros avanzados).** En **⚲ Filtros** de cada listado y al lanzar cualquier informe se añaden condiciones
 «campo · condición · valor» que se cumplen todas a la vez: *es / no es / es uno de*, *contiene*, *incluye / no incluye*
 (listas de varias opciones), *desde / hasta*, **edad mínima / máxima** (sobre una fecha de nacimiento), *mayor / menor que*,
-*vacío / con valor*. También por la **comunidad autónoma del centro** (se pone en Centros) y por los datos de un **subapartado**
+*vacío / con valor*. También por la **comunidad autónoma de la casa** (se pone en Administración → Casas) y por los datos de un **subapartado**
 (p. ej. *Curso clínico › Adicciones incluye Cocaína*), solo si el usuario puede ver ese subapartado. El super admin puede
 **guardar las condiciones en el informe**. Los resúmenes se agrupan además por **edad por tramos**, **comunidad autónoma**,
 listas de varias opciones (cada valor cuenta) y datos de un subapartado (la consulta de datos sensibles queda en la auditoría).
@@ -408,7 +408,10 @@ Aplicaciones **Pre-ingresos** y **Fichas** con sus subapartados (Estancias, Inci
 **Tratamientos** y **Administraciones de medicación**), roles propios (Acogida, Sanitario, Jurídico, Consulta, **Medicación**)
 y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se instala y actualiza solo al arrancar.
 
-- **Datos maestros**: *Casas* (cada una asignada a un centro; el formulario solo ofrece las del centro), *Municipios* del INE
+- **Casas** (Administración → 🏠 Casas, como Grupos de trabajo y Centros): cada casa se asigna a un centro y lleva su
+  **comunidad autónoma**, dirección y estado (abierta / cerrada). El formulario de la ficha solo ofrece las casas abiertas del
+  centro; al renombrar una casa se actualizan los registros. Los filtros, informes y paneles «por comunidad» usan la de la casa.
+- **Datos maestros**: *Municipios* del INE
   por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
 - Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
 - **Estancias**: solo una en curso por persona (para abrir otra hay que dar la baja); la persona puede pasar a **voluntario**
@@ -417,6 +420,10 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
   traslado) y se abre otra en el destino. Las fichas no se pasan a otra empresa.
 - **Tratamientos**: medicamento del vademécum, dosis, pauta y vía; **administraciones**: cuándo, si se administró y quién.
 - El aviso «ya consta en Fichas» del pre-ingreso funciona con el nombre, el Nº y el **DNI escrito de cualquier forma**.
+- **Trazabilidad**: las estancias quedan siempre en la ficha de la persona (también tras la baja). Al vincular la ficha en un
+  pre-ingreso se ven sus **ingresos en el programa** (fechas, centro, casa, etapa y tipo de baja) y se **recuperan sus datos
+  personales** en los campos vacíos; la fecha, el centro y la casa del nuevo ingreso no se recuperan. «Dar ingreso» reutiliza la
+  misma ficha (por DNI) y le añade una estancia nueva; los datos vacíos del pre-ingreso nunca borran los de la ficha.
 - Informes incluidos: por centro, por casa, mujeres, 65 años o más, extranjeros y resúmenes por nacionalidad, edad y sexo,
   centro y estado, comunidad, casa y consumos.
 

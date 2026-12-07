@@ -15,7 +15,8 @@ const NUMERIC = ['number', 'decimal'];
 const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center', 'multiselect'];
 /** Opciones para agrupar un resumen: total, centro, campos de lista y fechas por día/semana/mes/trimestre/año. */
 export function summaryDims(fields, children = []) {
-  const out = [['_center', 'Centro'], ['_region', 'Comunidad autónoma (del centro)'], ...fields.filter((f) => SUM_GROUP_TYPES.includes(f.type)).map((f) => [f.key, f.label])];
+  const hasCasa = fields.some((f) => f.type === 'lookup' && f.options && f.options.list === 'casa');
+  const out = [['_center', 'Centro'], ...(hasCasa ? [['_region', 'Comunidad autónoma (de la casa)']] : []), ...fields.filter((f) => SUM_GROUP_TYPES.includes(f.type)).map((f) => [f.key, f.label])];
   // edad por tramos a partir de una fecha (nacimiento)
   for (const f of fields.filter((x) => x.type === 'date' && x.options && x.options.show_age)) out.push([`age:${f.key}`, `Edad por tramos (${f.label.toLowerCase()})`]);
   // datos de los subapartados (p. ej. los consumos del curso clínico): cada persona cuenta en cada valor que tenga

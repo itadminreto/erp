@@ -609,6 +609,9 @@ span.catalog-pick { cursor: default; }
 .link-show { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: .9em; }
 .link-show dt { color: var(--muted); }
 .link-show dd { margin: 0; overflow-wrap: anywhere; }
+.link-history { margin-top: 8px; border-top: 1px solid var(--line, #e5e7eb); padding-top: 6px; }
+.link-history table { width: 100%; font-size: .85em; margin-top: 4px; }
+.link-history th, .link-history td { padding: 3px 6px; text-align: left; white-space: nowrap; }
 
 /* ---------- inicio configurable (paneles) ---------- */
 .dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; align-items: start; grid-auto-flow: row dense; }

@@ -36,7 +36,7 @@ const jobStatus = (id) => { const j = jobs.get(String(id)); if (!j) throw httpEr
 const busy = () => [...jobs.values()].some((j) => j.state === 'running' && ['import', 'pull'].includes(j.kind));
 
 const TABLE_LABEL = {
-  companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo', work_group_members: 'Grupos de trabajo', users: 'Usuarios', apps: 'Aplicaciones',
+  companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo', work_group_members: 'Grupos de trabajo', houses: 'Casas', users: 'Usuarios', apps: 'Aplicaciones',
   fields: 'Campos', roles: 'Roles', role_permissions: 'Permisos', user_assignments: 'Asignaciones', records: 'Registros', audit_log: 'Auditoría',
   user_layouts: 'Vistas de usuario', settings: 'Ajustes', share_links: 'Enlaces compartidos', entity_fields: 'Campos de empresas y centros',
   record_files: 'Archivos y fotos', app_reports: 'Informes', record_transfers: 'Traspasos', catalog: 'Listas maestras', notify_rules: 'Reglas de avisos',

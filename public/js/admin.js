@@ -110,12 +110,10 @@ export function renderCompanies(root, onChange) {
 }
 
 export async function renderCenters(root) {
-  const [companies, provs] = await Promise.all([api('/admin/companies'), api('/admin/catalog-provincias').catch(() => [])]);
-  const regions = [...new Set(provs.map((p) => p.ccaa).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const companies = await api('/admin/companies');
   return simpleEntity(root, {
     title: 'Centros de trabajo / coste', sub: 'Los registros de cada aplicación se asignan a un centro y los permisos pueden limitarse por centro', path: 'centers', newLabel: 'Nuevo centro', entity: 'centers',
     columns: [{ key: 'company_name', label: 'Empresa' }, { key: 'code', label: 'Código' }, { key: 'name', label: 'Nombre' },
-      { key: 'region', label: 'Comunidad' },
       { label: 'Tipo', render: (r) => h('span.chip', { trabajo: 'Centro de trabajo', coste: 'Centro de coste', ambos: 'Trabajo y coste' }[r.kind] || r.kind) },
       { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activo' : 'Inactivo') }],
     form: [
@@ -123,8 +121,28 @@ export async function renderCenters(root) {
       { key: 'code', label: 'Código', placeholder: 'CC01' }, { key: 'name', label: 'Nombre *' },
       { key: 'kind', label: 'Tipo', type: 'select', value: 'trabajo', options: [{ value: 'trabajo', label: 'Centro de trabajo' }, { value: 'coste', label: 'Centro de coste' }, { value: 'ambos', label: 'Trabajo y coste' }] },
       { key: 'address', label: 'Dirección' },
-      { key: 'region', label: 'Comunidad autónoma', type: 'select', value: '', options: [{ value: '', label: '—' }, ...regions.map((r) => ({ value: r, label: r }))] },
       { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activo', type: 'checkbox', value: true }],
+  });
+}
+
+/** Casas de acogida: cada una de un centro; son las que se eligen en las fichas, estancias y pre-ingresos de ese centro. */
+export async function renderHouses(root) {
+  const [centers, provs] = await Promise.all([api('/admin/centers'), api('/admin/catalog-provincias').catch(() => [])]);
+  const regions = [...new Set(provs.map((p) => p.ccaa).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const live = centers.filter((c) => !c.deleted_at);
+  return simpleEntity(root, {
+    title: 'Casas', sub: 'Cada casa es de un centro: en las fichas, estancias y pre-ingresos solo se ofrecen las casas del centro. Al renombrar una casa se cambia en todos los registros; una casa que se cierra se desactiva (los registros la conservan).',
+    path: 'houses', newLabel: 'Nueva casa', entity: 'houses',
+    columns: [{ key: 'company_name', label: 'Empresa' }, { label: 'Centro', render: (r) => `${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}` },
+      { key: 'name', label: 'Casa' }, { key: 'region', label: 'Comunidad autónoma' },
+      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Cerrada') }],
+    form: [
+      { key: 'center_id', label: 'Centro *', type: 'select', value: live[0] && live[0].id,
+        options: live.map((c) => ({ value: c.id, label: `${c.company_name ? c.company_name + ' · ' : ''}${c.code ? c.code + ' · ' : ''}${c.name}` })) },
+      { key: 'name', label: 'Nombre *', placeholder: 'Ej.: Casa Norte' },
+      { key: 'region', label: 'Comunidad autónoma', type: 'select', value: '', options: [{ value: '', label: '—' }, ...regions.map((r) => ({ value: r, label: r }))] },
+      { key: 'address', label: 'Dirección' },
+      { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true }],
   });
 }
 
@@ -310,7 +328,8 @@ export async function renderAppsAdmin(root, onChange) {
   const types = await api('/admin/field-types');
   let apps = await api('/admin/apps');
   const ENT = { companies: { name: 'Empresas', icon: '🏢', desc: 'Datos adicionales de cada empresa' }, centers: { name: 'Centros', icon: '📍', desc: 'Datos adicionales de cada centro de trabajo / coste' },
-    work_groups: { name: 'Grupos de trabajo', icon: '🧑‍🤝‍🧑', desc: 'Datos adicionales de cada grupo de trabajo de una sede' } };
+    work_groups: { name: 'Grupos de trabajo', icon: '🧑‍🤝‍🧑', desc: 'Datos adicionales de cada grupo de trabajo de una sede' },
+    houses: { name: 'Casas', icon: '🏠', desc: 'Datos adicionales de cada casa (plazas, teléfono…)' } };
   const entFields = {};
   const loadEnt = async () => { for (const e of Object.keys(ENT)) entFields[e] = await api(`/admin/entity-fields/${e}?all=1`); };
   await loadEnt();
@@ -1478,7 +1497,7 @@ export async function renderFormDesigner(root, appId) {
 // ---------- listas maestras (marcas y modelos de vehículo…) ----------
 export async function renderCatalog(root) {
   const lists = await api('/admin/catalog');
-  const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['casa', '🏠 Casas'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']].filter(([k]) => k === 'vehiculos' || lists.some((l) => l.key === k));
+  const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']].filter(([k]) => k === 'vehiculos' || lists.some((l) => l.key === k));
   let tab = 'vehiculos';
   try { tab = sessionStorage.getItem('catalogTab') || 'vehiculos'; } catch { /* sin almacenamiento */ }
   if (!TABS.some(([k]) => k === tab)) tab = 'vehiculos';

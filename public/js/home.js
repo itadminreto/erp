@@ -283,7 +283,7 @@ export async function renderHomeDashboard(content, ctx) {
         const grp = a.fields.filter((x) => ['select', 'lookup', 'user', 'center', 'group', 'checkbox'].includes(x.type));
         const gcur = first ? w.group_by : groupBy.value;
         clear(groupBy, h('option', { value: '' }, 'Sin desglose'), h('option', { value: '_center', selected: gcur === '_center' }, 'Por centro'),
-          h('option', { value: '_region', selected: gcur === '_region' }, 'Por comunidad autónoma (del centro)'), opt(grp, gcur).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
+          h('option', { value: '_region', selected: gcur === '_region' }, 'Por comunidad autónoma (de la casa)'), opt(grp, gcur).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
         drawConds(first);
         openLbl.hidden = !a.has_status;
         openLbl.lastChild.textContent = a.open_label ? `Solo ${a.open_label.toLowerCase()}` : 'Solo abiertos (sin los cerrados o dados de baja)';

@@ -101,6 +101,7 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
     const props = {};
     for (const k of APP_PROPS) {
       if (t[k] === undefined || t[k] === null) continue;
+      if (k === 'home_widgets' && app.home_widgets) continue; // los paneles por defecto que haya guardado el super admin no se pisan
       props[k] = ['closed_values', 'voice_fields', 'calendar_fields', 'home_widgets'].includes(k) ? (t[k] == null ? null : JSON.stringify(t[k])) : ['calendar', 'transfers', 'state_filter', 'timeline', 'own_perms', 'audit_reads', 'single_open', 'no_company_move'].includes(k) ? (t[k] ? 1 : 0) : t[k];
     }
     // el diseño (secciones) se aplica si la app no tiene uno propio con secciones, o si se pide

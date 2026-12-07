@@ -30,7 +30,7 @@ const q = (c) => '`' + c + '`'; // escapa nombres de columna (p. ej. `key`)
 const strip = (r) => { if (r) delete r.logo; return r; };
 
 // ---------- campos dinámicos de empresas y centros ----------
-const ENTITIES = { companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo' };
+const ENTITIES = { companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo', houses: 'Casas' };
 // Claves reservadas (columnas fijas) que no pueden usarse como campo dinámico
 const RESERVED = ['id', 'name', 'cif', 'address', 'email', 'phone', 'notes', 'active', 'code', 'kind', 'company_id', 'center_id', 'logo', 'extra', 'region', 'created_at', 'deleted_at'];
 const entityFields = async (entity, inactive = false) =>
@@ -62,7 +62,7 @@ async function buildExtra(entity, table, input, before) {
 }
 
 /** CRUD genérico con borrado lógico, campos dinámicos (`extra`) y trazabilidad para tablas simples. */
-function crud(entity, table, cols, { orderBy = 'id', validate = () => {}, listSql, labelOf = (r) => r.name, afterSave, decorate = async (rows) => rows } = {}) {
+function crud(entity, table, cols, { orderBy = 'id', validate = () => {}, listSql, labelOf = (r) => r.name, afterSave, afterTrash, decorate = async (rows) => rows } = {}) {
   const dynamic = !!ENTITIES[entity];
   const reload = async (id) => (await decorate([strip(parseExtra(await get(`SELECT * FROM ${table} WHERE id = ?`, id)))]))[0];
   router.get(`/${entity}`, wrap(async (req, res) => {
@@ -103,6 +103,7 @@ function crud(entity, table, cols, { orderBy = 'id', validate = () => {}, listSq
     const r = await get(`SELECT * FROM ${table} WHERE id = ?`, Number(req.params.id));
     if (!r) throw httpError(404, 'No encontrado');
     await run(`UPDATE ${table} SET deleted_at = UTC_TIMESTAMP() WHERE id = ?`, r.id);
+    if (afterTrash) await afterTrash(req, r.id);
     await audit(req, { entity, entityId: r.id, action: 'delete', summary: `Enviado a la papelera: ${labelOf(r)}` });
     res.json({ ok: true });
   }));
@@ -110,6 +111,7 @@ function crud(entity, table, cols, { orderBy = 'id', validate = () => {}, listSq
     const r = await get(`SELECT * FROM ${table} WHERE id = ?`, Number(req.params.id));
     if (!r) throw httpError(404, 'No encontrado');
     await run(`UPDATE ${table} SET deleted_at = NULL WHERE id = ?`, r.id);
+    if (afterTrash) await afterTrash(req, r.id);
     await audit(req, { entity, entityId: r.id, action: 'restore', summary: `Restaurado: ${labelOf(r)}` });
     res.json({ ok: true });
   }));
@@ -197,7 +199,52 @@ crud('work_groups', 'work_groups', ['center_id', 'code', 'name', 'notes', 'activ
     if ('active' in d) d.active = bool(d.active);
   },
 });
-crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'region', 'notes', 'active'], {
+/**
+ * Casas de acogida: cada una de un centro (como los grupos de trabajo). Lo que se elige en los formularios (campo «Casa»)
+ * es la lista «casa», que se mantiene igual que esta tabla: al renombrar se cambia en los registros; al desactivar o
+ * mandar a la papelera deja de ofrecerse (los registros la conservan).
+ */
+async function syncHouse(req, id, before) {
+  const h = await get('SELECT * FROM houses WHERE id = ?', id);
+  if (!h) return [];
+  const on = h.active && !h.deleted_at ? 1 : 0;
+  const P = String(h.center_id);
+  if (before && before.name !== h.name && Number(before.center_id) === Number(h.center_id)) {
+    const old = await get("SELECT id FROM catalog WHERE list_key = 'casa' AND parent = ? AND value = ?", P, before.name);
+    if (old) {
+      const n = await tx(async () => { await run('UPDATE catalog SET value = ? WHERE id = ?', h.name, old.id); return catalog.replaceInRecords('casa', before.name, h.name, P); });
+      if (n) await audit(req, { entity: 'houses', entityId: id, action: 'update', summary: `Casa «${before.name}» → «${h.name}»: cambiada en ${n} registro${n === 1 ? '' : 's'}` });
+    }
+  } else if (before && Number(before.center_id) !== Number(h.center_id)) {
+    await run("UPDATE catalog SET active = 0 WHERE list_key = 'casa' AND parent = ? AND value = ?", String(before.center_id), before.name);
+  }
+  const cur = await get("SELECT id FROM catalog WHERE list_key = 'casa' AND parent = ? AND value = ?", P, h.name);
+  if (cur) await run('UPDATE catalog SET active = ? WHERE id = ?', on, cur.id);
+  else await run("INSERT INTO catalog (list_key, value, parent, active) VALUES ('casa', ?, ?, ?)", h.name, P, on);
+  return [];
+}
+crud('houses', 'houses', ['center_id', 'code', 'name', 'region', 'address', 'notes', 'active'], {
+  orderBy: 'company_name, center_name, houses.name',
+  listSql: `SELECT houses.*, centers.name center_name, centers.code center_code, centers.company_id, companies.name company_name
+    FROM houses JOIN centers ON centers.id = houses.center_id JOIN companies ON companies.id = centers.company_id`,
+  labelOf: (r) => r.name,
+  afterSave: (req, id, before) => syncHouse(req, id, before),
+  afterTrash: (req, id) => syncHouse(req, id, null),
+  validate: async (d, before) => {
+    if ('name' in d) d.name = String(d.name || '').trim().slice(0, 150);
+    if ((!before || 'name' in d) && !d.name) throw httpError(400, 'El nombre es obligatorio');
+    if ((!before || 'center_id' in d) && !d.center_id) throw httpError(400, 'El centro es obligatorio');
+    if ('center_id' in d) {
+      d.center_id = Number(d.center_id);
+      if (!(await get('SELECT id FROM centers WHERE id = ? AND deleted_at IS NULL', d.center_id))) throw httpError(400, 'El centro no existe');
+    }
+    if ('region' in d) d.region = String(d.region || '').trim().slice(0, 80) || null;
+    if ('active' in d) d.active = bool(d.active);
+    const name = 'name' in d ? d.name : before.name; const cid = 'center_id' in d ? d.center_id : before.center_id;
+    if (await get('SELECT id FROM houses WHERE center_id = ? AND name = ? AND deleted_at IS NULL AND id <> ?', cid, name, before ? before.id : 0)) throw httpError(409, 'Ese centro ya tiene una casa con ese nombre');
+  },
+});
+crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'notes', 'active'], {
   orderBy: 'company_name, centers.code, centers.name',
   listSql: 'SELECT centers.*, companies.name company_name FROM centers JOIN companies ON companies.id = centers.company_id',
   labelOf: (r) => `${r.code ? r.code + ' · ' : ''}${r.name}`,
@@ -205,7 +252,6 @@ crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 're
     if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio');
     if (!before && !d.company_id) throw httpError(400, 'La empresa es obligatoria');
     if ('kind' in d && !['trabajo', 'coste', 'ambos'].includes(d.kind)) throw httpError(400, 'Tipo de centro no válido');
-    if ('region' in d) d.region = String(d.region || '').trim().slice(0, 80) || null;
     if ('active' in d) d.active = bool(d.active);
     if ('company_id' in d) d.company_id = Number(d.company_id);
   },
@@ -503,8 +549,10 @@ router.get('/catalog/:list', wrap(async (req, res) => {
 /** Provincias (para elegir la de cada municipio). */
 router.get('/catalog-provincias', wrap(async (req, res) => res.json(require('../templates/municipios.json').provincias)));
 router.get('/catalog/:list/unknown', wrap(async (req, res) => res.json(await catalog.unknownValues(checkList(req.params.list)))));
+const casaHere = (list) => { if (list === 'casa') throw httpError(400, 'Las casas se gestionan en Administración → Casas'); };
 router.post('/catalog/:list', wrap(async (req, res) => {
   const list = checkList(req.params.list);
+  casaHere(list);
   const value = String((req.body || {}).value || '').trim().slice(0, 150);
   const L = catalog.LISTS[list];
   const parent = catalog.hasParent(list) ? String((req.body || {}).parent || '').trim() : '';
@@ -521,6 +569,7 @@ router.post('/catalog/:list', wrap(async (req, res) => {
 router.put('/catalog/item/:id', wrap(async (req, res) => {
   const it = await get('SELECT * FROM catalog WHERE id = ?', Number(req.params.id));
   if (!it) throw httpError(404, 'No encontrado');
+  casaHere(it.list_key);
   // activar / desactivar (p. ej. una casa que se cierra: deja de salir en los formularios, los registros la conservan)
   if ((req.body || {}).active !== undefined && (req.body || {}).value === undefined) {
     await run('UPDATE catalog SET active = ? WHERE id = ?', req.body.active ? 1 : 0, it.id);
@@ -542,6 +591,7 @@ router.put('/catalog/item/:id', wrap(async (req, res) => {
 /** Unificar: los registros con `from` pasan a `to` (p. ej. VOLKSWAGUEN → Volkswagen); `from` deja de existir. */
 router.post('/catalog/:list/merge', wrap(async (req, res) => {
   const list = checkList(req.params.list);
+  casaHere(list);
   const { from = '', to = '', parent = '' } = req.body || {};
   if (!from || !to) throw httpError(400, 'Indica qué valor unificar y con cuál');
   const n = await tx(() => catalog.mergeValues(list, from, to, parent));
@@ -551,6 +601,7 @@ router.post('/catalog/:list/merge', wrap(async (req, res) => {
 /** Unifica varios a la vez (las sugerencias). */
 router.post('/catalog/:list/merge-many', wrap(async (req, res) => {
   const list = checkList(req.params.list);
+  casaHere(list);
   const items = Array.isArray((req.body || {}).items) ? req.body.items.slice(0, 2000) : [];
   let n = 0;
   await tx(async () => { for (const it of items) if (it && it.from && it.to) n += await catalog.mergeValues(list, String(it.from), String(it.to), String(it.parent || '')); });
@@ -560,6 +611,7 @@ router.post('/catalog/:list/merge-many', wrap(async (req, res) => {
 router.delete('/catalog/item/:id', wrap(async (req, res) => {
   const it = await get('SELECT * FROM catalog WHERE id = ?', Number(req.params.id));
   if (!it) throw httpError(404, 'No encontrado');
+  casaHere(it.list_key);
   const { items } = await catalog.listValues(it.list_key);
   const used = (items.find((x) => x.id === it.id) || {}).uses || 0;
   if (used) throw httpError(409, `Lo usan ${used} registros: usa «Unificar» para pasarlos a otro valor`);
@@ -599,6 +651,7 @@ router.post('/catalog/medicamento/cima', wrap(async (req, res) => {
 /** Importar pares «Marca;Modelo» (CSV pegado o fichero). */
 router.post('/catalog/:list/import', wrap(async (req, res) => {
   const list = checkList(req.params.list);
+  casaHere(list);
   const child = catalog.childOf(list)[0];
   const lines = String((req.body || {}).text || '').split(/\r?\n/).map((l) => l.split(/[;\t,]/).map((x) => x.trim())).filter((l) => l[0]);
   if (!lines.length) throw httpError(400, 'No hay filas');
@@ -612,6 +665,7 @@ router.post('/catalog/:list/import', wrap(async (req, res) => {
 /** Corrige mayúsculas/minúsculas en los registros (RENAULT → Renault) cuando el valor ya está en la lista. */
 router.post('/catalog/:list/fix-case', wrap(async (req, res) => {
   const list = checkList(req.params.list);
+  casaHere(list);
   const n = await tx(async () => {
     let total = 0;
     for (const it of await all('SELECT value, parent FROM catalog WHERE list_key = ?', list)) {

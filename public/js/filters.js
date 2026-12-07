@@ -56,9 +56,9 @@ export async function filterTargets(meta) {
     }
   };
   add(meta, '', meta.app.name);
-  if ((meta.company_centers || meta.centers || []).some((c) => c.region)) {
-    const regions = [...new Set((meta.company_centers || meta.centers).map((c) => c.region).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-    list.push({ t: '_region', label: 'Comunidad autónoma (del centro)', group: meta.app.name, f: { key: '_region', type: '_region', label: 'Comunidad autónoma', options: { choices: regions } }, meta });
+  if ((meta.regions || []).length) { // comunidad autónoma de la casa (Administración → Casas)
+    const regions = meta.regions;
+    list.push({ t: '_region', label: 'Comunidad autónoma (de la casa)', group: meta.app.name, f: { key: '_region', type: '_region', label: 'Comunidad autónoma', options: { choices: regions } }, meta });
   }
   for (const ch of meta.children || []) {
     try { add(await api(`/apps/${ch.key}`), `${ch.key}.`, `${ch.icon || ''} ${ch.name}`.trim()); } catch { /* sin acceso */ }

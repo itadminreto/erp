@@ -471,7 +471,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
   function dimKey(dim, r) {
     if (!dim) return ['', 'Total'];
-    if (dim === '_region') return r.center_region ? [r.center_region.toLocaleLowerCase('es'), r.center_region] : ['~', '(sin comunidad)'];
+    if (dim === '_region') return r.region ? [r.region.toLocaleLowerCase('es'), r.region] : ['~', '(sin comunidad)'];
     const am = dim.match(/^age:(.+)$/);
     if (am) {
       const a = ageOf(r.data[am[1]]);
@@ -2336,7 +2336,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'link': { // registro de otra aplicación: se guarda solo la referencia y se muestran sus datos (sin copiarlos)
           const la = (meta.link_apps || {})[f.key];
           let cur = v ? ((rec && rec.links && rec.links[f.key]) || { id: Number(v), title: `#${v}`, show: [] }) : null;
-          input = { tagName: 'LINK', get value() { return cur ? cur.id : ''; }, set value(x) { if (!x) { cur = null; draw(); } else if (/^\d+$/.test(String(x))) choose(Number(x)); } };
+          input = { tagName: 'LINK', get value() { return cur ? cur.id : ''; }, set value(x) { if (!x) { cur = null; draw(); } else if (/^\d+$/.test(String(x))) choose(Number(x), false); } };
           const box = h('div.link-field');
           const found = new Map();
           const dl = h('datalist', { id: 'dl-link-' + f.key });
@@ -2355,8 +2355,22 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               } catch { /* sin resultados */ }
             }, 250),
             onchange: () => { const q = pin.value.trim(); if (found.has(q)) choose(found.get(q)); } });
-          async function choose(id) {
-            try { cur = await api(`/apps/${key}/link/${f.key}/${id}`); pin.value = ''; draw(); announce(`${f.label}: ${cur.title}`); } catch (e) { toastErr(e); }
+          async function choose(id, recover = true) {
+            try {
+              cur = await api(`/apps/${key}/link/${f.key}/${id}`); pin.value = ''; draw(); announce(`${f.label}: ${cur.title}`);
+              // vuelve a ingresar: se recuperan sus datos (solo en los campos aún vacíos; lo escrito no se pisa)
+              if (recover && cur.fill && !dis) {
+                let n = 0;
+                for (const [k, v] of Object.entries(cur.fill)) {
+                  const inp = inputs[k]; const ff = fieldsByKey[k];
+                  if (!inp || !ff || inp.disabled || String(valueOf(k) || '') !== '') continue;
+                  if (ff.type === 'multiselect' && inp.options) { const vs = new Set([].concat(v).map(String)); [...inp.options].forEach((o) => { o.selected = vs.has(o.value); }); } else inp.value = Array.isArray(v) ? v.join(', ') : v;
+                  if (inp.dispatchEvent) { inp.dispatchEvent(new Event('change', { bubbles: true })); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+                  n++;
+                }
+                if (n) toast(`Datos recuperados de ${la ? la.name : 'la ficha'} Nº ${cur.number}: ${n} campo${n === 1 ? '' : 's'}`, 'ok');
+              }
+            } catch (e) { toastErr(e); }
           }
           function draw() {
             clear(box,
@@ -2367,6 +2381,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
                   cur.can_view && cur.app_key ? h('a.btn.sm.ghost', { href: `#/app/${cur.app_key}/${cur.id}`, target: '_blank', rel: 'noopener', title: 'Abrir la ficha en otra pestaña', 'aria-label': `Abrir ${cur.title} en otra pestaña` }, '↗ Abrir') : null,
                   !dis ? h('button.btn.sm.ghost', { type: 'button', title: 'Quitar', 'aria-label': `Quitar ${cur.title}`, onclick: () => { cur = null; draw(); } }, '✕') : null),
                 cur.show && cur.show.length ? h('dl.link-show', cur.show.map((x) => [h('dt', x.label), h('dd', x.value === '' || x.value == null ? '—' : String(x.value))])) : null,
+                // trazabilidad: sus estancias (cuántas veces ha ingresado, dónde y cómo salió)
+                cur.history ? h('div.link-history',
+                  h('div.small', h('strong', `${cur.history.label}: ${cur.history.total}`), cur.history.total > cur.history.rows.length ? h('span.muted', ` (se ven las ${cur.history.rows.length} últimas)`) : null),
+                  cur.history.rows.length ? h('div.table-wrap', h('table.tbl.small', h('thead', h('tr', cur.history.columns.map((c) => h('th', c)))),
+                    h('tbody', cur.history.rows.map((r) => h('tr', r.map((v) => h('td', v || '—'))))))) : h('div.muted.small', 'Sin ingresos anteriores')) : null,
                 cur.can_view === false ? h('div.muted.small', 'No tienes acceso a ese registro') : null)
                 : null,
               !cur && !dis ? h('div', pin, dl) : null,
@@ -2396,7 +2415,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             }, 500));
           }
           draw();
-          if (cur && !cur.app_key && la && la.can_view) choose(cur.id); // copia de otro registro: se cargan sus datos
+          if (cur && !cur.app_key && la && la.can_view) choose(cur.id, false); // copia de otro registro: se cargan sus datos
           inputs[f.key] = input;
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
             h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null), box, hint,

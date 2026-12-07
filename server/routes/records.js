@@ -63,7 +63,7 @@ const companyUsers = (req) => all(`SELECT DISTINCT u.id, u.name, u.email, u.phon
   LEFT JOIN user_assignments a ON a.user_id = u.id AND a.company_id = ?
   WHERE u.deleted_at IS NULL AND u.active = 1 AND (a.id IS NOT NULL OR u.id = ?) ORDER BY u.name`, req.companyId, req.user.id);
 const closedValues = (app) => { try { const v = JSON.parse(app.closed_values || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
-const companyCenters = (companyId) => all('SELECT id, code, name, kind, region FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY code, name', companyId);
+const companyCenters = (companyId) => all('SELECT id, code, name, kind FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY code, name', companyId);
 /** Centros que el usuario puede ver en esta app (los de sus asignaciones; todos si tiene acceso a toda la empresa). */
 /** ¿El centro es del tipo que usa la app? (p. ej. Vehículos solo en centros de coste: «coste» o «ambos»). */
 const kindOk = (app, c) => !app.center_kind || c.kind === app.center_kind || c.kind === 'ambos';
@@ -113,7 +113,7 @@ const linksOf = (req, raw) => {
   for (const [k, m] of Object.entries(req.linkInfo)) if (m[Number(d[k])]) o[k] = m[Number(d[k])];
   return o;
 };
-const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, c.region center_region, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
+const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name created_by_name, uu.name updated_by_name, ud.name deleted_by_name,
   p.number parent_number, p.data parent_data, (SELECT co.name FROM companies co WHERE co.id = r.company_id) company_name,
   (SELECT t.to_center FROM record_transfers t WHERE t.record_id = r.id AND t.status = 'pending' LIMIT 1) transfer_to
   FROM records r LEFT JOIN centers c ON c.id = r.center_id LEFT JOIN records p ON p.id = r.parent_id
@@ -147,7 +147,7 @@ function serialize(req, r, full = true) {
   }
   const g = (req.grantsByCompany && req.grantsByCompany[r.company_id]) || req.grants, u = req.user; // con varias empresas, los permisos de la suya
   return {
-    id: r.id, number: r.number, center_id: r.center_id, center_name: r.center_name, center_code: r.center_code, center_region: r.center_region || '',
+    id: r.id, number: r.number, center_id: r.center_id, center_name: r.center_name, center_code: r.center_code, region: r.region || '',
     company_id: r.company_id, company_name: r.company_name,
     data: out,
     ...(r.parent_id ? { parent_id: r.parent_id, parent_number: r.parent_number, parent_title: parentTitle(req, r) } : {}),
@@ -646,9 +646,9 @@ router.post('/_home/kpi', wrap(async (req, res) => {
     out.prev_label = PERIOD_PREV_LABEL[w.period];
   }
   // desglose por centro o por un campo (los 10 mayores)
-  const gb = ['_center', '_region'].includes(w.group_by) ? w.group_by : fk(w.group_by, GROUPABLE) ? w.group_by : '';
+  const gb = w.group_by === '_center' || (w.group_by === '_region' && regionExpr(fields)) ? w.group_by : fk(w.group_by, GROUPABLE) ? w.group_by : '';
   if (gb) {
-    const col = gb === '_center' ? 'r.center_id' : gb === '_region' ? 'c.region' : jv(gb);
+    const col = gb === '_center' ? 'r.center_id' : gb === '_region' ? regionExpr(fields) : jv(gb);
     const rows = await all(`SELECT ${col} k, ${expr} v FROM records r LEFT JOIN centers c ON c.id = r.center_id WHERE ${whereSql} GROUP BY ${col} ORDER BY v DESC LIMIT ${w.size === 'lg' ? 30 : 10}`, ...params);
     const gf = gb === '_center' ? { type: 'center' } : gb === '_region' ? { type: 'text' } : fk(gb);
     const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
@@ -700,6 +700,9 @@ router.get('/:appKey', wrap(async (req, res) => {
       return out;
     })(),
     company_centers: await companyCenters(req.companyId),
+    // comunidades autónomas de las casas de la empresa (para filtrar y agrupar), si la app tiene campo «Casa»
+    regions: regionExpr(req.fields) ? (await all(`SELECT DISTINCT h.region FROM houses h JOIN centers c ON c.id = h.center_id
+      WHERE c.company_id = ? AND h.deleted_at IS NULL AND h.region IS NOT NULL AND h.region <> '' ORDER BY h.region`, req.companyId)).map((x) => x.region) : [],
     lookups: await (async () => {
       // las listas largas (municipios, vademécum) no se mandan: se buscan al escribir
       const { LISTS } = require('../catalog');
@@ -844,10 +847,21 @@ async function childExists(user, companyId, parentApp, ck, conds) {
   }
   return { sql: `EXISTS (SELECT 1 FROM records ch WHERE ${sub.join(' AND ')})`, params: sp };
 }
+/**
+ * Comunidad autónoma de un registro: la de su casa (Administración → Casas). Solo en apps con campo «Casa».
+ * La casa se busca por su nombre en el centro del registro (o en el centro elegido en el propio registro).
+ */
+function regionExpr(fields, alias = 'r') {
+  const f = fields.find((x) => x.type === 'lookup' && x.options && x.options.list === 'casa');
+  if (!f) return null;
+  const dep = f.options.depends_on;
+  const parent = !dep || dep === '_center' ? `${alias}.center_id` : `CAST(${jv(dep, alias)} AS UNSIGNED)`;
+  return `(SELECT hh.region FROM houses hh WHERE hh.deleted_at IS NULL AND hh.center_id = ${parent} AND hh.name = ${jv(f.key, alias)} LIMIT 1)`;
+}
 /** Operador de pantalla → operador del filtro (y su valor): «contiene», «incluye», «tiene valor»… */
 const UI_OP = { like: 'eq', has: 'eq', notlike: 'not' };
 /**
- * Condiciones guardadas ({ t, op, v }: campo, hija.campo o _region) → SQL sobre «r» (y «c», el centro).
+ * Condiciones guardadas ({ t, op, v }: campo, hija.campo o _region, la comunidad de la casa) → SQL sobre «r».
  * Las usan los paneles del inicio; los listados reciben lo mismo en la URL.
  */
 async function condsWhere(user, companyId, app, fields, conds) {
@@ -856,7 +870,7 @@ async function condsWhere(user, companyId, app, fields, conds) {
   for (const x of conds || []) {
     let op = UI_OP[x.op] || x.op, v = String(x.v ?? '');
     if (x.op === 'empty') v = '1'; else if (x.op === 'filled') { op = 'empty'; v = '0'; }
-    if (x.t === '_region') { if (v) { where.push('c.region = ?'); params.push(v); } continue; }
+    if (x.t === '_region') { if (v) { const re = regionExpr(fields); where.push(re ? `${re} = ?` : '0'); if (re) params.push(v); } continue; }
     const m = String(x.t).match(/^(?:([a-z][a-z0-9_]*)\.)?([a-z][a-z0-9_]*)$/);
     if (!m) continue;
     if (m[1]) { if (!childConds.has(m[1])) childConds.set(m[1], []); childConds.get(m[1]).push([m[2], op, v]); continue; }
@@ -948,8 +962,8 @@ async function listQuery(req, q, needPerm = null) {
       if (c) { where.push(c.sql); params.push(...c.params); }
     }
   }
-  // comunidad autónoma (u otra zona) del centro: region=<nombre>
-  if (q.region) { where.push('c.region = ?'); params.push(String(q.region)); }
+  // comunidad autónoma de la casa: region=<nombre>
+  if (q.region) { const re = regionExpr(req.fields); where.push(re ? `${re} = ?` : '0'); if (re) params.push(String(q.region)); }
   // filtros por un subapartado: c.<app hija>.<campo>[__operador]=valor → tiene algún registro hijo que cumple
   // (p. ej. «consume cocaína» en el curso clínico). Solo si el usuario puede ver ese subapartado.
   const childConds = new Map();
@@ -1056,6 +1070,11 @@ router.get('/:appKey/records', wrap(async (req, res) => {
   const rows = await all(`${SELECT_REC} WHERE ${where} ORDER BY ${order}, r.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   req.linkInfo = await resolveLinks(req, rows);
   const childVals = await childValues(req, rows, req.query.child_vals);
+  const re = regionExpr(req.fields);
+  if (re && rows.length) {
+    const regs = Object.fromEntries((await all(`SELECT r.id, ${re} reg FROM records r WHERE r.id IN (${rows.map(() => '?').join(',')})`, ...rows.map((r) => r.id))).map((x) => [x.id, x.reg]));
+    for (const r of rows) r.region = regs[r.id] || '';
+  }
   // con varias empresas: nombres de los usuarios de todas (para los campos «Usuario» de registros de otra empresa)
   const userNames = req.scopeCompanies && req.scopeCompanies.length > 1 ? Object.fromEntries((await all(`SELECT DISTINCT u.id, u.name FROM users u
     LEFT JOIN user_assignments a ON a.user_id = u.id AND a.company_id IN (${req.scopeCompanies.map(() => '?').join(',')})
@@ -1106,7 +1125,7 @@ router.get('/:appKey/records/:id', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   // datos sensibles (p. ej. curso clínico): queda anotado quién consulta cada registro
   if (req.appDef.audit_reads) await audit(req, { entity: 'record', entityId: rec.id, appId: req.appDef.id, companyId: req.companyId, action: 'view', summary: `Consulta de ${req.appDef.name} Nº ${rec.number}` });
-  req.linkInfo = await resolveLinks(req, [rec]);
+  req.linkInfo = await resolveLinks(req, [rec], { detail: true });
   res.json(serialize(req, rec));
 }));
 
@@ -1265,7 +1284,12 @@ async function checkLookups(req, data, existing = {}, centerId = null, oldCenter
  * Datos de los registros enlazados (título y campos a mostrar), con los permisos del usuario sobre la app de destino:
  * si no puede ver el registro enlazado, solo se muestra su Nº. Devuelve { campo: { id: info } }.
  */
-async function resolveLinks(req, rows) {
+/**
+ * Resuelve los campos «Registro de otra aplicación». Con `detail` (un solo registro: ficha abierta o recién vinculada)
+ * añade además el historial de un subapartado del enlazado (options.history, p. ej. sus estancias: cuántas veces ha
+ * ingresado y dónde) y los datos que se pueden recuperar de él (options.fill, p. ej. los datos personales).
+ */
+async function resolveLinks(req, rows, { detail = false } = {}) {
   const out = {};
   const lf = req.fields.filter((f) => f.type === 'link' && f.options.app);
   if (!lf.length || !rows.length) return out;
@@ -1292,9 +1316,46 @@ async function resolveLinks(req, rows) {
         title: canView ? String(d[target.title_field] || `Nº ${rec.number}`) : `Nº ${rec.number}`,
         show: canView ? show.map((x) => ({ label: x.label, value: toText(x, d[x.key], maps.users, maps.groups, maps.centers) })) : [],
       };
+      if (detail && canView) Object.assign(out[f.key][rec.id], await linkDetail(req, f, target, tf, rec, d));
     }
   }
   return out;
+}
+async function linkDetail(req, f, target, tf, rec, d) {
+  const o = {};
+  // datos que se recuperan al vincular (solo los que existen en las dos aplicaciones)
+  const fill = Array.isArray(f.options.fill) ? f.options.fill : [];
+  if (fill.length) {
+    o.fill = {};
+    for (const k of fill) {
+      const a = req.fields.find((x) => x.key === k), b = tf.find((x) => x.key === k);
+      if (!a || !b || ['password', 'signature', 'image', 'file', 'link', 'qr'].includes(b.type)) continue;
+      const v = d[k];
+      if (v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length)) o.fill[k] = v;
+    }
+  }
+  const hs = f.options.history;
+  if (hs && hs.app) {
+    const ca = await get('SELECT * FROM apps WHERE `key` = ? AND parent_app_id = ? AND active = 1', hs.app, target.id);
+    if (!ca) return o;
+    const g = await grantsFor(req.user, req.companyId, permAppId(ca));
+    if (!g.view.length) return o;
+    const cf = await appFields(ca.id);
+    const cols = (hs.columns || []).map((k) => (k === '_center' ? { key: '_center', label: 'Centro', type: 'center' } : cf.find((x) => x.key === k))).filter((x) => x && !['password', 'signature', 'image', 'file'].includes(x.type));
+    const fv = sqlFilter(g, 'view', req.user, 'ch');
+    const kids = await all(`SELECT ch.id, ch.number, ch.center_id, ch.data FROM records ch WHERE ch.app_id = ? AND ch.parent_id = ? AND ch.deleted_at IS NULL AND ${fv.sql} ORDER BY ch.id DESC`, ca.id, rec.id, ...fv.params);
+    const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
+    const centers = Object.fromEntries((await companyCenters(req.companyId)).map((c) => [c.id, c]));
+    const groups = await groupsMap(req.companyId);
+    o.history = { label: hs.label || ca.name, app_name: ca.name, total: kids.length, columns: cols.map((c) => c.label),
+      rows: kids.slice(0, 30).map((k) => {
+        const kd = JSON.parse(k.data || '{}');
+        const fmt = (c, v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) && ['date', 'datetime'].includes(c.type) ? `${String(v).slice(0, 10).split('-').reverse().join('/')}${c.type === 'datetime' && String(v).length > 10 ? ' ' + String(v).slice(11, 16) : ''}` : String(toText(c, v, users, groups, centers) ?? ''));
+        return cols.map((c) => (c.key === '_center' ? (centers[k.center_id] || {}).name || '' : fmt(c, kd[c.key])));
+      }) };
+    if (ca.audit_reads) await audit(req, { entity: 'record', entityId: rec.id, appId: ca.id, companyId: req.companyId, action: 'view', summary: `Consulta del historial de ${ca.name} de ${target.name} Nº ${rec.number}` });
+  }
+  return o;
 }
 /** Comprueba y resuelve los enlaces (id desde el formulario; Nº o título al importar). El usuario tiene que poder ver el registro enlazado. */
 async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
@@ -1351,7 +1412,7 @@ router.get('/:appKey/client-search', wrap(async (req, res) => {
 router.get('/:appKey/link/:field/:id', wrap(async (req, res) => {
   const f = req.fields.find((x) => x.key === req.params.field && x.type === 'link');
   if (!f) throw httpError(404, 'Campo no encontrado');
-  const info = (await resolveLinks(req, [{ data: { [f.key]: Number(req.params.id) } }]))[f.key] || {};
+  const info = (await resolveLinks(req, [{ data: { [f.key]: Number(req.params.id) } }], { detail: true }))[f.key] || {};
   const it = info[Number(req.params.id)];
   if (!it || !it.can_view || it.deleted) throw httpError(404, 'Registro no encontrado o sin acceso');
   res.json(it);

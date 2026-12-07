@@ -56,8 +56,13 @@ const preFields = [
   f('nacionalidad', 'Nacionalidad', 'select', 'sm', sel(PAISES)),
   ...domicilio(),
   f('telefono', 'Teléfono', 'phone', 'sm', list),
-  f('ficha', 'Ficha de la persona', 'link', 'md', { help: 'Se rellena sola al dar ingreso. Si al escribir el nombre o el DNI ya existe una ficha, se avisa.',
-    options: { app: 'fichas', show: ['apellido1', 'apellido2', 'dni', 'estado'], suggest_from: ['dni', 'nombre', 'apellido1'] } }),
+  f('ficha', 'Ficha de la persona', 'link', 'md', { help: 'Se rellena sola al dar ingreso. Si al escribir el nombre o el DNI ya existe una ficha, se avisa: al vincularla se ven sus ingresos anteriores y se recuperan sus datos personales.',
+    options: { app: 'fichas', show: ['apellido1', 'apellido2', 'dni', 'estado'], suggest_from: ['dni', 'nombre', 'apellido1'],
+      // trazabilidad: cuántas veces ha ingresado, dónde y cómo salió
+      history: { app: 'fichas_estancias', label: 'Ingresos en el programa', columns: ['fecha_ingreso', 'fecha_baja', 'centro', 'casa', 'etapa', 'tipo_baja'] },
+      // datos personales que se recuperan de la ficha (los del ingreso —fecha, centro, casa— son nuevos)
+      fill: ['nombre', 'apellido1', 'apellido2', 'dni', 'fecha_nacimiento', 'nacionalidad', 'domicilio', 'dom_piso', 'dom_cp', 'dom_provincia', 'dom_municipio',
+        'telefono', 'estado_civil', 'patologia_dual', 'contacto', 'contacto_parentesco', 'contacto_telefono'] } }),
   obs('obs_datos'),
   // Derivación y situación
   f('derivacion', 'Derivación', 'select', 'sm', sel(SI_NO)),

@@ -80,6 +80,19 @@ const SCHEMA = [
     deleted_at DATETIME NULL,
     CONSTRAINT fk_centers_company FOREIGN KEY (company_id) REFERENCES companies(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS houses (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    center_id INT NOT NULL,
+    code VARCHAR(50), name VARCHAR(150) NOT NULL,
+    region VARCHAR(80) NULL,
+    address VARCHAR(300), notes TEXT,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    extra LONGTEXT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at DATETIME NULL,
+    KEY ix_houses_center (center_id),
+    CONSTRAINT fk_houses_center FOREIGN KEY (center_id) REFERENCES centers(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS work_groups (
     id INT AUTO_INCREMENT PRIMARY KEY,
     center_id INT NOT NULL,
@@ -833,6 +846,19 @@ async function init() {
     await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v3', '1')");
   }
+  // Fichas v4: el pre-ingreso enseña los ingresos anteriores de la persona y recupera sus datos al vincular la ficha
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v4'")).length) {
+    await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v4', '1')");
+  }
+  // Casas: pasan de la lista maestra a su propio apartado (como los grupos de trabajo). La comunidad autónoma, que
+  // estaba en el centro, pasa a cada casa de ese centro.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_houses_v1'")).length) {
+    await pool.query(`INSERT INTO houses (center_id, name, region, active)
+      SELECT c.id, k.value, c.region, k.active FROM catalog k JOIN centers c ON k.parent REGEXP '^[0-9]+$' AND c.id = CAST(k.parent AS UNSIGNED)
+      WHERE k.list_key = 'casa' AND NOT EXISTS (SELECT 1 FROM houses h WHERE h.center_id = c.id AND h.name = k.value)`);
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_houses_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
@@ -959,7 +985,7 @@ async function nextNumber(appId, companyId) {
 }
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
-const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
+const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
   'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates'];
 
 const close = () => pool.end();
