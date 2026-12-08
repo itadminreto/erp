@@ -892,6 +892,11 @@ async function init() {
     if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'fichas'")).length) await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v8', '1')");
   }
+  // Expediente: el ingreso y la baja son de cada estancia (la ficha guarda a la persona); lo apuntado en la ficha pasa a su estancia
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v9'")).length) {
+    if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'fichas'")).length) await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v9', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

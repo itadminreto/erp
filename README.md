@@ -414,20 +414,25 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
 - **Datos maestros**: *Municipios* del INE
   por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
 - Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
-- **Ingreso y baja en la propia ficha**: al crear la ficha —a mano o con «Dar ingreso» desde el pre-ingreso— se le da el
-  **centro** y, dentro del centro, la **casa**. La ficha tiene las pestañas **Ingreso** (estado, casa, fecha y hora, motivo,
-  vía de acceso, derivación), **Normas y pertenencias** y **Baja** (fecha, hora, tipo, firmas y testigos); al poner la fecha
-  de baja pasa a «Baja». Todo se hace solo ahí: no hay que dar de baja en dos sitios.
-- **Historial de estancias** (pestaña de la ficha): cada ingreso es una estancia que **se lleva sola** desde la ficha. Se abre
-  al dar ingreso con los datos de la ficha, se va actualizando mientras sigue en curso y **se cierra sola** con la fecha y los
-  datos de la baja que se pongan en la ficha. Si la persona vuelve («Dar ingreso» reutiliza su ficha por DNI, o a mano: nueva
-  fecha de ingreso y sin baja), se abre **otra estancia** con todos sus datos y solo lo que haya cambiado; las anteriores quedan
-  tal cual como historial (con sus firmas y fotos). Corregir la baja en la ficha corrige esa misma estancia. Nadie puede crear,
-  modificar ni borrar estancias a mano. Un traslado aceptado cierra la estancia del origen («Traslado») y abre otra en el
-  destino, sin casa: allí se le asigna. No se puede dar ingreso a quien sigue en programa.
+- **Expediente de la persona**: la ficha guarda solo lo que no cambia (datos personales, contacto y familia, datos
+  sociales). Cada ingreso es una **estancia** con su ingreso (fecha, centro, casa, motivo, vía de acceso), sus normas y
+  pertenencias y su baja (fecha, hora, cómo terminó, firmas). Al abrir la ficha se ve arriba la **cabecera del expediente**:
+  situación, dónde está, desde cuándo y cuánto lleva, cuántos ingresos, una **línea de tiempo** con todas las estancias y la
+  tabla de ingresos y bajas. Desde ahí, **«Dar de baja»** abre la estancia actual en la pestaña Baja con la fecha y la hora de
+  hoy, y **«＋ Nuevo ingreso»** abre un formulario corto con lo que se suele repetir (motivo, vía de acceso…) ya rellenado.
+  Al poner la fecha de baja la estancia se cierra; no hay que dar de baja en dos sitios.
+- La situación, la casa y las fechas que se ven en la lista de fichas salen **solas de la estancia actual** y no se pueden
+  escribir en la ficha. «Dar ingreso» desde el pre-ingreso crea la ficha (o reutiliza la de su DNI) y abre su estancia; no se
+  puede dar otro ingreso mientras haya una estancia abierta. Un traslado aceptado cierra la estancia del origen («Traslado»)
+  y abre otra en el destino, sin casa: allí se le asigna.
+- **Buscar a una persona**: el buscador de la lista busca por nombre y apellidos, DNI/NIE/pasaporte (escrito de cualquier
+  forma), Nº o teléfono; la lista muestra cuántos **ingresos** tiene cada uno. Al crear una ficha a mano, en cuanto se escribe
+  el nombre y el apellido o el documento aparece **«Ya constan personas parecidas»** con su último ingreso y su baja, y se le
+  puede **dar un nuevo ingreso** en su expediente en vez de duplicarla. Una ficha nueva abre a continuación su primer ingreso.
+- Al importar desde Excel, los ingresos y bajas van en la hoja **«Estancias»** (la columna «Fichas» con el DNI o el Nº).
 - **Permisos por casa**: en Usuarios, cada acceso es empresa › centro › **casa** (opcional) › rol. Con una casa, la persona
   solo ve y gestiona las fichas de esa casa y sus apartados (incidencias, curso clínico…); el formulario solo le ofrece su
-  casa y no puede pasar una ficha a otra. Si se renombra la casa, el permiso la sigue. En los pre-ingresos vale para su centro.
+  casa (una ficha nueva nace en ella) y no puede llevar a nadie a otra casa desde la estancia. Si se renombra la casa, el permiso la sigue. En los pre-ingresos vale para su centro.
 - **Importar**: un mismo Excel puede traer varias hojas (se usa la que se llama como la aplicación, p. ej. «Fichas» o
   «Incidencias»). En los apartados, la columna «Fichas» puede ser el **DNI/NIE** de la persona (también vale su Nº).
 - **Traslado entre sedes** como en vehículos: el centro de destino lo acepta y le asigna su casa. Las fichas no se pasan a otra empresa.

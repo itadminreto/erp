@@ -2773,7 +2773,7 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const ed = roles.find((r) => r.name === 'Editor');
   assert.ok(!(await db.get('SELECT 1 x FROM role_permissions WHERE role_id = ? AND app_id = ? AND can_view = 1', ed.id, byKey.fichas.id)));
   // plantillas PDF instaladas
-  for (const t of ['Baja voluntaria', 'Inventario de pertenencias']) assert.ok((await A('GET', '/apps/fichas/templates')).body.some((x) => x.name === t), t);
+  for (const t of ['Baja voluntaria', 'Inventario de pertenencias']) assert.ok((await A('GET', '/apps/fichas_estancias/templates')).body.some((x) => x.name === t), t);
   assert.ok((await A('GET', '/apps/fichas/templates')).body.some((t) => t.name === 'Autorización a familiares'));
 
   // casas: datos maestros asignados a centros; el formulario solo admite las del centro
@@ -2800,54 +2800,57 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal((await A('PUT', `/apps/preingresos/records/${p.body.id}`, { data: { centro: ids.c2, casa: 'Casa Norte' } })).status, 400, 'casa de otro centro');
   const up = await A('PUT', `/apps/preingresos/records/${p.body.id}`, { data: { estado: 'Aprobado', centro: ids.c2, casa: 'Casa 1', fecha_ingreso: '2026-12-03', dni: '12345678Z' } });
   assert.equal(up.status, 200, JSON.stringify(up.body));
-  // dar ingreso: crea la ficha en el centro y la casa asignados, y el pre-ingreso queda Ingresado y enlazado (sin estancias)
+  // dar ingreso: crea la ficha (solo datos de la persona) y abre su estancia en el centro y la casa asignados; el pre-ingreso queda Ingresado y enlazado
   let cv = await A('POST', `/apps/preingresos/records/${p.body.id}/convert/daringreso`, {});
   assert.equal(cv.status, 200, JSON.stringify(cv.body));
-  assert.equal(cv.body.created, true); assert.ok(!cv.body.child);
+  assert.equal(cv.body.created, true);
   const ficha = (await A('GET', `/apps/fichas/records/${cv.body.id}`)).body;
-  assert.equal(ficha.center_id, ids.c2); assert.equal(ficha.data.nombre, 'Pedro'); assert.equal(ficha.data.estado, 'En programa');
-  assert.equal(ficha.data.estado_civil, 'Soltero/a'); assert.equal(ficha.data.casa, 'Casa 1'); assert.equal(ficha.data.fecha_ingreso, '2026-12-03');
+  assert.equal(ficha.center_id, ids.c2); assert.equal(ficha.data.nombre, 'Pedro'); assert.equal(ficha.data.estado_civil, 'Soltero/a');
   const pre = (await A('GET', `/apps/preingresos/records/${p.body.id}`)).body;
   assert.equal(pre.data.estado, 'Ingresado'); assert.equal(Number(pre.data.ficha), cv.body.id);
-  // Estancias: historial automático. Al dar ingreso se abre una con los datos de la ficha; nadie las crea ni cierra a mano
+  // cada ingreso es una estancia; la ficha muestra (sin dejar tocarlos) la situación, la casa y las fechas de la estancia actual
   const stays = async () => (await A('GET', `/apps/fichas_estancias/records?parent=${ficha.id}&sort=id&dir=asc`)).body.rows;
+  const F = async () => (await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data;
   let st = await stays();
   assert.equal(st.length, 1, JSON.stringify(st));
   assert.equal(st[0].data.fecha_ingreso, '2026-12-03'); assert.equal(st[0].data.casa, 'Casa 1'); assert.equal(st[0].data.situacion, 'En curso');
   assert.equal(st[0].data.etapa, 'En programa'); assert.equal(Number(st[0].data.centro), ids.c2);
+  let fv = await F();
+  assert.equal(fv.estado, 'En programa'); assert.equal(fv.casa, 'Casa 1'); assert.equal(fv.fecha_ingreso, '2026-12-03');
   const fm = (await A('GET', '/apps/fichas')).body;
-  assert.ok((fm.children || []).some((c) => c.key === 'fichas_estancias' && c.auto));
-  const em = (await A('GET', '/apps/fichas_estancias')).body;
-  assert.ok(!em.perms.create && !em.perms.edit && !em.perms.delete, JSON.stringify(em.perms));
-  assert.equal((await A('POST', '/apps/fichas_estancias/records', { parent_id: ficha.id, data: { fecha_ingreso: '2026-12-04' } })).status, 403, 'no se crean a mano');
-  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${st[0].id}`, { data: { fecha_baja: '2026-12-05' } })).status, 403, 'ni se cierran a mano');
-  assert.equal((await A('DELETE', `/apps/fichas_estancias/records/${st[0].id}`)).status, 403);
-  for (const k of ['casa', 'fecha_ingreso', 'via_acceso', 'pertenencias', 'fecha_baja', 'tipo_baja', 'baja_firma']) assert.ok(fm.fields.some((x) => x.key === k), `falta ${k} en la ficha`);
-  // la casa tiene que ser del centro de la ficha
-  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'Casa Norte' } })).status, 400, 'casa de otro centro');
+  const ech = (fm.children || []).find((c) => c.key === 'fichas_estancias');
+  assert.ok(ech && ech.episodes && ech.episodes.start === 'fecha_ingreso' && ech.episodes.end === 'fecha_baja', JSON.stringify(ech));
+  for (const k of ['casa', 'estado', 'fecha_ingreso', 'fecha_baja', 'tipo_baja']) {
+    const f = fm.fields.find((x) => x.key === k);
+    assert.ok(f && f.options.readonly && f.options.hidden, `${k}: se rellena desde la estancia`);
+  }
+  for (const k of ['via_acceso', 'pertenencias', 'baja_firma', 'voluntario_desde']) assert.ok(!fm.fields.some((x) => x.key === k), `${k} va en la estancia`);
+  // lo que se mande a la ficha en esos campos se ignora
+  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'Casa Norte', estado: 'Baja', fecha_baja: '2026-12-04' } })).status, 200);
+  fv = await F(); assert.equal(fv.casa, 'Casa 1'); assert.equal(fv.estado, 'En programa'); assert.ok(!fv.fecha_baja);
+  // la casa de la estancia tiene que ser del centro
+  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${st[0].id}`, { data: { casa: 'Casa Norte' } })).status, 400, 'casa de otro centro');
+  // la lista dice cuántos ingresos tiene cada persona
+  const lrow = (await A('GET', '/apps/fichas/records?size=200')).body.rows.find((r) => r.id === ficha.id);
+  assert.equal(lrow.episodes, 1);
   // municipio ligado a la provincia
   assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { provincia_nacimiento: 'Cantabria', ciudad_nacimiento: 'Gijón' } })).status, 400);
   assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { provincia_nacimiento: 'Cantabria', ciudad_nacimiento: 'Santander' } })).status, 200);
   // solo pasar a otra empresa no: todo es de la misma asociación
   assert.equal(fm.app.no_company_move, 1);
-  // mientras sigue en programa no se le puede volver a dar ingreso
+  // con una estancia abierta no se le da otro ingreso: ni desde el pre-ingreso ni a mano
   const p1b = await A('POST', '/apps/preingresos/records', { center_id: ids.c1, data: { fecha: '2026-12-20', nombre: 'Pedro', apellido1: 'Pérez', dni: '12345678Z', estado: 'Aprobado', centro: ids.c2, fecha_ingreso: '2026-12-21' } });
   assert.equal((await A('POST', `/apps/preingresos/records/${p1b.body.id}/convert/daringreso`, {})).status, 409, 'ya está en programa');
-  // pasa a voluntario y luego causa baja: todo en la ficha
-  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { estado: 'Voluntario', voluntario_desde: '2026-12-15' } })).status, 200);
-  const bj = await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { fecha_baja: '2027-01-10', hora_baja: '10:30', tipo_baja: 'Voluntaria' } });
+  assert.equal((await A('POST', '/apps/fichas_estancias/records', { parent_id: ficha.id, data: { fecha_ingreso: '2026-12-22', situacion: 'En curso' } })).status, 409, 'una sola abierta');
+  // pasa a voluntario y luego causa baja: todo en la estancia, y la ficha lo refleja
+  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${st[0].id}`, { data: { etapa: 'Voluntario', voluntario_desde: '2026-12-15' } })).status, 200);
+  assert.equal((await F()).estado, 'Voluntario');
+  const bj = await A('PUT', `/apps/fichas_estancias/records/${st[0].id}`, { data: { fecha_baja: '2027-01-10', hora_baja: '10:30', tipo_baja: 'Voluntaria' } });
   assert.equal(bj.status, 200, JSON.stringify(bj.body));
-  assert.equal(bj.body.data.estado, 'Baja', 'la fecha de baja la pone de baja');
-  // la baja se da solo en la ficha: su estancia se cierra sola con la misma fecha y los datos de la baja
-  st = await stays();
-  assert.equal(st.length, 1);
-  assert.equal(st[0].data.fecha_baja, '2027-01-10'); assert.equal(st[0].data.tipo_baja, 'Voluntaria'); assert.equal(st[0].data.hora_baja, '10:30');
-  assert.equal(st[0].data.situacion, 'Finalizada'); assert.equal(st[0].data.etapa, 'Baja'); assert.equal(st[0].data.voluntario_desde, '2026-12-15');
-  // corregir la baja en la ficha corrige esa misma estancia (no abre otra)
-  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { obs_baja: 'Se va con su familia' } })).status, 200);
-  st = await stays();
-  assert.equal(st.length, 1); assert.equal(st[0].data.obs_baja, 'Se va con su familia');
-  // reingreso meses después: nuevo pre-ingreso con el mismo DNI → la misma ficha, nuevo centro y fecha, sin los datos de la baja
+  assert.equal(bj.body.data.etapa, 'Baja'); assert.equal(bj.body.data.situacion, 'Finalizada', 'la fecha de baja la cierra');
+  fv = await F();
+  assert.equal(fv.estado, 'Baja'); assert.equal(fv.fecha_baja, '2027-01-10'); assert.equal(fv.tipo_baja, 'Voluntaria');
+  // reingreso meses después: nuevo pre-ingreso con el mismo DNI → la misma ficha y otra estancia; la anterior queda como estaba
   const p2 = await A('POST', '/apps/preingresos/records', { center_id: ids.c1, data: { fecha: '2027-05-01', nombre: 'Pedro', apellido1: 'Pérez', dni: '12345678-z', estado_civil: 'Casado/a', estado: 'Aprobado', centro: ids.c1, casa: 'Casa Norte', fecha_ingreso: '2027-05-02' } });
   cv = await A('POST', `/apps/preingresos/records/${p2.body.id}/convert/daringreso`, {});
   assert.equal(cv.status, 200, JSON.stringify(cv.body));
@@ -2855,28 +2858,27 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const f2 = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body;
   assert.equal(f2.center_id, ids.c1); assert.equal(f2.data.casa, 'Casa Norte'); assert.equal(f2.data.fecha_ingreso, '2027-05-02');
   assert.equal(f2.data.estado_civil, 'Casado/a'); assert.equal(f2.data.estado, 'En programa');
-  assert.ok(!f2.data.fecha_baja && !f2.data.tipo_baja && !f2.data.hora_baja, JSON.stringify(f2.data));
-  // el reingreso abre otra estancia; la anterior queda como estaba (historial)
+  assert.ok(!f2.data.fecha_baja && !f2.data.tipo_baja, JSON.stringify(f2.data));
   st = await stays();
   assert.equal(st.length, 2, JSON.stringify(st.map((x) => x.data.fecha_ingreso)));
   assert.equal(st[0].data.fecha_ingreso, '2026-12-03'); assert.equal(st[0].data.fecha_baja, '2027-01-10'); assert.equal(st[0].data.casa, 'Casa 1');
-  assert.equal(Number(st[0].data.centro), ids.c2, 'la anterior conserva su centro');
+  assert.equal(Number(st[0].data.centro), ids.c2, 'la anterior conserva su centro'); assert.equal(st[0].data.voluntario_desde, '2026-12-15');
   assert.equal(st[1].data.fecha_ingreso, '2027-05-02'); assert.ok(!st[1].data.fecha_baja); assert.equal(st[1].data.situacion, 'En curso');
   assert.equal(st[1].data.casa, 'Casa Norte'); assert.equal(Number(st[1].data.centro), ids.c1);
-  // traslado a otra sede: el destino lo acepta; la casa del origen se quita (el destino le asigna la suya)
+  assert.equal((await A('GET', '/apps/fichas/records?size=200')).body.rows.find((r) => r.id === ficha.id).episodes, 2);
+  // traslado a otra sede: el destino lo acepta; cierra la estancia del origen (Traslado) y abre otra en el destino, sin casa
   const tr = await A('POST', `/apps/fichas/records/${ficha.id}/transfer`, { to_center: ids.c2 });
   assert.equal(tr.status, 201, JSON.stringify(tr.body));
   const ac = await A('POST', `/apps/fichas/transfers/${tr.body.id}/accept`, {});
   assert.equal(ac.status, 200, JSON.stringify(ac.body));
   const f3 = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body;
   assert.equal(f3.center_id, ids.c2); assert.equal(f3.data.estado, 'En programa'); assert.ok(!f3.data.casa);
-  // el traslado cierra la estancia del origen (Traslado) y abre otra en el destino
   st = await stays();
   assert.equal(st.length, 3);
   assert.equal(st[1].data.tipo_baja, 'Traslado'); assert.equal(st[1].data.situacion, 'Finalizada'); assert.equal(Number(st[1].data.traslado_centro), ids.c2);
   assert.equal(st[2].data.situacion, 'En curso'); assert.equal(Number(st[2].data.centro), ids.c2); assert.ok(!st[2].data.casa);
-  assert.equal(st[2].data.fecha_ingreso, f3.data.fecha_ingreso);
   assert.equal(st.filter((x) => x.data.situacion === 'En curso').length, 1, 'una sola en curso');
+  const stayNow = st[2].id;
 
   // datos sensibles: Acogida no ve el curso clínico; Sanitario sí, y cada consulta queda registrada
   const rid = (n) => roles.find((r) => r.name === n).id;
@@ -2915,7 +2917,7 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(await n(`c.fichas_clinico.adicciones__hasnot=${encodeURIComponent('Cocaína')}`), 0);
   assert.equal(await n(`c.fichas_clinico.adicciones=${encodeURIComponent('Cocaína')}`, (m, u) => acog.call(m, u)), 403, 'sin acceso al curso clínico no se filtra por él');
   // la comunidad autónoma es la de su casa
-  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'Casa 1' } })).status, 200);
+  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${stayNow}`, { data: { casa: 'Casa 1' } })).status, 200);
   assert.equal(await n('region=Cantabria'), 1);
   assert.equal(await n('region=Galicia'), 0);
   const cv2 = (await A('GET', `/apps/fichas/records?child_vals=fichas_clinico.adicciones&f_dni=12345678Z`)).body.rows[0];
@@ -2927,8 +2929,8 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.ok((await A('GET', '/apps/fichas/records?q=12345678z')).body.rows.some((r) => r.id === ficha.id));
   // al vincular la ficha en un pre-ingreso nuevo se ve su último ingreso y se recuperan sus datos personales
   const lk = (await A('GET', `/apps/preingresos/link/ficha/${ficha.id}`)).body;
-  assert.ok(!lk.history);
-  assert.ok(lk.show.some((x) => x.label === 'Fecha de ingreso' && x.value), JSON.stringify(lk.show));
+  assert.equal(lk.history && lk.history.rows.length, 3, JSON.stringify(lk.history));
+  assert.ok(lk.show.some((x) => x.label === 'DNI / NIE / Pasaporte' && x.value), JSON.stringify(lk.show));
   assert.equal(lk.fill.fecha_nacimiento, '1950-03-01'); assert.equal(lk.fill.nacionalidad, 'Marruecos'); assert.ok(!('fecha_ingreso' in lk.fill));
   // renombrar una casa la cambia en los registros; cerrarla deja de ofrecerla
   assert.equal((await A('PUT', `/admin/houses/${casa1.body.id}`, { name: 'Casa Uno' })).status, 200);
@@ -2981,7 +2983,8 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
 
   // permisos por casa: Lucía tiene el rol de Acogida solo en «Casa Uno» (centro c2): ve y da de alta solo personas de esa casa
   const otraCasa = (await A('POST', '/admin/houses', { center_id: ids.c2, name: 'Casa Sur' })).body;
-  const otra = (await A('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Rosa', apellido1: 'Gil', casa: 'Casa Sur' } })).body;
+  const otra = (await A('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Rosa', apellido1: 'Gil' } })).body;
+  assert.equal((await A('POST', '/apps/fichas_estancias/records', { parent_id: otra.id, data: { fecha_ingreso: '2027-01-05', situacion: 'En curso', centro: ids.c2, casa: 'Casa Sur' } })).status, 201);
   await A('POST', '/apps/fichas_incidencias/records', { parent_id: otra.id, data: { fecha: '2027-01-06', resumen: 'Otra casa' } });
   const uLucia = await A('POST', '/admin/users', { name: 'Lucía', email: 'lucia@test.com', password: 'lucia12345',
     assignments: [{ company_id: ids.company, role_id: rid('Fichas · Acogida'), house_id: casa1.body.id }] });
@@ -3000,9 +3003,15 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const lmeta = (await L('GET', '/apps/fichas')).body;
   assert.deepEqual(lmeta.centers.find((c) => c.id === ids.c2).houses.create, ['Casa Uno']);
   assert.equal((await L('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Juan', apellido1: 'Sol', casa: 'Casa Sur' } })).status, 403);
-  assert.equal((await L('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Juan', apellido1: 'Sol' } })).status, 403, 'sin casa tampoco');
+  const sinCasa = await L('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Ana', apellido1: 'Mar' } });
+  assert.equal(sinCasa.status, 201, 'sin decir casa, nace en la suya'); assert.equal(sinCasa.body.data.casa, 'Casa Uno');
   assert.equal((await L('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Juan', apellido1: 'Sol', casa: 'Casa Uno' } })).status, 201);
-  assert.equal((await L('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'Casa Sur' } })).status, 403);
+  // la ficha nace en su casa; su estancia no puede llevarla a otra
+  const juan = (await L('GET', '/apps/fichas/records?q=Sol')).body.rows[0];
+  assert.equal(juan.data.casa, 'Casa Uno');
+  assert.equal((await L('POST', '/apps/fichas_estancias/records', { parent_id: juan.id, data: { fecha_ingreso: '2027-01-08', situacion: 'En curso', centro: ids.c2, casa: 'Casa Sur' } })).status, 403);
+  assert.equal((await L('POST', '/apps/fichas_estancias/records', { parent_id: juan.id, data: { fecha_ingreso: '2027-01-08', situacion: 'En curso', centro: ids.c2, casa: 'Casa Uno' } })).status, 201);
+  assert.equal((await L('PUT', `/apps/fichas_estancias/records/${stayNow}`, { data: { casa: 'Casa Sur' } })).status, 403);
   assert.equal((await L('PUT', `/apps/fichas/records/${ficha.id}`, { data: { telefono2: '612345678' } })).status, 200);
   // al renombrar la casa, el permiso la sigue
   assert.equal((await A('PUT', `/admin/houses/${casa1.body.id}`, { name: 'Casa Primera' })).status, 200);

@@ -1126,3 +1126,60 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 /* subapartado dentro de una sección de la ficha (p. ej. Estancias: una línea por ingreso) */
 .inline-child-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .inline-child-title { margin: 0 0 8px; font-size: 14px; }
+
+/* ---- Expediente (ficha con sus estancias): situación, línea de tiempo y tabla ---- */
+.dossier { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+.dos-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.dos-id { color: var(--muted); font-size: .9rem; }
+.dos-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn.warn-btn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--surface); font-weight: 600; }
+.btn.warn-btn:hover { background: var(--warn-bg); }
+.dos-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.dos-fact { border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; background: var(--surface-2); min-width: 0; }
+.dos-fact-l { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 2px; }
+.dos-fact b { display: block; font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; }
+.dos-fact small { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; }
+.dos-chip { font-size: .85rem; }
+.dos-tl { margin: 16px 0 4px; }
+.dos-track { position: relative; height: 34px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+.dos-seg { position: absolute; top: 4px; bottom: 4px; min-width: 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  background: color-mix(in srgb, var(--muted) 22%, var(--surface)); color: var(--muted); font: 600 .75rem/1 inherit; padding: 0 6px; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; }
+.dos-seg.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+.dos-seg.vol { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+.dos-seg:hover, .dos-seg:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.dos-axis { position: relative; height: 18px; margin-top: 4px; font-size: .75rem; color: var(--muted); }
+.dos-axis span { position: absolute; transform: translateX(-50%); }
+.dos-axis span:first-child { transform: none; }
+.dos-table { margin-top: 12px; }
+.dos-table tbody tr { cursor: pointer; }
+.dos-table tbody tr:hover { background: var(--surface-2); }
+.dos-table tr.dos-open td { background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.dos-table td.nowrap { white-space: nowrap; }
+.dos-go { color: var(--muted); text-align: right; font-size: 1.2rem; width: 24px; }
+.dos-empty { margin-top: 12px; padding: 14px; border: 1px dashed var(--border); border-radius: 10px; }
+@media (max-width: 600px) {
+  .dossier { padding: 12px; }
+  .dos-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dos-hide { display: none; }
+  .dos-seg span { display: none; }
+  .dos-acts { width: 100%; }
+  .dos-acts .btn { flex: 1 1 auto; justify-content: center; }
+}
+.dos-table table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.dos-table th { text-align: left; font-size: .78rem; color: var(--muted); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.dos-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.dos-table tbody tr:last-child td { border-bottom: 0; }
+.dos-name { margin: 0 0 2px; font-size: 1.35rem; line-height: 1.2; letter-spacing: -.01em; }
+.dos-axis span:last-child { transform: translateX(-100%); }
+@media (max-width: 600px) { .dos-fact:last-child:nth-child(odd) { grid-column: span 2; } }
+
+/* «¿Ha estado antes?» al dar de alta una ficha */
+.seen-box { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.seen-title { font-weight: 700; color: var(--warn); margin-bottom: 8px; }
+.seen-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid color-mix(in srgb, var(--warn) 25%, transparent); }
+.seen-row:first-of-type { border-top: 0; }
+.seen-who { min-width: 0; flex: 1 1 260px; }
+.seen-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+/* fichas: el buscador de personas, grande y en su propia fila */
+.search:has(> .search-wide) { flex: 1 1 100%; max-width: none; }
+.search input.search-wide { font-size: 1.02rem; padding-top: 11px; padding-bottom: 11px; border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }

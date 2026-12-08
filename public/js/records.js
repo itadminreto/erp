@@ -33,6 +33,7 @@ function baseOf(rec, body) {
   return b;
 }
 import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
+import { paintDossier } from './dossier.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 import V from './validators.js';
@@ -45,6 +46,7 @@ const META_COLS = {
   _created_at: { key: '_created_at', label: 'Creado', sortKey: 'created_at' },
   _updated_by: { key: '_updated_by', label: 'Modificado por' },
   _company: { key: '_company', label: 'Empresa', sortKey: 'company' },
+  _episodes: { key: '_episodes', label: 'Ingresos' }, // nº de periodos del expediente (p. ej. estancias de la ficha)
 };
 
 /**
@@ -127,13 +129,16 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const centerLabel = (id) => { const c = allCenters.find((x) => x.id === Number(id)) || meta.centers.find((x) => x.id === Number(id)); return c ? `${c.code ? c.code + ' · ' : ''}${c.name}` : `centro ${id}`; };
   /** Abre un registro de la app padre (desde la columna «Vehículo» de un subapartado). */
   const openParent = (id) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: meta.parent_app.key, id })); } catch { /* nada */ } location.hash = '#/app/' + meta.parent_app.key; };
-  const defaultCols = () => [...(embedded ? ['_num'] : isChild ? ['_num', '_parent', '_center'] : ['_num', '_center']), ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key), ...(embedded ? [] : ['_updated_at'])];
-  const allColKeys = () => ['_num', ...((state.me.companies || []).length > 1 && !embedded ? ['_company'] : []), ...(isChild ? ['_parent'] : []), '_center', ...meta.fields.map((f) => f.key), '_created_at', '_updated_at', '_updated_by'];
+  const hasEpisodes = !embedded && (meta.children || []).some((c) => c.episodes);
+  // con expediente (fichas): la persona primero, luego dónde está y cuántas veces ha ingresado
+  const defaultCols = () => hasEpisodes ? ['_num', ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key).flatMap((k) => (k === 'casa' ? ['_center', k] : [k])), '_episodes']
+    : [...(embedded ? ['_num'] : isChild ? ['_num', '_parent', '_center'] : ['_num', '_center']), ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key), ...(embedded ? [] : ['_updated_at'])];
+  const allColKeys = () => ['_num', ...((state.me.companies || []).length > 1 && !embedded ? ['_company'] : []), ...(isChild ? ['_parent'] : []), '_center', ...meta.fields.map((f) => f.key), ...(hasEpisodes ? ['_episodes'] : []), '_created_at', '_updated_at', '_updated_by'];
   let columns = (!embedded && meta.layouts.list && meta.layouts.list.columns) || defaultCols();
   // varias empresas: ver los registros de todas (según los permisos en cada una) con la columna «Empresa»
   const multiCo = !embedded && (state.me.companies || []).length > 1;
   if (!multiCo) st.allCo = false;
-  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => (META_COLS[c] && (c !== '_company' || multiCo)) || fieldsByKey[c] || (c === '_parent' && isChild));
+  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => (META_COLS[c] && (c !== '_company' || multiCo) && (c !== '_episodes' || hasEpisodes)) || fieldsByKey[c] || (c === '_parent' && isChild));
   const showCompanyCol = (on) => {
     if (on && !columns.includes('_company')) columns.splice(Math.max(0, columns.indexOf('_num') + 1), 0, '_company');
     if (!on) columns = columns.filter((c) => c !== '_company');
@@ -148,7 +153,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, meta.app.icon || '📁'),
     h('div', h('h1', meta.app.name), h('div.muted.small', meta.app.description || '')));
   const newBtn = P.create ? h('button.btn.primary', { onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
-  const searchInp = h('input', { type: 'search', placeholder: 'Buscar…', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
+  const searchInp = h('input', { type: 'search', placeholder: hasEpisodes ? 'Buscar por nombre y apellidos, DNI / NIE / pasaporte, Nº o teléfono…' : 'Buscar…', class: hasEpisodes ? 'search-wide' : '', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
   // el filtro guardado solo vale si el centro sigue siendo visible para este usuario
   if (st.center && st.center !== 'none' && !meta.centers.some((c) => String(c.id) === String(st.center))) st.center = '';
   if (st.center === 'none' && !meta.can_view_without_center) st.center = '';
@@ -350,6 +355,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
 
   // ----- carga -----
   async function load() {
+    if (opts.headless) return; // solo para abrir sus formularios desde otro sitio (p. ej. el expediente de la ficha)
     saveSt();
     if (st.view === 'calendar') return loadCalendar();
     if (st.view === 'stats') return loadStats();
@@ -379,6 +385,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   function cellText(r, c) {
     if (c === '_center') return r.center_code || r.center_name || '';
     if (c === '_company') return r.company_name || '';
+    if (c === '_episodes') return r.episodes ? String(r.episodes) : '';
     if (c === '_parent') return r.parent_title || (r.parent_number ? `Nº ${r.parent_number}` : '');
     if (fieldsByKey[c] && fieldsByKey[c].type === 'file') { const v = r.data[c]; return Array.isArray(v) ? v.map((x) => x.name).join(', ') : v && v.count ? `${v.count} documento(s)` : ''; }
     const f = fieldsByKey[c];
@@ -1126,6 +1133,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case '_center': return [r.center_code || r.center_name || '—', r.transfer_to ? h('span.chip.warn.tr-chip', { title: 'Traspaso pendiente de aceptar' }, `⇄ ${centerLabel(r.transfer_to)}`) : null];
       case '_parent': return r.parent_id ? h('a', { href: `#/app/${meta.parent_app.key}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openParent(r.parent_id); } }, r.parent_title || `Nº ${r.parent_number}`) : '—';
       case '_num': return h('strong.num', String(r.number ?? ''));
+      case '_episodes': return r.episodes ? h('span.chip', { title: `${r.episodes} ingreso${r.episodes === 1 ? '' : 's'}` }, String(r.episodes)) : '—';
       case '_company': return r.company_name ? h('span.chip', { class: r.company_id === state.companyId ? '' : 'co-other', title: r.company_name }, r.company_name) : '';
       case '_updated_at': return fmtDateTime(r.updated_at);
       case '_created_at': return fmtDateTime(r.created_at);
@@ -1669,8 +1677,37 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     return { groups: groups.filter((g) => g.keys.length || g.child), tabs: !!layout.tabs, labelSize: layout.label_size, inputSize: layout.input_size };
   }
 
+  // ----- expediente: los periodos (estancias) de un registro, con sus botones -----
+  async function loadDossier(rec, child, box, statusChip, autoNew) {
+    const ep = child.episodes;
+    const parent = { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id };
+    let handle = null;
+    const sf = meta.app.status_field && fieldsByKey[meta.app.status_field];
+    const today = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+    const docF = meta.fields.find((f) => f.type === 'docid'); const birthF = meta.fields.find((f) => f.type === 'date' && f.options && f.options.show_age);
+    async function redraw(first = false) {
+      const [fresh, list] = await Promise.all([api(`/apps/${key}/records/${rec.id}`), api(`/apps/${child.key}/records?parent=${rec.id}&size=500`)]);
+      if (statusChip && sf) { const v = fresh.data[sf.key]; statusChip.textContent = v || ''; statusChip.hidden = !v; statusChip.style.setProperty('--c', choiceColor(sf, v)); }
+      const age = birthF ? ageOf(fresh.data[birthF.key]) : null;
+      const fullName = (ep.name || []).map((k) => fresh.data[k]).filter(Boolean).join(' ');
+      const idLine = [`Nº ${fresh.number}`, docF && fresh.data[docF.key] ? `${docF.label.split(' ')[0]} ${fresh.data[docF.key]}` : null, age !== null ? `${age} años` : null].filter(Boolean).join(' · ');
+      const ctx = {
+        ficha: fresh, stays: list.rows, ep, cfields: handle.meta.fields, idLine, fullName,
+        centerName: (id) => { const c = allCenters.find((x) => x.id === Number(id)) || meta.centers.find((x) => x.id === Number(id)); return c ? c.name : ''; },
+        canNew: !!handle.meta.perms.create, canEdit: !!handle.meta.perms.edit,
+        onNew: (prefill) => handle.openRecord(null, prefill, { hideSections: ep.close_section ? [ep.close_section] : [] }),
+        onOpen: (r, o = {}) => handle.openRecord(r, {}, { section: o.section || null, fill: o.closing ? { [ep.end]: today(), ...(ep.end_time ? { [ep.end_time]: new Date().toTimeString().slice(0, 5) } : {}) } : null }),
+      };
+      paintDossier(box, ctx);
+      // recién creada (o «darle un nuevo ingreso» desde el aviso): se abre directamente el formulario del ingreso
+      if (first && autoNew && ctx.canNew && (autoNew === 'force' || !list.rows.length)) { const b = box.querySelector('.dos-acts .btn.primary'); if (b) b.click(); }
+    }
+    handle = await new Promise((resolve, reject) => { renderApp(h('div'), child.key, () => redraw().catch(toastErr), { parent, headless: resolve }).catch(reject); });
+    await redraw(true);
+  }
+
   // ----- formulario de registro -----
-  async function openRecord(rec, prefill = {}, { tab = null } = {}) {
+  async function openRecord(rec, prefill = {}, { tab = null, section = null, hideSections = [], fill = null, onSaved = null, autoNew = false } = {}) {
     // sin conexión y sin copia guardada de la ficha: se abre con lo que trae el listado
     if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { if (!(isNetworkError(e) && rec.data)) return toastErr(e); } }
     // registro de otra empresa (desde «Todas mis empresas»): mientras está abierto, todo va con su empresa
@@ -2038,7 +2075,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const c = g && g.child && (meta.children || []).find((x) => x.key === g.child);
       if (!c) return null;
       inlineChildren.add(c.key);
-      if (!rec) return h('div.inline-child.muted.small', c.auto ? `${c.icon || ''} ${c.name}: se abre sola al guardar la ficha con su fecha de ingreso.` : `${c.icon || ''} ${c.name}: guarda primero para poder añadirlas.`);
+      if (!rec) return h('div.inline-child.muted.small', `${c.icon || ''} ${c.name}: guarda primero para poder añadirlas.`);
       const box = h('div.inline-child');
       const wrap = h('div.inline-child-wrap', h('h4.inline-child-title', `${c.icon || ''} ${c.name}`, c.description ? h('span.muted.small', ` · ${c.description}`) : null), box);
       // al guardar o cerrar una línea, lo que viene de ella (estado, casa, fechas…) se ve al momento en la ficha
@@ -2059,11 +2096,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     let showSection = () => {};
     let formBody;
     if (asTabs && titled.length >= 2) {
-      const btns = titled.map(({ g, i }) => h('button', { type: 'button', onclick: () => showSection(i) }, g.title));
+      const btns = titled.map(({ g, i }) => h('button', { type: 'button', hidden: hideSections.includes(g.title), onclick: () => showSection(i) }, g.title));
       const panes = titled.map(({ i }) => h('div.sec-pane.form-card', grids[i], childBox(groups[i])));
       showSection = (i) => titled.forEach((t, n) => { const on = t.i === i; btns[n].classList.toggle('active', on); panes[n].hidden = !on; });
       formBody = [groups[0].title || !hasFields(groups[0]) ? null : h('section.form-card', grids[0]), h('div.form-subtabs', btns), panes];
-      showSection(titled[0].i);
+      const first = titled.find((t) => t.g.title === section) || titled.find((t) => !hideSections.includes(t.g.title)) || titled[0];
+      showSection(first.i);
     } else {
       const many = groups.filter(hasFields).length > 1;
       formBody = groups.map((g, i) => (hasFields(g) ? h('section.form-card',
@@ -2571,8 +2609,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         transferBox = h('div.muted.small.transfer-hint', '⇄ Para traspasarlo, elige otro centro y pulsa Guardar: el centro de destino tendrá que aceptarlo.');
       }
     }
+    // expediente (p. ej. la ficha con sus estancias): situación, línea de tiempo y tabla de periodos, con sus botones
+    const epChild = rec && !isChild && !rec.deleted_at ? (meta.children || []).find((c) => c.episodes) : null;
+    const dossierBox = epChild ? h('section.dossier', { 'aria-label': `Historial de ${epChild.name.toLowerCase()}` }, h('div.muted.small', 'Cargando su historial…')) : null;
+    // alta nueva con expediente (p. ej. una ficha sin pasar por el pre-ingreso): «¿ha estado antes?» al escribir el DNI o el nombre
+    const seenBox = isNew && !isChild ? seenBefore() : null;
     const dataPane = h('div', { style: { ...(labelSize ? { '--lbl-fs': labelSize + 'px' } : {}), ...(inputSize ? { '--inp-fs': inputSize + 'px' } : {}) } },
+      seenBox,
       rec && rec.deleted_at ? h('div.deleted-banner', `🗑️ Registro en la papelera desde ${fmtDateTime(rec.deleted_at)}${rec.deleted_by_name ? ' por ' + rec.deleted_by_name : ''}.`) : null,
+      dossierBox,
       h('div.form-top',
         isChild ? parentBox : meta.centers.length ? h('div.field', h('label', meta.app.center_kind === 'coste' ? 'Centro de coste' : 'Centro de trabajo / coste'), centerSelect) : null,
         transferBox,
@@ -2589,7 +2634,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (rec) {
       const defs = [{ label: 'Datos', pane: dataPane }];
       for (const c of meta.children || []) {
-        if (inlineChildren.has(c.key)) continue; // ya se ve dentro de los datos
+        if (inlineChildren.has(c.key) || c.episodes) continue; // ya se ve dentro de los datos (o en el expediente)
         const pane = h('div', { hidden: true });
         defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
       }
@@ -2607,7 +2652,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       }
     }
 
-    const title = rec ? String(rec.data[meta.app.title_field] || meta.app.name) : `Nuevo · ${meta.app.name}`;
+    // sin título propio (p. ej. una estancia sin casa): «Estancia · Jorge»
+    const title = rec ? String(rec.data[meta.app.title_field] || (rec.parent_title ? `${meta.app.name.replace(/s$/, '')} · ${rec.parent_title}` : meta.app.name)) : `Nuevo · ${meta.app.name}`;
     // cabecera: número, título, estado y vencimiento
     const sf = meta.app.status_field && fieldsByKey[meta.app.status_field];
     const statusChip = rec && sf && rec.data[sf.key] ? h('span.chip.opt.head-chip', { style: { '--c': choiceColor(sf, rec.data[sf.key]) } }, rec.data[sf.key]) : null;
@@ -2619,6 +2665,53 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (editable) attachClientSuggest(m.el);
     // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña
     if (tab && typeof switchTab === 'function') { const i = defsKeys.indexOf(tab); if (i > 0) switchTab(i); }
+    if (dossierBox) loadDossier(rec, epChild, dossierBox, statusChip, autoNew).catch((e) => { clear(dossierBox, h('div.muted.small', `No se pudo cargar el historial: ${e.message}`)); });
+    // valores propuestos al abrir (p. ej. «Dar de baja»: la fecha de hoy), solo donde no hay nada
+    if (fill) for (const [k, v] of Object.entries(fill)) if (inputs[k] && !(rec && rec.data[k])) { try { inputs[k].value = v; } catch { /* no editable */ } }
+    function seenBefore() {
+      const child = (meta.children || []).find((c) => c.episodes);
+      if (!child) return null;
+      const ep = child.episodes;
+      const box = h('div.seen-box', { hidden: true, role: 'status', 'aria-live': 'polite' });
+      const docF = meta.fields.find((f) => f.type === 'docid');
+      const nameKeys = (ep.name || [meta.app.title_field]).slice(0, 2);
+      const dismissed = new Set();
+      let last = [];
+      const nameOf = (x) => (ep.name || [meta.app.title_field]).map((k) => x.data[k]).filter(Boolean).join(' ') || `Nº ${x.number}`;
+      const go = (x, autoNew) => { m.close(); openRecord({ id: x.id }, {}, { autoNew }); };
+      function paint() {
+        const list = last.filter((x) => !dismissed.has(x.id));
+        box.hidden = !list.length;
+        clear(box, list.length ? [
+          h('div.seen-title', `⚠ ${list.length === 1 ? 'Esta persona ya consta' : 'Ya constan personas parecidas'} en ${meta.app.name}`),
+          list.map((x) => {
+            const d = x.data; const inside = d[ep.start] && !d[ep.end];
+            const n = x.episodes ?? null;
+            const where = [x.center_name, d.casa].filter(Boolean).join(' · ');
+            const line = inside ? `Sigue en el programa: desde ${fmtDate(d[ep.start])}${where ? ` en ${where}` : ''}`
+              : d[ep.end] ? `${n !== null ? `${n} ingreso${n === 1 ? '' : 's'} · ` : ''}último ${fmtDate(d[ep.start])}${where ? ` en ${where}` : ''} · baja ${fmtDate(d[ep.end])}${d[ep.how] ? ` (${String(d[ep.how]).toLowerCase()})` : ''}`
+                : 'Sin ingresos todavía';
+            return h('div.seen-row',
+              h('div.seen-who', h('strong', nameOf(x)), h('span.muted.small', ` · Nº ${x.number}${docF && d[docF.key] ? ` · ${d[docF.key]}` : ''} · coincide ${x.by}`), h('div.small', line)),
+              h('div.seen-acts',
+                !inside && child.episodes ? h('button.btn.sm.primary', { type: 'button', onclick: () => go(x, 'force') }, `＋ Darle un ${String(ep.new_label || 'nuevo ingreso').toLowerCase()}`) : null,
+                h('button.btn.sm', { type: 'button', onclick: () => go(x, false) }, 'Ver su expediente'),
+                h('button.btn.sm.ghost', { type: 'button', onclick: () => { dismissed.add(x.id); paint(); } }, 'No es esta persona')));
+          })] : null);
+      }
+      suggesters.push(debounce(async () => {
+        const qs = [];
+        if (docF) { const d = String(valueOf(docF.key) || '').replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); if (d.length >= 5) qs.push([d, `el ${docF.label.split(' ')[0]}`]); }
+        const nm = nameKeys.map((k) => String(valueOf(k) || '').trim());
+        if (nm.every(Boolean) && nm.join('').length >= 4) qs.push([nm.join(' '), 'el nombre']);
+        const found = new Map();
+        for (const [q, by] of qs) {
+          try { for (const x of (await api(`/apps/${key}/records?q=${encodeURIComponent(q)}&size=5`)).rows) if (!found.has(x.id)) found.set(x.id, { ...x, by }); } catch { /* sin conexión: sin aviso */ }
+        }
+        last = [...found.values()].slice(0, 4); paint();
+      }, 450));
+      return box;
+    }
     const footer = [];
     if (rec && rec.deleted_at) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));
@@ -2703,6 +2796,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             toast(`Cambios guardados y traspaso enviado a ${centerLabel(transferTo)}: queda pendiente de que lo acepten`, 'ok');
           } else toast(isNew ? 'Registro creado' : 'Cambios guardados', 'ok');
           m.close(); load(); onCountsChanged && onCountsChanged();
+          if (onSaved) onSaved(res);
+          // ficha nueva con expediente: se abre ya en su expediente, con el formulario de su primer ingreso
+          else if (isNew && res && res.id && (meta.children || []).some((c) => c.episodes)) openRecord({ id: res.id }, {}, { autoNew: true });
         } catch (e) {
           toastErr(e); saveBtn.disabled = false;
           const bad = groups.findIndex((g) => g.keys.some((k) => fieldsByKey[k] && e.message.includes(fieldsByKey[k].label + ':')));
@@ -2882,6 +2978,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     step1();
   }
 
+  // sin listado: devuelve cómo abrir sus formularios (el expediente de la ficha abre así las estancias)
+  if (opts.headless) { opts.headless({ openRecord, meta }); return; }
   await load();
   // abrir un registro concreto al llegar (desde la bandeja de traspasos o desde un subapartado)
   if (!embedded) {

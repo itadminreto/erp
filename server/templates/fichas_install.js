@@ -9,7 +9,7 @@ const { importStructure } = require('../structure');
 const { cleanTemplate } = require('../printtpl');
 const { PERMS } = require('../auth');
 const catalog = require('../catalog');
-const { FICHAS, PREINGRESOS, TEMPLATES, ROLES, FROM_STAY } = require('./fichas');
+const { FICHAS, PREINGRESOS, TEMPLATES, ROLES } = require('./fichas');
 
 const fieldsOf = async (appId) => (await all('SELECT `key`, type, label, options FROM fields WHERE app_id = ? AND active = 1', appId))
   .map((f) => ({ ...f, options: (() => { try { return JSON.parse(f.options || '{}') || {}; } catch { return {}; } })() }));
@@ -41,29 +41,10 @@ async function syncFields(t, parentId = null) {
   for (const c of t.children || []) await syncFields(c, app.id);
 }
 
-/**
- * La ficha lleva su ingreso (centro y casa), normas, pertenencias y baja. Lo que tenía su estancia actual (la que sigue en
- * curso o, si no hay, la de fecha más reciente) se copia a la ficha donde esté vacío.
- */
-async function staysToFicha() {
-  const out = { fichas: 0 };
-  const ficha = await get('SELECT id FROM apps WHERE `key` = ?', 'fichas');
-  const est = await get('SELECT id, active FROM apps WHERE `key` = ?', 'fichas_estancias');
-  if (!ficha || !est || !est.active) return out;
-  const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
-  for (const r of await all('SELECT id, data FROM records WHERE app_id = ?', ficha.id)) {
-    const st = await get(`SELECT data FROM records WHERE parent_id = ? AND app_id = ? AND deleted_at IS NULL
-      ORDER BY COALESCE(JSON_VALUE(data, '$.situacion'), '') <> 'Finalizada' DESC, COALESCE(JSON_VALUE(data, '$.fecha_ingreso'), '') DESC, id DESC LIMIT 1`, r.id, est.id);
-    if (!st) continue;
-    let d = {}; let sd = {};
-    try { d = JSON.parse(r.data || '{}'); sd = JSON.parse(st.data || '{}'); } catch { continue; }
-    let changed = false;
-    for (const k of FROM_STAY) if (isEmpty(d[k]) && !isEmpty(sd[k])) { d[k] = sd[k]; changed = true; }
-    if (sd.etapa === 'Voluntario' && d.estado !== 'Voluntario' && isEmpty(sd.fecha_baja)) { d.estado = 'Voluntario'; changed = true; }
-    if (changed) { await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(d), r.id); out.fichas++; }
-  }
-  return out;
-}
+// Campos de ingreso y baja que tuvo la ficha: ahora son de cada estancia (sus datos ya se han pasado a la estancia actual)
+const OLD_FICHA_KEYS = ['motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso', 'normas_entregadas', 'normas_documento', 'normas_firma',
+  'proteccion_datos_firma', 'obs_normas', 'pertenencias', 'pertenencias_fotos', 'pertenencias_firma', 'obs_pertenencias', 'hora_baja', 'motivo_terapeutica',
+  'motivo_otros', 'pertenencias_devueltas', 'baja_firma', 'se_niega', 'testigo1', 'testigo1_firma', 'testigo2', 'testigo2_firma', 'obs_baja', 'voluntario_desde'];
 
 /** Fichas sin estado (de antes de que tuviera valor por defecto): «Baja» si tienen fecha de baja; si no, «En programa». */
 async function fillEstado() {
@@ -81,13 +62,17 @@ async function installFichas({ update = false } = {}) {
   summary.structure.push(await importStructure(PREINGRESOS, { forceLayout: update }));
   if (update) {
     for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%'", c.description, c.key);
-  }
-  if (update) {
-    // Estancias: vuelven como historial automático (se llevan solas desde la ficha); se ponen al día con cada ficha
     const est = FICHAS.app.children.find((c) => c.key === 'fichas_estancias');
     await run("UPDATE apps SET active = 1, description = ? WHERE `key` = 'fichas_estancias'", est.description);
+    await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app);
+    // lo que se apuntó en la ficha mientras no hubo estancias pasa a su estancia actual (o abre una); luego esos campos salen de la ficha
+    summary.stays = await require('../routes/records').fichaToStays('fichas', OLD_FICHA_KEYS);
+    const ficha = await get("SELECT id FROM apps WHERE `key` = 'fichas'");
+    await run(`UPDATE fields SET active = 0 WHERE app_id = ? AND \`key\` IN (${OLD_FICHA_KEYS.map(() => '?').join(',')})`, ficha.id, ...OLD_FICHA_KEYS);
+    // las plantillas de baja e inventario son de la estancia (con los datos de la persona)
+    await run("UPDATE app_templates SET deleted_at = UTC_TIMESTAMP() WHERE app_id = ? AND name IN ('Baja voluntaria', 'Inventario de pertenencias') AND deleted_at IS NULL", ficha.id);
+    summary.estado = await fillEstado();
   }
-  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); summary.estado = await fillEstado(); summary.episodes = await require('../routes/records').syncAllEpisodes('fichas'); }
   for (const t of TEMPLATES) {
     const app = await get('SELECT id FROM apps WHERE `key` = ?', t.app);
     if (!app) continue;
