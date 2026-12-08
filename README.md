@@ -404,7 +404,7 @@ listas de varias opciones (cada valor cuenta) y datos de un subapartado (la cons
 
 ## Programa de fichas (Asociación Reto)
 
-Aplicaciones **Pre-ingresos** y **Fichas** con sus subapartados (Estancias, Incidencias, Autorizados, Curso clínico, Jurídico,
+Aplicaciones **Pre-ingresos** y **Fichas** con sus subapartados (Incidencias, Autorizados, Curso clínico, Jurídico,
 **Tratamientos** y **Administraciones de medicación**), roles propios (Acogida, Sanitario, Jurídico, Consulta, **Medicación**)
 y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se instala y actualiza solo al arrancar.
 
@@ -414,25 +414,23 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
 - **Datos maestros**: *Municipios* del INE
   por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
 - Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
-- **Estancias = una línea por ingreso** (como las revisiones de un vehículo), dentro de la propia ficha, en la pestaña
-  **Ingresos**: cada línea guarda su fecha y hora de ingreso, centro, casa, motivo, vía de acceso, derivación, normas, pertenencias
-  y, al salir, la **baja** (fecha, tipo, firmas). Al poner la fecha de baja la línea queda **Finalizada** y se conserva como
-  historial; si la persona vuelve, se añade otra línea (solo puede haber una en curso). El estado, la casa y las fechas que se
-  ven arriba en la ficha **se rellenan solos** desde la línea más reciente (no se escriben a mano). La persona puede pasar a
-  **voluntario** en la misma estancia y casa.
-- **Importar fichas con su historial**: un mismo Excel puede traer una hoja «Fichas» y otra «Estancias» (al importar se usa la
-  hoja que se llama como la aplicación). En las estancias, la columna «Fichas» puede ser el **DNI/NIE** de la persona (también
-  vale su Nº). Se pueden importar estancias antiguas: la ficha muestra siempre la que sigue en curso o, si no hay, la más reciente.
-- Para que el motor lo haga en cualquier app: un campo con `readonly` en sus opciones no se escribe a mano (lo rellenan sus
-  subapartados), y una sección del diseño con `child` muestra ese subapartado dentro de ella en lugar de en una pestaña aparte.
-- **Traslado entre sedes** como en vehículos: el centro de destino lo acepta; al aceptarlo se cierra la estancia (baja por
-  traslado) y se abre otra en el destino. Las fichas no se pasan a otra empresa.
+- **Ingreso en la propia ficha** (sin estancias): al crear la ficha —a mano o con «Dar ingreso» desde el pre-ingreso— se le
+  da el **centro** y, dentro del centro, la **casa**. La ficha tiene las pestañas **Ingreso** (estado, casa, fecha y hora,
+  motivo, vía de acceso, derivación), **Normas y pertenencias** y **Baja** (fecha, hora, tipo, firmas y testigos); al poner la
+  fecha de baja pasa a «Baja». Si vuelve, «Dar ingreso» reutiliza su ficha (por DNI): nuevo centro, casa y fecha, y se vacían
+  los datos de la baja anterior (quedan en el 🕘 Historial de la ficha). No se puede dar ingreso a quien sigue en programa.
+  Un traslado aceptado quita la casa del origen: el centro de destino le asigna la suya. Las estancias anteriores no se
+  borran: el subapartado se ha desactivado y se puede volver a activar en Apps y campos.
+- **Permisos por casa**: en Usuarios, cada acceso es empresa › centro › **casa** (opcional) › rol. Con una casa, la persona
+  solo ve y gestiona las fichas de esa casa y sus apartados (incidencias, curso clínico…); el formulario solo le ofrece su
+  casa y no puede pasar una ficha a otra. Si se renombra la casa, el permiso la sigue. En los pre-ingresos vale para su centro.
+- **Importar**: un mismo Excel puede traer varias hojas (se usa la que se llama como la aplicación, p. ej. «Fichas» o
+  «Incidencias»). En los apartados, la columna «Fichas» puede ser el **DNI/NIE** de la persona (también vale su Nº).
+- **Traslado entre sedes** como en vehículos: el centro de destino lo acepta y le asigna su casa. Las fichas no se pasan a otra empresa.
 - **Tratamientos**: medicamento del vademécum, dosis, pauta y vía; **administraciones**: cuándo, si se administró y quién.
 - El aviso «ya consta en Fichas» del pre-ingreso funciona con el nombre, el Nº y el **DNI escrito de cualquier forma**.
-- **Trazabilidad**: las estancias quedan siempre en la ficha de la persona (también tras la baja). Al vincular la ficha en un
-  pre-ingreso se ven sus **ingresos en el programa** (fechas, centro, casa, etapa y tipo de baja) y se **recuperan sus datos
-  personales** en los campos vacíos; la fecha, el centro y la casa del nuevo ingreso no se recuperan. «Dar ingreso» reutiliza la
-  misma ficha (por DNI) y le añade una estancia nueva; los datos vacíos del pre-ingreso nunca borran los de la ficha.
+- Al vincular la ficha en un pre-ingreso se ve su **último ingreso y su baja** y se **recuperan sus datos personales** en los
+  campos vacíos; la fecha, el centro y la casa del nuevo ingreso no se recuperan. Los datos vacíos del pre-ingreso nunca borran los de la ficha.
 - Informes incluidos: por centro, por casa, mujeres, 65 años o más, extranjeros y resúmenes por nacionalidad, edad y sexo,
   centro y estado, comunidad, casa y consumos.
 

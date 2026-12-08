@@ -288,9 +288,9 @@ router.get('/users', wrap(async (req, res) => {
   const trash = req.query.trash === '1';
   const users = await all(`SELECT id, email, name, phone, is_superadmin, is_accessible, totp_enabled, totp_required, auth_method, radius_username, active, must_change_password, created_at, last_login, deleted_at
                      FROM users ${trash ? '' : 'WHERE deleted_at IS NULL'} ORDER BY name`);
-  const asg = await all(`SELECT a.*, r.name role_name, c.name company_name, ce.name center_name, ce.code center_code
+  const asg = await all(`SELECT a.*, r.name role_name, c.name company_name, ce.name center_name, ce.code center_code, h.name house_name
                    FROM user_assignments a JOIN roles r ON r.id = a.role_id JOIN companies c ON c.id = a.company_id
-                   LEFT JOIN centers ce ON ce.id = a.center_id`);
+                   LEFT JOIN centers ce ON ce.id = a.center_id LEFT JOIN houses h ON h.id = a.house_id`);
   res.json(users.map(({ is_accessible, ...u }) => ({ ...u, accessible: is_accessible, assignments: asg.filter((a) => a.user_id === u.id) })));
 }));
 
@@ -326,15 +326,22 @@ async function saveUser(req, before) {
     const changes = diff(before ? pick(before, Object.keys(shown)) : {}, shown);
     if (d.password_hash) changes.push({ field: 'password', from: '', to: '•••• (cambiada)' });
     if (Array.isArray(b.assignments)) {
-      const fmt = (l) => l.map((x) => `${x.company_id}/${x.center_id ?? '*'}/${x.role_id}`).sort().join(', ');
-      const prev = await all('SELECT role_id, company_id, center_id FROM user_assignments WHERE user_id = ?', id);
+      const fmt = (l) => l.map((x) => `${x.company_id}/${x.center_id ?? '*'}${x.house_id ? `/casa ${x.house_id}` : ''}/${x.role_id}`).sort().join(', ');
+      const prev = await all('SELECT role_id, company_id, center_id, house_id FROM user_assignments WHERE user_id = ?', id);
       await run('DELETE FROM user_assignments WHERE user_id = ?', id);
       for (const a of b.assignments) {
         if (!a.role_id || !a.company_id) continue;
-        await run('INSERT INTO user_assignments (user_id, role_id, company_id, center_id) VALUES (?,?,?,?)', id, Number(a.role_id), Number(a.company_id), a.center_id ? Number(a.center_id) : null);
+        let center = a.center_id ? Number(a.center_id) : null; let house = null;
+        // solo en una casa: su centro es el de la casa (y la casa tiene que ser de esa empresa)
+        if (a.house_id) {
+          const h = await get('SELECT h.id, h.center_id FROM houses h JOIN centers c ON c.id = h.center_id WHERE h.id = ? AND c.company_id = ? AND h.deleted_at IS NULL', Number(a.house_id), Number(a.company_id));
+          if (!h) throw httpError(400, 'La casa no es de esa empresa');
+          house = h.id; center = h.center_id;
+        }
+        await run('INSERT INTO user_assignments (user_id, role_id, company_id, center_id, house_id) VALUES (?,?,?,?,?)', id, Number(a.role_id), Number(a.company_id), center, house);
       }
-      const now = await all('SELECT role_id, company_id, center_id FROM user_assignments WHERE user_id = ?', id);
-      if (fmt(prev) !== fmt(now)) changes.push({ field: 'asignaciones (empresa/centro/rol)', from: fmt(prev), to: fmt(now) });
+      const now = await all('SELECT role_id, company_id, center_id, house_id FROM user_assignments WHERE user_id = ?', id);
+      if (fmt(prev) !== fmt(now)) changes.push({ field: 'asignaciones (empresa/centro/casa/rol)', from: fmt(prev), to: fmt(now) });
     }
     if (d.active === 0) await run('DELETE FROM sessions WHERE user_id = ?', id);
     if (changes.length) await audit(req, { entity: 'users', entityId: id, action: before ? 'update' : 'create', summary: `${before ? 'Modificación' : 'Alta'} usuario ${d.name || before.name}`, changes });

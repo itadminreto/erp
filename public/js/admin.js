@@ -167,12 +167,12 @@ export async function renderWorkGroups(root) {
 
 // ---------- usuarios ----------
 export async function renderUsers(root) {
-  const [companies, centers, rolesData] = await Promise.all([api('/admin/companies'), api('/admin/centers'), api('/admin/roles')]);
+  const [companies, centers, rolesData, houses] = await Promise.all([api('/admin/companies'), api('/admin/centers'), api('/admin/roles'), api('/admin/houses').catch(() => [])]);
   const roles = rolesData.roles;
   let trash = false, filter = '', users = [];
   const box = h('div.card');
   const trashLbl = h('label.check.trash-toggle', h('input', { type: 'checkbox', onchange: (e) => { trash = e.target.checked; trashLbl.classList.toggle('on', trash); load(); } }), '🗑️ Ver papelera');
-  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro + rol', h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario')),
+  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol', h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario')),
     h('div.toolbar', h('div.search', h('input', { type: 'search', placeholder: 'Buscar usuario…', oninput: debounce((e) => { filter = e.target.value.toLowerCase(); draw(); }, 200) })), trashLbl), box);
   async function load() { users = await api('/admin/users' + (trash ? '?trash=1' : '')); draw(); }
   function draw() {
@@ -183,7 +183,7 @@ export async function renderUsers(root) {
           u.accessible ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Modo accesible activado' }, '♿ Accesible') : null,
           u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null),
         h('td', u.email), h('td', u.phone || ''),
-        h('td', { style: { whiteSpace: 'normal' } }, u.assignments.map((a) => h('span.chip', { style: { margin: '2px' } }, `${a.company_name} › ${a.center_name || 'Todos'} › ${a.role_name}`))),
+        h('td', { style: { whiteSpace: 'normal' } }, u.assignments.map((a) => h('span.chip', { style: { margin: '2px' } }, `${a.company_name} › ${a.center_name || 'Todos'}${a.house_name ? ` › 🏠 ${a.house_name}` : ''} › ${a.role_name}`))),
         h('td.small', fmtDateTime(u.last_login)),
         h('td', h('span.chip', { class: u.active ? 'ok' : '' }, u.active ? 'Activo' : 'Inactivo')),
         h('td.actions', { onclick: (e) => e.stopPropagation() }, u.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(u) }, `Editar ${u.name}`), u.deleted_at
@@ -208,10 +208,18 @@ export async function renderUsers(root) {
       const comp = h('select', companies.map((c) => h('option', { value: c.id, selected: a.company_id === c.id }, c.name)));
       const cen = h('select');
       const fillCenters = () => clear(cen, h('option', { value: '' }, 'Todos los centros'), centers.filter((c) => String(c.company_id) === comp.value).map((c) => h('option', { value: c.id, selected: a.center_id === c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`)));
-      comp.onchange = fillCenters; fillCenters();
+      // casa (opcional): el rol vale solo para las personas de esa casa del centro
+      const hou = h('select', { 'aria-label': 'Casa', title: 'Solo en una casa del centro (opcional)' });
+      const fillHouses = () => {
+        const hs = (houses || []).filter((x) => cen.value && String(x.center_id) === cen.value && !x.deleted_at && (x.active || x.id === a.house_id));
+        clear(hou, h('option', { value: '' }, cen.value ? 'Todas las casas' : '—'), hs.map((x) => h('option', { value: x.id, selected: a.house_id === x.id }, `🏠 ${x.name}`)));
+        hou.disabled = !hs.length;
+      };
+      comp.onchange = () => { fillCenters(); fillHouses(); }; fillCenters();
+      cen.onchange = fillHouses; fillHouses();
       const role = h('select', roles.map((r) => h('option', { value: r.id, selected: a.role_id === r.id }, r.name)));
-      const row = h('div.row.asg', { style: { flexWrap: 'nowrap' } }, comp, cen, role, h('button.btn.icon.ghost', { onclick: () => row.remove() }, '✕'));
-      row.get = () => ({ company_id: comp.value, center_id: cen.value || null, role_id: role.value });
+      const row = h('div.row.asg', { style: { flexWrap: 'nowrap' } }, comp, cen, hou, role, h('button.btn.icon.ghost', { onclick: () => row.remove() }, '✕'));
+      row.get = () => ({ company_id: comp.value, center_id: cen.value || null, house_id: hou.value || null, role_id: role.value });
       asgList.append(row);
     };
     (u ? u.assignments : []).forEach(addAsg);
@@ -230,7 +238,7 @@ export async function renderUsers(root) {
           if (!(await confirmDlg(`¿Quitar la verificación en dos pasos a ${u.name}? (p. ej., ha perdido el móvil y los códigos de recuperación). Podrá volver a activarla en «Mi cuenta».`, { ok: 'Quitar', danger: true }))) return;
           try { await api(`/admin/users/${u.id}/totp-reset`, { method: 'POST' }); u.totp_enabled = 0; e.target.closest('.row').remove(); toast('Doble factor quitado', 'ok'); load(); } catch (err) { toastErr(err); }
         } }, 'Quitar')) : null,
-        h('div', h('h3', 'Accesos (empresa › centro › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa.')),
+        h('div', h('h3', 'Accesos (empresa › centro › casa › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa. Si eliges una casa, el rol vale solo para las personas de esa casa (fichas y sus apartados); en los pre-ingresos vale para su centro.')),
         asgList, h('div', h('button.btn.sm', { onclick: () => addAsg() }, '＋ Añadir acceso'))),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };

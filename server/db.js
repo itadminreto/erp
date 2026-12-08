@@ -557,6 +557,7 @@ async function init() {
   // subapartado con un solo registro abierto a la vez por registro padre (p. ej. una estancia en curso por persona)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS single_open TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS home_widgets LONGTEXT NULL'); // paneles de inicio por defecto de quien usa la app
+  await pool.query('ALTER TABLE user_assignments ADD COLUMN IF NOT EXISTS house_id INT NULL'); // permiso solo en una casa (dentro de su centro)
   // sin «Pasar a otra empresa» (p. ej. Fichas: todo es de una misma entidad)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS no_company_move TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_label VARCHAR(40) NULL');
@@ -864,6 +865,12 @@ async function init() {
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v5'")).length) {
     await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v5', '1')");
+  }
+  // Fichas v6: sin estancias. La ficha lleva el centro y, dentro del centro, la casa; también el ingreso, normas, pertenencias
+  // y baja. Lo de la estancia actual pasa a la ficha y el subapartado Estancias se desactiva (sus datos se conservan).
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v6'")).length) {
+    await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v6', '1')");
   }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {

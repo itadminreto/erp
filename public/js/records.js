@@ -1765,7 +1765,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (large) { if (dep && !input.disabled) input.placeholder = lookupParent(f) ? 'Escribe para buscar…' : `Elige antes ${depLabel}`; return; }
       const parentVal = dep ? lookupParent(f) : '';
       const cur = input.value || input.dataset.current;
-      const all = ((meta.lookups || {})[f.options.list] || []).filter((x) => !dep || x.parent.toLowerCase() === String(parentVal).toLowerCase());
+      let all = ((meta.lookups || {})[f.options.list] || []).filter((x) => !dep || x.parent.toLowerCase() === String(parentVal).toLowerCase());
+      // casas: solo las que el usuario tiene permitidas en ese centro (si su permiso es por casa)
+      if (f.options.list === 'casa' && dep === '_center') {
+        const c = (meta.centers || []).find((x) => String(x.id) === String(parentVal));
+        const lim = c && c.houses && (rec ? c.houses.edit : c.houses.create);
+        if (lim) all = all.filter((x) => lim.some((n) => n.toLowerCase() === x.value.toLowerCase()));
+      }
       const hit = all.find((x) => x.value.toLowerCase() === String(cur).toLowerCase());
       clear(input, h('option', { value: '' }, dep && !parentVal ? `— Elige antes ${depLabel} —` : '—'),
         cur && !hit ? h('option', { value: cur, selected: true }, `${cur} (valor antiguo)`) : null,

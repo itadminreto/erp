@@ -3,7 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
-const { grantsFor, can, summary, sqlFilter, permAppId } = require('../auth');
+const { grantsFor, can, summary, sqlFilter, permAppId, housesFor } = require('../auth');
 const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
 const { encrypt, decrypt, shortCode } = require('../crypto');
@@ -169,6 +169,14 @@ function serialize(req, r, full = true) {
 
 /** Valida y normaliza el payload de un registro. `existing` = datos actuales (cifrados). */
 /** Campos «se rellenan solos» (options.readonly, p. ej. la casa y las fechas de la ficha, que vienen de su estancia): lo que mande el usuario se ignora. */
+/** Permiso por casa: quien solo tiene una casa no puede guardar registros de otra (ni pasarlos a otra). */
+function checkHouse(req, perm, centerId, data, grants = req.grants) {
+  if (req.parentApp && grants === req.grants) return; // las líneas de un subapartado van con la casa de su registro padre
+  if (!can(grants, perm, req.user, { center_id: centerId, data })) {
+    const hs = housesFor(grants, perm, centerId);
+    throw httpError(403, hs ? `Solo puedes ${perm === 'create' ? 'dar de alta' : 'guardar'} registros de ${hs.length > 1 ? 'las casas' : 'la casa'} ${hs.join(', ')}` : 'Sin permiso en ese centro');
+  }
+}
 function dropReadonly(req, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const out = { ...input };
@@ -693,6 +701,8 @@ router.get('/:appKey', wrap(async (req, res) => {
   }
   const centers = (await visibleCenters(req)).map((c) => ({
     ...c, can_create: can(req.grants, 'create', req.user, { center_id: c.id }),
+    // permiso solo en algunas casas de ese centro: el formulario solo ofrece esas (null = todas)
+    houses: { create: housesFor(req.grants, 'create', c.id), edit: housesFor(req.grants, 'edit', c.id) },
   }));
   res.json({
     app: req.appDef, fields: req.fields, perms: summary(req.grants),
@@ -1498,6 +1508,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
   await checkLookups(req, data, {}, centerId);
   await checkLinks(req, data, {});
   checkGroups(req, data, centerId, groups);
+  checkHouse(req, 'create', centerId, data);
   // cliente nuevo: se guarda solo si el usuario ha dicho que sí (y si no existe ya)
   // cliente que ya existe y cuyo nombre, teléfono o DNI ha cambiado: se cambia en su ficha si el usuario ha dicho que sí
   let client = body.save_client === true ? await require('../clientes').syncClient(req, data, centerId, { create: true }) : null;
@@ -1538,6 +1549,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   await checkLookups(req, data, JSON.parse(rec.data), centerId, rec.center_id);
   await checkLinks(req, data, JSON.parse(rec.data));
   checkGroups(req, data, centerId, groups);
+  checkHouse(req, 'edit', centerId, data);
   await tx(async () => {
     await checkUnique(req, data, rec.id);
     await updateRecord(req, rec, centerId, data);
@@ -1658,6 +1670,13 @@ router.post('/:appKey/transfers/:tid/:action(accept|reject|cancel)', wrap(async 
       await run('UPDATE records SET center_id = ?, updated_by = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', t.to_center, req.user.id, t.record_id);
       await run('UPDATE records SET center_id = ? WHERE parent_id = ?', t.to_center, t.record_id); // y sus subapartados
       await transferOpenChildren(req, t.record_id, t.from_center, t.to_center);
+      // las casas son de cada centro: la del origen no vale en el destino (allí se le asigna la suya)
+      const hf = req.fields.filter((f) => f.type === 'lookup' && f.options.list === 'casa' && (!f.options.depends_on || f.options.depends_on === '_center'));
+      if (hf.length) {
+        const cur = await get('SELECT data FROM records WHERE id = ?', t.record_id);
+        const d = JSON.parse(cur.data || '{}');
+        if (hf.some((f) => d[f.key])) { for (const f of hf) d[f.key] = ''; await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(d), t.record_id); }
+      }
     }
     const verb = { accept: 'aceptado', reject: 'rechazado', cancel: 'anulado' }[action];
     await audit(req, { entity: 'record', entityId: t.record_id, action: 'transfer', appId: req.appDef.id, companyId: req.companyId,
@@ -1732,6 +1751,7 @@ router.post('/:appKey/bulk', wrap(async (req, res) => {
         const data = buildData(req, { [f.key]: value }, before, { users, groups, centerId: rec.center_id, centers });
         await checkLookups(req, data, before, rec.center_id);
         checkGroups(req, data, rec.center_id, groups);
+        if (!rec.parent_id && !can(req.grants, 'edit', req.user, { center_id: rec.center_id, data })) throw new Error('sin permiso en esa casa');
         const did = await tx(() => updateRecord(req, rec, rec.center_id, data, `Cambio en bloque: ${f.label}`));
         if (did) { changed++; await safeRules(req, 'update', await getRecord(req, id), data, before); } else same++;
       } catch (e) { errors.push(`#${id}: ${e.message}`); }
@@ -2038,12 +2058,20 @@ router.post('/:appKey/records/:id/convert/:bid', wrap(async (req, res) => {
   const out = { app: target.key, app_name: target.name, created: !existing, by };
   await tx(async () => {
     const vals = pickFor(T.fields);
-    for (const s of b.target_sets || []) if (T.fields.some((x) => x.key === s.field)) vals[s.field] = s.value;
+    for (const s of b.target_sets || []) {
+      if (!T.fields.some((x) => x.key === s.field) || (s.if_empty && !empty(vals[s.field]))) continue;
+      vals[s.field] = s.value === '{hoy}' ? new Date().toISOString().slice(0, 10) : s.value;
+    }
     if (existing) {
       if (!can(T.grants, 'edit', req.user, existing)) throw httpError(403, `No tienes permiso para modificar ${target.name} Nº ${existing.number}`);
+      // p. ej. dar ingreso a quien sigue en programa: primero hay que darle de baja
+      if (b.block_open && target.status_field && isOpenData(target, JSON.parse(existing.data || '{}'))) {
+        throw httpError(409, `${target.name} Nº ${existing.number} sigue abierta (${JSON.parse(existing.data || '{}')[target.status_field] || 'en curso'}): ponle antes la fecha de baja`);
+      }
       const cid = centerId || existing.center_id;
       if (cid !== existing.center_id && !can(T.grants, 'edit', req.user, { center_id: cid })) throw httpError(403, `No tienes permiso en el centro de destino de ${target.name}`);
       const data = buildData(T, vals, JSON.parse(existing.data || '{}'), await ctxFor(cid));
+      checkHouse(T, 'edit', cid, data, T.grants);
       await checkUnique(T, data, existing.id);
       await updateRecord(T, existing, cid, data, `Actualizado desde ${req.appDef.name} Nº ${rec.number}`);
       if (cid !== existing.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', cid, existing.id);
@@ -2051,6 +2079,7 @@ router.post('/:appKey/records/:id/convert/:bid', wrap(async (req, res) => {
     } else {
       if (!can(T.grants, 'create', req.user, { center_id: centerId })) throw httpError(403, `No tienes permiso para dar de alta en ${target.name} en ese centro`);
       const data = buildData(T, vals, {}, await ctxFor(centerId));
+      checkHouse(T, 'create', centerId, data, T.grants);
       await checkUnique(T, data);
       out.id = await insertRecord(T, centerId, data, `Alta desde ${req.appDef.name} Nº ${rec.number}`);
       out.number = (await get('SELECT number FROM records WHERE id = ?', out.id)).number;
@@ -2342,6 +2371,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             await checkLookups(req, data, JSON.parse(existing.data), newCenter, existing.center_id);
             await checkLinks(req, data, JSON.parse(existing.data), { byId: false });
             checkGroups(req, data, newCenter, groups);
+            if (!existing.parent_id && !can(req.grants, 'edit', req.user, { center_id: newCenter, data })) throw new Error('sin permiso en esa casa');
             await checkUnique(req, data, existing.id);
             if (await updateRecord(req, existing, newCenter, data, 'Modificación por importación')) result.updated++;
             else result.skipped++;
@@ -2362,6 +2392,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             await checkLookups(req, data, {}, cId);
             await checkLinks(req, data, {}, { byId: false });
             checkGroups(req, data, cId, groups);
+            if (!can(req.grants, 'create', req.user, { center_id: cId, data })) throw new Error('sin permiso en esa casa');
             await checkUnique(req, data);
             await insertRecord(req, cId, data, 'Alta por importación');
             result.created++;

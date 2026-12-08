@@ -9,7 +9,7 @@ const { importStructure } = require('../structure');
 const { cleanTemplate } = require('../printtpl');
 const { PERMS } = require('../auth');
 const catalog = require('../catalog');
-const { FICHAS, PREINGRESOS, TEMPLATES, ROLES, RETIRED } = require('./fichas');
+const { FICHAS, PREINGRESOS, TEMPLATES, ROLES, FROM_STAY } = require('./fichas');
 
 const fieldsOf = async (appId) => (await all('SELECT `key`, type, label, options FROM fields WHERE app_id = ? AND active = 1', appId))
   .map((f) => ({ ...f, options: (() => { try { return JSON.parse(f.options || '{}') || {}; } catch { return {}; } })() }));
@@ -42,35 +42,28 @@ async function syncFields(t, parentId = null) {
 }
 
 /**
- * Campos que pasan de la ficha a cada estancia (motivo, vía de acceso, derivación…): lo que tenga la ficha se copia a su
- * última estancia (solo si ahí está vacío; las observaciones se añaden) y el campo deja de usarse en la ficha.
- * Si la persona no tiene ninguna estancia, el dato sigue guardado en la ficha.
+ * Sin estancias: la ficha lleva su ingreso (centro y casa), normas, pertenencias y baja. Lo que tenía su estancia actual
+ * (la que sigue en curso o, si no hay, la de fecha más reciente) se copia a la ficha donde esté vacío, y el subapartado
+ * Estancias se desactiva (sus registros no se borran: se puede volver a activar en Apps y campos).
  */
-async function retireToStay() {
-  const out = { moved: 0 };
+async function staysToFicha() {
+  const out = { fichas: 0 };
   const ficha = await get('SELECT id FROM apps WHERE `key` = ?', 'fichas');
-  const est = await get('SELECT id FROM apps WHERE `key` = ?', 'fichas_estancias');
-  const keys = RETIRED.fichas || [];
-  if (!ficha || !est || !keys.length) return out;
-  const active = (await all(`SELECT \`key\` FROM fields WHERE app_id = ? AND active = 1 AND \`key\` IN (${keys.map(() => '?').join(',')})`, ficha.id, ...keys)).map((x) => x.key);
-  if (!active.length) return out;
+  const est = await get('SELECT id, active FROM apps WHERE `key` = ?', 'fichas_estancias');
+  if (!ficha || !est || !est.active) return out;
   const isEmpty = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
   for (const r of await all('SELECT id, data FROM records WHERE app_id = ?', ficha.id)) {
-    let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { continue; }
-    const have = active.filter((k) => !isEmpty(d[k]));
-    if (!have.length) continue;
-    const st = await get(`SELECT id, data FROM records WHERE parent_id = ? AND app_id = ? AND deleted_at IS NULL
-      ORDER BY JSON_VALUE(data, '$.fecha_ingreso') DESC, id DESC LIMIT 1`, r.id, est.id);
+    const st = await get(`SELECT data FROM records WHERE parent_id = ? AND app_id = ? AND deleted_at IS NULL
+      ORDER BY COALESCE(JSON_VALUE(data, '$.situacion'), '') <> 'Finalizada' DESC, COALESCE(JSON_VALUE(data, '$.fecha_ingreso'), '') DESC, id DESC LIMIT 1`, r.id, est.id);
     if (!st) continue;
-    let sd = {}; try { sd = JSON.parse(st.data || '{}'); } catch { sd = {}; }
+    let d = {}; let sd = {};
+    try { d = JSON.parse(r.data || '{}'); sd = JSON.parse(st.data || '{}'); } catch { continue; }
     let changed = false;
-    for (const k of have) {
-      if (isEmpty(sd[k])) { sd[k] = d[k]; changed = true; }
-      else if (typeof sd[k] === 'string' && typeof d[k] === 'string' && !sd[k].includes(d[k])) { sd[k] = `${sd[k]}\n${d[k]}`; changed = true; }
-    }
-    if (changed) { await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(sd), st.id); out.moved++; }
+    for (const k of FROM_STAY) if (isEmpty(d[k]) && !isEmpty(sd[k])) { d[k] = sd[k]; changed = true; }
+    if (sd.etapa === 'Voluntario' && d.estado !== 'Voluntario' && isEmpty(sd.fecha_baja)) { d.estado = 'Voluntario'; changed = true; }
+    if (changed) { await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(d), r.id); out.fichas++; }
   }
-  await run(`UPDATE fields SET active = 0 WHERE app_id = ? AND \`key\` IN (${active.map(() => '?').join(',')})`, ficha.id, ...active);
+  await run('UPDATE apps SET active = 0 WHERE id = ?', est.id);
   return out;
 }
 
@@ -79,7 +72,7 @@ async function installFichas({ update = false } = {}) {
   summary.catalogs = await loadCatalogs();
   summary.structure.push(await importStructure(FICHAS, { forceLayout: update })); // primero Fichas: el pre-ingreso enlaza con ella
   summary.structure.push(await importStructure(PREINGRESOS, { forceLayout: update }));
-  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.retired = await retireToStay(); }
+  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); }
   for (const t of TEMPLATES) {
     const app = await get('SELECT id FROM apps WHERE `key` = ?', t.app);
     if (!app) continue;
