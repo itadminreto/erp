@@ -420,6 +420,9 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
   historial; si la persona vuelve, se añade otra línea (solo puede haber una en curso). El estado, la casa y las fechas que se
   ven arriba en la ficha **se rellenan solos** desde la línea más reciente (no se escriben a mano). La persona puede pasar a
   **voluntario** en la misma estancia y casa.
+- **Importar fichas con su historial**: un mismo Excel puede traer una hoja «Fichas» y otra «Estancias» (al importar se usa la
+  hoja que se llama como la aplicación). En las estancias, la columna «Fichas» puede ser el **DNI/NIE** de la persona (también
+  vale su Nº). Se pueden importar estancias antiguas: la ficha muestra siempre la que sigue en curso o, si no hay, la más reciente.
 - Para que el motor lo haga en cualquier app: un campo con `readonly` en sus opciones no se escribe a mano (lo rellenan sus
   subapartados), y una sección del diseño con `child` muestra ese subapartado dentro de ella en lugar de en una pestaña aparte.
 - **Traslado entre sedes** como en vehículos: el centro de destino lo acepta; al aceptarlo se cierra la estancia (baja por

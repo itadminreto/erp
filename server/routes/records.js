@@ -1190,7 +1190,13 @@ async function checkSingleOpen(req, parentId, data, exceptId = 0) {
 async function syncToParent(req, id, parentId, data) {
   const fs = req.fields.filter((f) => f.options && f.options.to_parent && /^[a-z][a-z0-9_]*$/.test(f.options.to_parent));
   if (!parentId || !fs.length) return;
-  const last = await get('SELECT MAX(id) m FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL', req.appDef.id, parentId);
+  // la actual: la que sigue abierta (en curso) y, si no hay, la de fecha más reciente (p. ej. la de ingreso), no la última
+  // grabada: así importar estancias antiguas no pisa la actual
+  const df = fs.find((f) => ['date', 'datetime'].includes(f.type));
+  const sf = req.appDef.status_field; const closed = closedValues(req.appDef);
+  const openSql = sf && KEY_RE.test(sf) && closed.length ? `COALESCE(JSON_VALUE(data, '$.${sf}'), '') NOT IN (${closed.map(() => '?').join(',')}) DESC, ` : '';
+  const last = await get(`SELECT id m FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL
+    ORDER BY ${openSql}${df ? `COALESCE(JSON_VALUE(data, '$.${df.key}'), '') DESC, ` : ''}id DESC LIMIT 1`, req.appDef.id, parentId, ...(openSql ? closed : []));
   if (!last || Number(last.m) !== Number(id)) return;
   const p = await get('SELECT id, data FROM records WHERE id = ?', parentId);
   if (!p) return;
@@ -1264,7 +1270,17 @@ async function findParent(req, ref) {
   const compact = v.toUpperCase().replace(/[\s.\-]/g, '');
   const p = (tf && KEY_RE.test(tf) ? await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
       AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${tf}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, req.parentApp.id, req.companyId, compact) : null)
-    || (/^\d+$/.test(v) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', req.parentApp.id, req.companyId, Number(v)) : null);
+    || (/^\d+$/.test(v) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', req.parentApp.id, req.companyId, Number(v)) : null)
+    || await byUniqueField();
+  // también por un dato único del registro padre (p. ej. el DNI de la ficha), escrito con o sin puntos ni guiones
+  async function byUniqueField() {
+    for (const f of (await appFields(req.parentApp.id)).filter((x) => (x.unique_value || x.type === 'docid') && KEY_RE.test(x.key))) {
+      const r = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+        AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${f.key}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, req.parentApp.id, req.companyId, compact);
+      if (r) return r;
+    }
+    return null;
+  }
   if (!p) throw new Error(`${req.parentApp.name} «${v}» no encontrado`);
   if (!can(req.grants, 'view', req.user, p)) throw new Error(`sin permiso sobre ${req.parentApp.name} «${v}»`);
   return { ...p, title: v };
@@ -2226,14 +2242,16 @@ router.get('/:appKey/template', wrap(async (req, res) => {
 const pendingImports = new Map(); // token -> { rows, header, userId, expires }
 setInterval(() => { const n = Date.now(); for (const [k, v] of pendingImports) if (v.expires < n) pendingImports.delete(k); }, 60e3).unref();
 
-async function readSheet(file) {
+async function readSheet(file, app = null) {
   const name = (file.originalname || '').toLowerCase();
   if (name.endsWith('.csv') || name.endsWith('.txt') || file.mimetype === 'text/csv') {
     return parseCSV(file.buffer.toString('utf8'));
   }
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(file.buffer);
-  const ws = wb.worksheets[0];
+  // con varias hojas, la que se llame como la aplicación (p. ej. «Fichas» y «Estancias» en el mismo libro); si no, la primera
+  const n = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const ws = (app && wb.worksheets.find((w) => [n(app.name), n(app.key)].includes(n(w.name)))) || wb.worksheets[0];
   if (!ws) return [];
   const out = [];
   ws.eachRow({ includeEmpty: false }, (row) => {
@@ -2253,7 +2271,7 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 router.post('/:appKey/import/preview', upload.single('file'), wrap(async (req, res) => {
   if (!req.grants.import.length) throw httpError(403, 'Sin permiso de importación');
   if (!req.file) throw httpError(400, 'Adjunta un fichero CSV o Excel');
-  const matrix = (await readSheet(req.file)).filter((r) => r.some((c) => String(c).trim() !== ''));
+  const matrix = (await readSheet(req.file, req.appDef)).filter((r) => r.some((c) => String(c).trim() !== ''));
   if (matrix.length < 2) throw httpError(400, 'El fichero no contiene datos (se espera una fila de cabecera y al menos una fila)');
   const header = matrix[0].map((h) => String(h).trim());
   const rows = matrix.slice(1);

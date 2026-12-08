@@ -2954,4 +2954,22 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const pd = await A('PUT', '/apps/_home/app-default', { app: 'fichas', widgets: [{ type: 'kpi', app: 'fichas', metric: 'count', group_by: 'casa', title: 'Mi panel' }] });
   assert.equal(pd.status, 200);
   assert.equal((await acog.call('GET', '/apps/_home/sources')).body.find((x) => x.key === 'fichas').home[0].title, 'Mi panel');
+  // importar estancias antiguas desde un libro con varias hojas: se usa la hoja «Estancias», cada línea va a su ficha por el DNI
+  // (escrito con puntos y guion) y la ficha sigue mostrando su ingreso más reciente
+  const ExcelJS = require('exceljs');
+  const wbk = new ExcelJS.Workbook();
+  wbk.addWorksheet('Léeme').addRow(['Instrucciones']);
+  const wsE = wbk.addWorksheet('Estancias');
+  wsE.addRow(['Fichas', 'Fecha de ingreso', 'Fecha de baja', 'Tipo de baja']);
+  wsE.addRow(['12.345.678-z', new Date(Date.UTC(2010, 0, 10)), new Date(Date.UTC(2010, 2, 1)), 'Voluntaria']);
+  const fd = new FormData(); fd.append('file', new Blob([await wbk.xlsx.writeBuffer()]), 'libro.xlsx');
+  const fichaAntes = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data;
+  const ip = await admin.call('POST', '/apps/fichas_estancias/import/preview', undefined, { form: fd, company: ids.company });
+  assert.equal(ip.status, 200); assert.equal(ip.body.total, 1); assert.equal(ip.body.mapping[0], '_parent');
+  const ic = await A('POST', '/apps/fichas_estancias/import/commit', { token: ip.body.token, mapping: ip.body.mapping });
+  assert.equal(ic.body.created, 1, JSON.stringify(ic.body));
+  const old = (await A('GET', `/apps/fichas_estancias/records?parent=${ficha.id}&f_fecha_ingreso=2010-01-10`)).body.rows;
+  assert.equal(old.length, 1); assert.equal(old[0].data.situacion, 'Finalizada');
+  const fichaDespues = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body.data;
+  assert.equal(fichaDespues.fecha_ingreso, fichaAntes.fecha_ingreso); assert.equal(fichaDespues.estado, fichaAntes.estado);
 });
