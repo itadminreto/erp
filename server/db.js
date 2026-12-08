@@ -872,6 +872,20 @@ async function init() {
     await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v6', '1')");
   }
+  // comunidad de las casas con el nombre oficial («Comunidad Valenciana» → «Comunitat Valenciana»…): así no se parten los recuentos
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_house_region'")).length) {
+    const { normRegion } = require('./regions');
+    for (const h of await pool.query('SELECT id, region FROM houses WHERE region IS NOT NULL')) {
+      let v; try { v = normRegion(h.region); } catch { continue; } // desconocida: se deja como está
+      if (v !== h.region) await pool.query('UPDATE houses SET region = ? WHERE id = ?', [v, h.id]);
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_house_region', '1')");
+  }
+  // textos sin «estancias» (descripciones de roles y del subapartado Incidencias)
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v7'")).length) {
+    if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'fichas'")).length) await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v7', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

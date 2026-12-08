@@ -669,7 +669,9 @@ router.post('/_home/kpi', wrap(async (req, res) => {
     const users = Object.fromEntries((await activeUsers()).map((u) => [u.id, u]));
     const centers = Object.fromEntries((await all('SELECT id, name FROM centers WHERE company_id = ?', req.companyId)).map((c) => [c.id, c]));
     const groups = gf.type === 'group' ? await groupsMap(req.companyId) : {};
-    out.groups = rows.map((x) => ({ label: x.k === null || x.k === '' ? '(sin valor)' : String(toText(gf, gf.type === 'checkbox' ? x.k === 'true' : x.k, users, groups, centers)), value: x.v === null ? 0 : Number(x.v) }));
+    // vacío: «Sin casa», «Sin comunidad (falta la casa)»… mejor que «(sin valor)»
+    const none = gb === '_region' ? 'Sin comunidad (falta la casa)' : gf.label ? 'Sin ' + gf.label.toLocaleLowerCase('es') : '(sin valor)';
+    out.groups = rows.map((x) => ({ label: x.k === null || x.k === '' ? none : String(toText(gf, gf.type === 'checkbox' ? x.k === 'true' : x.k, users, groups, centers)), value: x.v === null ? 0 : Number(x.v) }));
   }
   res.json(out);
 }));

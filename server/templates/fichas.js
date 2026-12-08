@@ -1,5 +1,5 @@
 'use strict';
-// Programa de fichas (Asociación Reto): pre-ingresos → ficha de la persona con su historial de estancias,
+// Programa de fichas (Asociación Reto): pre-ingresos → ficha de la persona (ingreso, normas, baja),
 // incidencias, autorizados, y los datos sensibles (curso clínico y situación jurídica) en subapartados
 // con permisos propios: se guardan aparte, enlazados solo por el Nº de ficha, y cada consulta queda registrada.
 // Campos tomados del Excel «fichas» (hojas PRE INGRESOS, HISTORIAL INGRESOS, DATOS PRINCIPALES, DATOS SOCIALES,
@@ -104,7 +104,7 @@ const fichaFields = [
   f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm', options: { default: '{ahora}' } }),
   f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('estado', ['Voluntario'])),
   f('foto', 'Foto', 'image', 'sm'),
-  obs('obs_iniciales'),
+  obs('obs_iniciales', 'Observaciones generales'),
   // Datos personales
   f('nombre', 'Nombre', 'text', 'md', { required: 1, show_in_list: 1 }),
   f('apellido1', 'Primer apellido', 'text', 'md', { required: 1, show_in_list: 1 }),
@@ -131,7 +131,7 @@ const fichaFields = [
   f('madre_telefono', 'Teléfono de la madre', 'phone', 'sm'),
   ...contacto(),
   obs('obs_contacto', 'Observaciones (las personas autorizadas a recibir información están en «Autorizados»)'),
-  // (motivo, vía de acceso y derivación son de cada ingreso: están en «Estancias»)
+  // (motivo, vía de acceso y derivación están en la pestaña «Ingreso»)
   // Datos sociales
   f('estado_civil', 'Estado civil', 'select', 'sm', sel(ESTADO_CIVIL)),
   f('num_hijos', 'Número de hijos', 'number', 'xs'),
@@ -163,7 +163,7 @@ const estanciaFields = [
   f('motivo_ingreso', 'Motivo de ingreso', 'multiselect', 'lg', sel(['Desintoxicación', 'Recaída', 'Situación de calle', 'Prevención', 'Otros'])),
   f('via_acceso', 'Vía de acceso', 'multiselect', 'lg', sel(['Iniciativa propia', 'Derivación: hospital', 'Derivación: albergue', 'Derivación: servicios sociales', 'Orden judicial', 'Otros'])),
   f('derivacion_quien', 'Profesional y/o institución que deriva', 'text', 'lg'),
-  obs('obs_ingreso'),
+  obs('obs_ingreso', 'Observaciones del ingreso'),
   // Normas de ingreso
   f('normas_entregadas', 'Se le han leído y entregado las normas de ingreso', 'checkbox', 'lg'),
   f('normas_documento', 'Normas de ingreso firmadas (escaneadas)', 'file', 'lg'),
@@ -338,7 +338,7 @@ const FICHAS = {
     children: [
       {
         key: 'fichas_incidencias', name: 'Incidencias', icon: '⚠️', color: '#f59e0b',
-        description: 'Problemas durante las estancias: los ve quien atiende un nuevo ingreso',
+        description: 'Problemas durante su paso por el programa: los ve quien atiende un nuevo ingreso',
         title_field: 'resumen', timeline: 1,
         fields: [
           f('fecha', 'Fecha', 'date', 'sm', { required: 1, show_in_list: 1 }),
@@ -521,16 +521,16 @@ const TEMPLATES = [AUTORIZACION, BAJA_VOLUNTARIA, INVENTARIO];
 const P = (view, create = 0, edit = 0, del = 0, extra = {}) => ({ view, create, edit, delete: del, ...extra });
 const ROLES = [
   ['Fichas · Acogida', 'Pre-ingresos, fichas, incidencias y autorizados. No ve datos médicos ni judiciales.',
-    { preingresos: P(1, 1, 1), fichas: P(1, 1, 1), fichas_estancias: P(1, 1, 1), fichas_incidencias: P(1, 1, 1), fichas_autorizados: P(1, 1, 1) }],
+    { preingresos: P(1, 1, 1), fichas: P(1, 1, 1), fichas_incidencias: P(1, 1, 1), fichas_autorizados: P(1, 1, 1) }],
   ['Fichas · Sanitario', 'Curso clínico (datos médicos y de consumos) y consulta de las fichas.',
-    { fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_clinico: P(1, 1, 1, 0, { view_history: 1 }),
+    { fichas: P(1), fichas_incidencias: P(1), fichas_clinico: P(1, 1, 1, 0, { view_history: 1 }),
       fichas_tratamientos: P(1, 1, 1, 0, { view_history: 1 }), fichas_administraciones: P(1, 1, 1, 0, { view_history: 1 }) }],
   ['Fichas · Medicación', 'Ver los tratamientos y registrar cada toma (quién la da y cuándo). Se suma a Acogida para el personal de las casas.',
     { fichas: P(1), fichas_tratamientos: P(1), fichas_administraciones: P(1, 1) }],
   ['Fichas · Jurídico', 'Situación jurídica (condenas, juicios, órdenes) y consulta de las fichas.',
-    { fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_juridico: P(1, 1, 1, 0, { view_history: 1 }) }],
-  ['Fichas · Consulta', 'Solo ver pre-ingresos, fichas, estancias e incidencias. Sin datos médicos ni judiciales.',
-    { preingresos: P(1), fichas: P(1), fichas_estancias: P(1), fichas_incidencias: P(1), fichas_autorizados: P(1) }],
+    { fichas: P(1), fichas_incidencias: P(1), fichas_juridico: P(1, 1, 1, 0, { view_history: 1 }) }],
+  ['Fichas · Consulta', 'Solo ver pre-ingresos, fichas e incidencias. Sin datos médicos ni judiciales.',
+    { preingresos: P(1), fichas: P(1), fichas_incidencias: P(1), fichas_autorizados: P(1) }],
 ];
 
 // la ficha recupera de su estancia más reciente (la en curso o la de fecha más reciente) lo que no tenga: el subapartado Estancias se desactiva

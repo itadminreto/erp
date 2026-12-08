@@ -67,12 +67,24 @@ async function staysToFicha() {
   return out;
 }
 
+/** Fichas sin estado (de antes de que tuviera valor por defecto): «Baja» si tienen fecha de baja; si no, «En programa». */
+async function fillEstado() {
+  const app = await get("SELECT id FROM apps WHERE `key` = 'fichas'");
+  if (!app) return 0;
+  const r = await run(`UPDATE records SET data = JSON_SET(data, '$.estado', IF(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(data, '$.fecha_baja')), '') NOT IN ('', 'null'), 'Baja', 'En programa')),
+    search_text = NULL WHERE app_id = ? AND deleted_at IS NULL AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(data, '$.estado')), '') IN ('', 'null')`, app.id);
+  return r.changes || 0;
+}
+
 async function installFichas({ update = false } = {}) {
   const summary = { structure: [], templates: 0, roles: 0, catalogs: null };
   summary.catalogs = await loadCatalogs();
   summary.structure.push(await importStructure(FICHAS, { forceLayout: update })); // primero Fichas: el pre-ingreso enlaza con ella
   summary.structure.push(await importStructure(PREINGRESOS, { forceLayout: update }));
-  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); }
+  if (update) {
+    for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%'", c.description, c.key);
+  }
+  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); summary.estado = await fillEstado(); }
   for (const t of TEMPLATES) {
     const app = await get('SELECT id FROM apps WHERE `key` = ?', t.app);
     if (!app) continue;
@@ -90,6 +102,7 @@ async function installFichas({ update = false } = {}) {
     const ex = await get('SELECT id FROM roles WHERE name = ? AND deleted_at IS NULL', name);
     const roleId = ex ? ex.id : Number((await run('INSERT INTO roles (name, description) VALUES (?,?)', name, desc)).lastInsertRowid);
     if (!ex) summary.roles++;
+    else if (update) await run("UPDATE roles SET description = ? WHERE id = ? AND description LIKE '%estancias%'", desc, ex.id); // textos de antes de quitar Estancias
     for (const [appKey, p] of Object.entries(perms)) {
       const app = await get('SELECT id FROM apps WHERE `key` = ?', appKey);
       if (!app || await get('SELECT 1 x FROM role_permissions WHERE role_id = ? AND app_id = ?', roleId, app.id)) continue;

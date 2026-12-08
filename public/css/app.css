@@ -167,8 +167,10 @@ table.data .cb { width: 1%; }
   .modal-bg { padding: 0; align-items: stretch; }
   .modal, .modal.sm, .modal.lg { max-width: none; max-height: none; min-height: 100%; border-radius: 0; }
   .modal-body { flex: 1; }
-  .modal-foot { position: sticky; bottom: 0; background: var(--surface); }
+  .modal-foot { position: sticky; bottom: 0; background: var(--surface); padding: 10px 12px; gap: 6px; }
+  .modal-foot .btn > .lbl { display: none; } /* en el móvil, solo el icono (el título lo explica): el pie cabe en una fila */
 }
+@media (max-width: 420px) { .modal-foot .foot-cancel { display: none; } } /* ya está la ✕ de arriba */
 @keyframes fade { from { opacity: 0; } }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding: 0 20px; overflow-x: auto; }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; font: inherit; color: var(--muted); cursor: pointer; white-space: nowrap; }

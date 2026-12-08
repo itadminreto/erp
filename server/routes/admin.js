@@ -32,6 +32,7 @@ const strip = (r) => { if (r) delete r.logo; return r; };
 // ---------- campos dinámicos de empresas y centros ----------
 const ENTITIES = { companies: 'Empresas', centers: 'Centros', work_groups: 'Grupos de trabajo', houses: 'Casas' };
 // Claves reservadas (columnas fijas) que no pueden usarse como campo dinámico
+const { normRegion } = require('../regions');
 const RESERVED = ['id', 'name', 'cif', 'address', 'email', 'phone', 'notes', 'active', 'code', 'kind', 'company_id', 'center_id', 'logo', 'extra', 'region', 'created_at', 'deleted_at'];
 const entityFields = async (entity, inactive = false) =>
   (await all(`SELECT * FROM entity_fields WHERE entity = ? ${inactive ? '' : 'AND active = 1'} ORDER BY sort, id`, entity)).map(parseField);
@@ -238,7 +239,7 @@ crud('houses', 'houses', ['center_id', 'code', 'name', 'region', 'address', 'not
       d.center_id = Number(d.center_id);
       if (!(await get('SELECT id FROM centers WHERE id = ? AND deleted_at IS NULL', d.center_id))) throw httpError(400, 'El centro no existe');
     }
-    if ('region' in d) d.region = String(d.region || '').trim().slice(0, 80) || null;
+    if ('region' in d) d.region = normRegion(d.region);
     if ('active' in d) d.active = bool(d.active);
     const name = 'name' in d ? d.name : before.name; const cid = 'center_id' in d ? d.center_id : before.center_id;
     if (await get('SELECT id FROM houses WHERE center_id = ? AND name = ? AND deleted_at IS NULL AND id <> ?', cid, name, before ? before.id : 0)) throw httpError(409, 'Ese centro ya tiene una casa con ese nombre');

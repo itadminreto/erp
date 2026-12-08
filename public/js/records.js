@@ -2623,14 +2623,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (rec && rec.deleted_at) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));
       if (rec.can.purge) footer.push(h('button.btn.danger', { onclick: () => purgeRec(rec, () => m.close()) }, 'Eliminar definitivamente'));
-    } else if (rec && rec.can.delete) footer.push(h('button.btn.danger', { onclick: () => deleteRec(rec, () => m.close()) }, '🗑️ Papelera'));
+    } else if (rec && rec.can.delete) footer.push(h('button.btn.danger', { title: 'Enviar a la papelera', 'aria-label': 'Papelera', onclick: () => deleteRec(rec, () => m.close()) }, '🗑️', h('span.lbl', ' Papelera')));
     // pasar a otra empresa (p. ej. una línea o un vehículo que cambia de empresa)
     if (rec && !rec.deleted_at && !isChild && !meta.app.no_company_move && rec.can.edit && (state.me.companies || []).length > 1) {
       footer.push(h('button.btn', { title: 'Pasar este registro a otra empresa', onclick: () => moveCompany(rec, () => m.close()) }, '⇆ Otra empresa'));
     }
-    if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', onclick: () => printRecord(rec) }, '🖨 Imprimir'),
-      h('button.btn', { title: 'Descargar el parte en PDF', onclick: () => downloadPdf(rec) }, '⬇ PDF'), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
-    footer.push(h('div.spacer'), h('button.btn', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
+    if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', 'aria-label': 'Imprimir', onclick: () => printRecord(rec) }, '🖨', h('span.lbl', ' Imprimir')),
+      h('button.btn', { title: 'Descargar el parte en PDF', 'aria-label': 'PDF', onclick: () => downloadPdf(rec) }, '⬇', h('span.lbl', ' PDF')), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
+    footer.push(h('div.spacer'), h('button.btn.foot-cancel', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
     if (editable && !(rec && rec.deleted_at)) {
       const saveBtn = h('button.btn.primary', { onclick: async () => {
         saveBtn.disabled = true;

@@ -125,13 +125,13 @@ export async function renderCenters(root) {
   });
 }
 
-/** Casas de acogida: cada una de un centro; son las que se eligen en las fichas, estancias y pre-ingresos de ese centro. */
+/** Casas de acogida: cada una de un centro; son las que se eligen en las fichas y pre-ingresos de ese centro. */
 export async function renderHouses(root) {
   const [centers, provs] = await Promise.all([api('/admin/centers'), api('/admin/catalog-provincias').catch(() => [])]);
   const regions = [...new Set(provs.map((p) => p.ccaa).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const live = centers.filter((c) => !c.deleted_at);
   return simpleEntity(root, {
-    title: 'Casas', sub: 'Cada casa es de un centro: en las fichas, estancias y pre-ingresos solo se ofrecen las casas del centro. Al renombrar una casa se cambia en todos los registros; una casa que se cierra se desactiva (los registros la conservan).',
+    title: 'Casas', sub: 'Cada casa es de un centro: en las fichas y pre-ingresos solo se ofrecen las casas del centro. Al renombrar una casa se cambia en todos los registros; una casa que se cierra se desactiva (los registros la conservan).',
     path: 'houses', newLabel: 'Nueva casa', entity: 'houses',
     columns: [{ key: 'company_name', label: 'Empresa' }, { label: 'Centro', render: (r) => `${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}` },
       { key: 'name', label: 'Casa' }, { key: 'region', label: 'Comunidad autónoma' },
@@ -619,7 +619,7 @@ export async function renderAppsAdmin(root, onChange) {
         { key: 'no_company_move', label: 'Sin «Pasar a otra empresa»', type: 'checkbox', value: !!a.no_company_move, help: 'Para apps de una sola entidad (p. ej. Fichas).' }]),
       ...(a.parent_app_id ? [{ key: 'own_perms', label: 'Permisos propios por rol (no los de la app principal)', type: 'checkbox', value: !!a.own_perms,
         help: 'Para datos que no debe ver todo el que ve la app principal (p. ej. el curso clínico o la situación jurídica). Se asignan en Roles y políticas; quien no tenga acceso no ve la pestaña. Quien tenga este subapartado pero no la app principal solo ve el Nº del registro, nunca el nombre.' }] : []),
-      ...(a.parent_app_id ? [{ key: 'single_open', label: 'Solo uno abierto a la vez por registro (p. ej. una estancia en curso)', type: 'checkbox', value: !!a.single_open,
+      ...(a.parent_app_id ? [{ key: 'single_open', label: 'Solo uno abierto a la vez por registro (p. ej. un tratamiento en curso)', type: 'checkbox', value: !!a.single_open,
         help: 'No deja abrir otro mientras haya uno abierto (según el campo de estado y sus valores cerrados).' }] : []),
       { key: 'audit_reads', label: '🔒 Datos sensibles: registrar cada consulta en la auditoría', type: 'checkbox', value: !!a.audit_reads, help: 'Queda anotado quién abre cada registro y cuándo (además de los cambios, que se registran siempre).' },
       { key: 'state_filter', label: `Mostrar el filtro «${a.open_label || 'Abiertos'} / ${a.closed_label || 'Cerrados'} / Todos» en la lista`, type: 'checkbox', value: a.state_filter !== 0 },
@@ -1526,7 +1526,7 @@ export async function renderCatalog(root) {
 async function renderSimpleCatalog(root, list) {
   const L = list.key;
   const info = {
-    casa: 'Casas de acogida de cada centro: son las que se pueden elegir en las fichas, estancias y pre-ingresos de ese centro. Una casa que se cierra se desactiva (los registros la conservan).',
+    casa: 'Casas de acogida de cada centro: son las que se pueden elegir en las fichas y pre-ingresos de ese centro. Una casa que se cierra se desactiva (los registros la conservan).',
     municipio: 'Municipios de España por provincia (INE). Se eligen al escribir en los campos de ciudad o municipio.',
     medicamento: 'Vademécum: medicamentos comercializados en España (AEMPS · CIMA). Se eligen al escribir en los tratamientos, para que no se escriban mal.',
   }[L] || '';
