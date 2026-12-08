@@ -556,6 +556,7 @@ async function init() {
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS audit_reads TINYINT(1) NOT NULL DEFAULT 0');
   // subapartado con un solo registro abierto a la vez por registro padre (p. ej. una estancia en curso por persona)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS single_open TINYINT(1) NOT NULL DEFAULT 0');
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS episodes TEXT NULL'); // historial automático del registro padre: {start, end}
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS home_widgets LONGTEXT NULL'); // paneles de inicio por defecto de quien usa la app
   await pool.query('ALTER TABLE user_assignments ADD COLUMN IF NOT EXISTS house_id INT NULL'); // permiso solo en una casa (dentro de su centro)
   // sin «Pasar a otra empresa» (p. ej. Fichas: todo es de una misma entidad)
@@ -885,6 +886,11 @@ async function init() {
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v7'")).length) {
     if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'fichas'")).length) await require('./templates/fichas_install').installFichas({ update: true });
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v7', '1')");
+  }
+  // Estancias de vuelta: historial automático de cada ficha (se abre al ingresar y se cierra al poner la baja en la ficha)
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_v8'")).length) {
+    if ((await pool.query("SELECT 1 FROM apps WHERE `key` = 'fichas'")).length) await require('./templates/fichas_install').installFichas({ update: true });
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_v8', '1')");
   }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {

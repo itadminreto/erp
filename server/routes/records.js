@@ -3,7 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
-const { grantsFor, can, summary, sqlFilter, permAppId, housesFor } = require('../auth');
+const { grantsFor, can, summary, sqlFilter, permAppId, housesFor, viewOnly } = require('../auth');
 const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
 const { encrypt, decrypt, shortCode } = require('../crypto');
@@ -82,6 +82,7 @@ router.param('appKey', async (req, res, next, key) => {
     // (p. ej. Curso clínico dentro de Fichas): entonces, además, solo ve el título del registro padre quien puede ver la app padre
     if (app.parent_app_id) req.parentApp = await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id);
     req.grants = await grantsFor(req.user, req.companyId, permAppId(app));
+    if (app.episodes) req.grants = viewOnly(req.grants); // historial automático (p. ej. Estancias): se lleva solo desde el registro padre
     if (req.parentApp && app.own_perms) req.parentGrants = await grantsFor(req.user, req.companyId, req.parentApp.id);
     if (!req.grants.view.length) return res.status(403).json({ error: 'Sin acceso a esta aplicación' });
     // datos sensibles (curso clínico, jurídico…): el navegador no guarda copia para trabajar sin conexión
@@ -100,7 +101,7 @@ router.use('/:appKey/records/:id', async (req, res, next) => {
     const r = await get('SELECT company_id FROM records WHERE id = ? AND app_id = ?', Number(req.params.id), req.appDef.id);
     if (r && r.company_id !== req.companyId && req.companies.some((c) => c.id === r.company_id)) {
       const g = await grantsFor(req.user, r.company_id, permAppId(req.appDef));
-      if (g.view.length) { req.companyId = r.company_id; req.grants = g; if (req.parentGrants) req.parentGrants = await grantsFor(req.user, r.company_id, req.parentApp.id); }
+      if (g.view.length) { req.companyId = r.company_id; req.grants = req.appDef.episodes ? viewOnly(g) : g; if (req.parentGrants) req.parentGrants = await grantsFor(req.user, r.company_id, req.parentApp.id); }
     }
   } catch (e) { return next(e); }
   next();
@@ -712,7 +713,7 @@ router.get('/:appKey', wrap(async (req, res) => {
     // (los que tienen permisos propios, solo si el usuario puede verlos: p. ej. Curso clínico solo para el personal sanitario)
     children: await (async () => {
       const out = [];
-      for (const c of await all('SELECT id, `key`, name, icon, color, title_field, own_perms, audit_reads FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.appDef.id)) {
+      for (const c of await all('SELECT id, `key`, name, icon, color, title_field, own_perms, audit_reads, description, COALESCE(episodes, \'\') <> \'\' auto FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.appDef.id)) {
         if (c.own_perms && !(await grantsFor(req.user, req.companyId, c.id)).view.length) continue;
         out.push(c);
       }
@@ -1222,6 +1223,71 @@ async function syncToParent(req, id, parentId, data) {
   await audit(req, { entity: 'record', entityId: parentId, action: 'update', appId: req.appDef.parent_app_id, companyId: req.companyId,
     summary: `Actualizado desde ${req.appDef.name}`, changes });
 }
+/**
+ * Subapartados de historial automático (apps.episodes = {start, end}; p. ej. las Estancias de la ficha, con su fecha de
+ * ingreso y de baja). Cada periodo del registro padre es una línea que se crea, se rellena y se cierra sola al guardar el
+ * padre: nadie la crea ni la cierra a mano. Se copian los campos con la misma clave (y los de options.from_parent).
+ * La línea del periodo actual es la abierta (sin fecha de fin); si no hay, la última con la misma fecha de inicio (p. ej. se
+ * corrige una baja); si tampoco, se abre otra (un nuevo ingreso) y las anteriores quedan como historial, con sus datos.
+ */
+const EP_SKIP = ['password', 'qr', 'link'];
+async function syncEpisodes(req, parentId) {
+  const kids = await all("SELECT * FROM apps WHERE parent_app_id = (SELECT app_id FROM records WHERE id = ?) AND active = 1 AND episodes IS NOT NULL AND episodes <> ''", parentId);
+  if (!kids.length) return;
+  const p = await get('SELECT id, app_id, company_id, center_id, data FROM records WHERE id = ? AND deleted_at IS NULL', parentId);
+  if (!p) return;
+  const P = req.appDef && req.appDef.id === p.app_id ? req : await asApp(req, await get('SELECT * FROM apps WHERE id = ?', p.app_id));
+  const pd = JSON.parse(p.data || '{}');
+  const filled = (v) => !(v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length));
+  for (const child of kids) {
+    let ep; try { ep = JSON.parse(child.episodes); } catch { continue; }
+    if (!ep || !KEY_RE.test(ep.start || '') || !KEY_RE.test(ep.end || '') || !filled(pd[ep.start])) continue; // sin inicio (p. ej. sin fecha de ingreso): nada
+    const C = Object.create(await asApp(req, child)); C.companyId = p.company_id;
+    const rows = await all('SELECT * FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL ORDER BY id', child.id, parentId);
+    const dOf = (r) => JSON.parse(r.data || '{}');
+    const target = rows.filter((r) => !filled(dOf(r)[ep.end])).pop()
+      || rows.filter((r) => String(dOf(r)[ep.start] ?? '') === String(pd[ep.start])).pop() || null;
+    const old = target ? dOf(target) : {};
+    const data = { ...old };
+    const fileFields = []; const copied = new Set();
+    for (const f of C.fields) {
+      if (EP_SKIP.includes(f.type)) continue;
+      const src = f.options.from_parent || f.key;
+      if (f.type === 'center' && !f.options.from_parent) { if (!target) data[f.key] = p.center_id; continue; } // el centro: el de la ficha al abrirla
+      const pf = P.fields.find((x) => x.key === src);
+      if (!pf || (pf.type !== f.type && !f.options.from_parent)) continue;
+      if (f.type === 'image' || f.type === 'file') { fileFields.push(f); continue; }
+      data[f.key] = pd[src] ?? ''; copied.add(f.key);
+    }
+    // calculados: «Situación = Finalizada» al tener fecha de baja (y su valor por defecto si no)
+    for (const f of C.fields) {
+      const si = f.options.set_if;
+      if (si && si.field && !copied.has(f.key)) data[f.key] = filled(data[si.field]) ? si.value : (f.options.default ?? '');
+    }
+    let id = target ? target.id : null;
+    if (!target) id = await insertRecord(C, p.center_id, data, `Abierta desde ${P.appDef.name}`, parentId);
+    // fotos y archivos: copia propia (la ficha puede cambiarlos después; la estancia conserva los suyos)
+    if (fileFields.length) {
+      for (const f of fileFields) {
+        const mine = Array.isArray(data[f.key]) ? data[f.key] : [];
+        const out = [];
+        for (const it of Array.isArray(pd[f.key]) ? pd[f.key] : []) {
+          if (!it || !it.id) continue;
+          const have = mine.find((x) => x && x.src === it.id);
+          if (have) { out.push(have); continue; }
+          const rf = await get('SELECT * FROM record_files WHERE id = ?', it.id);
+          if (!rf) continue;
+          const nid = Number((await run('INSERT INTO record_files (record_id, field_key, name, mime, size, width, height, blob_hash, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
+            id, f.key, rf.name, rf.mime, rf.size, rf.width, rf.height, rf.blob_hash, req.user.id)).lastInsertRowid);
+          out.push({ ...it, id: nid, src: it.id });
+        }
+        data[f.key] = out;
+      }
+    }
+    const cur = await get('SELECT * FROM records WHERE id = ?', id);
+    await updateRecord(C, cur, cur.center_id, data, `Actualizada desde ${P.appDef.name}`);
+  }
+}
 async function insertRecord(req, centerId, data, summaryText, parentId = null) {
   await checkSingleOpen(req, parentId, data);
   const number = await nextNumber(req.appDef.id, req.companyId);
@@ -1232,6 +1298,7 @@ async function insertRecord(req, centerId, data, summaryText, parentId = null) {
   await audit(req, { entity: 'record', entityId: id, action: 'create', appId: req.appDef.id, companyId: req.companyId,
     summary: `${summaryText} · Nº ${number}`, changes: diff({}, { ...auditView(req, data), _centro: centerId }, pwKeysOf(req)) });
   await syncToParent(req, id, parentId, data);
+  if (!parentId) await syncEpisodes(req, id);
   return id;
 }
 async function updateRecord(req, rec, centerId, data, summaryText) {
@@ -1245,6 +1312,7 @@ async function updateRecord(req, rec, centerId, data, summaryText) {
   await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
     summary: summaryText || `Modificación (${changes.length} campo/s)`, changes });
   await syncToParent(req, rec.id, rec.parent_id, data);
+  if (!rec.parent_id) await syncEpisodes(req, rec.id);
   return true;
 }
 
@@ -1679,6 +1747,7 @@ router.post('/:appKey/transfers/:tid/:action(accept|reject|cancel)', wrap(async 
         const d = JSON.parse(cur.data || '{}');
         if (hf.some((f) => d[f.key])) { for (const f of hf) d[f.key] = ''; await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(d), t.record_id); }
       }
+      await syncEpisodes(req, t.record_id); // la estancia nueva (la del centro de destino) con los datos de la ficha
     }
     const verb = { accept: 'aceptado', reject: 'rechazado', cancel: 'anulado' }[action];
     await audit(req, { entity: 'record', entityId: t.record_id, action: 'transfer', appId: req.appDef.id, companyId: req.companyId,
@@ -2417,4 +2486,16 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
   res.json(result);
 }));
 
-module.exports = { router, wrap, httpError, fail, sendSheet, bumpData };
+/** Pone al día el historial automático (p. ej. las estancias) de todos los registros de una app: al instalar o actualizar. */
+async function syncAllEpisodes(appKey) {
+  const app = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', appKey);
+  const admin = await get('SELECT * FROM users WHERE is_superadmin = 1 AND deleted_at IS NULL ORDER BY id LIMIT 1');
+  if (!app || !admin) return 0;
+  let n = 0;
+  for (const r of await all('SELECT id, company_id FROM records WHERE app_id = ? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY id', app.id)) {
+    const req = { user: { ...admin, name: 'Sistema (historial)' }, companyId: r.company_id, ip: '', appDef: app, fields: await appFields(app.id), linkInfo: {} };
+    await syncEpisodes(req, r.id); n++;
+  }
+  return n;
+}
+module.exports = { router, wrap, httpError, fail, sendSheet, bumpData, syncAllEpisodes };

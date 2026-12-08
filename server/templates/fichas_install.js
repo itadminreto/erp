@@ -42,9 +42,8 @@ async function syncFields(t, parentId = null) {
 }
 
 /**
- * Sin estancias: la ficha lleva su ingreso (centro y casa), normas, pertenencias y baja. Lo que tenía su estancia actual
- * (la que sigue en curso o, si no hay, la de fecha más reciente) se copia a la ficha donde esté vacío, y el subapartado
- * Estancias se desactiva (sus registros no se borran: se puede volver a activar en Apps y campos).
+ * La ficha lleva su ingreso (centro y casa), normas, pertenencias y baja. Lo que tenía su estancia actual (la que sigue en
+ * curso o, si no hay, la de fecha más reciente) se copia a la ficha donde esté vacío.
  */
 async function staysToFicha() {
   const out = { fichas: 0 };
@@ -63,7 +62,6 @@ async function staysToFicha() {
     if (sd.etapa === 'Voluntario' && d.estado !== 'Voluntario' && isEmpty(sd.fecha_baja)) { d.estado = 'Voluntario'; changed = true; }
     if (changed) { await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(d), r.id); out.fichas++; }
   }
-  await run('UPDATE apps SET active = 0 WHERE id = ?', est.id);
   return out;
 }
 
@@ -84,7 +82,12 @@ async function installFichas({ update = false } = {}) {
   if (update) {
     for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%'", c.description, c.key);
   }
-  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); summary.estado = await fillEstado(); }
+  if (update) {
+    // Estancias: vuelven como historial automático (se llevan solas desde la ficha); se ponen al día con cada ficha
+    const est = FICHAS.app.children.find((c) => c.key === 'fichas_estancias');
+    await run("UPDATE apps SET active = 1, description = ? WHERE `key` = 'fichas_estancias'", est.description);
+  }
+  if (update) { await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app); summary.stays = await staysToFicha(); summary.estado = await fillEstado(); summary.episodes = await require('../routes/records').syncAllEpisodes('fichas'); }
   for (const t of TEMPLATES) {
     const app = await get('SELECT id FROM apps WHERE `key` = ?', t.app);
     if (!app) continue;

@@ -414,13 +414,17 @@ y plantillas PDF (normas, baja voluntaria, autorización, pertenencias). Se inst
 - **Datos maestros**: *Municipios* del INE
   por provincia (combo: se escribe y se elige) y *Medicamentos* (vademécum de la AEMPS, actualizable con «⬇ Actualizar desde la AEMPS»).
 - Teléfonos (también de padre, madre y contacto) son campos de teléfono; la **edad** se calcula sola de la fecha de nacimiento.
-- **Ingreso en la propia ficha** (sin estancias): al crear la ficha —a mano o con «Dar ingreso» desde el pre-ingreso— se le
-  da el **centro** y, dentro del centro, la **casa**. La ficha tiene las pestañas **Ingreso** (estado, casa, fecha y hora,
-  motivo, vía de acceso, derivación), **Normas y pertenencias** y **Baja** (fecha, hora, tipo, firmas y testigos); al poner la
-  fecha de baja pasa a «Baja». Si vuelve, «Dar ingreso» reutiliza su ficha (por DNI): nuevo centro, casa y fecha, y se vacían
-  los datos de la baja anterior (quedan en el 🕘 Historial de la ficha). No se puede dar ingreso a quien sigue en programa.
-  Un traslado aceptado quita la casa del origen: el centro de destino le asigna la suya. Las estancias anteriores no se
-  borran: el subapartado se ha desactivado y se puede volver a activar en Apps y campos.
+- **Ingreso y baja en la propia ficha**: al crear la ficha —a mano o con «Dar ingreso» desde el pre-ingreso— se le da el
+  **centro** y, dentro del centro, la **casa**. La ficha tiene las pestañas **Ingreso** (estado, casa, fecha y hora, motivo,
+  vía de acceso, derivación), **Normas y pertenencias** y **Baja** (fecha, hora, tipo, firmas y testigos); al poner la fecha
+  de baja pasa a «Baja». Todo se hace solo ahí: no hay que dar de baja en dos sitios.
+- **Historial de estancias** (pestaña de la ficha): cada ingreso es una estancia que **se lleva sola** desde la ficha. Se abre
+  al dar ingreso con los datos de la ficha, se va actualizando mientras sigue en curso y **se cierra sola** con la fecha y los
+  datos de la baja que se pongan en la ficha. Si la persona vuelve («Dar ingreso» reutiliza su ficha por DNI, o a mano: nueva
+  fecha de ingreso y sin baja), se abre **otra estancia** con todos sus datos y solo lo que haya cambiado; las anteriores quedan
+  tal cual como historial (con sus firmas y fotos). Corregir la baja en la ficha corrige esa misma estancia. Nadie puede crear,
+  modificar ni borrar estancias a mano. Un traslado aceptado cierra la estancia del origen («Traslado») y abre otra en el
+  destino, sin casa: allí se le asigna. No se puede dar ingreso a quien sigue en programa.
 - **Permisos por casa**: en Usuarios, cada acceso es empresa › centro › **casa** (opcional) › rol. Con una casa, la persona
   solo ve y gestiona las fichas de esa casa y sus apartados (incidencias, curso clínico…); el formulario solo le ofrece su
   casa y no puede pasar una ficha a otra. Si se renombra la casa, el permiso la sigue. En los pre-ingresos vale para su centro.

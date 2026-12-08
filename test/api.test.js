@@ -2809,10 +2809,19 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(ficha.data.estado_civil, 'Soltero/a'); assert.equal(ficha.data.casa, 'Casa 1'); assert.equal(ficha.data.fecha_ingreso, '2026-12-03');
   const pre = (await A('GET', `/apps/preingresos/records/${p.body.id}`)).body;
   assert.equal(pre.data.estado, 'Ingresado'); assert.equal(Number(pre.data.ficha), cv.body.id);
-  // Estancias ya no está: ni como apartado ni en la ficha
-  assert.equal((await A('GET', '/apps/fichas_estancias')).status, 404);
+  // Estancias: historial automático. Al dar ingreso se abre una con los datos de la ficha; nadie las crea ni cierra a mano
+  const stays = async () => (await A('GET', `/apps/fichas_estancias/records?parent=${ficha.id}&sort=id&dir=asc`)).body.rows;
+  let st = await stays();
+  assert.equal(st.length, 1, JSON.stringify(st));
+  assert.equal(st[0].data.fecha_ingreso, '2026-12-03'); assert.equal(st[0].data.casa, 'Casa 1'); assert.equal(st[0].data.situacion, 'En curso');
+  assert.equal(st[0].data.etapa, 'En programa'); assert.equal(Number(st[0].data.centro), ids.c2);
   const fm = (await A('GET', '/apps/fichas')).body;
-  assert.ok(!(fm.children || []).some((c) => c.key === 'fichas_estancias'));
+  assert.ok((fm.children || []).some((c) => c.key === 'fichas_estancias' && c.auto));
+  const em = (await A('GET', '/apps/fichas_estancias')).body;
+  assert.ok(!em.perms.create && !em.perms.edit && !em.perms.delete, JSON.stringify(em.perms));
+  assert.equal((await A('POST', '/apps/fichas_estancias/records', { parent_id: ficha.id, data: { fecha_ingreso: '2026-12-04' } })).status, 403, 'no se crean a mano');
+  assert.equal((await A('PUT', `/apps/fichas_estancias/records/${st[0].id}`, { data: { fecha_baja: '2026-12-05' } })).status, 403, 'ni se cierran a mano');
+  assert.equal((await A('DELETE', `/apps/fichas_estancias/records/${st[0].id}`)).status, 403);
   for (const k of ['casa', 'fecha_ingreso', 'via_acceso', 'pertenencias', 'fecha_baja', 'tipo_baja', 'baja_firma']) assert.ok(fm.fields.some((x) => x.key === k), `falta ${k} en la ficha`);
   // la casa tiene que ser del centro de la ficha
   assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { casa: 'Casa Norte' } })).status, 400, 'casa de otro centro');
@@ -2829,6 +2838,15 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const bj = await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { fecha_baja: '2027-01-10', hora_baja: '10:30', tipo_baja: 'Voluntaria' } });
   assert.equal(bj.status, 200, JSON.stringify(bj.body));
   assert.equal(bj.body.data.estado, 'Baja', 'la fecha de baja la pone de baja');
+  // la baja se da solo en la ficha: su estancia se cierra sola con la misma fecha y los datos de la baja
+  st = await stays();
+  assert.equal(st.length, 1);
+  assert.equal(st[0].data.fecha_baja, '2027-01-10'); assert.equal(st[0].data.tipo_baja, 'Voluntaria'); assert.equal(st[0].data.hora_baja, '10:30');
+  assert.equal(st[0].data.situacion, 'Finalizada'); assert.equal(st[0].data.etapa, 'Baja'); assert.equal(st[0].data.voluntario_desde, '2026-12-15');
+  // corregir la baja en la ficha corrige esa misma estancia (no abre otra)
+  assert.equal((await A('PUT', `/apps/fichas/records/${ficha.id}`, { data: { obs_baja: 'Se va con su familia' } })).status, 200);
+  st = await stays();
+  assert.equal(st.length, 1); assert.equal(st[0].data.obs_baja, 'Se va con su familia');
   // reingreso meses después: nuevo pre-ingreso con el mismo DNI → la misma ficha, nuevo centro y fecha, sin los datos de la baja
   const p2 = await A('POST', '/apps/preingresos/records', { center_id: ids.c1, data: { fecha: '2027-05-01', nombre: 'Pedro', apellido1: 'Pérez', dni: '12345678-z', estado_civil: 'Casado/a', estado: 'Aprobado', centro: ids.c1, casa: 'Casa Norte', fecha_ingreso: '2027-05-02' } });
   cv = await A('POST', `/apps/preingresos/records/${p2.body.id}/convert/daringreso`, {});
@@ -2838,6 +2856,13 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(f2.center_id, ids.c1); assert.equal(f2.data.casa, 'Casa Norte'); assert.equal(f2.data.fecha_ingreso, '2027-05-02');
   assert.equal(f2.data.estado_civil, 'Casado/a'); assert.equal(f2.data.estado, 'En programa');
   assert.ok(!f2.data.fecha_baja && !f2.data.tipo_baja && !f2.data.hora_baja, JSON.stringify(f2.data));
+  // el reingreso abre otra estancia; la anterior queda como estaba (historial)
+  st = await stays();
+  assert.equal(st.length, 2, JSON.stringify(st.map((x) => x.data.fecha_ingreso)));
+  assert.equal(st[0].data.fecha_ingreso, '2026-12-03'); assert.equal(st[0].data.fecha_baja, '2027-01-10'); assert.equal(st[0].data.casa, 'Casa 1');
+  assert.equal(Number(st[0].data.centro), ids.c2, 'la anterior conserva su centro');
+  assert.equal(st[1].data.fecha_ingreso, '2027-05-02'); assert.ok(!st[1].data.fecha_baja); assert.equal(st[1].data.situacion, 'En curso');
+  assert.equal(st[1].data.casa, 'Casa Norte'); assert.equal(Number(st[1].data.centro), ids.c1);
   // traslado a otra sede: el destino lo acepta; la casa del origen se quita (el destino le asigna la suya)
   const tr = await A('POST', `/apps/fichas/records/${ficha.id}/transfer`, { to_center: ids.c2 });
   assert.equal(tr.status, 201, JSON.stringify(tr.body));
@@ -2845,6 +2870,13 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(ac.status, 200, JSON.stringify(ac.body));
   const f3 = (await A('GET', `/apps/fichas/records/${ficha.id}`)).body;
   assert.equal(f3.center_id, ids.c2); assert.equal(f3.data.estado, 'En programa'); assert.ok(!f3.data.casa);
+  // el traslado cierra la estancia del origen (Traslado) y abre otra en el destino
+  st = await stays();
+  assert.equal(st.length, 3);
+  assert.equal(st[1].data.tipo_baja, 'Traslado'); assert.equal(st[1].data.situacion, 'Finalizada'); assert.equal(Number(st[1].data.traslado_centro), ids.c2);
+  assert.equal(st[2].data.situacion, 'En curso'); assert.equal(Number(st[2].data.centro), ids.c2); assert.ok(!st[2].data.casa);
+  assert.equal(st[2].data.fecha_ingreso, f3.data.fecha_ingreso);
+  assert.equal(st.filter((x) => x.data.situacion === 'En curso').length, 1, 'una sola en curso');
 
   // datos sensibles: Acogida no ve el curso clínico; Sanitario sí, y cada consulta queda registrada
   const rid = (n) => roles.find((r) => r.name === n).id;

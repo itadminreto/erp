@@ -2032,13 +2032,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const btnKeys = groups.flatMap((g) => g.keys.filter((k) => k.startsWith('btn:') && fieldEls[k]));
     const actionBar = btnKeys.length ? h('div.rec-actions', { role: 'toolbar', 'aria-label': 'Acciones' }, btnKeys.map((k) => fieldEls[k])) : null;
     const hasFields = (g) => g.keys.some((k) => !k.startsWith('btn:'));
-    // subapartado dentro de una sección (p. ej. las Estancias en la ficha): sus líneas como historial, se añaden y se cierran ahí
+    // subapartado dentro de una sección (p. ej. el historial de Estancias en la ficha)
     const inlineChildren = new Set();
     function childBox(g) {
       const c = g && g.child && (meta.children || []).find((x) => x.key === g.child);
       if (!c) return null;
       inlineChildren.add(c.key);
-      if (!rec) return h('div.inline-child.muted.small', `${c.icon || ''} ${c.name}: guarda primero para poder añadirlas.`);
+      if (!rec) return h('div.inline-child.muted.small', c.auto ? `${c.icon || ''} ${c.name}: se abre sola al guardar la ficha con su fecha de ingreso.` : `${c.icon || ''} ${c.name}: guarda primero para poder añadirlas.`);
       const box = h('div.inline-child');
       const wrap = h('div.inline-child-wrap', h('h4.inline-child-title', `${c.icon || ''} ${c.name}`, c.description ? h('span.muted.small', ` · ${c.description}`) : null), box);
       // al guardar o cerrar una línea, lo que viene de ella (estado, casa, fechas…) se ve al momento en la ficha

@@ -173,6 +173,10 @@ function can(grants, perm, user, rec = {}) {
     (!g.own || rec.created_by === undefined || rec.created_by === user.id) &&
     (!g.house || (() => { const h = houseOf(rec, g.houseKey); return h === undefined || h.toLowerCase() === g.house.toLowerCase(); })()));
 }
+/** Solo ver (y su historial): para lo que se lleva solo, p. ej. el historial de estancias de la ficha. */
+function viewOnly(grants) {
+  return Object.fromEntries(Object.entries(grants).map(([k, v]) => [k, ['view', 'view_history', 'export', 'email', 'view_trash'].includes(k) ? v : []]));
+}
 /** Resumen booleano (al menos en algún centro) para la UI. */
 function summary(grants) {
   return Object.fromEntries(PERMS.map((p) => [p, grants[p].length > 0]));
@@ -209,5 +213,5 @@ const verify = (p, h) => !!h && bcrypt.compareSync(p, h);
 
 module.exports = {
   PERMS, loadUser, requireAuth, requireSuper, createSession, destroySession, sessionConfig, resetSessionConfig, COOKIE, parseCookies,
-  grantsFor, can, summary, sqlFilter, permAppId, userCompanies, hash, verify, housesFor,
+  grantsFor, can, summary, sqlFilter, permAppId, userCompanies, hash, verify, housesFor, viewOnly,
 };

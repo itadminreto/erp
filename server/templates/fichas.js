@@ -1,5 +1,5 @@
 'use strict';
-// Programa de fichas (Asociación Reto): pre-ingresos → ficha de la persona (ingreso, normas, baja),
+// Programa de fichas (Asociación Reto): pre-ingresos → ficha de la persona (ingreso, normas, baja) con su historial de estancias,
 // incidencias, autorizados, y los datos sensibles (curso clínico y situación jurídica) en subapartados
 // con permisos propios: se guardan aparte, enlazados solo por el Nº de ficha, y cada consulta queda registrada.
 // Campos tomados del Excel «fichas» (hojas PRE INGRESOS, HISTORIAL INGRESOS, DATOS PRINCIPALES, DATOS SOCIALES,
@@ -19,7 +19,7 @@ const list = { show_in_list: 1 };
 const si = (field, values, extra = {}) => ({ ...extra, options: { ...(extra.options || {}), show_if: { field, values } } });
 const obs = (key, label = 'Observaciones') => f(key, label, 'textarea', 'full', { height: 2 });
 const layout = (secs) => ({ tabs: false, items: secs.flatMap(([title, keys]) => [{ section: title }, ...keys]) });
-// [título, campos, subapartado que se ve dentro de esa sección (p. ej. las estancias)]
+// [título, campos, subapartado que se ve dentro de esa sección (p. ej. el historial de estancias)]
 const layoutTabs = (secs) => ({ tabs: true, items: secs.flatMap(([title, keys, child]) => [{ section: title, ...(child ? { child } : {}) }, ...keys]) });
 
 const SI_NO = ['Sí', 'No'];
@@ -100,7 +100,7 @@ const fichaFields = [
   f('estado', 'Estado', 'select', 'sm', { ...list, help: 'Pasa a «Baja» sola al poner la fecha de baja', options: { choices: ['En programa', 'Voluntario', 'Baja'],
     colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa', set_if: { field: 'fecha_baja', value: 'Baja' } } }),
   f('casa', 'Casa', 'lookup', 'sm', { ...list, help: 'Las casas del centro de la ficha', options: { list: 'casa', depends_on: '_center' } }),
-  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { ...list, options: { default: '{hoy}' } }),
+  f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { ...list, help: 'Si vuelve a ingresar: la fecha del nuevo ingreso (y borra la baja). Se abre otra estancia y la anterior queda en el historial', options: { default: '{hoy}' } }),
   f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm', options: { default: '{ahora}' } }),
   f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('estado', ['Voluntario'])),
   f('foto', 'Foto', 'image', 'sm'),
@@ -153,11 +153,11 @@ const estanciaFields = [
   f('hora_ingreso', 'Hora de ingreso', 'text', 'xs', { help: 'hh:mm', options: { default: '{ahora}', to_parent: 'hora_ingreso', on_transfer_open: '{ahora}' } }),
   f('centro', 'Centro', 'center', 'md', { ...list, options: { on_transfer_open: '{destino}' } }),
   f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { list: 'casa', depends_on: 'centro', to_parent: 'casa' } }),
-  f('situacion', 'Situación', 'select', 'sm', { ...list, help: 'Pasa a «Finalizada» sola al poner la fecha de baja',
+  f('situacion', 'Situación', 'select', 'sm', { ...list, help: 'Se cierra sola al poner la fecha de baja en la ficha',
     options: { choices: ['En curso', 'Finalizada'], colors: { 'En curso': '#10b981', Finalizada: '#94a3b8' }, default: 'En curso', set_if: { field: 'fecha_baja', value: 'Finalizada' }, on_transfer_open: 'En curso' } }),
-  f('etapa', 'La persona está', 'select', 'sm', { ...list, help: 'Al terminar el programa puede seguir en la casa como voluntario, sin cerrar la estancia',
+  f('etapa', 'La persona está', 'select', 'sm', { ...list, help: 'El estado de la ficha (en programa, voluntario o baja)',
     options: { choices: ['En programa', 'Voluntario', 'Baja'], colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa',
-      set_if: { field: 'fecha_baja', value: 'Baja' }, to_parent: 'estado', on_transfer_open: '{copiar}' } }),
+      set_if: { field: 'fecha_baja', value: 'Baja' }, from_parent: 'estado', on_transfer_open: '{copiar}' } }),
   f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('etapa', ['Voluntario'], { options: { on_transfer_open: '{copiar}' } })),
   // de este ingreso (cambian de una vez a otra)
   f('motivo_ingreso', 'Motivo de ingreso', 'multiselect', 'lg', sel(['Desintoxicación', 'Recaída', 'Situación de calle', 'Prevención', 'Otros'])),
@@ -178,7 +178,7 @@ const estanciaFields = [
   // Baja
   f('fecha_baja', 'Fecha de baja', 'date', 'sm', { ...list, options: { to_parent: 'fecha_baja', on_transfer_close: '{hoy}' } }),
   f('hora_baja', 'Hora de baja', 'text', 'xs', { help: 'hh:mm', options: { on_transfer_close: '{ahora}' } }),
-  f('tipo_baja', 'Tipo de baja', 'select', 'sm', { ...list, options: { choices: ['Voluntaria', 'Terapéutica', 'Traslado'], on_transfer_close: 'Traslado' } }),
+  f('tipo_baja', 'Tipo de baja', 'select', 'sm', { ...list, options: { choices: ['Voluntaria', 'Terapéutica', 'Otra', 'Traslado'], on_transfer_close: 'Traslado' } }),
   f('motivo_terapeutica', 'Baja terapéutica', 'select', 'sm', si('tipo_baja', ['Terapéutica'], sel(['Salida del centro', 'Contratado', 'Otros']))),
   f('motivo_otros', '¿Qué otro motivo?', 'text', 'lg', si('motivo_terapeutica', ['Otros'])),
   f('traslado_fecha', 'Fecha del traslado', 'date', 'sm', si('tipo_baja', ['Traslado'], { options: { on_transfer_close: '{hoy}' } })),
@@ -290,7 +290,7 @@ const STAY_KEYS = ['motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingr
 const fromStay = (k) => {
   const x = estanciaFields.find((y) => y.key === k);
   const o = { ...(x.options || {}) };
-  for (const d of ['to_parent', 'on_transfer_open', 'on_transfer_close']) delete o[d];
+  for (const d of ['to_parent', 'from_parent', 'on_transfer_open', 'on_transfer_close']) delete o[d];
   if (k === 'tipo_baja') o.choices = ['Voluntaria', 'Terapéutica', 'Otra'];
   if (k === 'fecha_baja') o.set_if = undefined;
   return { ...x, options: JSON.parse(JSON.stringify(o)), ...(k === 'fecha_baja' ? { show_in_list: 1 } : {}) };
@@ -316,6 +316,7 @@ const FICHAS = {
       ['Ingreso', ['estado', 'casa', 'fecha_ingreso', 'hora_ingreso', 'voluntario_desde', 'motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso', 'obs_iniciales']],
       ['Normas y pertenencias', ['normas_entregadas', 'normas_documento', 'normas_firma', 'proteccion_datos_firma', 'obs_normas', 'pertenencias', 'pertenencias_fotos', 'pertenencias_firma', 'obs_pertenencias']],
       ['Baja', ['fecha_baja', 'hora_baja', 'tipo_baja', 'motivo_terapeutica', 'motivo_otros', 'pertenencias_devueltas', 'baja_firma', 'se_niega', 'testigo1', 'testigo1_firma', 'testigo2', 'testigo2_firma', 'obs_baja']],
+      ['Historial de estancias', [], 'fichas_estancias'],
       ['Datos personales', ['foto', 'nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales']],
       ['Contacto y familia', ['telefono', 'telefono2', 'email', ...DOM_KEYS, 'padre', 'padre_telefono', 'madre', 'madre_telefono', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'obs_contacto']],
       ['Datos sociales', ['estado_civil', 'num_hijos', 'situacion_familiar', 'situacion_familiar_otros', 'tutelado', 'tutor', 'apoyo_familiar', 'idiomas', 'estudios', 'situacion_economica', 'profesion', 'obs_sociales']],
@@ -336,6 +337,21 @@ const FICHAS = {
         notes: 'Una persona con varios consumos cuenta en cada uno, así que la suma de filas puede ser mayor que el total de personas.' } },
     ],
     children: [
+      {
+        key: 'fichas_estancias', name: 'Estancias', icon: '🏠', color: '#10b981',
+        description: 'Se abren al dar ingreso y se cierran solas al poner la fecha de baja en la ficha; cada reingreso abre otra y las anteriores quedan como historial',
+        title_field: 'casa', status_field: 'situacion', closed_values: ['Finalizada'], open_label: 'En curso', closed_label: 'Finalizadas', timeline: 1,
+        single_open: 1, // una sola en curso; al aceptar un traspaso se cierra (Traslado) y se abre otra en el centro de destino
+        episodes: { start: 'fecha_ingreso', end: 'fecha_baja' }, // se llevan solas desde la ficha: nadie las crea ni las cierra a mano
+        fields: estanciaFields,
+        form_layout: layout([
+          ['Ingreso', ['fecha_ingreso', 'hora_ingreso', 'centro', 'casa', 'situacion', 'etapa', 'voluntario_desde', 'motivo_ingreso', 'via_acceso', 'derivacion_quien', 'obs_ingreso']],
+          ['Normas de ingreso y protección de datos', ['normas_entregadas', 'normas_documento', 'normas_firma', 'proteccion_datos_firma', 'obs_normas']],
+          ['Pertenencias al ingresar', ['pertenencias', 'pertenencias_fotos', 'pertenencias_firma', 'obs_pertenencias']],
+          ['Baja', ['fecha_baja', 'hora_baja', 'tipo_baja', 'motivo_terapeutica', 'motivo_otros', 'traslado_fecha', 'traslado_centro', 'pertenencias_devueltas',
+            'baja_firma', 'se_niega', 'testigo1', 'testigo1_firma', 'testigo2', 'testigo2_firma', 'obs_baja']],
+        ]),
+      },
       {
         key: 'fichas_incidencias', name: 'Incidencias', icon: '⚠️', color: '#f59e0b',
         description: 'Problemas durante su paso por el programa: los ve quien atiende un nuevo ingreso',
@@ -533,7 +549,7 @@ const ROLES = [
     { preingresos: P(1), fichas: P(1), fichas_incidencias: P(1), fichas_autorizados: P(1) }],
 ];
 
-// la ficha recupera de su estancia más reciente (la en curso o la de fecha más reciente) lo que no tenga: el subapartado Estancias se desactiva
+// la ficha recupera de su estancia más reciente (la en curso o la de fecha más reciente) lo que no tenga
 const FROM_STAY = ['casa', 'fecha_ingreso', 'hora_ingreso', 'voluntario_desde', ...STAY_KEYS];
 
 module.exports = { FROM_STAY, STAY_KEYS, FICHAS, PREINGRESOS, TEMPLATES, ROLES, DAR_INGRESO };
