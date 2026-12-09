@@ -766,7 +766,7 @@ export async function renderAppsAdmin(root, onChange) {
 }
 
 // ---------- ajustes ----------
-export async function renderSettings(root) {
+export async function renderSettings(root, initial = '') {
   const s = await api('/admin/settings');
   const inp = (k, attrs = {}) => h('input', { value: s[k] || '', ...attrs });
   const f = { app_name: inp('app_name'), public_url: inp('public_url', { placeholder: 'https://erp.midominio.com' }), smtp_host: inp('smtp_host', { placeholder: 'smtp.office365.com' }), smtp_port: inp('smtp_port', { placeholder: '587' }),
@@ -775,27 +775,68 @@ export async function renderSettings(root) {
     totp_required_admins: h('input', { type: 'checkbox', checked: s.totp_required_admins === '1' }),
     notify_email_offline: h('input', { type: 'checkbox', checked: s.notify_email_offline !== '0' }),
     offline_mode: h('input', { type: 'checkbox', checked: s.offline_mode !== '0' }) };
-  const fld = (l, el) => h('div.field', h('label', l), el);
-  clear(root, head('Ajustes generales', 'Datos generales de la plataforma y correo saliente'),
-    h('div.card.card-pad.stack', { style: { maxWidth: '760px' } },
-      h('h2', 'General'), h('div.two-col', fld('Nombre de la plataforma', f.app_name), fld('URL pública (para enlaces enviados)', f.public_url)),
-      h('label.check', f.offline_mode, h('span', '📡 Permitir trabajar sin conexión', h('span.muted.small', ' — cada dispositivo guarda una copia de lo que se ha abierto (se borra al cerrar sesión) y los cambios hechos sin red se envían al volver; si otro ha cambiado lo mismo entretanto, se pregunta qué hacer. Por http funciona con la pestaña abierta; para abrir o recargar el ERP sin red hace falta HTTPS'))),
-      h('label.check', f.totp_required_admins, h('span', '🔐 Exigir la verificación en dos pasos a los super administradores', h('span.muted.small', ' — para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta»'))),
-      h('h2', 'Correo saliente (SMTP)'), h('div.two-col', fld('Servidor', f.smtp_host), fld('Puerto', f.smtp_port), fld('Usuario', f.smtp_user), fld('Contraseña', f.smtp_pass), fld('Remitente', f.smtp_from), h('label.check', f.smtp_secure, 'SSL/TLS directo (puerto 465)')),
-      h('label.check', f.notify_email_offline, h('span', '✉️ Avisar por correo a quien no tiene el ERP abierto', h('span.muted.small', ' — de los mensajes de Comunicaciones sin leer (a los 5 minutos, sin el texto) y de los registros que le asignan'))),
-      h('div.row', h('button.btn', { onclick: async () => { try { await api('/admin/settings/test-mail', { method: 'POST', body: {} }); toast('Correo de prueba enviado', 'ok'); } catch (e) { toastErr(e); } } }, '✉️ Enviar correo de prueba'), h('div.spacer'),
-        h('button.btn.primary', { onclick: async () => {
-          const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));
-          try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes guardados', 'ok'); } catch (e) { toastErr(e); }
-        } }, 'Guardar'))),
-    radiusCard(s),
-    amiCard(s),
-    storageCard(),
-    backupCard(s),
-    haCards(() => window.dispatchEvent(new Event('erp-backups'))),
-    auditKeepCard(),
-    apiKeysCard(),
-    migrationCard());
+  const fld = (l, el, help) => h('div.field', h('label', l), el, help ? h('div.help', help) : null);
+  // opción con su explicación debajo (en vez de una frase larguísima junto a la casilla)
+  const opt = (el, title, help) => h('label.set-opt', el, h('span', h('strong', title), help ? h('span.muted.small', help) : null));
+  const save = async (msg = 'Ajustes guardados') => {
+    const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));
+    try { await api('/admin/settings', { method: 'PUT', body }); toast(msg, 'ok'); } catch (e) { toastErr(e); }
+  };
+  const foot = (...btns) => h('div.set-foot', ...btns);
+  const card = (title, ...kids) => h('div.card.card-pad.stack', title ? h('h3.set-sub', title) : null, ...kids);
+
+  const platform = () => card(null,
+    h('div.two-col', fld('Nombre de la plataforma', f.app_name, 'Sale en el menú, en los correos y en los PDF.'), fld('URL pública', f.public_url, 'Dirección con la que se abre el ERP desde fuera: se usa en los enlaces que se envían y en los QR.')),
+    h('div.set-opts', opt(f.offline_mode, '📡 Permitir trabajar sin conexión', 'Cada dispositivo guarda una copia de lo que se ha abierto (se borra al cerrar sesión) y los cambios hechos sin red se envían al volver; si otro ha cambiado lo mismo entretanto, se pregunta qué hacer. Por http funciona con la pestaña abierta; para abrir o recargar el ERP sin red hace falta HTTPS.')),
+    foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios')));
+  const mail = () => card(null,
+    h('div.two-col', fld('Servidor', f.smtp_host), fld('Puerto', f.smtp_port), fld('Usuario', f.smtp_user), fld('Contraseña', f.smtp_pass), fld('Remitente', f.smtp_from), h('div.field', h('label', 'Seguridad'), h('label.check', f.smtp_secure, 'SSL/TLS directo (puerto 465)'))),
+    h('div.set-opts', opt(f.notify_email_offline, '✉️ Avisar por correo a quien no tiene el ERP abierto', 'De los mensajes de Comunicaciones sin leer (a los 5 minutos, sin el texto) y de los registros que le asignan.')),
+    foot(h('button.btn', { onclick: async () => { try { await api('/admin/settings/test-mail', { method: 'POST', body: {} }); toast('Correo de prueba enviado', 'ok'); } catch (e) { toastErr(e); } } }, '✉️ Enviar correo de prueba'),
+      h('div.spacer'), h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios')));
+  const login = () => [
+    card(null, h('h2', 'Verificación en dos pasos'),
+      h('div.set-opts', opt(f.totp_required_admins, '🔐 Exigirla a los super administradores', 'Para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta».')),
+      foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios'))),
+    (() => { const c = radiusCard(s); const t = c.querySelector('h2'); if (t) t.textContent = 'Autenticación RADIUS'; return c; })()];
+  const haOf = (i) => haCards(() => window.dispatchEvent(new Event('erp-backups')))[i];
+
+  const on = (v) => v ? 'on' : 'off';
+  const SECTIONS = [
+    { group: 'Plataforma', id: 'general', icon: '🏢', title: 'General', sub: 'Nombre, dirección pública y trabajo sin conexión', build: platform, dot: on(s.offline_mode !== '0') },
+    { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo saliente', sub: 'Servidor SMTP para avisos, documentos y recuperación de contraseña', build: mail, dot: on(!!s.smtp_host) },
+    { group: 'Seguridad', id: 'acceso', icon: '🔐', title: 'Inicio de sesión', sub: 'Verificación en dos pasos y autenticación con RADIUS (NPS, FreeRADIUS…)', build: login, dot: on(s.radius_enabled === '1' || s.totp_required_admins === '1') },
+    { group: 'Seguridad', id: 'api', icon: '🔑', title: 'Claves de API', sub: 'Acceso de otros programas sin iniciar sesión', build: apiKeysCard },
+    { group: 'Seguridad', id: 'auditoria', icon: '🗂', title: 'Auditoría', sub: 'Cuánto tiempo se guarda el historial de cambios y accesos', build: auditKeepCard },
+    { group: 'Integraciones', id: 'centralita', icon: '📞', title: 'Centralita', sub: 'Llamar desde el ERP con Asterisk, FreePBX o Issabel', build: () => amiCard(s), dot: on(s.ami_enabled === '1') },
+    { group: 'Datos y servidor', id: 'archivos', icon: '🗄️', title: 'Almacén de archivos', sub: 'Dónde se guardan escaneos, PDF y fotos', build: storageCard },
+    { group: 'Datos y servidor', id: 'copias', icon: '💾', title: 'Copias de seguridad', sub: 'Copias automáticas, manuales y restauración', build: () => backupCard(s), dot: on(s.backup_auto !== '0') },
+    { group: 'Datos y servidor', id: 'almacen-copias', icon: '📦', title: 'Copias fuera del servidor', sub: 'Guardar cada copia también en un NAS, SFTP, FTP o S3', build: () => haOf(0) },
+    { group: 'Datos y servidor', id: 'replica', icon: '🔁', title: 'Alta disponibilidad', sub: 'Réplica de este servidor en otro, lista para tomar el relevo', build: () => haOf(1) },
+    { group: 'Datos y servidor', id: 'traslado', icon: '🚚', title: 'Llevar a otro servidor', sub: 'Pasar la aplicación, con o sin datos, a un servidor nuevo', build: migrationCard },
+  ];
+  let cur = SECTIONS.find((x) => x.id === initial) || SECTIONS[0];
+  const pane = h('section.set-pane', { 'aria-live': 'polite' });
+  const links = new Map();
+  const nav = h('nav.set-nav', { 'aria-label': 'Secciones de ajustes' },
+    [...new Set(SECTIONS.map((x) => x.group))].map((g) => h('div.set-group', h('div.set-group-t', g),
+      SECTIONS.filter((x) => x.group === g).map((x) => {
+        const a = h('a.set-link', { href: `#/admin/settings/${x.id}`, onclick: (e) => { e.preventDefault(); show(x, true); } },
+          h('span.set-ico', x.icon), h('span.set-lt', x.title), x.dot ? h('span.set-dot', { class: x.dot, title: x.dot === 'on' ? 'Activado' : 'Desactivado' }) : null);
+        links.set(x.id, a); return a;
+      }))));
+  function show(x, focus = false) {
+    cur = x;
+    for (const [id, a] of links) { a.classList.toggle('active', id === x.id); a.toggleAttribute('aria-current', id === x.id); }
+    history.replaceState(null, '', `#/admin/settings/${x.id}`);
+    const built = x.build();
+    clear(pane, h('header.set-head', h('div.set-head-ico', x.icon), h('div', h('h2', x.title), h('p.muted', x.sub))),
+      h('div.set-body', { class: Array.isArray(built) && built.length > 1 ? 'multi' : '' }, Array.isArray(built) ? built : [built]));
+    if (focus) { pane.querySelector('h2').setAttribute('tabindex', '-1'); pane.querySelector('h2').focus({ preventScroll: true }); if (innerWidth < 900) pane.scrollIntoView({ block: 'start' }); }
+    const l = links.get(x.id); l && l.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+  clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.settings', nav, pane));
+  show(cur);
 }
 
 // ---------- auditoría: cuántos meses se guardan en la base de datos (lo anterior se archiva en un .gz) ----------
@@ -834,8 +875,8 @@ function apiKeysCard() {
     clear(card,
       h('div.row', h('h2', '🔑 Acceso por API (integraciones)'), h('div.spacer'), h('button.btn.primary', { onclick: () => newKey(load) }, '＋ Nueva clave')),
       h('p.muted.small', 'Para que otro programa lea o escriba registros sin iniciar sesión. La clave actúa como el usuario elegido, con sus mismos permisos: crea para ello un usuario con solo lo necesario. Se envía en la cabecera «Authorization: Bearer …». No sirve para gestionar claves ni la cuenta del usuario.'),
-      keys.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Usuario'), h('th', 'Último uso'), h('th', 'Caduca'), h('th', ''))),
-        h('tbody', keys.map((k) => h('tr', { class: k.active ? '' : 'deleted' },
+      keys.length ? h('div.table-wrap', h('table.data', h('thead', h('tr', ['Nombre', 'Usuario', 'Último uso', 'Caduca', ''].map((t) => h('th.nosort', t)))),
+        h('tbody', keys.map((k) => h('tr', { class: k.active ? '' : 'deleted', style: { cursor: 'default' } },
           h('td', h('strong', k.name), h('div.muted.small', h('code', `erpk_${k.key_id}_…`), k.allow_ips ? ` · solo desde ${k.allow_ips}` : '')),
           h('td', k.user_name || `#${k.user_id}`),
           h('td.small', k.last_used_at ? `${fmtDateTime(k.last_used_at)}${k.last_ip ? ` · ${k.last_ip}` : ''} · ${k.uses} uso(s)` : 'Nunca'),

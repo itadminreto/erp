@@ -219,7 +219,7 @@ function buildShell() {
   const rp = state.me.replica;
   const replicaBar = rp ? h('div.replica-bar', { role: 'note' }, '🛟 ', h('strong', 'Servidor de réplica (reserva).'),
     ` Lo que cambies aquí se perderá en la próxima sincronización${rp.last_ok_at ? ` · copia del principal de ${fmtDateTime(rp.last_ok_at)}` : ''}.`,
-    state.me.is_superadmin ? [' ', h('a', { href: '#/admin/settings' }, 'Alta disponibilidad')] : null) : null;
+    state.me.is_superadmin ? [' ', h('a', { href: '#/admin/settings/replica' }, 'Alta disponibilidad')] : null) : null;
   shell = h('div.shell', sidebar, h('div.backdrop', { onclick: () => shell.classList.remove('nav-open') }), h('div.main', topbar, replicaBar, content));
   setCollapsed(collapsed);
   clear(root, state.me.accessible ? skip : null, shell);
@@ -353,7 +353,7 @@ async function routeInner() {
       const refreshAll = async () => { state.me = await api('/me'); buildShell(); await refreshApps(); route(); };
       const views = { companies: () => renderCompanies(content, refreshAll), centers: () => renderCenters(content), groups: () => renderWorkGroups(content), casas: () => renderHouses(content), users: () => renderUsers(content), roles: () => renderRoles(content),
         apps: () => renderAppsAdmin(content, refreshApps), catalog: () => renderCatalog(content), design: () => renderFormDesigner(content, c),
-        plantilla: () => renderTemplateDesigner(content, c, hash.split('/')[3]), settings: () => renderSettings(content), audit: () => renderAudit(content) };
+        plantilla: () => renderTemplateDesigner(content, c, hash.split('/')[3]), settings: () => renderSettings(content, c), audit: () => renderAudit(content) };
       if (views[b]) return await views[b]();
     }
     renderHome();

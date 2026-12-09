@@ -35,7 +35,7 @@ export function haCards(onBackupsChanged = () => {}) {
         s.error ? h('div', s.error) : null) : null;
     const copiesBox = h('div');
     clear(storeBox,
-      h('p.muted.small', 'Además de en este servidor, cada copia de seguridad se guarda en otro almacén (un NAS, SFTP, FTP o S3 dado de alta en «Almacenamiento de archivos»). Si este servidor se estropea, las copias siguen allí. Los almacenes se añaden arriba, en «Almacenamiento de archivos», sin activarlos para los datos.'),
+      h('p.muted.small', 'Además de en este servidor, cada copia de seguridad se guarda en otro almacén (un NAS, SFTP, FTP o S3 dado de alta en «Almacenamiento de archivos»). Si este servidor se estropea, las copias siguen allí. Los almacenes se añaden en la sección «Almacén de archivos», sin activarlos para los datos.'),
       h('div.two-col', h('div.field', h('label', 'Guardar las copias también en'), sel), h('div.field', h('label', 'Borrar allí las copias de más de'), h('div.row', keep, h('span.muted.small', 'días')))),
       warn,
       h('label.check', files, h('span', 'Copiar también los archivos (escaneos, PDF, fotos)', h('span.muted.small', ' — solo los nuevos cada vez; con esto la copia está completa aunque se pierda el almacén de los datos'))),
