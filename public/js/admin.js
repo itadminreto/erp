@@ -343,36 +343,60 @@ export async function renderAppsAdmin(root, onChange) {
   await loadEnt();
   let current = apps[0] ? apps[0].id : null;   // id de app o 'e:centers' / 'e:companies'
   try { const want = Number(sessionStorage.getItem('adminApp')); sessionStorage.removeItem('adminApp'); if (apps.some((x) => x.id === want)) current = want; } catch { /* nada */ }
-  const side = h('div.sort-list');
-  const sideEnt = h('div.sort-list');
-  const detail = h('div');
-  clear(root, head('Aplicaciones y campos', 'Añade aplicaciones y campos sin programar. Arrastra para cambiar el orden por defecto.',
+  const side = h('div.ap-list');
+  const sideEnt = h('div.ap-list');
+  const detail = h('section.ap-detail', { 'aria-live': 'polite' });
+  let tab = 'campos';   // pestaña abierta: se mantiene al pasar de una app a otra
+  const filter = h('input.ap-filter', { type: 'search', placeholder: 'Buscar aplicación…', 'aria-label': 'Buscar aplicación', oninput: () => drawSide() });
+  clear(root, head('Aplicaciones y campos', 'Crea aplicaciones y sus campos sin programar',
     h('button.btn', { title: 'Importar la estructura de una app desde un fichero .json exportado de otra instalación', onclick: importStructureDlg }, '⬆ Importar estructura'),
     h('button.btn.primary', { onclick: () => newApp() }, '＋ Nueva aplicación')),
-  h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(220px, 280px) 1fr', gap: '16px' }, class: 'apps-admin' }, h('div', side, sideEnt), detail));
-  if (window.matchMedia('(max-width: 760px)').matches) root.querySelector('.apps-admin').style.gridTemplateColumns = '1fr';
+  h('div.apps-admin', h('nav.set-nav.ap-nav', { 'aria-label': 'Aplicaciones' }, filter,
+    h('div.set-group', h('div.set-group-t', 'Aplicaciones', h('span.ap-hint', { title: 'Arrastra ⋮⋮ para cambiar el orden del menú' }, 'arrastra para ordenar')), side),
+    h('div.set-group', h('div.set-group-t', 'Datos maestros'), sideEnt)), detail));
 
   async function reload() { apps = await api('/admin/apps'); await loadEnt(); draw(); onChange && onChange(); }
-  const fieldRow = (f, onEdit, extra = null) => h('div.sort-item', { class: f.active ? '' : 'inactive', dataset: { id: f.id } },
-    h('span.grip', '⋮⋮'),
-    h('div.grow', h('div', h('strong', f.label), f.required ? h('span.req', { style: { color: 'var(--danger)' } }, ' *') : null, extra),
-      h('div.muted.small', `${types[f.type] || f.type} · clave: ${f.key}${f.unique_value ? ' · único' : ''}${f.show_in_list ? ' · en listado' : ''}${f.active ? '' : ' · DESACTIVADO'}`)),
+  // fila de un campo: nombre y marcas a la izquierda, tipo y clave en columnas, editar a la derecha
+  const fieldRow = (f, onEdit, extra = null) => h('div.sort-item.fld-row', { class: f.active ? '' : 'inactive', dataset: { id: f.id } },
+    h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'),
+    h('div.fld-name', h('strong', f.label), f.required ? h('span.fld-req', { title: 'Obligatorio' }, '*') : null,
+      h('span.fld-tags', extra, f.show_in_list ? h('span.tag', 'En la lista') : null, f.unique_value ? h('span.tag', 'Único') : null,
+        f.options && f.options.readonly ? h('span.tag', 'Automático') : null, f.active ? null : h('span.tag.off', 'Desactivado'))),
+    h('span.fld-type', types[f.type] || f.type),
+    h('code.fld-key', f.key),
     h('button.btn.sm', { onclick: onEdit }, 'Editar'));
-  const entItem = (e) => h('div.sort-item', { style: current === 'e:' + e ? { borderColor: 'var(--primary)', background: 'var(--primary-2)' } : { cursor: 'pointer' }, onclick: () => { current = 'e:' + e; draw(); } },
-    h('span', ENT[e].icon), h('span.grow', ENT[e].name), h('span.muted.small', `${entFields[e].filter((f) => f.active).length}`));
+  const fieldHead = () => h('div.fld-head', { 'aria-hidden': 'true' }, h('span'), h('span', 'Campo'), h('span', 'Tipo'), h('span', 'Clave interna'), h('span'));
+  const navItem = (on, kids, { go, ...attrs } = {}) => h('a.set-link.ap-link', { href: '#', 'aria-current': on ? 'true' : null, ...attrs, class: (on ? 'active ' : '') + (attrs.class || ''),
+    onclick: (e) => { e.preventDefault(); if (e.target.closest('.grip')) return; go(); if (innerWidth < 900) detail.scrollIntoView({ block: 'start' }); } }, kids);
+  const entItem = (e) => navItem(current === 'e:' + e, [h('span.set-ico', ENT[e].icon), h('span.set-lt', ENT[e].name), h('span.ap-count', `${entFields[e].filter((f) => f.active).length}`)],
+    { go: () => { current = 'e:' + e; draw(); } });
+  const pane = (icon, iconBg, title, sub, chips, actions) => h('header.ap-head',
+    h('div.set-head-ico', { style: iconBg ? { background: iconBg } : null }, icon),
+    h('div.ap-head-t', h('h2', title, chips), sub ? h('p.muted', sub) : null), h('div.ap-actions', actions));
+  const tabsBar = (list, panels) => {
+    if (!list.some((t) => t.id === tab)) tab = list[0].id;
+    const bar = h('div.tabs.ap-tabs', { role: 'tablist' });
+    const body = h('div.ap-panel');
+    const show = () => {
+      clear(bar, list.map((t) => h('button.tab', { role: 'tab', class: t.id === tab ? 'active' : '', 'aria-selected': String(t.id === tab), onclick: () => { tab = t.id; show(); } },
+        t.label, t.count != null ? h('span.ap-count', String(t.count)) : null)));
+      clear(body, panels[tab]);
+    };
+    show();
+    return [bar, body];
+  };
   function drawEntity(e) {
     const target = { name: ENT[e].name, noPassword: true,
       create: (body) => api(`/admin/entity-fields/${e}`, { method: 'POST', body }),
       update: (f, body) => api(`/admin/entity-fields/${e}/${f.id}`, { method: 'PUT', body }) };
     const list = h('div.sort-list', entFields[e].map((f) => fieldRow(f, () => editField(target, f))));
     sortable(list, { handle: '.grip', onEnd: () => api(`/admin/entity-fields/${e}/order`, { method: 'PUT', body: { ids: [...list.children].map((x) => x.dataset.id) } }).then(reload).catch(toastErr) });
-    clear(detail, h('div.card.card-pad.stack',
-      h('div.row', h('div.app-ico', { style: { width: '42px', height: '42px', borderRadius: '11px', display: 'grid', placeItems: 'center', fontSize: '22px', background: 'var(--primary-2)' } }, ENT[e].icon),
-        h('div', { style: { flex: 1 } }, h('h2', `${ENT[e].name} · datos adicionales`), h('div.muted.small', ENT[e].desc))),
-      h('p.muted.small', 'Los datos básicos (nombre, código, dirección…) son fijos. Aquí añades los que necesites: aparecerán en el formulario bajo «Datos adicionales» y, si lo marcas, como columna del listado.'),
-      h('div.row', h('h3', { style: { flex: 1 } }, 'Campos'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
-      entFields[e].length ? list : h('p.muted', 'Todavía no hay campos adicionales.'),
-      h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos.')));
+    clear(detail, pane(ENT[e].icon, null, ENT[e].name, ENT[e].desc, h('span.chip', 'Datos maestros'), []),
+      h('div.card.card-pad.stack.ap-card',
+        h('p.ap-note', 'Los datos básicos (nombre, código, dirección…) son fijos. Aquí añades los que necesites: aparecerán en el formulario bajo «Datos adicionales» y, si lo marcas, como columna del listado.'),
+        h('div.ap-bar', h('strong', `${entFields[e].length} campo(s) adicionales`), h('div.spacer'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
+        entFields[e].length ? [fieldHead(), list] : h('div.ap-empty', 'Todavía no hay campos adicionales.'),
+        h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos.')));
   }
   function draw() {
     if (String(current).startsWith('e:')) {
@@ -385,10 +409,17 @@ export async function renderAppsAdmin(root, onChange) {
   function drawSide() {
     // cada app seguida de sus subapartados (sangrados)
     const ordered = apps.filter((a) => !a.parent_app_id).flatMap((a) => [a, ...apps.filter((c) => c.parent_app_id === a.id)]);
-    clear(side, ordered.map((a) => h('div.sort-item', { class: (a.active ? '' : 'inactive ') + (a.id === current ? 'active' : '') + (a.parent_app_id ? ' sub-app' : ''), dataset: { id: a.id }, style: a.id === current ? { borderColor: 'var(--primary)', background: 'var(--primary-2)' } : { cursor: 'pointer' }, onclick: () => { current = a.id; draw(); } },
-      a.parent_app_id ? h('span.muted', { 'aria-hidden': 'true' }, '↳') : h('span.grip', '⋮⋮'), h('span', a.icon), h('span.grow', a.name), h('span.muted.small', `${a.fields.filter((f) => f.active).length}`))));
-    sortable(side, { handle: '.grip', onEnd: () => api('/admin/apps-order', { method: 'PUT', body: { ids: [...side.children].map((e) => e.dataset.id) } }).then(reload) });
-    clear(sideEnt, h('div.muted.small', { style: { margin: '14px 4px 6px', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Datos maestros'), Object.keys(ENT).map(entItem));
+    const q = filter.value.trim().toLowerCase();
+    const hit = (a) => !q || a.name.toLowerCase().includes(q) || a.key.includes(q);
+    // al buscar: la app que coincide o cuyo subapartado coincide (con ese subapartado)
+    const shown = ordered.filter((a) => hit(a) || (!a.parent_app_id && apps.some((c) => c.parent_app_id === a.id && hit(c))) || (a.parent_app_id && hit(apps.find((p) => p.id === a.parent_app_id) || a)));
+    clear(side, shown.map((a) => navItem(a.id === current,
+      [a.parent_app_id ? h('span.ap-sub', { 'aria-hidden': 'true' }, '↳') : h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'), h('span.set-ico', a.icon), h('span.set-lt', a.name),
+        a.active ? null : h('span.tag.off', 'Off'), h('span.ap-count', `${a.fields.filter((f) => f.active).length}`)],
+      { class: (a.id === current ? 'active' : '') + (a.parent_app_id ? ' sub-app' : '') + (a.active ? '' : ' inactive'), dataset: { id: a.id }, go: () => { current = a.id; draw(); } })),
+      shown.length ? null : h('p.muted.small', { style: { padding: '4px 10px' } }, 'Ninguna coincide.'));
+    if (!q) sortable(side, { handle: '.grip', onEnd: () => api('/admin/apps-order', { method: 'PUT', body: { ids: [...side.children].map((e) => e.dataset.id) } }).then(reload) });
+    clear(sideEnt, Object.keys(ENT).filter((e) => !q || ENT[e].name.toLowerCase().includes(q)).map(entItem));
   }
   function drawApp() {
     const a = apps.find((x) => x.id === current);
@@ -402,21 +433,28 @@ export async function renderAppsAdmin(root, onChange) {
     const fieldsList = h('div.sort-list', a.fields.map((f) => fieldRow(f, () => editField(target, f),
       a.title_field === f.key ? h('span.chip', { style: { marginLeft: '6px' } }, 'Título') : null)));
     sortable(fieldsList, { handle: '.grip', onEnd: () => api(`/admin/apps/${a.id}/fields-order`, { method: 'PUT', body: { ids: [...fieldsList.children].map((e) => e.dataset.id) } }).then(reload).catch(toastErr) });
-    clear(detail, h('div.card.card-pad.stack',
-      h('div.row', h('div.app-ico', { style: { width: '42px', height: '42px', borderRadius: '11px', display: 'grid', placeItems: 'center', fontSize: '22px', background: a.color + '22' } }, a.icon),
-        h('div', { style: { flex: 1 } }, h('h2', a.name), h('div.muted.small', `clave: ${a.key} · ${a.description || ''}`)),
-        h('a.btn', { href: `#/admin/design/${a.id}` }, '🎨 Diseñar formulario'),
-        h('button.btn', { onclick: () => editApp(a) }, '⚙ Propiedades'),
-        !a.parent_app_id ? h('button.btn', { title: 'Descarga la app con sus subapartados, campos, diseño, listas e informes para llevarla a otra instalación', onclick: () => download(`/admin/apps/${a.id}/structure`, `estructura-${a.key}.json`) }, '⬇ Exportar estructura') : null,
-        !a.parent_app_id ? h('button.btn', { title: 'Crea un subapartado dentro de esta app (p. ej. Revisiones dentro de Vehículos)', onclick: () => newApp(a) }, '＋ Subapartado') : null,
-        a.voice_fields && a.voice_fields !== '[]' ? h('a.btn', { href: '#/voz/' + a.key, title: 'Probar el asistente por voz para usuarios invidentes' }, '📞 Probar asistente') : null),
-      h('div.row', h('h3', { style: { flex: 1 } }, 'Campos'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
-      fieldsList,
-      h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'),
-      rulesBox,
-      clientBox,
-      reportsBox,
-      templatesBox(a)));
+    const parent = a.parent_app_id ? apps.find((x) => x.id === a.parent_app_id) : null;
+    const subs = apps.filter((x) => x.parent_app_id === a.id);
+    const more = h('details.ap-more', h('summary.btn', { title: 'Más acciones' }, '⋯'), h('div.ap-menu',
+      !a.parent_app_id ? h('button', { onclick: () => newApp(a) }, '＋ Añadir subapartado') : null,
+      !a.parent_app_id ? h('button', { title: 'Descarga la app con sus subapartados, campos, diseño, listas e informes para llevarla a otra instalación', onclick: () => download(`/admin/apps/${a.id}/structure`, `estructura-${a.key}.json`) }, '⬇ Exportar estructura') : null,
+      a.voice_fields && a.voice_fields !== '[]' ? h('a', { href: '#/voz/' + a.key }, '📞 Probar el asistente por voz') : null));
+    more.addEventListener('toggle', () => { if (more.open) setTimeout(() => document.addEventListener('click', (e) => { if (!more.contains(e.target)) more.open = false; }, { once: true }), 0); });
+    const activeN = a.fields.filter((f) => f.active).length;
+    const fieldsPanel = h('div.card.card-pad.stack.ap-card',
+      h('div.ap-bar', h('strong', `${activeN} campo(s) activos`), a.fields.length > activeN ? h('span.muted.small', ` · ${a.fields.length - activeN} desactivado(s)`) : null,
+        h('div.spacer'), h('a.btn.sm', { href: `#/admin/design/${a.id}` }, '🎨 Diseñar formulario'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
+      a.fields.length ? [fieldHead(), fieldsList] : h('div.ap-empty', 'Todavía no hay campos. Empieza con «＋ Añadir campo».'),
+      h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'));
+    const card = (...k) => h('div.card.card-pad.stack.ap-card', ...k);
+    const box = (el) => { el.classList.add('ap-box'); return el; };
+    const tabs = [{ id: 'campos', label: 'Campos', count: activeN }, { id: 'avisos', label: '🔔 Avisos' }, { id: 'informes', label: '📄 Informes' }, { id: 'plantillas', label: '🖨 Plantillas PDF' }];
+    if (!a.parent_app_id) tabs.push({ id: 'clientes', label: '👤 Clientes' });
+    clear(detail,
+      pane(a.icon, (a.color || '#4f46e5') + '22', a.name, a.description || null,
+        [h('code.ap-key', a.key), parent ? h('span.chip', `Subapartado de ${parent.name}`) : null, subs.length ? h('span.chip', `${subs.length} subapartado(s)`) : null, a.active ? null : h('span.chip.warn', 'Desactivada')],
+        [h('button.btn', { onclick: () => editApp(a) }, '⚙ Propiedades'), more]),
+      ...tabsBar(tabs, { campos: fieldsPanel, avisos: card(box(rulesBox)), informes: card(box(reportsBox)), plantillas: card(box(templatesBox(a))), clientes: (() => { if (clientBox) clientBox.open = true; return clientBox; })() }));
     const activeFields = a.fields.filter((f) => f.active);
     // avisos automáticos de la app
     const EV = { create: 'Al dar de alta', update: 'Al modificar', any: 'Al dar de alta o modificar', date: 'Por fecha (ITV, vencimientos…)' };
