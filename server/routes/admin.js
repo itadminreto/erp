@@ -474,6 +474,11 @@ router.put('/apps/:id', wrap(async (req, res) => {
   const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
+  // el historial de ingresos y bajas del expediente (p. ej. de Fichas) es parte de su app: sin él no hay alta, baja ni expediente
+  if ('active' in d && !bool(d.active) && before.episodes && before.parent_app_id) {
+    const p = await get('SELECT name FROM apps WHERE id = ?', before.parent_app_id);
+    throw httpError(400, `«${before.name}» es el historial de ingresos y bajas de ${p ? p.name : 'su aplicación'}: sin él no funcionan «Dar ingreso», «Dar de baja» ni el expediente. No se puede desactivar.`);
+  }
   if ('client_sync' in d) { // guardar clientes automáticamente: { app, link, map: { campo_cliente: campo_de_esta_app } }
     const c = d.client_sync && typeof d.client_sync === 'object' ? d.client_sync : null;
     if (!c || !c.app) d.client_sync = null;

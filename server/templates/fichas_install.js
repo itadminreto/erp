@@ -64,6 +64,7 @@ async function installFichas({ update = false } = {}) {
     for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%'", c.description, c.key);
     const est = FICHAS.app.children.find((c) => c.key === 'fichas_estancias');
     await run("UPDATE apps SET active = 1, description = ? WHERE `key` = 'fichas_estancias'", est.description);
+    await run("UPDATE apps SET name = ? WHERE `key` = 'fichas_estancias' AND name = 'Estancias'", est.name); // nombre más claro: es el historial del expediente
     await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app);
     // lo que se apuntó en la ficha mientras no hubo estancias pasa a su estancia actual (o abre una); luego esos campos salen de la ficha
     summary.stays = await require('../routes/records').fichaToStays('fichas', OLD_FICHA_KEYS);

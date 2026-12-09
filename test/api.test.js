@@ -2820,6 +2820,11 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const fm = (await A('GET', '/apps/fichas')).body;
   const ech = (fm.children || []).find((c) => c.key === 'fichas_estancias');
   assert.ok(ech && ech.episodes && ech.episodes.start === 'fecha_ingreso' && ech.episodes.end === 'fecha_baja', JSON.stringify(ech));
+  // es el historial del expediente: no se puede desactivar (sin él no hay alta, baja ni expediente)
+  assert.equal(ech.name, 'Ingresos y bajas');
+  const offEst = await A('PUT', `/admin/apps/${byKey.fichas_estancias.id}`, { active: false });
+  assert.equal(offEst.status, 400, JSON.stringify(offEst.body)); assert.match(offEst.body.error, /no se puede desactivar/i);
+  assert.equal((await A('PUT', `/admin/apps/${byKey.fichas_estancias.id}`, { active: true, description: byKey.fichas_estancias.description })).status, 200);
   for (const k of ['casa', 'estado', 'fecha_ingreso', 'fecha_baja', 'tipo_baja']) {
     const f = fm.fields.find((x) => x.key === k);
     assert.ok(f && f.options.readonly && f.options.hidden, `${k}: se rellena desde la estancia`);

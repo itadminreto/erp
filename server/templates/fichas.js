@@ -107,7 +107,7 @@ const fichaFields = [
   f('dni', 'DNI / NIE / Pasaporte', 'docid', 'sm', { ...list, unique_value: 1 }),
   // Estancia actual: se rellenan solos desde «Estancias» (un ingreso por línea, con su baja); no se escriben ni se ven en el
   // formulario (la cabecera del expediente los muestra), pero sí en el listado, los filtros, los informes y los permisos por casa
-  f('estado', 'Estado', 'select', 'sm', { ...list, help: 'El de su estancia actual', options: { readonly: true, hidden: true, choices: ['En programa', 'Voluntario', 'Baja'],
+  f('estado', 'Estado', 'select', 'sm', { ...list, help: 'El de su ingreso actual', options: { readonly: true, hidden: true, choices: ['En programa', 'Voluntario', 'Baja'],
     colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' } } }),
   f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { readonly: true, hidden: true, list: 'casa', depends_on: '_center' } }),
   f('fecha_ingreso', 'Fecha de ingreso', 'date', 'sm', { ...list, options: { readonly: true, hidden: true } }),
@@ -159,7 +159,7 @@ const estanciaFields = [
   f('casa', 'Casa', 'lookup', 'sm', { ...list, options: { list: 'casa', depends_on: 'centro', to_parent: 'casa' } }),
   f('situacion', 'Situación', 'select', 'sm', { ...list, help: 'Pasa a «Finalizada» sola al poner la fecha de baja',
     options: { choices: ['En curso', 'Finalizada'], colors: { 'En curso': '#10b981', Finalizada: '#94a3b8' }, default: 'En curso', set_if: { field: 'fecha_baja', value: 'Finalizada' }, on_transfer_open: 'En curso' } }),
-  f('etapa', 'La persona está', 'select', 'sm', { ...list, help: 'Al terminar el programa puede seguir en la casa como voluntario, sin cerrar la estancia',
+  f('etapa', 'La persona está', 'select', 'sm', { ...list, help: 'Al terminar el programa puede seguir en la casa como voluntario, sin darle de baja',
     options: { choices: ['En programa', 'Voluntario', 'Baja'], colors: { 'En programa': '#10b981', Voluntario: '#8b5cf6', Baja: '#94a3b8' }, default: 'En programa',
       set_if: { field: 'fecha_baja', value: 'Baja' }, to_parent: 'estado', on_transfer_open: '{copiar}' } }),
   f('voluntario_desde', 'Voluntario desde', 'date', 'sm', si('etapa', ['Voluntario'], { options: { on_transfer_open: '{copiar}' } })),
@@ -324,7 +324,7 @@ const FICHAS = {
     ],
     children: [
       {
-        key: 'fichas_estancias', name: 'Estancias', icon: '🏠', color: '#10b981',
+        key: 'fichas_estancias', name: 'Ingresos y bajas', icon: '🏠', color: '#10b981',
         description: 'Cada ingreso en el programa, con su baja: el historial de la persona',
         title_field: 'casa', status_field: 'situacion', closed_values: ['Finalizada'], open_label: 'En curso', closed_label: 'Finalizadas', timeline: 1,
         single_open: 1, // una sola en curso; al aceptar un traspaso se cierra (Traslado) y se abre otra en el centro de destino
@@ -441,7 +441,7 @@ const FICHAS = {
 // ingreso, y deja el pre-ingreso como Ingresado. Si vuelve, se limpian los datos de su baja anterior.
 const DAR_INGRESO = {
   id: 'daringreso', label: 'Dar ingreso', icon: '🏠', color: 'ok', width: 'md', action: 'convert',
-  confirm: 'Se creará (o se reutilizará, si ya estuvo) la ficha de la persona y se abrirá su nueva estancia en el centro y la casa asignados. ¿Continuar?',
+  confirm: 'Se creará (o se reutilizará, si ya estuvo) la ficha de la persona y se abrirá su nuevo ingreso en el centro y la casa asignados. ¿Continuar?',
   condition: { field: 'estado', op: 'eq', value: 'Aprobado' },
   target: 'fichas', child: 'fichas_estancias', match: ['dni'], link_field: 'ficha', center_field: 'centro', block_open: true,
   sets: [{ field: 'estado', value: 'Ingresado' }],

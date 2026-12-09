@@ -55,7 +55,7 @@ export function paintDossier(box, ctx) {
   const acts = [];
   if (open && ctx.canEdit) {
     acts.push(h('button.btn.warn-btn', { type: 'button', onclick: () => ctx.onOpen(open, { section: ep.close_section, closing: true }) }, `⏏ ${ep.close_label || 'Cerrar'}`));
-    acts.push(h('button.btn', { type: 'button', onclick: () => ctx.onOpen(open, {}) }, 'Ver la estancia actual'));
+    acts.push(h('button.btn', { type: 'button', onclick: () => ctx.onOpen(open, {}) }, 'Ver el ingreso actual'));
   }
   if (!open && ctx.canNew) {
     const prefill = {};

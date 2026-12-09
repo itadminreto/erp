@@ -452,7 +452,7 @@ export async function renderAppsAdmin(root, onChange) {
     if (!a.parent_app_id) tabs.push({ id: 'clientes', label: '👤 Clientes' });
     clear(detail,
       pane(a.icon, (a.color || '#4f46e5') + '22', a.name, a.description || null,
-        [h('code.ap-key', a.key), parent ? h('span.chip', `Subapartado de ${parent.name}`) : null, subs.length ? h('span.chip', `${subs.length} subapartado(s)`) : null, a.active ? null : h('span.chip.warn', 'Desactivada')],
+        [h('code.ap-key', a.key), a.episodes && parent ? h('span.chip', { title: `Se maneja desde el expediente de cada registro de ${parent.name} («Nuevo ingreso», «Dar de baja»). No se puede desactivar.` }, `🔒 Historial del expediente de ${parent.name}`) : parent ? h('span.chip', `Subapartado de ${parent.name}`) : null, subs.length ? h('span.chip', `${subs.length} subapartado(s)`) : null, a.active ? null : h('span.chip.warn', 'Desactivada')],
         [h('button.btn', { onclick: () => editApp(a) }, '⚙ Propiedades'), more]),
       ...tabsBar(tabs, { campos: fieldsPanel, avisos: card(box(rulesBox)), informes: card(box(reportsBox)), plantillas: card(box(templatesBox(a))), clientes: (() => { if (clientBox) clientBox.open = true; return clientBox; })() }));
     const activeFields = a.fields.filter((f) => f.active);
@@ -667,7 +667,7 @@ export async function renderAppsAdmin(root, onChange) {
         options: [{ value: '_center', label: 'Centro' }, ...a.fields.filter((f) => f.active !== 0 && !['password', 'signature', 'image', 'file'].includes(f.type)).map((f) => ({ value: f.key, label: f.label }))],
         help: 'Ctrl+clic para marcar varios. Sin ninguno, se ven las columnas del listado. Cada usuario puede cambiarlos para él en el calendario (botón «Datos»).' },
       { key: 'timeline', label: 'Vista historial: tarjetas por fecha con lo que se hizo, costes y lo próximo (p. ej. revisiones)', type: 'checkbox', value: !!a.timeline },
-      { key: 'active', label: 'Aplicación activa', type: 'checkbox', value: !!a.active }]);
+      ...(a.episodes ? [] : [{ key: 'active', label: 'Aplicación activa', type: 'checkbox', value: !!a.active }])]);
     if (!v) return;
     if ('voice_mode' in v) {
       if (v.voice_mode === 'some' && !v.voice_fields.length) return toast('Elige al menos un campo para el asistente por voz', 'error');

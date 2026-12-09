@@ -761,7 +761,7 @@ router.get('/:appKey', wrap(async (req, res) => {
     })(),
     siblings: req.parentApp ? await (async () => {
       const out = [];
-      for (const c of await all('SELECT id, `key`, name, icon, own_perms FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.parentApp.id)) {
+      for (const c of await all('SELECT id, `key`, name, icon, own_perms, (episodes IS NOT NULL AND episodes <> \'\') episodes FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, name', req.parentApp.id)) {
         if (c.id !== req.appDef.id && (await grantsFor(req.user, req.companyId, permAppId(c))).view.length === 0) continue;
         out.push(c);
       }

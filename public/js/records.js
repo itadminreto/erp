@@ -167,13 +167,21 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const trashCb = h('input', { type: 'checkbox', checked: st.trash, onchange: (e) => { st.trash = e.target.checked; st.page = 1; trashLbl.classList.toggle('on', st.trash); load(); } });
   const trashLbl = h('label.check.trash-toggle', { class: st.trash ? 'on' : '', title: 'Mostrar también los registros borrados (en rojo)' }, trashCb, '🗑️', h('span.lbl', ' Ver papelera'));
 
+  // el historial del expediente no tiene pestaña propia: su lista completa y su importación se abren desde aquí
+  const epTop = !isChild && !embedded ? (meta.children || []).find((c) => c.episodes) : null;
+  const goEp = (imp) => { try { if (imp) sessionStorage.setItem('autoImport', epTop.key); } catch { /* nada */ } location.hash = '#/app/' + epTop.key; };
   const exportMenu = P.export ? dropdown(h('button.btn', '⬇ ', h('span.lbl', 'Exportar')), [
     { label: '📊 Excel (.xlsx) — vista actual', onclick: () => doExport('xlsx') },
     { label: '📄 CSV — vista actual', onclick: () => doExport('csv') },
     P.view_passwords ? '-' : null,
     P.view_passwords ? { label: '🔐 Excel con contraseñas', onclick: () => doExport('xlsx', true) } : null,
+    epTop ? '-' : null,
+    epTop ? { label: `📋 Lista completa de ${epTop.name.toLowerCase()}…`, onclick: () => goEp(false) } : null,
   ]) : null;
-  const importBtn = P.import ? h('button.btn', { onclick: () => openImport() }, '⬆ ', h('span.lbl', 'Importar')) : null;
+  const importBtn = P.import ? (epTop ? dropdown(h('button.btn', '⬆ ', h('span.lbl', 'Importar'), ' ▾'), [
+    { label: `⬆ ${meta.app.name}`, onclick: () => openImport() },
+    { label: `⬆ ${epTop.name} (historial de cada uno)`, onclick: () => goEp(true) },
+  ]) : h('button.btn', { onclick: () => openImport() }, '⬆ ', h('span.lbl', 'Importar'))) : null;
   const colsBtn = h('button.btn', { title: 'Columnas', onclick: () => openColumns() }, '☰ ', h('span.lbl', 'Columnas'));
   // menú Imprimir: vista actual, eligiendo campos, informes guardados
   const printItems = () => [
@@ -338,7 +346,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
   // subapartados: Vehículos | Revisiones | Siniestros
-  const family = isChild ? [meta.parent_app, ...(meta.siblings || [])] : meta.children && meta.children.length ? [meta.app, ...meta.children] : [];
+  // el historial del expediente (p. ej. Ingresos y bajas de Fichas) no es un apartado suelto: se ve y se maneja dentro de cada ficha
+  const family = (isChild ? [meta.parent_app, ...(meta.siblings || [])] : meta.children && meta.children.length ? [meta.app, ...meta.children] : []).filter((a) => !a.episodes || a.key === key);
   const subtabs = family.length ? h('nav.app-subtabs', { 'aria-label': 'Apartados' }, family.map((a) => h('a', { href: '#/app/' + a.key, class: a.key === key ? 'on' : '', 'aria-current': a.key === key ? 'page' : null },
     h('span', { 'aria-hidden': 'true' }, a.icon || '📁'), ' ', a.name))) : null;
   if (embedded) {
@@ -1695,8 +1704,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         ficha: fresh, stays: list.rows, ep, cfields: handle.meta.fields, idLine, fullName,
         centerName: (id) => { const c = allCenters.find((x) => x.id === Number(id)) || meta.centers.find((x) => x.id === Number(id)); return c ? c.name : ''; },
         canNew: !!handle.meta.perms.create, canEdit: !!handle.meta.perms.edit,
-        onNew: (prefill) => handle.openRecord(null, prefill, { hideSections: ep.close_section ? [ep.close_section] : [] }),
-        onOpen: (r, o = {}) => handle.openRecord(r, {}, { section: o.section || null, fill: o.closing ? { [ep.end]: today(), ...(ep.end_time ? { [ep.end_time]: new Date().toTimeString().slice(0, 5) } : {}) } : null }),
+        // títulos claros: «Nuevo ingreso · Jhon Restrepo», «Dar de baja · …», «Ingreso del 01/10/2024 · …»
+        onNew: (prefill) => handle.openRecord(null, prefill, { hideSections: ep.close_section ? [ep.close_section] : [], title: `${ep.new_label || 'Nuevo'} · ${fullName || parent.title}` }),
+        onOpen: (r, o = {}) => handle.openRecord(r, {}, { section: o.section || null, fill: o.closing ? { [ep.end]: today(), ...(ep.end_time ? { [ep.end_time]: new Date().toTimeString().slice(0, 5) } : {}) } : null,
+          title: o.closing ? `${ep.close_label || 'Cerrar'} · ${fullName || parent.title}` : `${r.data && r.data[ep.start] ? `Ingreso del ${fmtDate(r.data[ep.start])}` : 'Ingreso'} · ${fullName || parent.title}` }),
       };
       paintDossier(box, ctx);
       // recién creada (o «darle un nuevo ingreso» desde el aviso): se abre directamente el formulario del ingreso
@@ -1707,7 +1718,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
 
   // ----- formulario de registro -----
-  async function openRecord(rec, prefill = {}, { tab = null, section = null, hideSections = [], fill = null, onSaved = null, autoNew = false } = {}) {
+  async function openRecord(rec, prefill = {}, { tab = null, section = null, hideSections = [], fill = null, onSaved = null, autoNew = false, title: titleOverride = null } = {}) {
     // sin conexión y sin copia guardada de la ficha: se abre con lo que trae el listado
     if (rec) { try { rec = await api(`/apps/${key}/records/${rec.id}`); } catch (e) { if (!(isNetworkError(e) && rec.data)) return toastErr(e); } }
     // registro de otra empresa (desde «Todas mis empresas»): mientras está abierto, todo va con su empresa
@@ -2653,7 +2664,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
 
     // sin título propio (p. ej. una estancia sin casa): «Estancia · Jorge»
-    const title = rec ? String(rec.data[meta.app.title_field] || (rec.parent_title ? `${meta.app.name.replace(/s$/, '')} · ${rec.parent_title}` : meta.app.name)) : `Nuevo · ${meta.app.name}`;
+    const title = titleOverride || (rec ? String(rec.data[meta.app.title_field] || (rec.parent_title ? `${meta.app.name.replace(/s$/, '')} · ${rec.parent_title}` : meta.app.name)) : `Nuevo · ${meta.app.name}`);
     // cabecera: número, título, estado y vencimiento
     const sf = meta.app.status_field && fieldsByKey[meta.app.status_field];
     const statusChip = rec && sf && rec.data[sf.key] ? h('span.chip.opt.head-chip', { style: { '--c': choiceColor(sf, rec.data[sf.key]) } }, rec.data[sf.key]) : null;
@@ -2986,6 +2997,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     try {
       const o = JSON.parse(sessionStorage.getItem('openRec') || 'null');
       if (o && o.app === key) { sessionStorage.removeItem('openRec'); openRecord({ id: o.id }, {}, { tab: o.tab || null }); }
+      if (sessionStorage.getItem('autoImport') === key) { sessionStorage.removeItem('autoImport'); if (P.import) openImport(); }
     } catch { /* nada */ }
   }
 }
