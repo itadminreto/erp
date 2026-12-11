@@ -510,7 +510,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

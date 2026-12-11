@@ -1,5 +1,5 @@
 // Ajustes → «Llevar a otro servidor»: traslado directo con código o por paquete, eligiendo estructura o todos los datos.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, fmtDateTime, copy } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, fmtDateTime, copy, busyStart } from './core.js';
 
 const fmtSize = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const CHUNK = 8 * 1024 * 1024; // el proxy del servidor (Nginx/Apache) admite 25 MB por petición
@@ -8,18 +8,22 @@ const CHUNK = 8 * 1024 * 1024; // el proxy del servidor (Nginx/Apache) admite 25
 export async function uploadChunked(file, onProgress = () => {}) {
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const parts = Math.max(1, Math.ceil(file.size / CHUNK));
-  for (let i = 0; i < parts; i++) {
-    const blob = file.slice(i * CHUNK, (i + 1) * CHUNK);
-    let tries = 0;
-    for (;;) {
-      try {
-        const res = await fetch(`/api/admin/uploads/${id}/chunk?index=${i}`, { method: 'POST', headers: { 'X-Requested-With': 'erp', 'Content-Type': 'application/octet-stream' }, body: blob, credentials: 'same-origin' });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`);
-        break;
-      } catch (e) { if (++tries >= 3) throw e; await new Promise((ok) => setTimeout(ok, 1500)); }
+  const task = busyStart(`Subiendo ${file.name || 'el archivo'}…`, { pill: 300 });
+  try {
+    for (let i = 0; i < parts; i++) {
+      const blob = file.slice(i * CHUNK, (i + 1) * CHUNK);
+      let tries = 0;
+      for (;;) {
+        try {
+          const res = await fetch(`/api/admin/uploads/${id}/chunk?index=${i}`, { method: 'POST', headers: { 'X-Requested-With': 'erp', 'Content-Type': 'application/octet-stream' }, body: blob, credentials: 'same-origin' });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`);
+          break;
+        } catch (e) { if (++tries >= 3) throw e; await new Promise((ok) => setTimeout(ok, 1500)); }
+      }
+      onProgress(Math.min(file.size, (i + 1) * CHUNK), file.size);
+      task.progress((Math.min(file.size, (i + 1) * CHUNK) / file.size) * 100);
     }
-    onProgress(Math.min(file.size, (i + 1) * CHUNK), file.size);
-  }
+  } finally { task.done(); }
   return id;
 }
 

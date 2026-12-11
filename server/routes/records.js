@@ -3,6 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
+const { todayLocal } = require('../datestatus');
 const { grantsFor, can, summary, sqlFilter, permAppId, housesFor } = require('../auth');
 const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
@@ -258,9 +259,16 @@ function buildData(req, input, existing, ctx) {
   for (const f of req.fields.filter((x) => x.type === 'qr')) data[f.key] = require('../qr').fill(f, data[f.key], regenQr.has(f.key));
   const byKey = Object.fromEntries(req.fields.map((x) => [x.key, x]));
   // valores automáticos: p. ej. Situación = «Finalizada» en cuanto hay fecha de baja
+  // con `past` (una fecha), solo cuando esa fecha ya ha llegado: p. ej. un tratamiento «Hasta el 20» sigue en curso hasta el 20
   for (const f of req.fields.filter((x) => x.options && x.options.set_if && x.options.set_if.field)) {
-    const src = data[f.options.set_if.field];
-    if (src !== undefined && src !== null && src !== '' && !(Array.isArray(src) && !src.length)) data[f.key] = f.options.set_if.value;
+    const si = f.options.set_if;
+    const src = data[si.field];
+    if (src === undefined || src === null || src === '' || (Array.isArray(src) && !src.length)) continue;
+    if (si.past && String(src).slice(0, 10) > todayLocal()) {
+      if (data[f.key] === si.value || !data[f.key]) data[f.key] = f.options.default ?? ''; // fecha futura: aún no ha terminado
+      continue;
+    }
+    data[f.key] = si.value;
   }
   for (const f of req.fields) {
     const v = data[f.key];

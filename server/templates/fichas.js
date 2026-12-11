@@ -384,9 +384,10 @@ const FICHAS = {
           f('pauta_otra', 'Otra pauta', 'text', 'md', si('pauta', ['Otra'])),
           f('via', 'Vía', 'select', 'sm', sel(['Oral', 'Sublingual', 'Inhalada', 'Tópica', 'Subcutánea', 'Intramuscular', 'Oftálmica', 'Ótica', 'Nasal', 'Rectal', 'Otra'])),
           f('fecha_inicio', 'Desde', 'date', 'sm', { ...list, options: { default: '{hoy}' } }),
-          f('fecha_fin', 'Hasta', 'date', 'sm', list),
-          f('situacion', 'Situación', 'select', 'sm', { ...list, options: { choices: ['En curso', 'Finalizado'], colors: { 'En curso': '#10b981', Finalizado: '#94a3b8' },
-            default: 'En curso', set_if: { field: 'fecha_fin', value: 'Finalizado' } } }),
+          f('fecha_fin', 'Hasta', 'date', 'sm', { ...list, help: 'Si se sabe cuándo termina. Hasta ese día sigue «En curso»' }),
+          // «Finalizado» solo cuando llega la fecha «Hasta» (no al apuntarla): un tratamiento de 10 días sigue en curso hasta el día 10
+          f('situacion', 'Situación', 'select', 'sm', { ...list, help: 'Pasa a «Finalizado» sola cuando llega la fecha «Hasta»', options: { choices: ['En curso', 'Finalizado'], colors: { 'En curso': '#10b981', Finalizado: '#94a3b8' },
+            default: 'En curso', set_if: { field: 'fecha_fin', value: 'Finalizado', past: true } } }),
           f('prescrito_por', 'Prescrito por (médico / centro de salud)', 'text', 'md'),
           f('receta', 'Receta / informe', 'file', 'lg'),
           obs('observaciones'),

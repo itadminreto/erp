@@ -55,7 +55,75 @@ const setCached = (at) => {
   else if (state.cachedAt) { state.cachedAt = null; window.dispatchEvent(new CustomEvent('erp:cached', { detail: null })); }
 };
 
-export async function api(path, { method = 'GET', body, raw = false, form, company } = {}) {
+// ---------- indicador de «trabajando» ----------
+// Mientras hay peticiones en marcha: una barra fina arriba (si tarda más de un instante) y, al guardar, subir, importar…,
+// un aviso abajo con lo que se está haciendo, el porcentaje al subir y los segundos si va para largo. El botón pulsado
+// muestra que está trabajando (y no se puede volver a pulsar mientras).
+const busyItems = new Map(); let busySeq = 0; let busyBar = null, busyPill = null, busyTimer = null;
+let lastBtn = null, lastBtnAt = 0;
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => {
+  const b = e.target && e.target.closest && e.target.closest('button, a.btn'); if (b) { lastBtn = b; lastBtnAt = performance.now(); }
+}, true);
+function busyRender() {
+  clearTimeout(busyTimer);
+  if (!busyBar) return;
+  const list = [...busyItems.values()];
+  const now = performance.now();
+  for (const it of list) if (it.btn && !it.btnOn && now - it.t > 250) { it.btnOn = true; it.btn.classList.add('is-busy'); it.btn.setAttribute('aria-busy', 'true'); }
+  if (!list.length) { busyBar.classList.remove('on'); busyPill.hidden = true; return; }
+  busyBar.classList.toggle('on', list.some((x) => now - x.t > x.barAfter));
+  const p = list.filter((x) => now - x.t > x.pillAfter).sort((a, b) => a.t - b.t)[0];
+  if (p) {
+    const secs = Math.round((now - p.t) / 1000);
+    clear(busyPill, h('span.busy-spin', { 'aria-hidden': 'true' }), h('span', p.label),
+      p.pct != null && p.pct < 100 ? h('b', ` ${Math.round(p.pct)}%`) : null,
+      secs >= 4 ? h('span.busy-secs', ` · ${secs} s`) : null,
+      list.length > 1 ? h('span.busy-secs', ` · ${list.length} tareas`) : null);
+    busyPill.hidden = false;
+  } else busyPill.hidden = true;
+  busyTimer = setTimeout(busyRender, 300);
+}
+/** Marca una tarea en marcha. label: lo que se hace; pill: tras cuántos ms se muestra el aviso (false = solo la barra). */
+export function busyStart(label = 'Trabajando…', { pill = 600, bar = 200 } = {}) {
+  if (typeof document === 'undefined') return { progress() {}, done() {} };
+  if (!busyBar) { busyBar = h('div.busy-bar', { 'aria-hidden': 'true' }); busyPill = h('div.busy-pill', { role: 'status', 'aria-live': 'polite', hidden: true }); document.body.append(busyBar, busyPill); }
+  const id = ++busySeq;
+  const it = { label, pct: null, t: performance.now(), pillAfter: pill === false ? Infinity : pill, barAfter: bar, btn: null, btnOn: false };
+  if (pill !== false && lastBtn && performance.now() - lastBtnAt < 1500 && document.contains(lastBtn)) { it.btn = lastBtn; lastBtn = null; }
+  busyItems.set(id, it); busyRender();
+  return {
+    progress: (pct) => { it.pct = pct; },
+    done: () => { busyItems.delete(id); if (it.btn) { it.btn.classList.remove('is-busy'); it.btn.removeAttribute('aria-busy'); } busyRender(); },
+  };
+}
+const busyLabel = (path, method, form) => (
+  /\/import\//.test(path) ? 'Importando…' : /\/convert\//.test(path) ? 'Procesando…' : /backups|restore/.test(path) && method !== 'GET' ? 'Preparando la copia…'
+    : form ? 'Subiendo…' : method === 'DELETE' ? 'Borrando…' : method === 'GET' ? 'Cargando…' : 'Guardando…');
+/** fetch con progreso de subida (XMLHttpRequest), para envíos grandes: fotos, archivos, importaciones. */
+function xhrFetch(url, { method, headers, body }, onUp) {
+  return new Promise((ok, ko) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url); x.withCredentials = true; x.responseType = 'blob';
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    if (x.upload) x.upload.onprogress = (e) => { if (e.lengthComputable && e.total) onUp((e.loaded / e.total) * 100); };
+    x.onload = () => {
+      const hd = new Headers();
+      x.getAllResponseHeaders().trim().split(/[\r\n]+/).forEach((l) => { const i = l.indexOf(':'); if (i > 0) { try { hd.append(l.slice(0, i).trim(), l.slice(i + 1).trim()); } catch { /* nada */ } } });
+      ok(new Response([101, 204, 205, 304].includes(x.status) ? null : x.response, { status: x.status, statusText: x.statusText, headers: hd }));
+    };
+    x.onerror = () => ko(new TypeError('Failed to fetch'));
+    x.onabort = () => ko(new TypeError('Failed to fetch'));
+    x.send(body);
+  });
+}
+const sizeOf = (p) => (!p ? 0 : typeof p === 'string' ? p.length : p instanceof FormData ? [...p.values()].reduce((n, v) => n + (v && v.size ? v.size : String(v).length), 0) : 0);
+
+export async function api(path, opts = {}) {
+  const { method = 'GET', raw = false, form, busy } = opts;
+  const task = busy === false ? null : busyStart(typeof busy === 'string' ? busy : busyLabel(path, method, form), method === 'GET' && !raw ? { pill: 1500, bar: 350 } : {});
+  try { return await apiCall(path, opts, task); } finally { task && task.done(); }
+}
+async function apiCall(path, { method = 'GET', body, raw = false, form, company } = {}, task = null) {
   const headers = { 'X-Requested-With': 'erp' };
   // registro de otra empresa abierto desde «Todas mis empresas»: sus peticiones van con su empresa
   const co = company || (state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId);
@@ -66,7 +134,12 @@ export async function api(path, { method = 'GET', body, raw = false, form, compa
   if (form) payload = form;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
   let res, netErr = null;
-  try { res = await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' }); if (proxyDown(res)) netErr = new Error(`El servidor no responde (${res.status})`); }
+  try {
+    // envíos grandes: con porcentaje de subida
+    res = payload && task && sizeOf(payload) > 150e3 ? await xhrFetch('/api' + path, { method, headers, body: payload }, (pct) => task.progress(pct))
+      : await fetch('/api' + path, { method, headers, body: payload, credentials: 'same-origin' });
+    if (proxyDown(res)) netErr = new Error(`El servidor no responde (${res.status})`);
+  }
   catch (e) { netErr = e; }
   if (netErr) {
     // sin conexión: lo último guardado en este dispositivo, avisando de que puede no estar al día

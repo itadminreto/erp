@@ -2885,6 +2885,20 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   assert.equal(st.filter((x) => x.data.situacion === 'En curso').length, 1, 'una sola en curso');
   const stayNow = st[2].id;
 
+  // tratamientos: «Finalizado» solo cuando llega la fecha «Hasta», no al apuntarla
+  const { todayLocal, tick: dateTick } = require('../server/datestatus');
+  const dayOff = (n) => { const d = new Date(todayLocal() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const medTr = (await A('GET', '/apps/fichas_tratamientos/lookup/medicamento?q=diazepam')).body[0];
+  const t1 = await A('POST', '/apps/fichas_tratamientos/records', { parent_id: ficha.id, data: { medicamento: medTr, dosis: '5 mg', fecha_inicio: todayLocal(), fecha_fin: dayOff(10) } });
+  assert.equal(t1.status, 201, JSON.stringify(t1.body)); assert.equal(t1.body.data.situacion, 'En curso', 'con fecha futura sigue en curso');
+  const t2 = await A('POST', '/apps/fichas_tratamientos/records', { parent_id: ficha.id, data: { medicamento: medTr, dosis: '5 mg', fecha_inicio: dayOff(-10), fecha_fin: dayOff(-1) } });
+  assert.equal(t2.body.data.situacion, 'Finalizado', 'con fecha pasada, finalizado');
+  assert.equal((await A('PUT', `/apps/fichas_tratamientos/records/${t2.body.id}`, { data: { fecha_fin: dayOff(5) } })).body.data.situacion, 'En curso', 'si se alarga, vuelve a en curso');
+  // cuando llega el día, pasa solo (sin abrirlo)
+  await db.run("UPDATE records SET data = JSON_SET(data, '$.fecha_fin', ?) WHERE id = ?", dayOff(0), t1.body.id);
+  await dateTick();
+  assert.equal((await A('GET', `/apps/fichas_tratamientos/records/${t1.body.id}`)).body.data.situacion, 'Finalizado');
+
   // datos sensibles: Acogida no ve el curso clínico; Sanitario sí, y cada consulta queda registrada
   const rid = (n) => roles.find((r) => r.name === n).id;
   await A('POST', '/admin/users', { name: 'Acogida', email: 'acogida@test.com', password: 'acogida1234', assignments: [{ company_id: ids.company, role_id: rid('Fichas · Acogida') }] });
