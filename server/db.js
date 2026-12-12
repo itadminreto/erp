@@ -545,6 +545,12 @@ async function init() {
     await pool.query('UPDATE role_permissions SET can_email = can_view');
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_email_perm_v1', '1')");
   }
+  // Permiso «Leer documentos con la cámara»: al crearlo se concede a los roles que pueden crear o editar en la app
+  await pool.query('ALTER TABLE role_permissions ADD COLUMN IF NOT EXISTS can_scan TINYINT(1) NOT NULL DEFAULT 0 AFTER can_view_history');
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_scan_perm_v1'")).length) {
+    await pool.query('UPDATE role_permissions SET can_scan = 1 WHERE can_create = 1 OR can_edit = 1');
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_scan_perm_v1', '1')");
+  }
   // Estado (abierto/cerrado), responsable y avisos de vencimiento por app (una sola vez con valores por defecto)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS status_field VARCHAR(50) NULL');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_values TEXT NULL');

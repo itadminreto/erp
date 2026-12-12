@@ -522,7 +522,7 @@ const INVENTARIO = {
 const TEMPLATES = [AUTORIZACION, BAJA_VOLUNTARIA, INVENTARIO];
 
 // ---------------------------------------------------------------- roles propuestos (se pueden cambiar en Administración › Roles)
-const P = (view, create = 0, edit = 0, del = 0, extra = {}) => ({ view, create, edit, delete: del, ...extra });
+const P = (view, create = 0, edit = 0, del = 0, extra = {}) => ({ view, create, edit, delete: del, scan: create || edit ? 1 : 0, ...extra });
 const ROLES = [
   ['Fichas · Acogida', 'Pre-ingresos, fichas, incidencias y autorizados. No ve datos médicos ni judiciales.',
     { preingresos: P(1, 1, 1), fichas: P(1, 1, 1), fichas_incidencias: P(1, 1, 1), fichas_autorizados: P(1, 1, 1) }],

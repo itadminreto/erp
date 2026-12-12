@@ -344,6 +344,25 @@ const auditView = (req, data) => {
 // Se guarda 30 s por usuario y empresa; cualquier cambio de datos (petición que no sea GET) lo invalida al momento.
 const menuCache = new Map(); let dataVersion = 0;
 const bumpData = () => { dataVersion++; };
+// ---------- lectura de documentos con la cámara (OCR local) ----------
+// La foto solo pasa por memoria: no se guarda en el almacén, ni en la auditoría, ni en el registro de errores.
+// En la auditoría queda que se leyó un documento, de qué tipo y si cuadraron los controles; nunca sus datos.
+router.post('/:appKey/ocr/documento', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto');
+  if (req.file.size > 15 * 1024 * 1024) throw httpError(413, 'La foto es demasiado grande');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readIdDocument(req.file.buffer); } finally { req.file.buffer = null; }
+  const m = out.mrz;
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
+    summary: m ? `Lectura de documento con la cámara: ${{ dni: 'DNI', nie: 'NIE/TIE', pas: 'pasaporte' }[m.kind] || 'documento'}${m.ok ? '' : ' (con avisos)'}` : 'Lectura de documento con la cámara: no se encontró la banda MRZ' });
+  if (!m) return res.json({ found: false, ms: out.ms, msg: 'No se ve la banda de abajo del documento (las líneas con «<<<»). Fotografía la cara de atrás del DNI o la página de la foto del pasaporte, con buena luz y sin reflejos.' });
+  const keep = ['kind', 'numero', 'doc_value', 'dni_en_pasaporte', 'nombre', 'apellido1', 'apellido2', 'apellidos', 'fecha_nacimiento', 'sexo', 'nacionalidad', 'caducidad', 'issuer', 'checks', 'warnings', 'note', 'ok', 'format'];
+  res.json({ found: true, ms: out.ms, doc: Object.fromEntries(keep.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) });
+}));
+
 router.use((req, res, next) => { if (req.method !== 'GET') bumpData(); next(); });
 router.get('/', wrap(async (req, res) => {
   if (!req.companyId) return res.json([]);
@@ -726,6 +745,8 @@ router.get('/:appKey', wrap(async (req, res) => {
   }));
   res.json({
     app: req.appDef, fields: req.fields, perms: summary(req.grants),
+    // lector de documentos con la cámara: solo si el servicio está instalado y el rol lo permite
+    ocr: !!(summary(req.grants).scan && require('../ocr').available()),
     // subapartados (Revisiones, Siniestros… dentro de Vehículos) y app padre
     // (los que tienen permisos propios, solo si el usuario puede verlos: p. ej. Curso clínico solo para el personal sanitario)
     children: await (async () => {

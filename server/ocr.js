@@ -1,0 +1,51 @@
+'use strict';
+// Cliente del servicio local de lectura de documentos (ocr/servicio.py, en 127.0.0.1).
+// Es opcional: si no está instalado o no responde, el ERP oculta el botón de la cámara.
+// Las imágenes solo pasan por memoria: no se guardan, ni se escriben en el registro.
+const { parseMrz } = require('./mrz');
+
+const URL_BASE = () => (process.env.OCR_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
+let cache = { at: 0, ok: false, info: null };
+let checking = null;
+
+async function check() {
+  try {
+    const r = await fetch(`${URL_BASE()}/salud`, { signal: AbortSignal.timeout(3000) });
+    const j = await r.json();
+    cache = { at: Date.now(), ok: !!(r.ok && j.ok), info: j };
+  } catch { cache = { at: Date.now(), ok: false, info: null }; }
+  checking = null;
+  return cache.ok;
+}
+/** ¿Está el servicio? Respuesta inmediata con lo último que se sabe (se vuelve a mirar cada 30 s, sin esperar). */
+function available() {
+  if (Date.now() - cache.at > 30000 && !checking) checking = check();
+  return cache.ok;
+}
+/** Igual, pero esperando la comprobación si es antigua (para la propia lectura y para el estado del sistema). */
+async function availableNow() { if (Date.now() - cache.at > 30000) await (checking || (checking = check())); return cache.ok; }
+
+/** Texto de una imagen: [{t, c, b}] y el giro aplicado. */
+async function readImage(buf, mode = 'texto') {
+  let r;
+  try {
+    r = await fetch(`${URL_BASE()}/leer?modo=${encodeURIComponent(mode)}`, {
+      method: 'POST', body: buf, headers: { 'Content-Type': 'application/octet-stream' }, signal: AbortSignal.timeout(60000),
+    });
+  } catch (e) {
+    cache = { at: Date.now(), ok: false, info: null };
+    const err = new Error('El lector de documentos no responde en este servidor'); err.status = 503; throw err;
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const err = new Error(j.error || 'No se pudo leer la imagen'); err.status = r.status === 413 ? 413 : r.status === 400 ? 400 : 502; throw err; }
+  return j;
+}
+
+/** Documento de identidad (DNI, NIE/TIE, pasaporte): datos de su banda MRZ. */
+async function readIdDocument(buf) {
+  const res = await readImage(buf, 'mrz');
+  const mrz = parseMrz((res.lineas || []).map((l) => l.t));
+  return { mrz, ms: res.ms, lines: (res.lineas || []).length };
+}
+
+module.exports = { available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };

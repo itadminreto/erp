@@ -219,6 +219,12 @@ if (( FIRST_INSTALL )); then
   systemctl daemon-reload
 fi
 
+# ---------- lector de documentos con la cámara (opcional) ----------
+if [[ "${OCR:-1}" != "0" ]] && ! grep -qE '^OCR=0' "$ENV_FILE" 2>/dev/null; then
+  log "Instalando el lector de documentos (OCR local: DNI, NIE, pasaporte)"
+  SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/ocr-instalar.sh" || warn "No se ha podido instalar el lector de documentos: el ERP funciona igual, sin el botón de la cámara. Reinténtalo con: sudo bash $APP_DIR/deploy/ocr-instalar.sh"
+fi
+
 # ---------- virtual host ----------
 if systemctl is-active --quiet apache2; then
   log "Apache detectado: creando virtual host"

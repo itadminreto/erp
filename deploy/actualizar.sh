@@ -27,6 +27,11 @@ bash "$APP_DIR/deploy/mariadb-ajustes.sh" || echo "[aviso] No se han podido apli
 echo "==> Almacenes de archivos (carpetas de red SMB/NFS)"
 bash "$APP_DIR/deploy/almacen-sistema.sh" || echo "[aviso] No se ha podido preparar el montaje de carpetas de red" >&2
 
+if [[ "${OCR:-1}" != "0" ]] && ! grep -qE '^OCR=0' /etc/erp/erp.env 2>/dev/null; then
+  echo "==> Lector de documentos (OCR local)"
+  bash "$APP_DIR/deploy/ocr-instalar.sh" || echo "[aviso] No se ha podido instalar el lector de documentos: el ERP funciona igual, sin el botón de la cámara" >&2
+fi
+
 echo "==> Reiniciando el servicio"
 systemctl restart erp
 for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done

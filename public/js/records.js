@@ -37,6 +37,7 @@ import { paintDossier } from './dossier.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 import V from './validators.js';
+import { captureDocument } from './scan.js';
 
 const MASK = '••••••••';
 const META_COLS = {
@@ -2119,6 +2120,74 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         g.title || many ? h('h3.form-card-title', g.title || 'Datos generales') : null, grids[i], childBox(g)) : g.child ? h('section.form-card', g.title ? h('h3.form-card-title', g.title) : null, childBox(g)) : null));
     }
 
+    // ----- leer un DNI / NIE / pasaporte con la cámara y proponer los datos (se revisan antes de rellenar) -----
+    async function readDocument(docField) {
+      const file = await captureDocument({ title: `📷 Leer documento · ${docField.label}` });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/documento`, { method: 'POST', form: fd, busy: 'Leyendo el documento…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast(res.msg, 'error'); return; }
+      const d = res.doc;
+      const fmt = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const byType = (re, types) => meta.fields.find((f) => f.active !== 0 && types.includes(f.type) && re.test(f.key + ' ' + f.label) && inputs[f.key]);
+      const choice = (f, tests) => ((f.options && f.options.choices) || []).find((c) => tests.some((t) => t.test(String(c))));
+      const rows = []; // { f, value, shown }
+      const add = (f, value, shown = value) => { if (f && value && inputs[f.key] && !rows.some((r) => r.f === f)) rows.push({ f, value, shown }); };
+      if (d.doc_value) add(docField, d.doc_value, `${{ dni: 'DNI', nie: 'NIE', pas: 'Pasaporte' }[d.kind] || ''} ${d.numero}${d.kind === 'pas' && V.COUNTRIES[d.issuer] ? ` (${V.COUNTRIES[d.issuer]})` : ''}`);
+      add(byType(/^nombre\b|^nombre /i, ['text']), d.nombre);
+      const ap1 = byType(/apellido_?1|primer apellido/i, ['text']), ap2 = byType(/apellido_?2|segundo apellido/i, ['text']);
+      if (ap1) { add(ap1, d.apellido1); add(ap2, d.apellido2); } else add(byType(/apellidos/i, ['text']), d.apellidos);
+      const birth = meta.fields.find((f) => f.type === 'date' && inputs[f.key] && (/nacim/i.test(f.key + f.label) || (f.options && f.options.show_age)));
+      add(birth, d.fecha_nacimiento, fmt(d.fecha_nacimiento));
+      const sexF = byType(/sexo|g[eé]nero/i, ['select']);
+      if (sexF && d.sexo) { const c = choice(sexF, d.sexo === 'M' ? [/^hombre/i, /^masc/i, /^var[oó]n/i, /^h$/i] : [/^mujer/i, /^fem/i, /^m$/i]); add(sexF, c); }
+      const natF = byType(/nacionalidad/i, ['select', 'text']);
+      if (natF && d.nacionalidad && V.COUNTRIES[d.nacionalidad]) { const n = V.COUNTRIES[d.nacionalidad]; add(natF, natF.type === 'select' ? choice(natF, [new RegExp(`^${n}$`, 'i')]) : n); }
+      add(byType(/caduc|validez/i, ['date']), d.caducidad, fmt(d.caducidad));
+      if (d.dni_en_pasaporte) { const other = meta.fields.find((f) => f.type === 'docid' && f !== docField && inputs[f.key]); add(other, d.dni_en_pasaporte); }
+
+      const KIND = { dni: 'DNI español', nie: 'NIE / TIE', pas: 'Pasaporte', otro: 'Documento' }[d.kind] || 'Documento';
+      const checksOk = d.ok;
+      const editors = {};
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído del documento'), h('th.nosort', 'Ahora en la ficha'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const same = cur && String(r.value).replace(/^[A-Z]{2}:/, '') === cur.replace(/^[A-Z]{2}:/, '');
+          const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } }) : h('span', r.shown);
+          editors[r.f.key] = { cb, ed, r };
+          const curShown = r.f.type === 'date' ? fmt(cur) : r.f.type === 'docid' ? cur.replace(/^[A-Z]{2}:/, '') : cur;
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const mm = modal({
+        title: `🪪 ${KIND} leído`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', checksOk ? h('div.ocr-ok', '✔ Los dígitos de control del documento cuadran: la lectura es fiable.')
+            : h('div.ocr-bad', '⚠ Algún control no cuadra: revisa los datos con el documento delante.'),
+          (d.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+          d.note ? h('div.muted.small', 'ℹ ', d.note) : null),
+          rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. Los datos no se guardan hasta que pulses «Guardar» en la ficha.')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { disabled: !rows.length, onclick: () => {
+            let n = 0;
+            for (const { cb, ed, r } of Object.values(editors)) {
+              if (!cb.checked) continue;
+              const v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value; const inp = inputs[r.f.key];
+              if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
     function buildField(f) {
       // valor por defecto de los nuevos: {hoy}, {ahora}, {usuario} o un texto fijo (p. ej. «En curso»)
       const defVal = () => { const d = f.options && f.options.default; if (!d) return f.type === 'checkbox' ? false : '';
@@ -2409,8 +2478,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
           sync(); check();
           inputs[f.key] = input;
+          const ocrBtn = isDoc && meta.ocr && !dis ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;
+          const lbl = h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null);
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
-            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null),
+            ocrBtn ? h('div.lbl-row', lbl, ocrBtn) : lbl,
             h('div.v-field', flag, txt, kindSel, countrySel), status, f.help ? h('div.help', f.help) : null);
         }
         case 'link': { // registro de otra aplicación: se guarda solo la referencia y se muestran sus datos (sin copiarlos)

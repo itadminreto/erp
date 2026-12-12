@@ -89,7 +89,7 @@ input[type=checkbox] { width: 18px; height: 18px; min-height: 0; accent-color: v
 input[type=color] { padding: 2px; width: 60px; }
 label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.field > label { font-size: .78rem; font-weight: 600; color: var(--muted); display: flex; gap: 4px; align-items: center; letter-spacing: .01em; }
+.field > label, .lbl-row > label { font-size: .78rem; font-weight: 600; color: var(--muted); display: flex; gap: 4px; align-items: center; letter-spacing: .01em; }
 .field .req { color: var(--danger); }
 .field .help { font-size: .78rem; color: var(--muted); }
 .input-group { display: flex; gap: 6px; }
@@ -1328,3 +1328,42 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .btn.is-busy::before, button.is-busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: busy-rot .7s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .busy-bar::before { animation-duration: 3s; } .busy-spin, .btn.is-busy::before, button.is-busy::before { animation-duration: 2s; } }
 @media print { .busy-bar, .busy-pill { display: none !important; } }
+
+/* ---------- Lectura de documentos con la cámara ---------- */
+.lbl-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.lbl-row > label { margin-bottom: 0; }
+.ocr-btn { flex: 0 0 auto; min-height: 0; padding: 0 6px; line-height: 1.5; font-size: 12.5px; margin: -3px 0; }
+.scan { display: flex; flex-direction: column; gap: 12px; }
+.scan-shape { align-self: center; }
+.scan-stage { background: #000; border-radius: 12px; overflow: hidden; line-height: 0; display: flex; justify-content: center; }
+.scan-view { position: relative; max-width: 100%; }
+.scan-video { display: block; width: auto; height: auto; max-width: 100%; max-height: 52vh; }
+.scan-mask { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.scan-frame { width: 82%; max-height: 82%; border: 3px solid #fff; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); position: relative; }
+.scan-frame::after { content: ''; position: absolute; left: 6%; right: 6%; bottom: 9%; height: 26%; border: 2px dashed rgba(255,255,255,.75); border-radius: 6px; }
+.scan-hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #fff; font-size: 14px; line-height: 1.3; padding: 0 16px; text-shadow: 0 1px 3px #000; }
+.scan-alt { justify-content: space-between; align-items: center; gap: 12px; }
+.scan-privacy { margin: 0; }
+.scan-pick { text-align: center; padding: 18px 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.scan-pick-icon { font-size: 48px; line-height: 1; }
+.scan-pick p { margin: 0; max-width: 46ch; }
+.scan-pick-btns { gap: 10px; justify-content: center; margin: 10px 0 4px; }
+.scan-pick-btns .btn { min-height: 44px; padding-inline: 18px; }
+.ocr-checks { display: flex; flex-direction: column; gap: 4px; }
+.ocr-ok { color: var(--ok); font-weight: 600; }
+.ocr-bad { color: var(--warn); font-weight: 600; }
+.ocr-review td { vertical-align: middle; }
+.ocr-review tr.same td { opacity: .7; }
+.ocr-review .ocr-edit { width: 100%; min-width: 120px; }
+@media (max-width: 640px) {
+  .scan-frame { width: 92%; }
+  .scan-alt { flex-direction: column; align-items: stretch; }
+  .ocr-review, .ocr-review tbody { display: block; }
+  .ocr-review thead { display: none; }
+  table.data.ocr-review tr { display: grid; grid-template-columns: 30px 1fr; gap: 2px 8px; padding: 10px 0; margin: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
+  table.data.ocr-review td { display: block; border: 0; padding: 0; background: none; min-height: 0; }
+  table.data.ocr-review td::before { content: none; display: none; }
+  table.data.ocr-review td:first-child { grid-row: span 3; align-self: center; }
+  table.data.ocr-review td:nth-child(2) { font-size: .78rem; font-weight: 600; color: var(--muted); }
+  table.data.ocr-review td:nth-child(4) { font-size: .8rem; }
+}

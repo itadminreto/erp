@@ -22,7 +22,7 @@ const resetSessionConfig = () => { sessCfg = null; };
 
 const PERMS = [
   'view', 'create', 'edit', 'delete', 'view_trash', 'restore', 'purge',
-  'import', 'export', 'email', 'view_passwords', 'share_passwords', 'view_history',
+  'import', 'export', 'email', 'view_passwords', 'share_passwords', 'view_history', 'scan',
 ];
 
 function parseCookies(header = '') {

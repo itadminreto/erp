@@ -293,6 +293,26 @@ Dos tipos de campo que no dejan guardar un dato erróneo (se comprueba al escrib
 Se muestran con la **bandera del país**. Al pasar un campo existente a uno de estos tipos (o con «🔍 Revisar los datos que ya hay» en el campo) se revisan sus datos: los correctos se ponen en
 su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuando alguien los cambie).
 
+## Leer documentos con la cámara (DNI, NIE/TIE, pasaporte)
+
+Junto a cada campo **DNI / NIE / pasaporte** aparece **📷 Leer**: se hace una foto de la cara de atrás del DNI o NIE (la de las líneas
+con «<<<») o de la página de la foto del pasaporte, y se proponen **número, nombre, apellidos, fecha de nacimiento, sexo, nacionalidad**
+(y caducidad, si el formulario tiene ese campo). Nada se rellena sin pasar por la **pantalla de revisión**: se marca qué datos usar,
+se pueden corregir (la banda no lleva tildes ni «ñ») y se ve qué hay ahora en la ficha. No se guarda hasta pulsar «Guardar».
+
+- **Fiable**: se lee la **zona MRZ** y se comprueban sus **dígitos de control** (ICAO 9303) y la **letra del DNI/NIE**. Si algo no cuadra
+  se avisa y ese dato no se propone. Corrige las confusiones típicas (O/0, I/1, «‹» por «<»…) solo si así cuadra el control.
+- **Con HTTPS**: cámara en directo con un **marco** donde encajar el documento (la foto se recorta a ese marco).
+  **Con HTTP** (el navegador no deja usar la cámara en directo): botón **Hacer foto** (abre la cámara del móvil) o **Elegir imagen**.
+- **Protección de datos**: el lector funciona **en el propio servidor** (servicio `erp-ocr`, solo en 127.0.0.1 y **sin acceso a la red**).
+  La foto **no se guarda** (ni en el almacén ni en registros): solo pasa por memoria. En la auditoría queda «Lectura de documento
+  (cámara)», el tipo (DNI, NIE/TIE, pasaporte) y si hubo avisos, **nunca los datos leídos**. Solo se devuelven los datos que el formulario puede usar.
+- **Permiso por rol**: «Leer documentos (cámara)» en Roles (se concede al crearlo a los roles que pueden crear o editar en cada app).
+- **Instalación**: `instalar.sh` y `actualizar.sh` lo instalan solos (Python, OpenCV y los modelos PP-OCR de PaddleOCR en formato ONNX,
+  que vienen dentro del paquete de PyPI `rapidocr_onnxruntime`; ~360 MB en `/opt/erp-ocr`). A mano: `sudo bash deploy/ocr-instalar.sh`;
+  quitarlo: `sudo bash deploy/ocr-instalar.sh --quitar`; no instalarlo nunca: `OCR=0` en `/etc/erp/erp.env`. Si no está, el botón no aparece.
+  Su estado se ve en el panel del sistema.
+
 ## Clientes
 
 El **solicitante es el cliente** (en Recados el campo se llama «Cliente»). La aplicación **Clientes** (nombre, teléfonos, email,
@@ -495,6 +515,8 @@ server/
   storage.js      almacén de archivos (disco, SMB/NFS, SFTP, FTP, S3) por huella SHA-256
   dump.js         copias y traslados por flujo
   migrate.js      llevar la aplicación a otro servidor
+  ocr.js, mrz.js  lector de documentos (cliente del servicio local) y banda MRZ con sus controles
+ocr/servicio.py   servicio local de lectura (OpenCV + PP-OCR en ONNX), solo en 127.0.0.1
 deploy/
   instalar.sh, actualizar.sh   instalación y actualización en Ubuntu
   mariadb-ajustes.sh           MariaDB según la RAM y el disco
@@ -503,8 +525,10 @@ deploy/
   copia-completa.sh            base de datos + claves + archivos en un .tar
   restaurar.sh                 recuperar una copia (.tar, .sql.gz o .json.gz)
   github-clave.sh              clave de despliegue para actualizar desde GitHub
+  ocr-instalar.sh              lector de documentos con la cámara (opcional)
 scripts/restaurar.js           restaura una copia de la aplicación desde la consola
 public/           frontend (HTML + JS sin compilación)
 test/api.test.js  pruebas de integración (contra MariaDB)
+test/mrz.test.js  lectura de la banda MRZ (sin base de datos)
 docker-compose.yml  MariaDB + aplicación
 ```

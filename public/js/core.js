@@ -371,12 +371,12 @@ export const sortable = (el, opts) => (window.Sortable ? window.Sortable.create(
 export const PERM_LABELS = {
   view: 'Ver', create: 'Crear', edit: 'Editar', delete: 'Borrar (papelera)', view_trash: 'Ver papelera', restore: 'Restaurar',
   purge: 'Borrado definitivo', import: 'Importar', export: 'Exportar', email: 'Enviar por correo', view_passwords: 'Ver contraseñas',
-  share_passwords: 'Enviar contraseñas', view_history: 'Ver historial', only_own: 'Solo sus registros',
+  share_passwords: 'Enviar contraseñas', view_history: 'Ver historial', scan: 'Leer documentos (cámara)', only_own: 'Solo sus registros',
 };
 export const ACTION_LABELS = {
   create: ['Alta', 'ok'], update: ['Modificación', ''], delete: ['Papelera', 'danger'], restore: ['Restaurado', 'ok'], purge: ['Borrado definitivo', 'danger'],
   view: ['Consulta (datos sensibles)', 'warn'], reveal: ['Contraseña vista', 'warn'], share: ['Contraseña enviada', 'warn'], share_open: ['Enlace abierto', 'warn'], export: ['Exportación', ''], import: ['Importación', ''],
-  backup: ['Copia de seguridad', 'ok'], email: ['Correo enviado', 'warn'], login: ['Acceso', ''], logout_forced: ['Desconexión forzada', 'warn'], login_failed: ['Acceso fallido', 'danger'], password: ['Cambio contraseña', 'warn'],
+  ocr: ['Lectura de documento (cámara)', 'warn'], backup: ['Copia de seguridad', 'ok'], email: ['Correo enviado', 'warn'], login: ['Acceso', ''], logout_forced: ['Desconexión forzada', 'warn'], login_failed: ['Acceso fallido', 'danger'], password: ['Cambio contraseña', 'warn'],
 };
 
 /**

@@ -3039,3 +3039,55 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   // en los pre-ingresos (la casa aún no está decidida) su permiso vale para el centro de su casa
   assert.equal((await L('POST', '/apps/preingresos/records', { center_id: ids.c2, data: { fecha: '2027-02-01', nombre: 'Ana', apellido1: 'Paz' } })).status, 201);
 });
+
+test('lectura de documentos con la cámara: servicio opcional, permiso por rol, sin guardar datos en la auditoría', async () => {
+  const http = require('http');
+  const { checkDigit } = require('../server/mrz');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, o);
+  const form = () => { const f = new FormData(); f.append('imagen', new Blob([Buffer.from('fake-jpeg')], { type: 'image/jpeg' }), 'doc.jpg'); return f; };
+  // sin servicio: el botón no se ofrece y la lectura responde 503
+  process.env.OCR_URL = 'http://127.0.0.1:1'; ocr.reset();
+  await ocr.availableNow();
+  assert.equal((await A('GET', '/apps/fichas')).body.ocr, false);
+  assert.equal((await A('POST', '/apps/fichas/ocr/documento', undefined, { form: form() })).status, 503);
+  // servicio falso que «lee» un DNI
+  const l1 = 'IDESPBAA000589' + checkDigit('BAA000589') + '99999999R<<<<<<';
+  const l2b = '800101' + checkDigit('800101') + 'F' + '310602' + checkDigit('310602') + 'ESP<<<<<<<<<<<';
+  const l2 = l2b + checkDigit(l1.slice(5, 30) + l2b.slice(0, 7) + l2b.slice(8, 15) + l2b.slice(18, 29));
+  let got = 0;
+  const fake = http.createServer((req, res) => {
+    let n = 0; req.on('data', (c) => { n += c.length; }); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      got = n;
+      res.end(JSON.stringify({ lineas: [{ t: 'DOMICILIO C MAYOR 1' }, { t: l1 }, { t: l2 }, { t: 'ESPANOLA<ESPANOLA<<CARMEN<<<<<' }], ms: 5 }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  process.env.OCR_URL = `http://127.0.0.1:${fake.address().port}`; ocr.reset();
+  try {
+    await ocr.availableNow();
+    assert.equal((await A('GET', '/apps/fichas')).body.ocr, true);
+    const r = await A('POST', '/apps/fichas/ocr/documento', undefined, { form: form() });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.ok(got > 0, 'la foto llega al servicio');
+    assert.equal(r.body.found, true); assert.equal(r.body.doc.doc_value, '99999999R'); assert.equal(r.body.doc.nombre, 'Carmen');
+    assert.equal(r.body.doc.fecha_nacimiento, '1980-01-01'); assert.equal(r.body.doc.ok, true);
+    assert.ok(!('numero_soporte' in r.body.doc), 'no se devuelve lo que no hace falta');
+    // auditoría: que se leyó y de qué tipo, nunca los datos
+    const au = (await A('GET', '/admin/audit?q=' + encodeURIComponent('Lectura de documento'))).body;
+    const rows = au.rows || au;
+    assert.ok(rows.some((x) => x.action === 'ocr' && /DNI/.test(x.summary)));
+    assert.ok(!JSON.stringify(rows).includes('99999999R') && !JSON.stringify(rows).includes('Carmen'));
+    // permiso por rol: Acogida (crea y edita fichas) puede; Sanitario (solo ve fichas) no
+    const acog = client(); await acog.login('acogida@test.com', 'acogida1234');
+    assert.equal((await acog.call('GET', '/apps/fichas')).body.ocr, true);
+    assert.equal((await acog.call('POST', '/apps/fichas/ocr/documento', undefined, { form: form() })).status, 200);
+    const san = client(); await san.login('sanitaria@test.com', 'sanitaria1234');
+    assert.equal((await san.call('GET', '/apps/fichas')).body.ocr, false);
+    assert.equal((await san.call('POST', '/apps/fichas/ocr/documento', undefined, { form: form() })).status, 403);
+    // sin foto
+    assert.equal((await A('POST', '/apps/fichas/ocr/documento', undefined, { form: new FormData() })).status, 400);
+  } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
+});

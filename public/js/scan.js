@@ -1,0 +1,99 @@
+// Foto de un documento para leerlo (DNI, NIE, pasaporte…).
+// Con HTTPS: cámara en directo con un marco donde encajar el documento (y se recorta a ese marco).
+// Con HTTP (el navegador no deja usar la cámara en directo): se abre la cámara del móvil o se elige una imagen.
+import { h, clear, modal, toast } from './core.js';
+
+const SHAPES = {
+  card: { label: 'Tarjeta (DNI, NIE/TIE)', ratio: 85.6 / 54, hint: 'Encaja la cara de atrás (la de las líneas con «<<<») dentro del marco' },
+  passport: { label: 'Pasaporte', ratio: 125 / 88, hint: 'Encaja la página de la foto dentro del marco, con las dos líneas de abajo bien visibles' },
+};
+
+/** Reduce y pasa a JPEG (máx. 2000 px): menos que subir, y el lector no necesita más. */
+async function toJpeg(source, crop = null) {
+  const sw = source.videoWidth || source.naturalWidth || source.width, sh = source.videoHeight || source.naturalHeight || source.height;
+  const r = crop || { x: 0, y: 0, w: sw, h: sh };
+  const scale = Math.min(1, 2000 / Math.max(r.w, r.h));
+  const c = document.createElement('canvas'); c.width = Math.round(r.w * scale); c.height = Math.round(r.h * scale);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(source, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
+  return new File([blob], 'documento.jpg', { type: 'image/jpeg' });
+}
+async function fileToJpeg(file) {
+  if (!/^image\//.test(file.type)) throw new Error('Elige una foto (JPG, PNG…)');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('No se puede abrir esa imagen')); i.src = url; });
+    return await toJpeg(img);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+export const liveCameraPossible = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+/**
+ * Pide la foto del documento. Devuelve un File JPEG o null si se cancela.
+ * opts: { title, shape: 'card' | 'passport' }
+ */
+export function captureDocument(opts = {}) {
+  return new Promise((resolve) => {
+    let shape = opts.shape || 'card';
+    let stream = null, done = false;
+    const finish = (f) => { if (done) return; done = true; resolve(f); m.close(); };
+    const fileIn = (capture) => h('input', { type: 'file', accept: 'image/*', ...(capture ? { capture: 'environment' } : {}), hidden: true,
+      onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { finish(await fileToJpeg(f)); } catch (err) { toast(err.message, 'error'); } } });
+    const camIn = fileIn(true), picIn = fileIn(false);
+    const privacy = h('p.muted.small.scan-privacy', '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor. Antes de rellenar nada verás lo leído.');
+
+    const video = h('video.scan-video', { autoplay: true, playsinline: true, muted: true });
+    const frame = h('div.scan-frame');
+    const hint = h('div.scan-hint');
+    const stage = h('div.scan-stage', h('div.scan-view', video, h('div.scan-mask', frame), hint));
+    const seg = h('div.seg.scan-shape', { role: 'radiogroup', 'aria-label': 'Tipo de documento' }, Object.entries(SHAPES).map(([k, s]) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(k === shape), class: k === shape ? 'on' : '', onclick: (e) => {
+        shape = k; seg.querySelectorAll('button').forEach((b) => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); layout();
+      } }, s.label)));
+    function layout() {
+      const s = SHAPES[shape];
+      frame.style.aspectRatio = String(s.ratio);
+      hint.textContent = s.hint;
+    }
+    const body = h('div.scan');
+    const snap = h('button.btn.primary', { type: 'button', disabled: true, onclick: async () => {
+      if (!video.videoWidth) return;
+      // el marco, de pantalla a píxeles del vídeo (con un poco de margen por si el documento asoma)
+      const vr = video.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+      const k = video.videoWidth / vr.width; const pad = 0.06;
+      const x = Math.max(0, (fr.left - vr.left - fr.width * pad) * k), y = Math.max(0, (fr.top - vr.top - fr.height * pad) * k);
+      const w = Math.min(video.videoWidth - x, fr.width * (1 + 2 * pad) * k), hh = Math.min(video.videoHeight - y, fr.height * (1 + 2 * pad) * k);
+      finish(await toJpeg(video, { x, y, w, h: hh }));
+    } }, '📸 Capturar');
+
+    function fallback(reason) {
+      clear(body,
+        h('div.scan-pick',
+          h('div.scan-pick-icon', '🪪'),
+          h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
+          h('p.muted.small', 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
+          h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, '🖼 Elegir imagen')),
+          reason ? h('p.muted.small', reason) : null),
+        privacy, camIn, picIn);
+      snap.hidden = true;
+    }
+
+    const m = modal({
+      title: opts.title || '📷 Leer documento', size: 'lg', content: body,
+      footer: [h('div.spacer'), h('button.btn', { type: 'button', onclick: () => finish(null) }, 'Cancelar'), snap],
+      onClose: () => { if (stream) stream.getTracks().forEach((t) => t.stop()); if (!done) { done = true; resolve(null); } },
+    });
+
+    if (!liveCameraPossible()) {
+      fallback(location.protocol === 'http:' ? 'Con la conexión segura (HTTPS) se verá aquí la cámara en directo.' : '');
+      return;
+    }
+    clear(body, seg, stage, h('div.row.scan-alt', privacy, h('button.btn.sm.ghost', { type: 'button', onclick: () => picIn.click() }, '🖼 Subir una foto')), picIn);
+    layout();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then((s) => { if (done) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; video.srcObject = s; video.onloadedmetadata = () => { snap.disabled = false; }; })
+      .catch(() => fallback('No se ha podido abrir la cámara en directo (permiso denegado o sin cámara).'));
+  });
+}

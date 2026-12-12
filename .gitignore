@@ -3,3 +3,4 @@ data/
 .env
 *.log
 erp-instalacion-*.tar.gz
+__pycache__/
