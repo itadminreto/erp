@@ -2455,8 +2455,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const mm = modal({
         title: `🪪 ${KIND} leído`, size: 'lg',
         content: h('div.stack.ocr-result',
-          h('div.ocr-checks', checksOk ? h('div.ocr-ok', '✔ Los dígitos de control del documento cuadran: la lectura es fiable.')
-            : h('div.ocr-bad', '⚠ Algún control no cuadra: revisa los datos con el documento delante.'),
+          h('div.ocr-checks', d.format === 'frente'
+            ? h('div.ocr-bad', '⚠ Leído por la cara de delante: revisa los datos con el documento delante.', d.checks && d.checks.letra ? ' La letra del número sí cuadra.' : '')
+            : checksOk ? h('div.ocr-ok', '✔ Los dígitos de control del documento cuadran: la lectura es fiable.')
+              : h('div.ocr-bad', '⚠ Algún control no cuadra: revisa los datos con el documento delante.'),
           (d.warnings || []).map((w) => h('div.warn.small', '• ', w)),
           d.note ? h('div.muted.small', 'ℹ ', d.note) : null),
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),

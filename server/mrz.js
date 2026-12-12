@@ -26,7 +26,10 @@ const alpha = (s) => [...s].map((c) => TO_ALPHA[c] || c).join('');
 
 /** Normaliza una línea del OCR: mayúsculas, sin espacios, ««» y similares como «<». */
 function norm(t) {
-  return String(t || '').toUpperCase().replace(/\s+/g, '').replace(/[«‹＜〈(\[{]/g, '<').replace(/[^A-Z0-9<]/g, '');
+  let s = String(t || '').toUpperCase().replace(/\s+/g, '').replace(/[«‹＜〈<(\[{く]/g, '<').replace(/[^A-Z0-9<]/g, '');
+  // relleno «<<<<» leído como «KKKK» (o «LLLL»): solo en renglones largos y pegado a otro «<» o al final
+  if (s.length >= 26) s = s.replace(/[KL]{3,}(?=<|$)|(?<=<)[KL]{3,}/g, (m) => '<'.repeat(m.length));
+  return s;
 }
 const fit = (s, n) => (s.length >= n ? s.slice(0, n) : s + '<'.repeat(n - s.length));
 

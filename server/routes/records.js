@@ -357,8 +357,8 @@ router.post('/:appKey/ocr/documento', upload.single('imagen'), wrap(async (req, 
   try { out = await ocr.readIdDocument(req.file.buffer); } finally { req.file.buffer = null; }
   const m = out.mrz;
   await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
-    summary: m ? `Lectura de documento con la cámara: ${{ dni: 'DNI', nie: 'NIE/TIE', pas: 'pasaporte' }[m.kind] || 'documento'}${m.ok ? '' : ' (con avisos)'}` : 'Lectura de documento con la cámara: no se encontró la banda MRZ' });
-  if (!m) return res.json({ found: false, ms: out.ms, msg: 'No se ve la banda de abajo del documento (las líneas con «<<<»). Fotografía la cara de atrás del DNI o la página de la foto del pasaporte, con buena luz y sin reflejos.' });
+    summary: m ? `Lectura de documento con la cámara: ${{ dni: 'DNI', nie: 'NIE/TIE', pas: 'pasaporte' }[m.kind] || 'documento'}${out.front ? ' (cara de delante)' : ''}${m.ok ? '' : ' (con avisos)'}` : 'Lectura de documento con la cámara: no se reconoció el documento' });
+  if (!m) return res.json({ found: false, ms: out.ms, msg: 'No se ha reconocido el documento. Del DNI o NIE vale cualquiera de las dos caras (mejor la de atrás, la de las líneas con «<<<»); del pasaporte, la página de la foto. Que salga entero, con luz y sin reflejos.' });
   const keep = ['kind', 'numero', 'doc_value', 'dni_en_pasaporte', 'nombre', 'apellido1', 'apellido2', 'apellidos', 'fecha_nacimiento', 'sexo', 'nacionalidad', 'caducidad', 'issuer', 'checks', 'warnings', 'note', 'ok', 'format'];
   res.json({ found: true, ms: out.ms, doc: Object.fromEntries(keep.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) });
 }));

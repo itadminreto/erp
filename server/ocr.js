@@ -3,6 +3,19 @@
 // Es opcional: si no está instalado o no responde, el ERP oculta el botón de la cámara.
 // Las imágenes solo pasan por memoria: no se guardan, ni se escriben en el registro.
 const { parseMrz } = require('./mrz');
+const { parseDniFront } = require('./dnifrente');
+
+/** Une las cajas que el OCR ha partido en un mismo renglón (la banda «<<<» a veces sale en dos o tres trozos). */
+function joinRows(lines) {
+  const L = lines.filter((l) => Array.isArray(l.b)).slice().sort((a, b) => a.b[1] - b.b[1]);
+  const rows = [];
+  for (const l of L) {
+    const cy = l.b[1] + l.b[3] / 2;
+    const row = rows.find((r) => Math.abs(r.cy - cy) < Math.min(r.h, l.b[3]) * 0.5);
+    if (row) row.items.push(l); else rows.push({ cy, h: l.b[3], items: [l] });
+  }
+  return rows.map((r) => r.items.sort((a, b) => a.b[0] - b.b[0]).map((x) => x.t).join(''));
+}
 
 const URL_BASE = () => (process.env.OCR_URL || 'http://127.0.0.1:8765').replace(/\/$/, '');
 let cache = { at: 0, ok: false, info: null };
@@ -44,8 +57,11 @@ async function readImage(buf, mode = 'texto') {
 /** Documento de identidad (DNI, NIE/TIE, pasaporte): datos de su banda MRZ. */
 async function readIdDocument(buf) {
   const res = await readImage(buf, 'mrz');
-  const mrz = parseMrz((res.lineas || []).map((l) => l.t));
-  return { mrz, ms: res.ms, lines: (res.lineas || []).length };
+  const lines = res.lineas || [];
+  const mrz = parseMrz(lines.map((l) => l.t)) || parseMrz(joinRows(lines));
+  // sin banda: ¿es la cara de delante (la de la foto)?
+  const front = mrz ? null : parseDniFront(lines);
+  return { mrz: mrz || front, front: !!front, ms: res.ms, lines: lines.length };
 }
 
 /** Factura (foto o PDF): texto, códigos QR y de dónde sale el texto (pdf | ocr). */
@@ -66,4 +82,4 @@ async function readHealthCard(buf) {
   return { lines: res.lineas || [], codes: res.codigos || res.qr || [], ms: res.ms };
 }
 
-module.exports = { readHealthCard, readVehicleDoc, readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };
+module.exports = { joinRows, readHealthCard, readVehicleDoc, readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };

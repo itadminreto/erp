@@ -188,26 +188,40 @@ def leer(datos, modo):
     return leer_imagen(base, modo)
 
 
+def texto_derecho(lineas):
+    """Cuánto texto horizontal y bien leído hay: una foto girada también se lee, pero con las líneas en vertical."""
+    return sum(min(len(x['t']), 30) for x in lineas if x['c'] >= 0.8 and x['b'][2] >= x['b'][3]) / 10
+
+
 def puntos(lineas, modo):
     """Lo bien leída que está una orientación: líneas MRZ, o texto con confianza alta."""
     if modo == 'mrz':
         return lineas_mrz(lineas)
-    # solo cuenta el texto en horizontal: una foto girada también se lee, pero con las líneas en vertical
-    return sum(min(len(x['t']), 30) for x in lineas if x['c'] >= 0.8 and x['b'][2] >= x['b'][3]) / 10
+    return texto_derecho(lineas)
 
 
 def leer_imagen(base, modo):
     mejor = None
+    derecha = None  # en mrz: el giro en que el texto sale derecho (si ahí no hay banda, en otro giro tampoco)
     for variante in (lambda i: i, contraste):
         for giro, rot in GIROS.items():
+            if derecha is not None and giro != derecha:
+                continue
             img = variante(base if rot is None else cv2.rotate(base, rot))
-            # en un texto, sin enderezar cada línea: así un papel girado o boca abajo puntúa bajo y se prueba otro giro
-            lineas = ocr(img, cls=(modo == 'mrz'))
+            # sin enderezar cada línea: así un papel girado o boca abajo puntúa bajo y se prueba otro giro (si no, se lee
+            # cada renglón bien pero en orden inverso, y el DNI por delante o la banda «<<<» salen desordenados)
+            lineas = ocr(img, cls=False)
             n = puntos(lineas, modo)
             if mejor is None or n > mejor[0]:
                 mejor = (n, lineas, giro, img.shape[1], img.shape[0])
             if (modo == 'mrz' and n >= 2) or (modo != 'mrz' and n >= 12):
                 return {'lineas': lineas, 'giro': giro, 'ancho': img.shape[1], 'alto': img.shape[0]}
+            if modo == 'mrz' and derecha is None and texto_derecho(lineas) >= 12:
+                # texto derecho sin banda (p. ej. la cara de delante del DNI): solo queda probar con más contraste
+                derecha = giro
+                if n == 0:
+                    mejor = (n, lineas, giro, img.shape[1], img.shape[0])
+                break
         if modo != 'mrz':
             break
     _, lineas, giro, w, h = mejor

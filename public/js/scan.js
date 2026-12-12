@@ -4,7 +4,7 @@
 import { h, clear, modal, toast } from './core.js';
 
 const SHAPES = {
-  card: { label: 'Tarjeta (DNI, NIE/TIE)', ratio: 85.6 / 54, hint: 'Encaja la cara de atrás (la de las líneas con «<<<») dentro del marco' },
+  card: { label: 'Tarjeta (DNI, NIE/TIE)', ratio: 85.6 / 54, hint: 'Encaja el DNI o NIE dentro del marco: mejor la cara de atrás (la de «<<<»), que se comprueba sola' },
   passport: { label: 'Pasaporte', ratio: 125 / 88, hint: 'Encaja la página de la foto dentro del marco, con las dos líneas de abajo bien visibles' },
   health: { label: 'Tarjeta sanitaria', ratio: 85.6 / 54, hint: 'Encaja la tarjeta sanitaria por la cara del nombre y los números (con el código de barras, si lo tiene)', noband: true },
   vehicle: { label: 'Permiso o ficha técnica', ratio: 210 / 297, hint: 'Encaja el permiso de circulación o la ficha técnica entera, de frente y con luz', plain: true },
@@ -90,7 +90,7 @@ export function captureDocument(opts = {}) {
           isInv ? h('p', 'Haz una foto de la ', h('b', 'factura entera'), ' o sube el ', h('b', 'PDF'), ' que te ha enviado el proveedor.')
             : shape === 'vehicle' ? h('p', 'Haz una foto del ', h('b', 'permiso de circulación'), ' o de la ', h('b', 'ficha técnica'), ' (entera), o sube el ', h('b', 'PDF'), ' de la DGT.')
               : shape === 'health' ? h('p', 'Haz una foto de la ', h('b', 'tarjeta sanitaria'), ' por la cara del ', h('b', 'nombre y los números'), ' (vale también la tarjeta sanitaria europea).')
-                : h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
+                : h('p', 'Haz una foto del ', h('b', 'DNI o NIE'), ' (mejor la cara de atrás, la de las líneas con «<<<», que se comprueba sola) o de la ', h('b', 'página de la foto del pasaporte'), '.'),
           h('p.muted.small', isA4 ? 'De frente, con luz y sin sombras. Con PDF es más fiable que con foto.' : 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
           h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, opts.pdf ? '📄 Elegir foto o PDF' : '🖼 Elegir imagen')),
           reason ? h('p.muted.small', reason) : null),
