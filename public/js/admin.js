@@ -435,11 +435,17 @@ export async function renderAppsAdmin(root, onChange) {
     sortable(fieldsList, { handle: '.grip', onEnd: () => api(`/admin/apps/${a.id}/fields-order`, { method: 'PUT', body: { ids: [...fieldsList.children].map((e) => e.dataset.id) } }).then(reload).catch(toastErr) });
     const parent = a.parent_app_id ? apps.find((x) => x.id === a.parent_app_id) : null;
     const subs = apps.filter((x) => x.parent_app_id === a.id);
+    const docKind = (x) => { try { return x.doc_reader ? JSON.parse(x.doc_reader).kind : ''; } catch { return ''; } };
     const more = h('details.ap-more', h('summary.btn', { title: 'Más acciones' }, '⋯'), h('div.ap-menu',
       !a.parent_app_id ? h('button', { onclick: () => newApp(a) }, '＋ Añadir subapartado') : null,
       !a.parent_app_id ? h('button', { title: 'Descarga la app con sus subapartados, campos, diseño, listas e informes para llevarla a otra instalación', onclick: () => download(`/admin/apps/${a.id}/structure`, `estructura-${a.key}.json`) }, '⬇ Exportar estructura') : null,
       a.voice_fields && a.voice_fields !== '[]' ? h('a', { href: '#/voz/' + a.key }, '📞 Probar el asistente por voz') : null,
-      !a.parent_app_id && a.key !== 'proveedores' ? h('button', { title: 'Añade los campos de factura que falten (proveedor, NIF, número, base, IVA, total, archivo), la enlaza con Proveedores y muestra «📷 Leer factura»',
+      !a.parent_app_id && (docKind(a) === 'vehicle' || (!docKind(a) && a.fields.some((f) => f.active && f.type === 'plate'))) ? h('button', { title: 'Añade los campos técnicos que falten (combustible, potencia, cilindrada, plazas) y muestra «📷 Leer permiso / ficha» en el formulario',
+        onclick: async () => {
+          if (!(await confirmDlg(`«${a.name}» tendrá el botón «📷 Leer permiso / ficha» para rellenar la ficha del vehículo desde el permiso de circulación o la ficha técnica. Se añaden solo los campos técnicos que falten; no se quita ni cambia nada.`, { title: '🚗 Leer la documentación del vehículo', ok: 'Preparar' }))) return;
+          try { const r = await api(`/admin/apps/${a.id}/vehicle-setup`, { method: 'POST' }); toast(`Lista para leer el permiso y la ficha técnica${r.added.length ? ` · campos nuevos: ${r.added.join(', ')}` : ''}`, 'ok'); reload(); } catch (e) { toastErr(e); }
+        } }, docKind(a) === 'vehicle' ? '🚗 Revisar la lectura del permiso / ficha' : '🚗 Leer permiso / ficha técnica en esta app') : null,
+      !a.parent_app_id && a.key !== 'proveedores' && docKind(a) !== 'vehicle' ? h('button', { title: 'Añade los campos de factura que falten (proveedor, NIF, número, base, IVA, total, archivo), la enlaza con Proveedores y muestra «📷 Leer factura»',
         onclick: async () => {
           if (!(await confirmDlg(`«${a.name}» tendrá el botón «📷 Leer factura» y quedará enlazada con Proveedores (se crean si no existen). Se añaden solo los campos que falten; no se quita ni cambia nada.`, { title: '🧾 Leer facturas en esta app', ok: 'Preparar' }))) return;
           try { const r = await api(`/admin/apps/${a.id}/invoice-setup`, { method: 'POST' }); toast(`Lista para leer facturas${r.added.length ? ` · campos nuevos: ${r.added.join(', ')}` : ''}${r.providers_created ? ' · creada la app Proveedores' : ''}`, 'ok'); reload(); } catch (e) { toastErr(e); }

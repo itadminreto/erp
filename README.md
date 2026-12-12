@@ -328,6 +328,25 @@ y, al aceptar, se **adjunta la factura** al gasto (foto o PDF, en «Factura»).
   (proveedor, NIF, nº de factura, base, IVA, factura); no se quita ni cambia nada. Para otra app de gastos: **Apps y campos → ⋯ → 🧾 Leer facturas en esta app**.
 - La auditoría apunta «Lectura de factura con la cámara» (si venía del QR o del PDF y si el proveedor ya existía), sin importes ni datos.
 
+## Vehículos: permiso de circulación y ficha técnica con la cámara
+
+En **Vehículos** aparece arriba **🚗 ¿Tienes la documentación del vehículo? → 📷 Leer permiso / ficha**: foto del **permiso de circulación**
+o de la **ficha técnica** (tarjeta ITV), o el **PDF** (permiso electrónico de la DGT). Se proponen **matrícula, bastidor, marca, modelo,
+tipo, fecha de matriculación, tara, PMA, combustible, potencia (kW, con su equivalencia en CV), cilindrada y plazas**; se revisan y
+solo se rellenan las casillas marcadas.
+
+- Se leen los **códigos armonizados de la UE** que llevan los dos documentos (A matrícula, B/I fechas, D.1 marca, D.3 denominación
+  comercial, E bastidor, F.1/F.2 masas máximas, G masa en servicio, J categoría, P.1 cilindrada, P.2 potencia, P.3 combustible, S.1 plazas)
+  y también las **fichas antiguas** con palabras («Marca», «Tara», «M.M.A.», «Cilindrada»…). La potencia fiscal (P.1.1) no se confunde con la real.
+- **Comprobaciones**: la matrícula con el mismo validador que el formulario; el bastidor con su forma (17 caracteres, sin I/O/Q: las O
+  del OCR pasan a 0) y, si lo tiene, su dígito de control; el fabricante del bastidor (VF1 Renault, WVW Volkswagen…) se compara con la marca
+  leída y, si no se ve la marca, se deduce. Avisa de fechas futuras o masas incoherentes, y si **ya hay un vehículo con esa matrícula o bastidor**.
+- **Marca y modelo** se casan con la **lista maestra** (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf); si no están en la lista se dice y se eligen a mano.
+  El **tipo** sale de la categoría (M1 turismo, N1 furgoneta, N2/N3 camión, L3e motocicleta…), solo si existe en el desplegable.
+- **No se leen los datos del titular** (C.1) y la foto no se guarda. La auditoría apunta «Lectura de permiso de circulación con la cámara», sin datos.
+- Vehículos se prepara sola al actualizar: se añaden **solo los campos técnicos que falten** (combustible, potencia, cilindrada, plazas),
+  detrás de los de identificación. Para otra app con matrícula: **Apps y campos → ⋯ → 🚗 Leer permiso / ficha técnica en esta app**.
+
 ## Clientes
 
 El **solicitante es el cliente** (en Recados el campo se llama «Cliente»). La aplicación **Clientes** (nombre, teléfonos, email,
@@ -532,6 +551,7 @@ server/
   migrate.js      llevar la aplicación a otro servidor
   ocr.js, mrz.js  lector de documentos (cliente del servicio local) y banda MRZ con sus controles
   factura.js      datos de una factura (QR Veri*Factu/TicketBAI, NIF, importes); proveedores.js: app Proveedores
+  vehiculo.js     datos del permiso de circulación / ficha técnica (códigos UE, bastidor, matrícula)
 ocr/servicio.py   servicio local de lectura (OpenCV + PP-OCRv6 en ONNX + PDFium), solo en 127.0.0.1
 deploy/
   instalar.sh, actualizar.sh   instalación y actualización en Ubuntu

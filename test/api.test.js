@@ -124,19 +124,19 @@ test('historial con diferencias por campo', async () => {
 test('campo dinámico nuevo desde super admin', async () => {
   const apps = (await admin.call('GET', '/admin/apps')).body;
   const veh = apps.find((a) => a.key === 'vehiculos');
-  const r = await admin.call('POST', `/admin/apps/${veh.id}/fields`, { label: 'Combustible', type: 'select', choices: 'Diésel\nGasolina\nEléctrico' });
-  assert.equal(r.body.key, 'combustible');
-  const u = await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { combustible: 'eléctrico' } });
-  assert.equal(u.body.data.combustible, 'Eléctrico');
-  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { combustible: 'Carbón' } })).status, 400);
+  const r = await admin.call('POST', `/admin/apps/${veh.id}/fields`, { label: 'Motor', type: 'select', choices: 'Diésel\nGasolina\nEléctrico' });
+  assert.equal(r.body.key, 'motor');
+  const u = await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { motor: 'eléctrico' } });
+  assert.equal(u.body.data.motor, 'Eléctrico');
+  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { motor: 'Carbón' } })).status, 400);
 });
 
 test('importación CSV con mapeo, actualización por clave y errores por fila', async () => {
-  const csv = 'Matrícula;Marca;Centro;Kilómetros;Combustible\n1234ABC;Ford;CC01;20000;Diésel\nNUEVA1;Seat;CC02;100;Gasolina\nNUEVA2;Kia;NOEXISTE;5;\n';
+  const csv = 'Matrícula;Marca;Centro;Kilómetros;Motor\n1234ABC;Ford;CC01;20000;Diésel\nNUEVA1;Seat;CC02;100;Gasolina\nNUEVA2;Kia;NOEXISTE;5;\n';
   const fd = new FormData(); fd.append('file', new Blob([csv], { type: 'text/csv' }), 'v.csv');
   const p = await admin.call('POST', '/apps/vehiculos/import/preview', undefined, { form: fd });
   assert.equal(p.status, 200);
-  assert.deepEqual(p.body.mapping, ['matricula', 'marca', '_center', 'km', 'combustible']);
+  assert.deepEqual(p.body.mapping, ['matricula', 'marca', '_center', 'km', 'motor']);
   const dry = await admin.call('POST', '/apps/vehiculos/import/commit', { token: p.body.token, mapping: p.body.mapping, match_field: 'matricula', dry_run: true });
   assert.deepEqual([dry.body.created, dry.body.updated, dry.body.errors.length], [1, 1, 1]);
   const c = await admin.call('POST', '/apps/vehiculos/import/commit', { token: p.body.token, mapping: p.body.mapping, match_field: 'matricula' });
@@ -175,7 +175,7 @@ test('orden numérico y filtro por columna', async () => {
   const asc = await admin.call('GET', '/apps/vehiculos/records?sort=km&dir=asc');
   const kms = asc.body.rows.map((r) => r.data.km).filter((k) => k !== '');
   assert.deepEqual(kms, [...kms].sort((a, b) => a - b));
-  const f = await admin.call('GET', '/apps/vehiculos/records?f_combustible=Gasolina');
+  const f = await admin.call('GET', '/apps/vehiculos/records?f_motor=Gasolina');
   assert.deepEqual(f.body.rows.map((r) => r.data.matricula), ['NUEVA1']);
 });
 
@@ -3145,5 +3145,46 @@ test('facturas: preparar Gastos (campos, Proveedores), leer factura y dar de alt
     const rows = au.rows || au;
     assert.ok(rows.some((x) => x.action === 'ocr' && /proveedor ya existente/.test(x.summary)));
     assert.ok(!JSON.stringify(rows).includes('243'), 'la auditoría no guarda importes');
+  } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
+});
+
+test('vehículos: leer el permiso de circulación (campos técnicos, lista maestra, vehículo ya existente)', async () => {
+  const http = require('http');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, { company: ids.company, ...o });
+  const apps = (await A('GET', '/admin/apps')).body;
+  const va = apps.find((x) => x.key === 'vehiculos');
+  const dr = JSON.parse(va.doc_reader);
+  assert.equal(dr.kind, 'vehicle', 'Vehículos queda preparada al instalar');
+  assert.equal(dr.map.matricula, 'matricula'); assert.equal(dr.map.bastidor, 'bastidor'); assert.equal(dr.map.marca, 'marca'); assert.equal(dr.map.pma, 'pma');
+  assert.equal(dr.map.combustible, 'combustible'); assert.equal(dr.map.potencia, 'potencia_kw');
+  assert.ok(['combustible', 'potencia_kw', 'cilindrada', 'plazas'].every((k) => va.fields.some((f) => f.key === k)), 'con los campos técnicos');
+  assert.equal((await A('POST', `/admin/apps/${va.id}/vehicle-setup`)).body.added.length, 0, 'se puede repetir sin duplicar');
+  const veh = await A('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '9999 ZZZ' } });
+  assert.equal(veh.status, 201, JSON.stringify(veh.body));
+  const fake = http.createServer((req, res) => {
+    req.resume(); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      const rows = ['PERMISO DE CIRCULACIÓN', 'A 9999 ZZZ', 'C.1.1 PERSONA EJEMPLO', 'D.1 FORD', 'D.3 TRANSIT CUSTOM 2.0', 'E WF0XXXTTGXKA12345', 'F.2 3.000', 'J N1', 'P.3 DIESEL'];
+      res.end(JSON.stringify({ lineas: rows.map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })), fuente: 'pdf', ms: 2 }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  process.env.OCR_URL = `http://127.0.0.1:${fake.address().port}`; ocr.reset();
+  const form = () => { const f = new FormData(); f.append('imagen', new Blob([Buffer.from('%PDF-1.4 falso')], { type: 'application/pdf' }), 'p.pdf'); return f; };
+  try {
+    const r = await A('POST', '/apps/vehiculos/ocr/vehiculo', undefined, { form: form() });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const v = r.body.vehicle;
+    assert.equal(v.matricula, '9999 ZZZ');
+    assert.equal(v.marca_lista, 'Ford'); assert.equal(v.modelo_lista, 'Transit Custom');
+    assert.equal(v.mma, 3000); assert.equal(v.combustible, 'Gasóleo');
+    assert.ok(r.body.existing && r.body.existing.id === veh.body.id && r.body.existing.by === 'matricula', 'el vehículo ya está dado de alta');
+    assert.equal((await A('POST', '/apps/gastos/ocr/vehiculo', undefined, { form: form() })).status, 400, 'otra app no lee permisos');
+    const au = (await A('GET', '/admin/audit?q=' + encodeURIComponent('permiso de circulación'))).body;
+    const rows = au.rows || au;
+    assert.ok(rows.some((x) => x.action === 'ocr'));
+    assert.ok(!/9999|WF0X|PERSONA/.test(JSON.stringify(rows)), 'la auditoría no guarda datos del documento');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });

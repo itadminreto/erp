@@ -149,6 +149,7 @@ async function seed() {
 
     // Vehículos completa (subapartados, traspasos, informes) desde su plantilla
     await require('./structure').importStructure(require('./templates/vehiculos').VEHICULOS);
+    await require('./vehiculo').ensureVehiculos(); // con la lectura del permiso de circulación y la ficha técnica
 
     // Clientes (se guardan solos desde Recados)
     await require('./clientes').ensureClientes();

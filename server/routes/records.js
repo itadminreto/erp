@@ -381,6 +381,50 @@ router.post('/:appKey/ocr/factura', upload.single('imagen'), wrap(async (req, re
   res.json({ found: !!(inv.nif || inv.total !== null || inv.fecha), ms: out.ms, source: out.source, map: cfg.map, invoice: inv, provider: prov });
 }));
 
+// Permiso de circulación o ficha técnica (foto o PDF) en una app de vehículos: datos propuestos.
+// La marca y el modelo se casan con la lista maestra (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf).
+router.post('/:appKey/ocr/vehiculo', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'vehicle') throw httpError(400, 'Esta aplicación no está preparada para leer el permiso de circulación');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto o el PDF del documento');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readVehicleDoc(req.file.buffer); } finally { req.file.buffer = null; }
+  const veh = require('../vehiculo').parseVehicleDoc({ lines: out.lines });
+  // marca y modelo como están en la lista maestra (si los campos son «Lista maestra»)
+  const fields = await appFields(req.appDef.id);
+  const lists = {};
+  for (const role of ['marca', 'modelo']) {
+    const f = fields.find((x) => x.key === cfg.map[role]);
+    if (f && f.type === 'lookup' && f.options && f.options.list) lists[role] = f.options.list;
+  }
+  const cat = require('../catalog');
+  const { ALIAS } = require('../templates/marcas');
+  if (veh.marca && lists.marca) {
+    const cands = (await all('SELECT value FROM catalog WHERE list_key = ? AND active = 1', lists.marca)).map((r) => r.value);
+    veh.marca_lista = cat.suggestFor(veh.marca, cands, ALIAS) || null;
+  }
+  if (veh.modelo && lists.modelo) {
+    const parent = veh.marca_lista || veh.marca;
+    const cands = (await all('SELECT value FROM catalog WHERE list_key = ? AND active = 1 AND LOWER(parent) = LOWER(?)', lists.modelo, parent)).map((r) => r.value);
+    veh.modelo_lista = cat.suggestFor(veh.modelo, cands) || null;
+  }
+  // ¿ya está ese vehículo? (por matrícula o bastidor, en la empresa activa)
+  let existing = null;
+  for (const role of ['matricula', 'bastidor']) {
+    const k = cfg.map[role]; const v = veh[role];
+    if (!k || !v || existing) continue;
+    const r = await get(`SELECT id, number FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+      AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.${k}'), ' ', ''), '-', '')) = ? LIMIT 1`, req.appDef.id, req.companyId, String(v).toUpperCase().replace(/[\s-]/g, ''));
+    if (r) existing = { id: r.id, number: r.number, by: role };
+  }
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
+    summary: `Lectura de ${veh.kind === 'permiso' ? 'permiso de circulación' : veh.kind === 'ficha' ? 'ficha técnica' : 'documentación del vehículo'} con la cámara${out.source === 'pdf' ? ' (PDF)' : ''}${veh.ok ? '' : ' (con avisos)'}` });
+  res.json({ found: veh.found, ms: out.ms, source: out.source, map: cfg.map, vehicle: veh, existing });
+}));
+
 router.use((req, res, next) => { if (req.method !== 'GET') bumpData(); next(); });
 router.get('/', wrap(async (req, res) => {
   if (!req.companyId) return res.json([]);

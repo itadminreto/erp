@@ -1049,6 +1049,15 @@ router.post('/apps/:id/fields', wrap(async (req, res) => {
   res.status(201).json({ id, key });
 }));
 // Preparar una app para leer facturas con la cámara (campos que falten, enlace con Proveedores)
+router.post('/apps/:id/vehicle-setup', wrap(async (req, res) => {
+  const app = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  let r;
+  try { r = await require('../vehiculo').setupVehicleApp(app.id); } catch (e) { throw httpError(e.status || 500, e.message); }
+  await audit(req, { entity: 'apps', entityId: app.id, appId: app.id, action: 'update',
+    summary: `${app.name}: preparada para leer el permiso de circulación y la ficha técnica${r.added.length ? ` (campos nuevos: ${r.added.join(', ')})` : ''}` });
+  res.json(r);
+}));
 router.post('/apps/:id/invoice-setup', wrap(async (req, res) => {
   const app = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!app) throw httpError(404, 'Aplicación no encontrada');

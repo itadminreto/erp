@@ -2202,6 +2202,104 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       });
     }
 
+    // ----- leer el permiso de circulación o la ficha técnica en una app de vehículos -----
+    function vehicleBanner() {
+      if (!meta.ocr || !editable || !docReader || docReader.kind !== 'vehicle') return null;
+      return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🚗'),
+        h('div.grow', h('b', rec ? '¿Completar con la documentación?' : '¿Tienes la documentación del vehículo?'),
+          h('div.muted.small', 'Haz una foto del permiso de circulación o de la ficha técnica (o sube el PDF): se rellenan matrícula, bastidor, marca, modelo, fechas, masas y datos técnicos.')),
+        h('button.btn.primary', { type: 'button', onclick: () => readVehicle() }, '📷 Leer permiso / ficha'));
+    }
+    async function readVehicle() {
+      const file = await captureDocument({ title: '🚗 Permiso de circulación o ficha técnica', shape: 'invoice', pdf: true });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/vehiculo`, { method: 'POST', form: fd, busy: 'Leyendo el documento…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast('No se han encontrado datos del vehículo en la imagen. Prueba con más luz, de frente y que se vea entero.', 'error'); return; }
+      const ve = res.vehicle; const map = res.map || {};
+      const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const num = (n) => (n === null || n === undefined ? '' : Number(n).toLocaleString('es-ES'));
+      const rows = []; const notes = [];
+      const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      const choice = (role, wanted) => { // en un desplegable, solo un valor que exista
+        const f = map[role] && fieldsByKey[map[role]];
+        if (!f) return null;
+        if (f.type !== 'select') return wanted[0] || null;
+        const ch = (f.options && f.options.choices) || [];
+        return wanted.map((w) => ch.find((c) => c.toLowerCase() === String(w).toLowerCase())).find(Boolean) || null;
+      };
+      const lookupVal = (role, raw, listed) => { // en una lista maestra, solo un valor de la lista
+        const f = map[role] && fieldsByKey[map[role]];
+        if (!f || !raw) return null;
+        if (f.type !== 'lookup') return raw;
+        if (listed) return listed;
+        notes.push(`${f.label} leído: «${raw}». No está en la lista maestra: elígelo a mano o pide que se añada.`);
+        return null;
+      };
+      add('matricula', ve.matricula);
+      add('bastidor', ve.bastidor);
+      add('marca', lookupVal('marca', ve.marca, ve.marca_lista));
+      add('modelo', lookupVal('modelo', ve.modelo, ve.modelo_lista), ve.modelo_lista && ve.modelo_lista.toLowerCase() !== String(ve.modelo).toLowerCase() ? `${ve.modelo_lista} (leído: ${ve.modelo})` : undefined);
+      const tipo = ve.tipos && ve.tipos.length ? choice('tipo', ve.tipos) : null;
+      if (tipo) add('tipo', tipo, `${tipo} (categoría ${ve.categoria})`);
+      add('fecha_matriculacion', ve.fecha_matriculacion, fmtD(ve.fecha_matriculacion) + (ve.fecha_primera && ve.fecha_primera !== ve.fecha_matriculacion ? ` (1ª en ${fmtD(ve.fecha_primera)})` : ''));
+      add('tara', ve.masa, ve.masa ? `${num(ve.masa)} kg (masa en servicio)` : '');
+      add('pma', ve.mma, ve.mma ? `${num(ve.mma)} kg` : '');
+      const comb = ve.combustible ? choice('combustible', [ve.combustible, ve.combustible === 'Gasóleo' ? 'Diésel' : ve.combustible]) : null;
+      if (comb) add('combustible', comb);
+      add('potencia', ve.potencia_kw, ve.potencia_kw ? `${num(ve.potencia_kw)} kW (${num(Math.round(ve.potencia_kw * 1.35962))} CV)` : '');
+      add('cilindrada', ve.cilindrada, ve.cilindrada ? `${num(ve.cilindrada)} cm³` : '');
+      add('plazas', ve.plazas);
+      const ex = res.existing && (!rec || res.existing.id !== rec.id) ? res.existing : null;
+      const editors = [];
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído del documento'), h('th.nosort', 'Ahora en la ficha'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const norm = (x) => String(x).replace(/^[A-Z]{2}:/, '').toUpperCase().replace(/[\s-]/g, '');
+          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : norm(cur) === norm(r.value));
+          const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+              : h('span', r.shown);
+          const hint = ['decimal', 'number'].includes(r.f.type) && r.shown !== r.value ? h('div.muted.small', r.shown) : null;
+          editors.push({ cb, ed, r });
+          const curShown = r.f.type === 'date' ? fmtD(cur) : cur.replace(/^[A-Z]{2}:/, '');
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed, hint),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const what = ve.kind === 'permiso' ? 'Permiso de circulación' : ve.kind === 'ficha' ? 'Ficha técnica' : 'Documento del vehículo';
+      const okTxt = ve.checks.bastidor === 'control' ? 'Matrícula válida y el dígito de control del bastidor cuadra.' : 'Matrícula válida y bastidor con la forma correcta (17 caracteres).';
+      const mm = modal({
+        title: `🚗 ${what} leído`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', ve.ok ? h('div.ocr-ok', '✔ ', okTxt) : h('div.ocr-bad', '⚠ Revisa los datos con el documento delante.'),
+            (ve.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+            ve.checks.marca_por_bastidor ? h('div.muted.small', 'ℹ La marca se ha deducido del bastidor.') : null,
+            h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.', ' No se leen los datos del titular.')),
+          ex ? h('div.ocr-prov.new', '⚠ Ya hay un vehículo con ', ex.by === 'bastidor' ? 'ese bastidor' : 'esa matrícula', ': ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
+          notes.map((n) => h('div.muted.small', '• ', n)),
+          rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. La foto no se guarda. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: () => {
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|kg|kw|cm³/gi, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              const inp = inputs[r.f.key]; if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
     // ----- leer un DNI / NIE / pasaporte con la cámara y proponer los datos (se revisan antes de rellenar) -----
     async function readDocument(docField) {
       const file = await captureDocument({ title: `📷 Leer documento · ${docField.label}` });
@@ -2787,6 +2885,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       rec && rec.deleted_at ? h('div.deleted-banner', `🗑️ Registro en la papelera desde ${fmtDateTime(rec.deleted_at)}${rec.deleted_by_name ? ' por ' + rec.deleted_by_name : ''}.`) : null,
       dossierBox,
       invoiceBanner(),
+      vehicleBanner(),
       h('div.form-top',
         isChild ? parentBox : meta.centers.length ? h('div.field', h('label', meta.app.center_kind === 'coste' ? 'Centro de coste' : 'Centro de trabajo / coste'), centerSelect) : null,
         transferBox,

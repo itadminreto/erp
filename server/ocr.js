@@ -54,4 +54,10 @@ async function readInvoice(buf) {
   return { lines: res.lineas || [], qr: res.qr || [], source: res.fuente || 'ocr', ms: res.ms };
 }
 
-module.exports = { readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };
+/** Permiso de circulación o ficha técnica (foto o PDF): el texto, renglón a renglón. */
+async function readVehicleDoc(buf) {
+  const res = await readImage(buf, 'texto');
+  return { lines: res.lineas || [], source: res.fuente || 'ocr', ms: res.ms };
+}
+
+module.exports = { readVehicleDoc, readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };

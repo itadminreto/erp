@@ -29,6 +29,9 @@ const fields = [
   f('titular', 'Titular', 'select', 'sm', { ...list, ...sel(['Asociación', 'Cooperativa', 'Particular']) }),
   f('fecha_matriculacion', 'Fecha matriculación', 'date', 'sm'),
   f('tara', 'Tara (kg)', 'number', 'xs'), f('pma', 'PMA (kg)', 'number', 'xs'),
+  // datos técnicos (se rellenan leyendo el permiso de circulación o la ficha técnica)
+  f('combustible', 'Combustible', 'select', 'sm', sel(['Gasóleo', 'Gasolina', 'Híbrido', 'Eléctrico', 'GLP', 'Gas natural', 'Hidrógeno'])),
+  f('potencia_kw', 'Potencia (kW)', 'number', 'xs'), f('cilindrada', 'Cilindrada (cm³)', 'number', 'xs'), f('plazas', 'Plazas', 'number', 'xs'),
   // Estado y ubicación
   f('estado', 'Estado', 'select', 'sm', { ...list, options: { choices: ['Activo', 'En venta', 'Baja'], colors: { Activo: '#10b981', 'En venta': '#0ea5e9', Baja: '#94a3b8' } } }),
   f('centro_trabajo', 'Centro de trabajo', 'center', 'md', { options: { kind: 'trabajo' } }),
@@ -58,7 +61,7 @@ const fields = [
   f('observaciones', 'Observaciones', 'textarea', 'full', { height: 2 }),
 ];
 const sections = [
-  ['Identificación', ['matricula', 'marca', 'modelo', 'tipo', 'bastidor', 'titular', 'fecha_matriculacion', 'tara', 'pma']],
+  ['Identificación', ['matricula', 'marca', 'modelo', 'tipo', 'bastidor', 'titular', 'fecha_matriculacion', 'tara', 'pma', 'combustible', 'potencia_kw', 'cilindrada', 'plazas']],
   ['Estado y ubicación', ['estado', 'centro_trabajo', 'ubicacion', 'fecha_asignacion', 'km', 'conductor']],
   ['Compra', ['procedencia', 'fecha_compra', 'valor_compra', 'fecha_alta']],
   ['Seguro', ['seguro_compania', 'seguro_poliza', 'seguro_importe', 'seguro_alta', 'seguro_vencimiento', 'seguro_baja', 'seguro_motivo_baja']],
