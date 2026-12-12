@@ -381,6 +381,23 @@ router.post('/:appKey/ocr/factura', upload.single('imagen'), wrap(async (req, re
   res.json({ found: !!(inv.nif || inv.total !== null || inv.fecha), ms: out.ms, source: out.source, map: cfg.map, invoice: inv, provider: prov });
 }));
 
+// Tarjeta sanitaria (autonómica o europea): nº de tarjeta (CIP), código SNS, nº de la Seguridad Social y, si vienen, nombre y fechas.
+// Vale para cualquier app con un campo de tarjeta sanitaria o de Seguridad Social (el formulario decide dónde va cada dato).
+router.post('/:appKey/ocr/tarjeta', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto de la tarjeta');
+  if (req.file.size > 15 * 1024 * 1024) throw httpError(413, 'La foto es demasiado grande');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readHealthCard(req.file.buffer); } finally { req.file.buffer = null; }
+  const card = require('../sanitaria').parseHealthCard({ lines: out.lines, codes: out.codes });
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
+    summary: card.found ? `Lectura de tarjeta sanitaria${card.kind === 'tse' ? ' europea' : ''} con la cámara${card.ok ? '' : ' (con avisos)'}` : 'Lectura de tarjeta sanitaria con la cámara: no se encontró el número' });
+  if (!card.found) return res.json({ found: false, ms: out.ms, msg: 'No se ve el número de la tarjeta. Fotografía la cara con el nombre y los números, de frente, con buena luz y sin reflejos.' });
+  res.json({ found: true, ms: out.ms, card });
+}));
+
 // Permiso de circulación o ficha técnica (foto o PDF) en una app de vehículos: datos propuestos.
 // La marca y el modelo se casan con la lista maestra (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf).
 router.post('/:appKey/ocr/vehiculo', upload.single('imagen'), wrap(async (req, res) => {

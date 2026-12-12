@@ -1747,6 +1747,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const editable = isNew ? P.create : rec.can.edit;
     // lectura de documentos de la app (p. ej. facturas en Gastos): qué campo recibe cada dato
     let docReader = null; try { docReader = meta.app.doc_reader ? JSON.parse(meta.app.doc_reader) : null; } catch { docReader = null; }
+    const healthRole = (f) => (f.type !== 'text' ? '' : /tarjeta.?sanitaria|\btis\b|\bcip\b|\bsip\b/i.test(`${f.key} ${f.label}`) ? 'tarjeta'
+      : /\bsns\b/i.test(`${f.key} ${f.label}`) ? 'sns' : /seguridad.?social|\bnss\b|afiliaci|\bnaf\b/i.test(`${f.key} ${f.label}`) ? 'nss' : '');
+    const healthBtnKey = (meta.fields.find((f) => healthRole(f) === 'tarjeta') || meta.fields.find((f) => healthRole(f)) || {}).key;
     const inputs = {}; const dirtyPw = new Set();
     const hiddenVals = {}; // campos que no se ven en el formulario (p. ej. la ficha del cliente elegido)
     let pickedClient = null; // cliente elegido en las sugerencias (para saber qué ficha cambiar si se cambian sus datos)
@@ -2211,7 +2214,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         h('button.btn.primary', { type: 'button', onclick: () => readVehicle() }, '📷 Leer permiso / ficha'));
     }
     async function readVehicle() {
-      const file = await captureDocument({ title: '🚗 Permiso de circulación o ficha técnica', shape: 'invoice', pdf: true });
+      const file = await captureDocument({ title: '🚗 Permiso de circulación o ficha técnica', shape: 'vehicle', pdf: true });
       if (!file) return;
       const fd = new FormData(); fd.append('imagen', file);
       let res;
@@ -2296,6 +2299,92 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             }
             mm.close();
             if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
+    // ----- leer la tarjeta sanitaria (autonómica o europea): nº de tarjeta, código SNS, nº de la Seguridad Social -----
+    async function readHealthCard() {
+      const file = await captureDocument({ title: '💳 Leer tarjeta sanitaria', shape: 'health' });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/tarjeta`, { method: 'POST', form: fd, busy: 'Leyendo la tarjeta…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast(res.msg, 'error'); return; }
+      const c = res.card;
+      const fmt = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const title = (x) => String(x || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(De|Del|La|Las|Los|Y)\b/g, (w) => w.toLowerCase());
+      const byRole = (role) => meta.fields.find((f) => healthRole(f) === role && inputs[f.key]);
+      const byType = (re, types) => meta.fields.find((f) => types.includes(f.type) && re.test(f.key + ' ' + f.label) && inputs[f.key]);
+      const rows = [];
+      const add = (f, value, shown = value, hint = null) => { if (f && value && inputs[f.key] && !rows.some((r) => r.f === f)) rows.push({ f, value, shown, hint }); };
+      const tarF = byRole('tarjeta'); const snsF = byRole('sns');
+      if (tarF) add(tarF, c.cip || c.sns, null, c.cip && c.sns && !snsF ? `Código SNS: ${c.sns}` : !c.cip && c.sns ? 'Es el código SNS (la tarjeta no muestra otro número)' : c.de_barras ? 'Leído del código de barras' : null);
+      if (snsF) add(snsF, c.sns);
+      add(byRole('nss'), c.nss, c.nss, 'Dígito de control correcto');
+      // nombre: si la ficha ya lo tiene, se comprueba que la tarjeta sea suya; si está vacía, se propone (solo con el orden seguro)
+      const nomF = byType(/^nombre\b|^nombre /i, ['text']);
+      const ap1F = byType(/apellido_?1|primer apellido/i, ['text']); const ap2F = byType(/apellido_?2|segundo apellido/i, ['text']);
+      const apsF = ap1F ? null : byType(/apellidos/i, ['text']);
+      const fichaName = [nomF, ap1F, ap2F, apsF].filter(Boolean).map((f) => valueOf(f.key)).filter(Boolean).join(' ');
+      const words = (x) => String(x).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['de', 'del', 'la', 'las', 'los', 'y'].includes(w));
+      let nameBox = null;
+      if (c.nombre_completo && fichaName) {
+        const A = words(fichaName); const B = words(c.nombre_completo);
+        const same = A.filter((w) => B.includes(w)).length >= Math.min(A.length, B.length, 2);
+        nameBox = same ? h('div.ocr-prov.known', '✔ La tarjeta es de ', h('b', title(c.nombre_completo)), ', como la ficha.')
+          : h('div.ocr-prov.new', '⚠ La tarjeta es de ', h('b', title(c.nombre_completo)), ' y la ficha es de ', h('b', fichaName), '. Comprueba que sea la tarjeta de esta persona.');
+      } else if (c.nombre || c.apellidos) {
+        add(nomF, title(c.nombre));
+        const ap = title(c.apellidos).split(/\s+/).filter(Boolean);
+        if (ap1F && ap.length === 2) { add(ap1F, ap[0]); add(ap2F, ap[1]); } else if (ap1F && ap.length === 1) add(ap1F, ap[0]); else if (apsF) add(apsF, ap.join(' '));
+        if (ap1F && ap.length > 2) nameBox = h('div.muted.small', `• Apellidos en la tarjeta: «${title(c.apellidos)}». Escríbelos a mano (no se sabe dónde empieza el segundo).`);
+      } else if (c.nombre_completo) {
+        nameBox = h('div.muted.small', '• Nombre en la tarjeta: ', h('b', title(c.nombre_completo)), ' (no se rellena: la tarjeta no indica qué es nombre y qué apellidos).');
+      }
+      const birth = meta.fields.find((f) => f.type === 'date' && inputs[f.key] && (/nacim/i.test(f.key + f.label) || (f.options && f.options.show_age)));
+      if (c.fecha_nacimiento && birth && valueOf(birth.key) && valueOf(birth.key) !== c.fecha_nacimiento) {
+        nameBox = h('div', nameBox, h('div.ocr-prov.new', `⚠ En la tarjeta la fecha de nacimiento es ${fmt(c.fecha_nacimiento)} y en la ficha ${fmt(valueOf(birth.key))}.`));
+      } else add(birth, c.fecha_nacimiento, fmt(c.fecha_nacimiento));
+      add(byType(/(caduc|validez).*(tarjeta|sanit)|(tarjeta|sanit).*(caduc|validez)/i, ['date']), c.caducidad, fmt(c.caducidad));
+
+      const editors = [];
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la tarjeta'), h('th.nosort', 'Ahora en la ficha'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const norm = (x) => String(x).toUpperCase().replace(/[\s/.-]/g, '');
+          const same = cur !== '' && norm(cur) === norm(r.value);
+          const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = r.f.type === 'text' ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } }) : h('span', r.shown);
+          editors.push({ cb, ed, r });
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed, r.hint ? h('div.muted.small', r.hint) : null),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', r.f.type === 'date' ? fmt(cur) : cur, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const what = c.kind === 'tse' ? 'Tarjeta sanitaria europea' : `Tarjeta sanitaria${c.comunidad ? ` · ${c.comunidad}` : ''}`;
+      const okTxt = [c.checks.nss ? 'el nº de la Seguridad Social tiene el control correcto' : '', c.checks.cip || c.checks.sns ? 'el número coincide con el código de barras' : ''].filter(Boolean).join(' y ');
+      const mm = modal({
+        title: `💳 ${what}`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', c.ok ? h('div.ocr-ok', `✔ Lectura comprobada: ${okTxt}.`) : h('div.ocr-bad', '⚠ Revisa los números con la tarjeta delante.'),
+            (c.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+            c.caducidad && !(c.warnings || []).some((w) => /caducada/.test(w)) ? h('div.muted.small', `ℹ Válida hasta ${fmt(c.caducidad)}.`) : null),
+          nameBox,
+          rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. La foto no se guarda. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: () => {
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              const v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              const inp = inputs[r.f.key]; if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la tarjeta`, 'ok'); announce(`${n} datos rellenados desde la tarjeta sanitaria`); }
           } }, '✔ Rellenar los marcados')],
       });
     }
@@ -2807,7 +2896,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         default: input = h('input', { type: 'text', value: v ?? '', disabled: dis });
       }
       inputs[f.key] = input;
-      const label = h('label', f.label, f.required ? h('span.req', '*') : null);
+      let label = h('label', f.label, f.required ? h('span.req', '*') : null);
+      if (f.key === healthBtnKey && meta.ocr && !dis) { // tarjeta sanitaria: leerla con la cámara
+        label = h('div.lbl-row', label, h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer la tarjeta sanitaria con la cámara y rellenar sus números', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readHealthCard() }, '📷 Leer'));
+      }
       const body = f.type === 'checkbox' ? h('label.check', { style: { minHeight: '38px' } }, input, 'Sí')
         : f.type === 'multiselect' ? h('div', input, extra)
           : extra ? h('div.input-group', input, extra) : input;

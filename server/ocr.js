@@ -60,4 +60,10 @@ async function readVehicleDoc(buf) {
   return { lines: res.lineas || [], source: res.fuente || 'ocr', ms: res.ms };
 }
 
-module.exports = { readVehicleDoc, readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };
+/** Tarjeta sanitaria (foto): el texto y sus códigos de barras o QR. */
+async function readHealthCard(buf) {
+  const res = await readImage(buf, 'tarjeta');
+  return { lines: res.lineas || [], codes: res.codigos || res.qr || [], ms: res.ms };
+}
+
+module.exports = { readHealthCard, readVehicleDoc, readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };

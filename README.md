@@ -308,10 +308,24 @@ se pueden corregir (la banda no lleva tildes ni «ñ») y se ve qué hay ahora e
   La foto **no se guarda** (ni en el almacén ni en registros): solo pasa por memoria. En la auditoría queda «Lectura de documento
   (cámara)», el tipo (DNI, NIE/TIE, pasaporte) y si hubo avisos, **nunca los datos leídos**. Solo se devuelven los datos que el formulario puede usar.
 - **Permiso por rol**: «Leer documentos (cámara)» en Roles (se concede al crearlo a los roles que pueden crear o editar en cada app).
-- **Instalación**: `instalar.sh` y `actualizar.sh` lo instalan solos (Python, OpenCV, PDFium y los modelos PP-OCRv6 de PaddleOCR en formato ONNX,
+- **Instalación**: `instalar.sh` y `actualizar.sh` lo instalan solos (Python, OpenCV, PDFium, zxing-cpp para los códigos de barras y los modelos PP-OCRv6 de PaddleOCR en formato ONNX,
   que vienen dentro del paquete de PyPI `rapidocr`; ~400 MB en `/opt/erp-ocr`). A mano: `sudo bash deploy/ocr-instalar.sh`;
   quitarlo: `sudo bash deploy/ocr-instalar.sh --quitar`; no instalarlo nunca: `OCR=0` en `/etc/erp/erp.env`. Si no está, el botón no aparece.
   Su estado se ve en el panel del sistema.
+
+## Tarjeta sanitaria con la cámara
+
+En la ficha, junto al campo **Nº tarjeta sanitaria** aparece **📷 Leer**: foto de la tarjeta sanitaria individual (de cualquier
+comunidad) por la cara del nombre, o de la **tarjeta sanitaria europea**. Se proponen el **nº de tarjeta (CIP autonómico)**, el
+**código SNS**, el **nº de la Seguridad Social** y, si la ficha está vacía, el **nombre y apellidos** (y en la europea, la fecha de nacimiento).
+
+- **Comprobaciones**: el nº de la Seguridad Social se valida con su **dígito de control** (módulo 97) y, si la tarjeta lleva
+  **código de barras**, se compara con el número leído (si el texto no se lee, el número sale del código). Avisa si la tarjeta está **caducada**.
+- **¿Es de esta persona?** Si la ficha ya tiene nombre, se compara con el de la tarjeta y se avisa si no coinciden. Si está vacía, el nombre
+  solo se reparte en nombre y apellidos cuando la tarjeta lo deja claro («APELLIDOS, NOMBRE», o los campos 3 y 4 de la europea);
+  si no, se muestra para escribirlo a mano.
+- Vale para cualquier app con un campo de **tarjeta sanitaria / CIP / SIP / TIS** o de **Seguridad Social**. Mismo permiso
+  («Leer documentos (cámara)»), la foto no se guarda y la auditoría apunta solo «Lectura de tarjeta sanitaria con la cámara».
 
 ## Facturas con la cámara y Proveedores
 
@@ -551,6 +565,7 @@ server/
   migrate.js      llevar la aplicación a otro servidor
   ocr.js, mrz.js  lector de documentos (cliente del servicio local) y banda MRZ con sus controles
   factura.js      datos de una factura (QR Veri*Factu/TicketBAI, NIF, importes); proveedores.js: app Proveedores
+  sanitaria.js    datos de la tarjeta sanitaria (CIP, código SNS, nº de la Seguridad Social, TSE)
   vehiculo.js     datos del permiso de circulación / ficha técnica (códigos UE, bastidor, matrícula)
 ocr/servicio.py   servicio local de lectura (OpenCV + PP-OCRv6 en ONNX + PDFium), solo en 127.0.0.1
 deploy/

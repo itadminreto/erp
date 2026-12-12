@@ -6,6 +6,8 @@ import { h, clear, modal, toast } from './core.js';
 const SHAPES = {
   card: { label: 'Tarjeta (DNI, NIE/TIE)', ratio: 85.6 / 54, hint: 'Encaja la cara de atrás (la de las líneas con «<<<») dentro del marco' },
   passport: { label: 'Pasaporte', ratio: 125 / 88, hint: 'Encaja la página de la foto dentro del marco, con las dos líneas de abajo bien visibles' },
+  health: { label: 'Tarjeta sanitaria', ratio: 85.6 / 54, hint: 'Encaja la tarjeta sanitaria por la cara del nombre y los números (con el código de barras, si lo tiene)', noband: true },
+  vehicle: { label: 'Permiso o ficha técnica', ratio: 210 / 297, hint: 'Encaja el permiso de circulación o la ficha técnica entera, de frente y con luz', plain: true },
   invoice: { label: 'Factura', ratio: 210 / 297, hint: 'Encaja la factura entera, de frente y con luz (el código QR, si lo tiene, ayuda)', plain: true },
 };
 
@@ -37,7 +39,7 @@ export const liveCameraPossible = () => !!(window.isSecureContext && navigator.m
 
 /**
  * Pide la foto del documento. Devuelve un File JPEG o null si se cancela.
- * opts: { title, shape: 'card' | 'passport' }
+ * opts: { title, shape: 'card' | 'passport' | 'health' | 'invoice', shapes?: [formas que se pueden elegir], pdf?: admite PDF }
  */
 export function captureDocument(opts = {}) {
   return new Promise((resolve) => {
@@ -48,6 +50,7 @@ export function captureDocument(opts = {}) {
       onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { finish(await fileToJpeg(f, !!opts.pdf)); } catch (err) { toast(err.message, 'error'); } } });
     const camIn = fileIn(true), picIn = fileIn(false);
     const isInv = shape === 'invoice';
+    const isA4 = !!SHAPES[shape].plain; // documento entero (factura, permiso): admite PDF
     const privacy = h('p.muted.small.scan-privacy', isInv ? '🔒 Se lee en este servidor. Antes de rellenar nada verás lo leído; la factura solo se guarda si la adjuntas al gasto.'
       : '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor. Antes de rellenar nada verás lo leído.');
 
@@ -55,7 +58,9 @@ export function captureDocument(opts = {}) {
     const frame = h('div.scan-frame');
     const hint = h('div.scan-hint');
     const stage = h('div.scan-stage', h('div.scan-view', video, h('div.scan-mask', frame), hint));
-    const seg = isInv ? null : h('div.seg.scan-shape', { role: 'radiogroup', 'aria-label': 'Tipo de documento' }, Object.entries(SHAPES).map(([k, s]) =>
+    // qué formas se pueden elegir: DNI ↔ pasaporte; la tarjeta sanitaria y la factura van solas
+    const choices = opts.shapes || (['card', 'passport'].includes(shape) ? ['card', 'passport'] : [shape]);
+    const seg = choices.length < 2 ? null : h('div.seg.scan-shape', { role: 'radiogroup', 'aria-label': 'Tipo de documento' }, Object.entries(SHAPES).filter(([k]) => choices.includes(k)).map(([k, s]) =>
       h('button', { type: 'button', role: 'radio', 'aria-checked': String(k === shape), class: k === shape ? 'on' : '', onclick: (e) => {
         shape = k; seg.querySelectorAll('button').forEach((b) => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); layout();
       } }, s.label)));
@@ -63,6 +68,7 @@ export function captureDocument(opts = {}) {
       const s = SHAPES[shape];
       frame.style.aspectRatio = String(s.ratio);
       frame.classList.toggle('plain', !!s.plain);
+      frame.classList.toggle('noband', !!s.noband); // sin la banda «<<<» del DNI
       hint.textContent = s.hint;
     }
     const body = h('div.scan');
@@ -80,11 +86,13 @@ export function captureDocument(opts = {}) {
     function fallback(reason) {
       clear(body,
         h('div.scan-pick',
-          h('div.scan-pick-icon', isInv ? '🧾' : '🪪'),
+          h('div.scan-pick-icon', { invoice: '🧾', vehicle: '🚗', health: '💳' }[shape] || '🪪'),
           isInv ? h('p', 'Haz una foto de la ', h('b', 'factura entera'), ' o sube el ', h('b', 'PDF'), ' que te ha enviado el proveedor.')
-            : h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
-          h('p.muted.small', isInv ? 'De frente, con luz y sin sombras. Con PDF es más fiable que con foto.' : 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
-          h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, isInv ? '📄 Elegir foto o PDF' : '🖼 Elegir imagen')),
+            : shape === 'vehicle' ? h('p', 'Haz una foto del ', h('b', 'permiso de circulación'), ' o de la ', h('b', 'ficha técnica'), ' (entera), o sube el ', h('b', 'PDF'), ' de la DGT.')
+              : shape === 'health' ? h('p', 'Haz una foto de la ', h('b', 'tarjeta sanitaria'), ' por la cara del ', h('b', 'nombre y los números'), ' (vale también la tarjeta sanitaria europea).')
+                : h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
+          h('p.muted.small', isA4 ? 'De frente, con luz y sin sombras. Con PDF es más fiable que con foto.' : 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
+          h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, opts.pdf ? '📄 Elegir foto o PDF' : '🖼 Elegir imagen')),
           reason ? h('p.muted.small', reason) : null),
         privacy, camIn, picIn);
       snap.hidden = true;
@@ -100,7 +108,7 @@ export function captureDocument(opts = {}) {
       fallback(location.protocol === 'http:' ? 'Con la conexión segura (HTTPS) se verá aquí la cámara en directo.' : '');
       return;
     }
-    clear(body, seg, stage, h('div.row.scan-alt', privacy, h('button.btn.sm.ghost', { type: 'button', onclick: () => picIn.click() }, isInv ? '📄 Subir foto o PDF' : '🖼 Subir una foto')), picIn);
+    clear(body, seg, stage, h('div.row.scan-alt', privacy, h('button.btn.sm.ghost', { type: 'button', onclick: () => picIn.click() }, opts.pdf ? '📄 Subir foto o PDF' : '🖼 Subir una foto')), picIn);
     layout();
     navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then((s) => { if (done) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; video.srcObject = s; video.onloadedmetadata = () => { snap.disabled = false; }; })

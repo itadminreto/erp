@@ -3188,3 +3188,37 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
     assert.ok(!/9999|WF0X|PERSONA/.test(JSON.stringify(rows)), 'la auditoría no guarda datos del documento');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
+
+test('tarjeta sanitaria: nº de tarjeta, código SNS y Seguridad Social; permiso por rol y auditoría sin datos', async () => {
+  const http = require('http');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, o);
+  const form = () => { const f = new FormData(); f.append('imagen', new Blob([Buffer.from('fake-jpeg')], { type: 'image/jpeg' }), 't.jpg'); return f; };
+  let mode = '';
+  const fake = http.createServer((req, res) => {
+    req.resume(); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      mode = new URL(req.url, 'http://x').searchParams.get('modo');
+      const rows = ['Servicio Cántabro de Salud', 'TARJETA SANITARIA INDIVIDUAL', 'GARCÍA LÓPEZ, MARÍA', 'CIP CNTB0123456789', 'Cód. SNS BBBBBBBBQR648597', 'NSS 39/12345678/58'];
+      res.end(JSON.stringify({ lineas: rows.map((t, i) => ({ t, c: 1, b: [0, i * 40, 300, 30] })), codigos: ['CNTB0123456789'], ms: 4 }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  process.env.OCR_URL = `http://127.0.0.1:${fake.address().port}`; ocr.reset();
+  try {
+    const r = await A('POST', '/apps/fichas/ocr/tarjeta', undefined, { form: form() });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(mode, 'tarjeta', 'pide también los códigos de barras');
+    const c = r.body.card;
+    assert.equal(c.cip, 'CNTB0123456789'); assert.equal(c.sns, 'BBBBBBBBQR648597'); assert.equal(c.nss, '39/12345678/58');
+    assert.equal(c.comunidad, 'Cantabria'); assert.equal(c.ok, true);
+    const san = client(); await san.login('sanitaria@test.com', 'sanitaria1234');
+    assert.equal((await san.call('POST', '/apps/fichas/ocr/tarjeta', undefined, { form: form() })).status, 403);
+    assert.equal((await A('POST', '/apps/fichas/ocr/tarjeta', undefined, { form: new FormData() })).status, 400);
+    const au = (await A('GET', '/admin/audit?q=' + encodeURIComponent('tarjeta sanitaria'))).body;
+    const rows = au.rows || au;
+    assert.ok(rows.some((x) => x.action === 'ocr'));
+    assert.ok(!/CNTB|12345678|GARC/.test(JSON.stringify(rows)), 'la auditoría no guarda datos de la tarjeta');
+  } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
+});

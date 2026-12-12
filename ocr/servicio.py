@@ -8,7 +8,7 @@ rapidocr, que los lleva dentro: no descarga nada), OpenCV para preparar la image
 y PDFium (pypdfium2) para sacar el texto de las facturas en PDF.
 
   GET  /salud               -> {"ok": true, "motor": "...", "version": "..."}
-  POST /leer?modo=mrz|texto|factura  (cuerpo: la imagen JPEG/PNG/WebP o un PDF)
+  POST /leer?modo=mrz|texto|factura|tarjeta  (cuerpo: la imagen JPEG/PNG/WebP o un PDF)
        -> {"lineas": [{"t": texto, "c": confianza, "b": [x, y, ancho, alto]}], "qr": ["..."], "fuente": "ocr|pdf",
            "giro": 0, "ancho": W, "alto": H, "ms": 123}
 
@@ -120,6 +120,33 @@ def qrs(img):
     return out
 
 
+def barras(img):
+    """Códigos de barras (las tarjetas sanitarias suelen llevar el CIP en uno, en Code 128) y QR.
+    Con zxing-cpp (Code 128, Code 39, PDF417, DataMatrix, QR…); sin él, el lector de OpenCV (solo EAN/UPC)."""
+    out = []
+    try:
+        import zxingcpp
+    except ImportError:
+        zxingcpp = None
+    gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if zxingcpp is not None:
+        for v in (img, gris):
+            try:
+                out += [r.text for r in zxingcpp.read_barcodes(v) if r.text and r.text not in out]
+            except Exception:  # noqa: BLE001 - una imagen rara no debe tumbar la lectura
+                pass
+            if out:
+                break
+    else:
+        try:
+            ok, textos, _, _ = cv2.barcode.BarcodeDetector().detectAndDecodeWithType(gris)
+            if ok:
+                out += [t for t in textos if t and t not in out]
+        except (AttributeError, cv2.error):
+            pass
+    return out + [t for t in qrs(img) if t not in out]
+
+
 def leer_pdf(datos):
     """Factura en PDF: su texto (si lo tiene) y la primera página como imagen (para el QR o, si es un escaneo, el OCR)."""
     import pypdfium2 as pdfium
@@ -149,6 +176,10 @@ def leer(datos, modo):
             return {'lineas': lineas, 'qr': codigos, 'fuente': 'pdf', 'giro': 0, 'ancho': img.shape[1], 'alto': img.shape[0]}
         datos = cv2.imencode('.png', img)[1].tobytes()  # PDF escaneado: sin texto, se lee como una foto
     base = preparar(datos)
+    if modo == 'tarjeta':
+        r = leer_imagen(base, 'texto')
+        r['codigos'] = barras(base)
+        return r
     if modo == 'factura':
         r = leer_imagen(base, 'texto')
         r['qr'] = qrs(base)
