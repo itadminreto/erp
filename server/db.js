@@ -921,6 +921,11 @@ async function init() {
     await require('./proveedores').ensureGastos();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_proveedores_v1', '1')");
   }
+  // Proveedores siempre (aunque la app de gastos se llame de otra forma) y enlazada con Gastos. Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_proveedores_v2'")).length) {
+    await require('./proveedores').ensureGastos();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_proveedores_v2', '1')");
+  }
   // Vehículos: leer el permiso de circulación y la ficha técnica (y sus campos técnicos). Una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculo_ocr_v1'")).length) {
     await require('./vehiculo').ensureVehiculos();

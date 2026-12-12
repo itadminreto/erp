@@ -153,6 +153,8 @@ async function seed() {
 
     // Clientes (se guardan solos desde Recados)
     await require('./clientes').ensureClientes();
+    // Proveedores (se dan de alta solos al leer facturas en Gastos)
+    await require('./proveedores').ensureGastos();
 
     // los roles genéricos no entran en el Programa de fichas (datos de personas): tiene sus propios roles
     const apps = await all("SELECT id FROM apps WHERE parent_app_id IS NULL AND `key` NOT IN ('fichas', 'preingresos')");

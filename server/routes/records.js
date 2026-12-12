@@ -367,7 +367,7 @@ router.post('/:appKey/ocr/documento', upload.single('imagen'), wrap(async (req, 
 router.post('/:appKey/ocr/factura', upload.single('imagen'), wrap(async (req, res) => {
   if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
   let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
-  if (!cfg || cfg.kind !== 'invoice') throw httpError(400, 'Esta aplicación no está preparada para leer facturas');
+  if (!cfg || !['invoice', 'supplier'].includes(cfg.kind)) throw httpError(400, 'Esta aplicación no está preparada para leer facturas');
   if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto o el PDF de la factura');
   const ocr = require('../ocr');
   if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
@@ -379,6 +379,21 @@ router.post('/:appKey/ocr/factura', upload.single('imagen'), wrap(async (req, re
   await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
     summary: `Lectura de factura con la cámara${inv.qr ? ` (QR ${inv.qr})` : out.source === 'pdf' ? ' (PDF)' : ''}${inv.ok ? '' : ' (con avisos)'}${prov ? ' · proveedor ya existente' : inv.nif ? ' · proveedor nuevo' : ''}` });
   res.json({ found: !!(inv.nif || inv.total !== null || inv.fecha), ms: out.ms, source: out.source, map: cfg.map, invoice: inv, provider: prov });
+}));
+
+// Desde Gastos: al aceptar los datos de una factura, su proveedor se da de alta solo si no existe (por su NIF).
+router.post('/:appKey/ocr/proveedor', wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'invoice') throw httpError(400, 'Esta aplicación no está preparada para leer facturas');
+  const b = req.body || {};
+  const nif = String(b.nif || '').trim();
+  if (!nif || !require('../validators').checkDoc(nif, { allowed: ['cif', 'dni', 'nie'] }).ok) throw httpError(400, 'El NIF/CIF del proveedor no es válido');
+  let centerId = Number(b.center_id) || null;
+  if (centerId && !(await get('SELECT id FROM centers WHERE id = ? AND company_id = ? AND deleted_at IS NULL', centerId, req.companyId))) centerId = null;
+  let r;
+  try { r = await require('../proveedores').createFromInvoice(req, { ...b, nif }, centerId); } catch (e) { throw httpError(e.status || 500, e.message); }
+  res.json(r);
 }));
 
 // Tarjeta sanitaria (autonómica o europea): nº de tarjeta (CIP), código SNS, nº de la Seguridad Social y, si vienen, nombre y fechas.

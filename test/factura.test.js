@@ -62,3 +62,13 @@ test('sin datos de factura', () => {
   const r = parseInvoice({ lines: pdf(['Hola', 'nada que ver']) });
   assert.equal(r.nif, ''); assert.equal(r.total, null); assert.equal(r.ok, false);
 });
+
+test('contacto del proveedor: teléfono y dirección de su cabecera, nunca del cliente', () => {
+  const { parseInvoice } = require('../server/factura');
+  const rows = ['TALLERES HERMANOS GARCÍA, S.L.  FACTURA', 'Polígono Industrial Las Nieves, nave 7 · 28935 Móstoles (Madrid)  CIF: B12345674 Tel. 916 123 456', 'info@talleresgarcia.es',
+    'Fecha: 03/12/2026', 'Cliente: ASOCIACIÓN EJEMPLO', 'NIF: G78350521  C/ Ejemplo 1, 39001 Santander  Tel. 942 000 000', 'TOTAL 100,00 €'];
+  const r = parseInvoice({ lines: rows.map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })) }, ['G78350521']);
+  assert.equal(r.contacto.telefono, '916 123 456');
+  assert.equal(r.contacto.email, 'info@talleresgarcia.es');
+  assert.equal(r.contacto.direccion, 'Polígono Industrial Las Nieves, nave 7, 28935 Móstoles (Madrid)');
+});

@@ -3103,7 +3103,7 @@ test('facturas: preparar Gastos (campos, Proveedores), leer factura y dar de alt
   }
   const st = await A('POST', `/admin/apps/${g.id}/invoice-setup`);
   assert.equal(st.status, 200, JSON.stringify(st.body));
-  assert.equal(st.body.providers_created, true);
+  assert.equal(st.body.providers_created, false, 'Proveedores ya viene instalada');
   assert.deepEqual(st.body.map, { proveedor: 'proveedor', nif: 'nif_proveedor', numero: 'num_factura', fecha: 'fecha', base: 'base_imponible', iva: 'cuota_iva', total: 'importe', concepto: 'concepto', archivo: 'factura' });
   assert.equal((await A('POST', `/admin/apps/${g.id}/invoice-setup`)).body.added.length, 0, 'se puede repetir sin duplicar');
   const apps = (await A('GET', '/admin/apps')).body;
@@ -3145,6 +3145,22 @@ test('facturas: preparar Gastos (campos, Proveedores), leer factura y dar de alt
     const rows = au.rows || au;
     assert.ok(rows.some((x) => x.action === 'ocr' && /proveedor ya existente/.test(x.summary)));
     assert.ok(!JSON.stringify(rows).includes('243'), 'la auditoría no guarda importes');
+    assert.equal(r1.body.invoice.contacto.telefono, '', 'sin teléfono en esta factura');
+    // en Proveedores también se lee la factura (para dar de alta el proveedor desde ella)
+    const pa = (await A('GET', '/admin/apps')).body.find((x) => x.key === 'proveedores');
+    assert.equal(JSON.parse(pa.doc_reader).kind, 'supplier');
+    const rp = await A('POST', '/apps/proveedores/ocr/factura', undefined, { form: form() });
+    assert.equal(rp.status, 200, JSON.stringify(rp.body));
+    assert.ok(rp.body.provider && /García/.test(rp.body.provider.nombre), 'avisa de que ya existe');
+    // alta automática desde Gastos al leer la factura de un proveedor nuevo (y sin duplicar)
+    const nw = await A('POST', '/apps/gastos/ocr/proveedor', { nombre: 'Suministros Álamo, S.A.', nif: 'A58818501', telefono: '916 123 456', direccion: 'Polígono Las Nieves, 28935 Móstoles', center_id: ids.c1 });
+    assert.equal(nw.status, 200, JSON.stringify(nw.body)); assert.equal(nw.body.status, 'created');
+    const again = await A('POST', '/apps/gastos/ocr/proveedor', { nombre: 'Otro nombre', nif: 'a58818501' });
+    assert.equal(again.body.status, 'exists'); assert.equal(again.body.id, nw.body.id);
+    const pr = (await A('GET', `/apps/proveedores/records/${nw.body.id}`)).body;
+    assert.equal(pr.data.dni, 'A58818501'); assert.match(pr.data.direccion, /Móstoles/);
+    assert.equal((await A('POST', '/apps/gastos/ocr/proveedor', { nombre: 'X', nif: 'B12345670' })).status, 400, 'NIF no válido');
+    assert.equal((await A('POST', '/apps/proveedores/ocr/proveedor', { nombre: 'X', nif: 'A58818501' })).status, 400, 'solo desde una app de gastos');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
 

@@ -295,7 +295,7 @@ su formato y los erróneos se listan (no se borran; se pedirá corregirlos cuand
 
 ## Leer documentos con la cámara (DNI, NIE/TIE, pasaporte)
 
-Junto a cada campo **DNI / NIE / pasaporte** aparece **📷 Leer**: se hace una foto de la cara de atrás del DNI o NIE (la de las líneas
+Junto a cada campo **DNI / NIE / pasaporte** (menos en Clientes y Proveedores) aparece **📷 Leer**: se hace una foto de la cara de atrás del DNI o NIE (la de las líneas
 con «<<<») o de la página de la foto del pasaporte, y se proponen **número, nombre, apellidos, fecha de nacimiento, sexo, nacionalidad**
 (y caducidad, si el formulario tiene ese campo). Nada se rellena sin pasar por la **pantalla de revisión**: se marca qué datos usar,
 se pueden corregir (la banda no lleva tildes ni «ñ») y se ve qué hay ahora en la ficha. No se guarda hasta pulsar «Guardar».
@@ -336,9 +336,14 @@ y, al aceptar, se **adjunta la factura** al gasto (foto o PDF, en «Factura»).
 - **Orden de fiabilidad**: 1) el **código QR tributario** (Veri*Factu de la AEAT o TicketBAI): NIF, número, fecha e importe oficiales;
   2) el **texto del PDF** (sin OCR); 3) el **OCR** de la foto (se endereza si está girada o boca abajo). Se comprueba el **control del NIF/CIF**
   y que **base + IVA = total**; si no cuadra (retención, recargo, varios tipos) se avisa. Nuestro propio CIF (el de las empresas) nunca se toma como proveedor.
-- **Proveedores** funciona como **Clientes**: si el NIF no está, al guardar el gasto se pregunta «¿Guardarlo como proveedor?»; si ya está,
-  se reconoce por su NIF (y se propone su categoría habitual). Al escribir el proveedor o su NIF se sugieren los existentes.
-- **Gastos** se prepara sola al actualizar: se crea Proveedores (con los permisos de Gastos) y se añaden **solo los campos que falten**
+- **Proveedor nuevo = alta automática**: si el NIF de la factura no está en **Proveedores**, en la revisión aparece marcado
+  «darlo de alta» y, al pulsar «Rellenar», se crea con su **nombre, NIF, teléfono, email y dirección** (de la cabecera del proveedor,
+  nunca del bloque del cliente). Si ya está, se reconoce por su NIF (y se propone su categoría habitual). Al escribir el proveedor
+  o su NIF se sugieren los existentes. Si se desmarca, al guardar el gasto se pregunta como con los clientes.
+- **Proveedores** es una app propia, enlazada con Gastos, y tiene su propio **📷 Leer factura**: con una factura del proveedor se rellena
+  su ficha (y avisa si ya existe). En **Clientes** no hay lectura de DNI con la cámara.
+- **Gastos** se prepara sola al actualizar (la app de clave «gastos» o, si no, la primera que se llame «Gastos…»): Proveedores existe
+  siempre (con los permisos de Gastos) y se añaden **solo los campos que falten**
   (proveedor, NIF, nº de factura, base, IVA, factura); no se quita ni cambia nada. Para otra app de gastos: **Apps y campos → ⋯ → 🧾 Leer facturas en esta app**.
 - La auditoría apunta «Lectura de factura con la cámara» (si venía del QR o del PDF y si el proveedor ya existía), sin importes ni datos.
 

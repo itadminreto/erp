@@ -2128,7 +2128,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
 
     // ----- leer una factura (foto o PDF) en una app de gastos: proveedor, NIF, número, fecha e importes -----
     function invoiceBanner() {
-      if (!meta.ocr || !editable || !docReader || docReader.kind !== 'invoice') return null;
+      if (!meta.ocr || !editable || !docReader || !['invoice', 'supplier'].includes(docReader.kind)) return null;
+      if (docReader.kind === 'supplier') {
+        return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🧾'),
+          h('div.grow', h('b', '¿Tienes una factura suya?'), h('div.muted.small', 'Hazle una foto o sube el PDF: se rellenan el nombre, el NIF/CIF, el teléfono, el email y la dirección del proveedor.')),
+          h('button.btn.primary', { type: 'button', onclick: () => readInvoice() }, '📷 Leer factura'));
+      }
       return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🧾'),
         h('div.grow', h('b', '¿Tienes la factura?'), h('div.muted.small', 'Hazle una foto o sube el PDF: se rellenan el proveedor, su NIF, el número, la fecha y los importes, y se adjunta la factura.')),
         h('button.btn.primary', { type: 'button', onclick: () => readInvoice() }, '📷 Leer factura'));
@@ -2145,6 +2150,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
       const rows = [];
       const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      const supplier = docReader.kind === 'supplier';
+      const ct = inv.contacto || {};
+      if (supplier) { add('nombre', inv.proveedor); add('nif', inv.nif); add('telefono', ct.telefono); add('email', ct.email); add('direccion', ct.direccion); }
       add('proveedor', prov ? prov.nombre : inv.proveedor);
       add('nif', inv.nif);
       add('numero', inv.numero);
@@ -2155,14 +2163,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (prov && prov.categoria && map.categoria) { const cf = fieldsByKey[map.categoria]; const ok = cf && (cf.type !== 'select' || ((cf.options && cf.options.choices) || []).includes(prov.categoria)); if (ok) add('categoria', prov.categoria); }
       const conc = map.concepto && fieldsByKey[map.concepto];
       if (conc && (inv.numero || inv.proveedor)) add('concepto', `Factura ${inv.numero || ''}${(prov ? prov.nombre : inv.proveedor) ? ` · ${prov ? prov.nombre : inv.proveedor}` : ''}`.replace('Factura  ·', 'Factura ·'));
-      const fileF = map.archivo && fieldsByKey[map.archivo] && inputs[map.archivo] && inputs[map.archivo].addFile ? fieldsByKey[map.archivo] : null;
+      const fileF = !supplier && map.archivo && fieldsByKey[map.archivo] && inputs[map.archivo] && inputs[map.archivo].addFile ? fieldsByKey[map.archivo] : null;
       const editors = [];
-      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la factura'), h('th.nosort', 'Ahora en el gasto'))),
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la factura'), h('th.nosort', supplier ? 'Ahora en la ficha' : 'Ahora en el gasto'))),
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
           const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.replace(/^[A-Z]{2}:/, '').toUpperCase() === r.value.toUpperCase());
           const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
-          const ed = ['text', 'textarea'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+          const ed = ['text', 'textarea', 'phone', 'email'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
             : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
@@ -2171,16 +2179,22 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
       const attachCb = fileF ? h('input', { type: 'checkbox', checked: true, id: 'ocr-attach' }) : null;
-      const provBox = inv.nif ? (prov
-        ? h('div.ocr-prov.known', '🏭 Proveedor ', h('b', prov.nombre || inv.nif), ` (Nº ${prov.number}): ya está en Proveedores.`)
-        : h('div.ocr-prov.new', '🏭 ', h('b', inv.proveedor || inv.nif), ' no está en Proveedores: al guardar el gasto se te preguntará si lo das de alta, como con los clientes.')) : null;
+      // proveedor nuevo: se da de alta solo al rellenar (se puede desmarcar)
+      const newProvCb = !supplier && inv.nif && !prov ? h('input', { type: 'checkbox', checked: true, id: 'ocr-newprov' }) : null;
+      const contactTxt = [ct.telefono, ct.email, ct.direccion].filter(Boolean).join(' · ');
+      const provBox = supplier ? (prov ? h('div.ocr-prov.new', '⚠ Este proveedor ya está dado de alta: ', h('a', { href: `#/app/proveedores/${prov.id}` }, `${prov.nombre || inv.nif} (Nº ${prov.number})`), '.') : null)
+        : inv.nif ? (prov
+          ? h('div.ocr-prov.known', '🏭 Proveedor ', h('b', prov.nombre || inv.nif), ` (Nº ${prov.number}): ya está en Proveedores.`)
+          : h('div.ocr-prov.new', h('label.check', newProvCb, h('span', '🏭 ', h('b', inv.proveedor || inv.nif), ' no está en Proveedores: ', h('b', 'darlo de alta'), ' al rellenar el gasto.')),
+            contactTxt ? h('div.muted.small', 'Con estos datos de la factura: ', contactTxt) : null)) : null;
       const srcTxt = inv.qr ? `Datos del código QR ${inv.qr} de la factura (oficiales).` : res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.';
       const mm = modal({
-        title: '🧾 Factura leída', size: 'lg',
+        title: supplier ? '🧾 Datos del proveedor leídos de su factura' : '🧾 Factura leída', size: 'lg',
         content: h('div.stack.ocr-result',
-          h('div.ocr-checks', inv.ok ? h('div.ocr-ok', `✔ ${inv.qr ? 'NIF, número, fecha e importe vienen del código QR tributario.' : 'NIF válido y base + IVA = total: la lectura es coherente.'}`)
+          h('div.ocr-checks', supplier ? (inv.nif ? h('div.ocr-ok', `✔ NIF/CIF ${inv.nif} válido${inv.qr ? ' (del código QR tributario)' : ''}.`) : h('div.ocr-bad', '⚠ No se ha encontrado el NIF/CIF del proveedor: revisa los datos con la factura delante.'))
+            : inv.ok ? h('div.ocr-ok', `✔ ${inv.qr ? 'NIF, número, fecha e importe vienen del código QR tributario.' : 'NIF válido y base + IVA = total: la lectura es coherente.'}`)
             : h('div.ocr-bad', '⚠ Revisa los datos con la factura delante.'),
-          (inv.warnings || []).map((w) => h('div.warn.small', '• ', w)), h('div.muted.small', 'ℹ ', srcTxt)),
+          (inv.warnings || []).filter((w) => !supplier || /NIF/.test(w)).map((w) => h('div.warn.small', '• ', w)), h('div.muted.small', 'ℹ ', srcTxt)),
           provBox,
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
           fileF ? h('label.check', attachCb, `Adjuntar la factura en «${fileF.label}»`) : null,
@@ -2199,6 +2213,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               n++;
             }
             if (fileF && attachCb.checked) { await inputs[fileF.key].addFile(file, `factura-${(inv.numero || 'sin-numero').replace(/[^\w.-]+/g, '_')}${/pdf/.test(file.type) ? '.pdf' : '.jpg'}`); n++; }
+            if (newProvCb && newProvCb.checked) { // alta automática del proveedor, con lo que se haya corregido en la revisión
+              const edited = (role) => { const e = editors.find((x) => x.r.f.key === map[role]); return e && e.ed.tagName === 'INPUT' ? e.ed.value.trim() : null; };
+              try {
+                const pr = await api(`/apps/${key}/ocr/proveedor`, { method: 'POST', body: { nombre: edited('proveedor') || inv.proveedor, nif: edited('nif') || inv.nif,
+                  telefono: ct.telefono, email: ct.email, direccion: ct.direccion, center_id: centerSelect.value || null } });
+                toast(pr.status === 'created' ? `🏭 ${pr.nombre} dado de alta en Proveedores (Nº ${pr.number})` : `🏭 ${pr.nombre} ya estaba en Proveedores`, 'ok');
+              } catch (e) { toastErr(e); }
+            }
             mm.close();
             if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la factura`, 'ok'); announce(`${n} datos rellenados desde la factura`); }
           } }, '✔ Rellenar los marcados')],
@@ -2751,7 +2773,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
           sync(); check();
           inputs[f.key] = input;
-          const ocrBtn = isDoc && meta.ocr && !dis && meta.app.key !== 'proveedores' && !(docReader && docReader.map && docReader.map.nif === f.key) ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;
+          const ocrBtn = isDoc && meta.ocr && !dis && !['clientes', 'proveedores'].includes(meta.app.key) && !(docReader && docReader.map && docReader.map.nif === f.key) ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;
           const lbl = h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null);
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
             ocrBtn ? h('div.lbl-row', lbl, ocrBtn) : lbl,

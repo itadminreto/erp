@@ -61,6 +61,7 @@ async function ensureProveedoresApp(fromApp) {
 async function setupInvoiceApp(appId) {
   const app = await get('SELECT * FROM apps WHERE id = ?', appId);
   if (!app || app.parent_app_id) throw Object.assign(new Error('Elige una aplicación principal (no un subapartado)'), { status: 400 });
+  if (app.key === 'proveedores') throw Object.assign(new Error('Proveedores ya lee facturas para dar de alta proveedores'), { status: 400 });
   const prov = await ensureProveedoresApp(app);
   let fields = await all('SELECT id, `key`, label, type, sort FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', app.id);
   const map = {}; const added = [];
@@ -97,11 +98,56 @@ async function setupInvoiceApp(appId) {
   return { added, map, providers_created: prov.created };
 }
 
-/** Migración: la app «Gastos» (si existe) queda lista para leer facturas, con Proveedores. Una vez. */
+/** Lo que se lee de una factura en la propia app Proveedores (para darlo de alta desde su factura). */
+const SUPPLIER_READER = { kind: 'supplier', map: { nombre: 'nombre', nif: 'dni', telefono: 'telefono', email: 'email', direccion: 'direccion', categoria: 'categoria' } };
+
+/** La app de gastos: la de clave «gastos» o, si no, la primera que se llame «Gastos…». */
+async function findGastosApp() {
+  return (await get("SELECT * FROM apps WHERE `key` = 'gastos' AND parent_app_id IS NULL"))
+    || get("SELECT * FROM apps WHERE parent_app_id IS NULL AND active = 1 AND LOWER(name) LIKE 'gasto%' ORDER BY id LIMIT 1");
+}
+
+/**
+ * Proveedores siempre existe (con la lectura de facturas para darlos de alta) y, si hay app de gastos, queda enlazada
+ * con ella: al leer una factura en Gastos el proveedor nuevo se da de alta solo. Idempotente.
+ */
 async function ensureGastos() {
-  const g = await get("SELECT id FROM apps WHERE `key` = 'gastos' AND parent_app_id IS NULL");
-  if (!g) return null;
-  return setupInvoiceApp(g.id);
+  const g = await findGastosApp();
+  const from = g || (await get("SELECT * FROM apps WHERE `key` = 'clientes' AND parent_app_id IS NULL"));
+  const prov = await ensureProveedoresApp(from);
+  const pa = await get('SELECT doc_reader FROM apps WHERE id = ?', prov.id);
+  if (!pa.doc_reader) await run('UPDATE apps SET doc_reader = ? WHERE id = ?', JSON.stringify(SUPPLIER_READER), prov.id);
+  if (!g) return { providers_created: prov.created, gastos: null };
+  return { ...(await setupInvoiceApp(g.id)), gastos: g.id };
+}
+
+/**
+ * Alta de un proveedor leído de una factura (desde Gastos). Si ya existe (mismo NIF) no se toca.
+ * Los datos pasan por la misma validación que el formulario. Devuelve { status: 'created'|'exists', id, number }.
+ */
+async function createFromInvoice(req, d, centerId) {
+  const app = await get("SELECT * FROM apps WHERE `key` = 'proveedores' AND active = 1");
+  if (!app) { const e = new Error('No existe la app Proveedores'); e.status = 400; throw e; }
+  const nif = String(d.nif || '').toUpperCase().replace(/[\s-]/g, '');
+  const ex = nif ? await findByNif(req.companyId, nif) : null;
+  if (ex) return { status: 'exists', id: ex.id, number: ex.number, nombre: ex.nombre };
+  const nombre = String(d.nombre || '').trim();
+  if (!nombre) { const e = new Error('Falta el nombre del proveedor'); e.status = 400; throw e; }
+  const { appFields, normalize } = require('./fields');
+  const fields = await appFields(app.id);
+  const data = {};
+  for (const [k, v] of Object.entries({ nombre, dni: nif, telefono: d.telefono, email: d.email, direccion: d.direccion, categoria: d.categoria })) {
+    const f = fields.find((x) => x.key === k);
+    if (!f || v === undefined || v === null || String(v).trim() === '') continue;
+    try { data[k] = normalize(f, String(v).trim(), {}); } catch { /* dato leído no válido: se deja vacío */ }
+  }
+  if (!data.nombre) data.nombre = nombre.slice(0, 200);
+  const { nextNumber } = require('./db');
+  const number = await nextNumber(app.id, req.companyId);
+  const id = Number((await run('INSERT INTO records (app_id, company_id, number, center_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
+    app.id, req.companyId, number, centerId || null, JSON.stringify(data), req.user.id, req.user.id)).lastInsertRowid);
+  await require('./audit').audit(req, { entity: 'record', entityId: id, action: 'create', appId: app.id, companyId: req.companyId, summary: `Alta desde una factura leída en ${req.appDef.name} · Nº ${number}` });
+  return { status: 'created', id, number, nombre: data.nombre };
 }
 
 /** Proveedor por NIF (de la empresa activa). */
@@ -116,4 +162,4 @@ async function findByNif(companyId, nif) {
   return { id: r.id, number: r.number, nombre: d.nombre || '', categoria: d.categoria || '' };
 }
 
-module.exports = { PROVEEDORES, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif };
+module.exports = { PROVEEDORES, SUPPLIER_READER, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif, findGastosApp, createFromInvoice };

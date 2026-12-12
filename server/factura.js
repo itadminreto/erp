@@ -126,6 +126,23 @@ function parseInvoice({ lines = [], qr = [] } = {}, own = []) {
   if (!name) name = top.find((r) => /[a-záéíóúñ]{3}/i.test(r) && !NOISE_RE.test(r) && !/\d{5}/.test(r));
   out.proveedor = name ? name.replace(/\s+/g, ' ').slice(0, 120) : '';
 
+  // Contacto del proveedor (para darlo de alta): solo en los renglones de su cabecera, nunca en el bloque del cliente
+  const near = rows.map((r, i) => ({ r, i })).filter(({ i }) => (provRow >= 0 ? i >= provRow - 4 && i <= provRow + 3 : i < 8)
+    && !(clientBlock >= 0 && i >= clientBlock && i <= clientBlock + 3));
+  const contacto = { telefono: '', email: '', direccion: '' };
+  for (const { r } of near) {
+    if (!contacto.email) { const m = r.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/); if (m) contacto.email = m[0].toLowerCase(); }
+    if (!contacto.telefono) { const m = r.replace(/\b(?:cif|nif)\s*[:.]?\s*[A-Z0-9]{9}\b/gi, '').match(/(?:\+34\s?)?(?<!\d)([6789]\d{2})[\s.]?(\d{3})[\s.]?(\d{3})(?!\d)|(?<!\d)([6789]\d{2})[\s.](\d{2})[\s.](\d{2})[\s.](\d{2})(?!\d)/);
+      if (m) contacto.telefono = m[0].replace(/^\+34\s?/, '').replace(/\D/g, '').replace(/^(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3'); }
+    if (!contacto.direccion) {
+      for (const seg of r.split(/\s{2,}/).map((x) => x.replace(/\b(?:cif|nif|tel[eé]?f?\.?|tlf\.?)\b.*$/i, '').trim())) {
+        if (/(^|\s)(c\/|calle|avda|avenida|av\.|plaza|pza|paseo|ctra|carretera|pol[ií]gono|pg\.|camino|ronda|traves[ií]a|urb\.)|\b\d{5}\b/i.test(seg)
+          && !/@|factura|\d+,\d{2}/i.test(seg) && /[a-z]{3}/i.test(seg)) { contacto.direccion = seg.replace(/\s*·\s*/g, ', ').replace(/[\s,;]+$/, '').slice(0, 150); break; }
+      }
+    }
+  }
+  out.contacto = contacto;
+
   // Número de factura
   let numero = '';
   for (const r of rows) {
