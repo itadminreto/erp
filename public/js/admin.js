@@ -884,6 +884,13 @@ export async function renderSettings(root, initial = '') {
     if (focus) { pane.querySelector('h2').setAttribute('tabindex', '-1'); pane.querySelector('h2').focus({ preventScroll: true }); if (innerWidth < 900) pane.scrollIntoView({ block: 'start' }); }
     const l = links.get(x.id); l && l.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
+  // el punto de «Copias de seguridad» sigue a lo guardado (sin recargar Ajustes)
+  const dots = () => {
+    if (!document.body.contains(nav)) { window.removeEventListener('erp-settings-dots', dots); return; }
+    const d = links.get('copias') && links.get('copias').querySelector('.set-dot');
+    if (d) { const v = on(s.backup_auto !== '0'); d.className = `set-dot ${v}`; d.title = v === 'on' ? 'Activado' : 'Desactivado'; }
+  };
+  window.addEventListener('erp-settings-dots', dots);
   clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.settings', nav, pane));
   show(cur);
 }
@@ -1104,7 +1111,34 @@ const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math
 
 function backupCard(s) {
   const auto = h('input', { type: 'checkbox', checked: s.backup_auto !== '0' });
-  const keep = h('input', { type: 'number', min: 1, max: 365, value: s.backup_keep || 14, style: { width: '90px' } });
+  const keep = h('input', { type: 'number', min: 1, max: 365, value: s.backup_keep || 14, style: { width: '90px' }, 'aria-label': 'Días que se conservan' });
+  // almacén donde se guarda también cada copia (los dados de alta en «Almacén de archivos»)
+  const storeSel = h('select', { 'aria-label': 'Guardar las copias también en', disabled: true }, h('option', { value: '' }, 'Cargando…'));
+  const storeWarn = h('p.small', { style: { color: 'var(--warn)' }, hidden: true }, '⚠ Es el mismo almacén donde están los datos: si se pierde, se pierden las dos cosas. Mejor uno distinto (otro NAS, un S3…).');
+  let stores = [];
+  const syncStoreWarn = () => { const x = stores.find((st) => String(st.id) === storeSel.value); storeWarn.hidden = !(x && x.active); };
+  storeSel.onchange = syncStoreWarn;
+  // los valores se leen al abrir la sección (no los de cuando se entró en Ajustes, que pueden haber cambiado)
+  (async () => {
+    try {
+      const [cur, ha, st] = await Promise.all([api('/admin/settings'), api('/admin/ha'), api('/admin/storage')]);
+      auto.checked = cur.backup_auto !== '0'; keep.value = cur.backup_keep || 14;
+      Object.assign(s, { backup_auto: cur.backup_auto, backup_keep: cur.backup_keep });
+      stores = st.stores || [];
+      clear(storeSel, h('option', { value: '' }, '— Solo en este servidor —'),
+        stores.map((x) => h('option', { value: x.id, selected: x.id === ha.backup_store.store_id }, `${x.name} · ${x.type_label}${x.active ? ' (es el de los datos)' : ''}`)));
+      storeSel.disabled = false; syncStoreWarn();
+    } catch (e) { clear(storeSel, h('option', { value: '' }, 'No se pudieron cargar los almacenes')); }
+  })();
+  async function saveAuto() {
+    try {
+      await api('/admin/settings', { method: 'PUT', body: { backup_auto: auto.checked ? '1' : '0', backup_keep: String(keep.value || 14) } });
+      if (!storeSel.disabled) await api('/admin/ha/backup-store', { method: 'PUT', body: { store_id: storeSel.value ? Number(storeSel.value) : null } });
+      Object.assign(s, { backup_auto: auto.checked ? '1' : '0', backup_keep: String(keep.value || 14) });
+      window.dispatchEvent(new Event('erp-settings-dots'));
+      toast(auto.checked ? `Guardado: copia automática cada día${storeSel.value ? `, también en «${storeSel.selectedOptions[0].textContent.split(' · ')[0]}»` : ''}` : 'Guardado: sin copia automática', 'ok');
+    } catch (e) { toastErr(e); }
+  }
   const listBox = h('div');
   const fileInp = h('input', { type: 'file', accept: '.gz,application/gzip' });
 
@@ -1183,10 +1217,11 @@ function backupCard(s) {
   return h('div.card.card-pad.stack', { style: { maxWidth: '760px', marginTop: '16px' } },
     h('h2', '💾 Copias de seguridad'),
     h('p.muted.small', 'Incluyen todas las empresas, usuarios, roles, aplicaciones, registros, papelera, auditoría y ajustes. Las contraseñas van cifradas: para restaurarlas en otro servidor hace falta la misma APP_SECRET.'),
-    h('div.row', h('label.check', auto, 'Copia automática diaria'), h('span.muted.small', 'Conservar'), keep, h('span.muted.small', 'días'), h('div.spacer'),
-      h('button.btn', { onclick: async () => {
-        try { await api('/admin/settings', { method: 'PUT', body: { backup_auto: auto.checked ? '1' : '0', backup_keep: String(keep.value || 14) } }); toast('Guardado', 'ok'); } catch (e) { toastErr(e); }
-      } }, 'Guardar')),
+    h('div.row', h('label.check', auto, 'Copia automática diaria'), h('span.muted.small', 'Conservar'), keep, h('span.muted.small', 'días')),
+    h('div.field', h('label', 'Guardar las copias también en'), storeSel,
+      h('div.help', 'Uno de los almacenes dados de alta en «Almacén de archivos» (NAS, SFTP, FTP, S3). Más opciones en «Copias fuera del servidor».')),
+    storeWarn,
+    h('div.row', h('button.btn.primary', { onclick: saveAuto }, 'Guardar')),
     h('div.row', h('button.btn.primary', { onclick: async (e) => {
       e.target.disabled = true;
       try { const b = await api('/admin/backups', { method: 'POST' }); toast('Copia creada', 'ok'); await load(); download(`/admin/backups/${encodeURIComponent(b.name)}`, b.name); }
