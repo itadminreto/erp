@@ -438,7 +438,12 @@ export async function renderAppsAdmin(root, onChange) {
     const more = h('details.ap-more', h('summary.btn', { title: 'Más acciones' }, '⋯'), h('div.ap-menu',
       !a.parent_app_id ? h('button', { onclick: () => newApp(a) }, '＋ Añadir subapartado') : null,
       !a.parent_app_id ? h('button', { title: 'Descarga la app con sus subapartados, campos, diseño, listas e informes para llevarla a otra instalación', onclick: () => download(`/admin/apps/${a.id}/structure`, `estructura-${a.key}.json`) }, '⬇ Exportar estructura') : null,
-      a.voice_fields && a.voice_fields !== '[]' ? h('a', { href: '#/voz/' + a.key }, '📞 Probar el asistente por voz') : null));
+      a.voice_fields && a.voice_fields !== '[]' ? h('a', { href: '#/voz/' + a.key }, '📞 Probar el asistente por voz') : null,
+      !a.parent_app_id && a.key !== 'proveedores' ? h('button', { title: 'Añade los campos de factura que falten (proveedor, NIF, número, base, IVA, total, archivo), la enlaza con Proveedores y muestra «📷 Leer factura»',
+        onclick: async () => {
+          if (!(await confirmDlg(`«${a.name}» tendrá el botón «📷 Leer factura» y quedará enlazada con Proveedores (se crean si no existen). Se añaden solo los campos que falten; no se quita ni cambia nada.`, { title: '🧾 Leer facturas en esta app', ok: 'Preparar' }))) return;
+          try { const r = await api(`/admin/apps/${a.id}/invoice-setup`, { method: 'POST' }); toast(`Lista para leer facturas${r.added.length ? ` · campos nuevos: ${r.added.join(', ')}` : ''}${r.providers_created ? ' · creada la app Proveedores' : ''}`, 'ok'); reload(); } catch (e) { toastErr(e); }
+        } }, a.doc_reader ? '🧾 Revisar la lectura de facturas' : '🧾 Leer facturas en esta app') : null));
     more.addEventListener('toggle', () => { if (more.open) setTimeout(() => document.addEventListener('click', (e) => { if (!more.contains(e.target)) more.open = false; }, { once: true }), 0); });
     const activeN = a.fields.filter((f) => f.active).length;
     const fieldsPanel = h('div.card.card-pad.stack.ap-card',

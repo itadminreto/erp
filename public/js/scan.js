@@ -6,6 +6,7 @@ import { h, clear, modal, toast } from './core.js';
 const SHAPES = {
   card: { label: 'Tarjeta (DNI, NIE/TIE)', ratio: 85.6 / 54, hint: 'Encaja la cara de atrás (la de las líneas con «<<<») dentro del marco' },
   passport: { label: 'Pasaporte', ratio: 125 / 88, hint: 'Encaja la página de la foto dentro del marco, con las dos líneas de abajo bien visibles' },
+  invoice: { label: 'Factura', ratio: 210 / 297, hint: 'Encaja la factura entera, de frente y con luz (el código QR, si lo tiene, ayuda)', plain: true },
 };
 
 /** Reduce y pasa a JPEG (máx. 2000 px): menos que subir, y el lector no necesita más. */
@@ -19,8 +20,12 @@ async function toJpeg(source, crop = null) {
   const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
   return new File([blob], 'documento.jpg', { type: 'image/jpeg' });
 }
-async function fileToJpeg(file) {
-  if (!/^image\//.test(file.type)) throw new Error('Elige una foto (JPG, PNG…)');
+async function fileToJpeg(file, pdf = false) {
+  if (pdf && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name))) {
+    if (file.size > 20 * 1024 * 1024) throw new Error('El PDF supera 20 MB');
+    return new File([file], file.name || 'factura.pdf', { type: 'application/pdf' }); // el PDF tal cual (se lee su texto)
+  }
+  if (!/^image\//.test(file.type)) throw new Error(pdf ? 'Elige una foto o un PDF' : 'Elige una foto (JPG, PNG…)');
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('No se puede abrir esa imagen')); i.src = url; });
@@ -39,27 +44,31 @@ export function captureDocument(opts = {}) {
     let shape = opts.shape || 'card';
     let stream = null, done = false;
     const finish = (f) => { if (done) return; done = true; resolve(f); m.close(); };
-    const fileIn = (capture) => h('input', { type: 'file', accept: 'image/*', ...(capture ? { capture: 'environment' } : {}), hidden: true,
-      onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { finish(await fileToJpeg(f)); } catch (err) { toast(err.message, 'error'); } } });
+    const fileIn = (capture) => h('input', { type: 'file', accept: capture || !opts.pdf ? 'image/*' : 'image/*,application/pdf,.pdf', ...(capture ? { capture: 'environment' } : {}), hidden: true,
+      onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { finish(await fileToJpeg(f, !!opts.pdf)); } catch (err) { toast(err.message, 'error'); } } });
     const camIn = fileIn(true), picIn = fileIn(false);
-    const privacy = h('p.muted.small.scan-privacy', '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor. Antes de rellenar nada verás lo leído.');
+    const isInv = shape === 'invoice';
+    const privacy = h('p.muted.small.scan-privacy', isInv ? '🔒 Se lee en este servidor. Antes de rellenar nada verás lo leído; la factura solo se guarda si la adjuntas al gasto.'
+      : '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor. Antes de rellenar nada verás lo leído.');
 
     const video = h('video.scan-video', { autoplay: true, playsinline: true, muted: true });
     const frame = h('div.scan-frame');
     const hint = h('div.scan-hint');
     const stage = h('div.scan-stage', h('div.scan-view', video, h('div.scan-mask', frame), hint));
-    const seg = h('div.seg.scan-shape', { role: 'radiogroup', 'aria-label': 'Tipo de documento' }, Object.entries(SHAPES).map(([k, s]) =>
+    const seg = isInv ? null : h('div.seg.scan-shape', { role: 'radiogroup', 'aria-label': 'Tipo de documento' }, Object.entries(SHAPES).map(([k, s]) =>
       h('button', { type: 'button', role: 'radio', 'aria-checked': String(k === shape), class: k === shape ? 'on' : '', onclick: (e) => {
         shape = k; seg.querySelectorAll('button').forEach((b) => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }); layout();
       } }, s.label)));
     function layout() {
       const s = SHAPES[shape];
       frame.style.aspectRatio = String(s.ratio);
+      frame.classList.toggle('plain', !!s.plain);
       hint.textContent = s.hint;
     }
     const body = h('div.scan');
     const snap = h('button.btn.primary', { type: 'button', disabled: true, onclick: async () => {
       if (!video.videoWidth) return;
+      if (SHAPES[shape].plain) { finish(await toJpeg(video)); return; } // factura: la imagen entera (el marco solo orienta)
       // el marco, de pantalla a píxeles del vídeo (con un poco de margen por si el documento asoma)
       const vr = video.getBoundingClientRect(), fr = frame.getBoundingClientRect();
       const k = video.videoWidth / vr.width; const pad = 0.06;
@@ -71,10 +80,11 @@ export function captureDocument(opts = {}) {
     function fallback(reason) {
       clear(body,
         h('div.scan-pick',
-          h('div.scan-pick-icon', '🪪'),
-          h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
-          h('p.muted.small', 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
-          h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, '🖼 Elegir imagen')),
+          h('div.scan-pick-icon', isInv ? '🧾' : '🪪'),
+          isInv ? h('p', 'Haz una foto de la ', h('b', 'factura entera'), ' o sube el ', h('b', 'PDF'), ' que te ha enviado el proveedor.')
+            : h('p', 'Haz una foto de la ', h('b', 'cara de atrás del DNI o NIE'), ' (la de las líneas con «<<<») o de la ', h('b', 'página de la foto del pasaporte'), '.'),
+          h('p.muted.small', isInv ? 'De frente, con luz y sin sombras. Con PDF es más fiable que con foto.' : 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
+          h('div.row.scan-pick-btns', h('button.btn.primary', { type: 'button', onclick: () => camIn.click() }, '📷 Hacer foto'), h('button.btn', { type: 'button', onclick: () => picIn.click() }, isInv ? '📄 Elegir foto o PDF' : '🖼 Elegir imagen')),
           reason ? h('p.muted.small', reason) : null),
         privacy, camIn, picIn);
       snap.hidden = true;
@@ -90,7 +100,7 @@ export function captureDocument(opts = {}) {
       fallback(location.protocol === 'http:' ? 'Con la conexión segura (HTTPS) se verá aquí la cámara en directo.' : '');
       return;
     }
-    clear(body, seg, stage, h('div.row.scan-alt', privacy, h('button.btn.sm.ghost', { type: 'button', onclick: () => picIn.click() }, '🖼 Subir una foto')), picIn);
+    clear(body, seg, stage, h('div.row.scan-alt', privacy, h('button.btn.sm.ghost', { type: 'button', onclick: () => picIn.click() }, isInv ? '📄 Subir foto o PDF' : '🖼 Subir una foto')), picIn);
     layout();
     navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
       .then((s) => { if (done) { s.getTracks().forEach((t) => t.stop()); return; } stream = s; video.srcObject = s; video.onloadedmetadata = () => { snap.disabled = false; }; })

@@ -1341,6 +1341,8 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .scan-mask { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .scan-frame { width: 82%; max-height: 82%; border: 3px solid #fff; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); position: relative; }
 .scan-frame::after { content: ''; position: absolute; left: 6%; right: 6%; bottom: 9%; height: 26%; border: 2px dashed rgba(255,255,255,.75); border-radius: 6px; }
+.scan-frame.plain::after { display: none; }
+.scan-frame.plain { max-height: 94%; }
 .scan-hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #fff; font-size: 14px; line-height: 1.3; padding: 0 16px; text-shadow: 0 1px 3px #000; }
 .scan-alt { justify-content: space-between; align-items: center; gap: 12px; }
 .scan-privacy { margin: 0; }
@@ -1367,3 +1369,12 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
   table.data.ocr-review td:nth-child(2) { font-size: .78rem; font-weight: 600; color: var(--muted); }
   table.data.ocr-review td:nth-child(4) { font-size: .8rem; }
 }
+
+.ocr-banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 12px; border: 1px dashed var(--primary); border-radius: var(--radius); background: var(--primary-2); }
+.ocr-banner-ico { font-size: 26px; line-height: 1; }
+.ocr-banner .grow { flex: 1; min-width: 0; }
+.ocr-prov { padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.ocr-prov.new { background: var(--warn-bg); border-color: transparent; }
+.ocr-prov.known { background: var(--ok-bg); border-color: transparent; }
+.ocr-review .ocr-edit.num { text-align: right; max-width: 140px; }
+@media (max-width: 640px) { .ocr-banner { flex-wrap: wrap; } .ocr-banner .btn { width: 100%; } }

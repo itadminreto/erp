@@ -1745,6 +1745,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     const isNew = !rec;
     const editable = isNew ? P.create : rec.can.edit;
+    // lectura de documentos de la app (p. ej. facturas en Gastos): qué campo recibe cada dato
+    let docReader = null; try { docReader = meta.app.doc_reader ? JSON.parse(meta.app.doc_reader) : null; } catch { docReader = null; }
     const inputs = {}; const dirtyPw = new Set();
     const hiddenVals = {}; // campos que no se ven en el formulario (p. ej. la ficha del cliente elegido)
     let pickedClient = null; // cliente elegido en las sugerencias (para saber qué ficha cambiar si se cambian sus datos)
@@ -1956,13 +1958,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     function attachClientSuggest(root) {
       let cfg = null; try { cfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { cfg = null; }
       if (!cfg || !cfg.app || !cfg.map) return;
+      const noun = cfg.noun || 'cliente'; const Noun = noun[0].toUpperCase() + noun.slice(1);
       const triggers = [cfg.map.nombre, cfg.map.telefono, cfg.map.dni].filter((k) => k && fieldsByKey[k]);
       let filledAt = 0; // al rellenar con un cliente no se vuelve a buscar
       for (const k of triggers) {
         const fieldEl = root.querySelector(`.field[data-key="${k}"]`);
         const inp = fieldEl && fieldEl.querySelector('input');
         if (!inp) continue;
-        const list = h('div.sugg', { role: 'listbox', hidden: true, 'aria-label': 'Clientes que coinciden' });
+        const list = h('div.sugg', { role: 'listbox', hidden: true, 'aria-label': `${Noun}es que coinciden` });
         fieldEl.style.position = 'relative'; fieldEl.append(list);
         let items = []; let active = -1;
         const close = () => { list.hidden = true; active = -1; inp.removeAttribute('aria-activedescendant'); };
@@ -1975,8 +1978,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           }
           pickedClient = c.id;
           if (cfg.link) { if (inputs[cfg.link]) inputs[cfg.link].value = c.id; else hiddenVals[cfg.link] = c.id; }
-          toast(`Cliente: ${c.data.nombre || 'Nº ' + c.number}`, 'ok');
-          announce(`Datos de ${c.data.nombre || 'el cliente'} rellenados`);
+          toast(`${Noun}: ${c.data.nombre || 'Nº ' + c.number}`, 'ok');
+          announce(`Datos de ${c.data.nombre || 'el ' + noun} rellenados`);
         };
         const draw = () => {
           clear(list, items.map((c, i) => h('div.sugg-item', { role: 'option', id: `sg-${k}-${i}`, class: i === active ? 'on' : '', 'aria-selected': String(i === active),
@@ -2118,6 +2121,85 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const many = groups.filter(hasFields).length > 1;
       formBody = groups.map((g, i) => (hasFields(g) ? h('section.form-card',
         g.title || many ? h('h3.form-card-title', g.title || 'Datos generales') : null, grids[i], childBox(g)) : g.child ? h('section.form-card', g.title ? h('h3.form-card-title', g.title) : null, childBox(g)) : null));
+    }
+
+    // ----- leer una factura (foto o PDF) en una app de gastos: proveedor, NIF, número, fecha e importes -----
+    function invoiceBanner() {
+      if (!meta.ocr || !editable || !docReader || docReader.kind !== 'invoice') return null;
+      return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🧾'),
+        h('div.grow', h('b', '¿Tienes la factura?'), h('div.muted.small', 'Hazle una foto o sube el PDF: se rellenan el proveedor, su NIF, el número, la fecha y los importes, y se adjunta la factura.')),
+        h('button.btn.primary', { type: 'button', onclick: () => readInvoice() }, '📷 Leer factura'));
+    }
+    async function readInvoice() {
+      const file = await captureDocument({ title: '🧾 Leer factura', shape: 'invoice', pdf: true });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/factura`, { method: 'POST', form: fd, busy: 'Leyendo la factura…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast('No se han encontrado datos de factura en la imagen. Prueba con más luz, de frente y que se vea entera.', 'error'); return; }
+      const inv = res.invoice; const map = res.map || {}; const prov = res.provider;
+      const money = (n) => (n === null || n === undefined ? '' : Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+      const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const rows = [];
+      const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      add('proveedor', prov ? prov.nombre : inv.proveedor);
+      add('nif', inv.nif);
+      add('numero', inv.numero);
+      add('fecha', inv.fecha, fmtD(inv.fecha));
+      add('base', inv.base, inv.base !== null ? money(inv.base) + ' €' : '');
+      add('iva', inv.iva, inv.iva !== null ? `${money(inv.iva)} €${inv.tipo_iva !== null ? ` (${String(inv.tipo_iva).replace('.', ',')} %)` : ''}` : '');
+      add('total', inv.total, inv.total !== null ? money(inv.total) + ' €' : '');
+      if (prov && prov.categoria && map.categoria) { const cf = fieldsByKey[map.categoria]; const ok = cf && (cf.type !== 'select' || ((cf.options && cf.options.choices) || []).includes(prov.categoria)); if (ok) add('categoria', prov.categoria); }
+      const conc = map.concepto && fieldsByKey[map.concepto];
+      if (conc && (inv.numero || inv.proveedor)) add('concepto', `Factura ${inv.numero || ''}${(prov ? prov.nombre : inv.proveedor) ? ` · ${prov ? prov.nombre : inv.proveedor}` : ''}`.replace('Factura  ·', 'Factura ·'));
+      const fileF = map.archivo && fieldsByKey[map.archivo] && inputs[map.archivo] && inputs[map.archivo].addFile ? fieldsByKey[map.archivo] : null;
+      const editors = [];
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la factura'), h('th.nosort', 'Ahora en el gasto'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.replace(/^[A-Z]{2}:/, '').toUpperCase() === r.value.toUpperCase());
+          const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text', 'textarea'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+              : h('span', r.shown);
+          editors.push({ cb, ed, r });
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? money(cur) : cur.replace(/^[A-Z]{2}:/, '');
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const attachCb = fileF ? h('input', { type: 'checkbox', checked: true, id: 'ocr-attach' }) : null;
+      const provBox = inv.nif ? (prov
+        ? h('div.ocr-prov.known', '🏭 Proveedor ', h('b', prov.nombre || inv.nif), ` (Nº ${prov.number}): ya está en Proveedores.`)
+        : h('div.ocr-prov.new', '🏭 ', h('b', inv.proveedor || inv.nif), ' no está en Proveedores: al guardar el gasto se te preguntará si lo das de alta, como con los clientes.')) : null;
+      const srcTxt = inv.qr ? `Datos del código QR ${inv.qr} de la factura (oficiales).` : res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.';
+      const mm = modal({
+        title: '🧾 Factura leída', size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', inv.ok ? h('div.ocr-ok', `✔ ${inv.qr ? 'NIF, número, fecha e importe vienen del código QR tributario.' : 'NIF válido y base + IVA = total: la lectura es coherente.'}`)
+            : h('div.ocr-bad', '⚠ Revisa los datos con la factura delante.'),
+          (inv.warnings || []).map((w) => h('div.warn.small', '• ', w)), h('div.muted.small', 'ℹ ', srcTxt)),
+          provBox,
+          rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
+          fileF ? h('label.check', attachCb, `Adjuntar la factura en «${fileF.label}»`) : null,
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: async () => {
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              const inp = inputs[r.f.key]; if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            if (fileF && attachCb.checked) { await inputs[fileF.key].addFile(file, `factura-${(inv.numero || 'sin-numero').replace(/[^\w.-]+/g, '_')}${/pdf/.test(file.type) ? '.pdf' : '.jpg'}`); n++; }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la factura`, 'ok'); announce(`${n} datos rellenados desde la factura`); }
+          } }, '✔ Rellenar los marcados')],
+      });
     }
 
     // ----- leer un DNI / NIE / pasaporte con la cámara y proponer los datos (se revisan antes de rellenar) -----
@@ -2354,7 +2436,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'file': {
           // documentos: guardados { id, name, mime, size } o nuevos { data, name } (se suben al guardar)
           let list = Array.isArray(v) ? v.map((x) => ({ ...x })) : [];
-          input = { tagName: 'FILES', changed: false, get value() { return list.map((x) => (x.id ? { id: x.id } : { data: x.data, name: x.name })); } };
+          input = { tagName: 'FILES', changed: false, get value() { return list.map((x) => (x.id ? { id: x.id } : { data: x.data, name: x.name })); },
+            async addFile(file, name) { // p. ej. la factura leída con la cámara
+              const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ko(fr.error); fr.readAsDataURL(file); });
+              list.push({ data, name: name || file.name, size: file.size, mime: file.type }); input.changed = true; draw();
+            } };
           const box = h('div.file-list');
           const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
           const icon = (x) => (/pdf/.test(x.mime || x.name) ? '📕' : /image/.test(x.mime || '') ? '🖼' : /sheet|excel|xls|ods|csv/.test(x.mime || x.name) ? '📗' : /word|doc|odt/.test(x.mime || x.name) ? '📘' : '📄');
@@ -2478,7 +2564,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
           sync(); check();
           inputs[f.key] = input;
-          const ocrBtn = isDoc && meta.ocr && !dis ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;
+          const ocrBtn = isDoc && meta.ocr && !dis && meta.app.key !== 'proveedores' && !(docReader && docReader.map && docReader.map.nif === f.key) ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;
           const lbl = h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null);
           return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
             ocrBtn ? h('div.lbl-row', lbl, ocrBtn) : lbl,
@@ -2700,6 +2786,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       seenBox,
       rec && rec.deleted_at ? h('div.deleted-banner', `🗑️ Registro en la papelera desde ${fmtDateTime(rec.deleted_at)}${rec.deleted_by_name ? ' por ' + rec.deleted_by_name : ''}.`) : null,
       dossierBox,
+      invoiceBanner(),
       h('div.form-top',
         isChild ? parentBox : meta.centers.length ? h('div.field', h('label', meta.app.center_kind === 'coste' ? 'Centro de coste' : 'Centro de trabajo / coste'), centerSelect) : null,
         transferBox,
@@ -2821,6 +2908,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           }
           let clientCfg = null; try { clientCfg = meta.app.client_sync ? JSON.parse(meta.app.client_sync) : null; } catch { clientCfg = null; }
           // al modificar, solo se mira el cliente si ha cambiado alguno de sus datos principales (nombre, teléfono, DNI)
+          const cN = (clientCfg && clientCfg.noun) || 'cliente'; const cI = (clientCfg && clientCfg.icon) || '👤'; const cNs = cN + 'es';
           const primaryKeys = clientCfg && clientCfg.map ? ['nombre', 'telefono', 'dni'].map((k) => clientCfg.map[k]).filter(Boolean) : [];
           const primaryTouched = !isNew && body.data && primaryKeys.some((k) => k in body.data && String(body.data[k] ?? '') !== String(rec.data[k] ?? ''));
           if (clientCfg && body.data && (isNew || primaryTouched || pickedClient)) {
@@ -2828,20 +2916,20 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (mt.applies && mt.exists && (mt.changes || []).length) {
               // ya es cliente, pero ha cambiado su nombre, teléfono o DNI: ¿se cambia también en su ficha?
               const ok = await confirmDlg(h('div.stack', { style: { gap: '8px' } },
-                h('p', `En la ficha del cliente «${mt.name}» (Nº ${mt.number}) estos datos son distintos:`),
+                h('p', `En la ficha del ${cN} «${mt.name}» (Nº ${mt.number}) estos datos son distintos:`),
                 h('ul.client-chg', mt.changes.map((c) => h('li', h('strong', c.label + ': '), h('s.muted', c.from || '(vacío)'), ' → ', h('strong', c.to)))),
-                (mt.conflicts || []).length ? h('p.muted.small', mt.conflicts.map((c) => `${c.label} ${c.to} ya es de otro cliente («${c.name}», Nº ${c.number}): ese no se cambia.`).join(' ')) : null,
+                (mt.conflicts || []).length ? h('p.muted.small', mt.conflicts.map((c) => `${c.label} ${c.to} ya es de otro ${cN} («${c.name}», Nº ${c.number}): ese no se cambia.`).join(' ')) : null,
                 h('p', '¿Cambiarlos también en su ficha? Si dices que no, solo se guardan en este trabajo.')),
-              { title: '👤 ¿Cambiar los datos del cliente?', ok: 'Sí, cambiar en su ficha', cancel: 'No, solo en este trabajo' });
+              { title: `${cI} ¿Cambiar los datos del ${cN}?`, ok: 'Sí, cambiar en su ficha', cancel: `No, solo en este ${cN === 'cliente' ? 'trabajo' : 'registro'}` });
               if (ok) body.update_client = mt.id;
             } else if (mt.applies && mt.exists && isNew) {
-              toast(`👤 «${mt.name}» ya es cliente (mismo ${mt.by}${mt.number ? `, Nº ${mt.number}` : ''}): no hace falta guardarlo`, 'ok');
-              if ((mt.conflicts || []).length) toast(mt.conflicts.map((c) => `${c.label} ${c.to} es de otro cliente («${c.name}», Nº ${c.number})`).join(' · '), 'error');
+              toast(`${cI} «${mt.name}» ya es ${cN} (mismo ${mt.by}${mt.number ? `, Nº ${mt.number}` : ''}): no hace falta guardarlo`, 'ok');
+              if ((mt.conflicts || []).length) toast(mt.conflicts.map((c) => `${c.label} ${c.to} es de otro ${cN} («${c.name}», Nº ${c.number})`).join(' · '), 'error');
             }
             if (isNew && mt.applies && !mt.exists && !mt.linked) {
               // trabajo nuevo: si el cliente no existe, se pregunta si se guarda como cliente
-              body.save_client = await confirmDlg(`«${mt.name}» no está entre los clientes. ¿Guardarlo como cliente? Así, la próxima vez, al escribir su nombre, teléfono o DNI se rellenarán todos sus datos.`,
-                { title: '👤 ¿Guardar como cliente?', ok: 'Sí, guardar como cliente', cancel: 'No' });
+              body.save_client = await confirmDlg(`«${mt.name}» no está entre los ${cNs}. ¿Guardarlo como ${cN}? Así, la próxima vez, al escribir su nombre${cN === 'cliente' ? ', teléfono o DNI' : ' o NIF'} se rellenarán todos sus datos.`,
+                { title: `${cI} ¿Guardar como ${cN}?`, ok: `Sí, guardar como ${cN}`, cancel: 'No' });
             }
           }
           // control de conflictos: cuándo se modificó lo que se abrió y qué valor tenían los campos que se cambian
@@ -2866,8 +2954,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               res = await send(resolvedBody(body, err.data.conflict, keepMine));
             } else throw err;
           }
-          if (res && res.client && res.client.status !== 'same') setTimeout(() => toast(res.client.status === 'created' ? '👤 Guardado como cliente'
-            : res.client.status === 'updated' ? `👤 Ficha del cliente actualizada (${res.client.fields.join(', ')})` : `👤 Ya era cliente (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
+          if (res && res.client && res.client.status !== 'same') setTimeout(() => toast(res.client.status === 'created' ? `${cI} Guardado como ${cN}`
+            : res.client.status === 'updated' ? `${cI} Ficha del ${cN} actualizada (${res.client.fields.join(', ')})` : `${cI} Ya era ${cN} (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
           for (const n of (res && res.notified) || []) {
             setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`

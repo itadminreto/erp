@@ -363,6 +363,24 @@ router.post('/:appKey/ocr/documento', upload.single('imagen'), wrap(async (req, 
   res.json({ found: true, ms: out.ms, doc: Object.fromEntries(keep.filter((k) => m[k] !== undefined).map((k) => [k, m[k]])) });
 }));
 
+// Factura (foto o PDF) en una app de gastos: datos propuestos y su proveedor (si ya existe, por su NIF).
+router.post('/:appKey/ocr/factura', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'invoice') throw httpError(400, 'Esta aplicación no está preparada para leer facturas');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto o el PDF de la factura');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readInvoice(req.file.buffer); } finally { req.file.buffer = null; }
+  const own = (await all('SELECT cif FROM companies WHERE cif IS NOT NULL')).map((c) => c.cif);
+  const inv = require('../factura').parseInvoice({ lines: out.lines, qr: out.qr }, own);
+  const prov = inv.nif ? await require('../proveedores').findByNif(req.companyId, inv.nif) : null;
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id,
+    summary: `Lectura de factura con la cámara${inv.qr ? ` (QR ${inv.qr})` : out.source === 'pdf' ? ' (PDF)' : ''}${inv.ok ? '' : ' (con avisos)'}${prov ? ' · proveedor ya existente' : inv.nif ? ' · proveedor nuevo' : ''}` });
+  res.json({ found: !!(inv.nif || inv.total !== null || inv.fecha), ms: out.ms, source: out.source, map: cfg.map, invoice: inv, provider: prov });
+}));
+
 router.use((req, res, next) => { if (req.method !== 'GET') bumpData(); next(); });
 router.get('/', wrap(async (req, res) => {
   if (!req.companyId) return res.json([]);

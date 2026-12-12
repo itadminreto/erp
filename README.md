@@ -308,10 +308,25 @@ se pueden corregir (la banda no lleva tildes ni «ñ») y se ve qué hay ahora e
   La foto **no se guarda** (ni en el almacén ni en registros): solo pasa por memoria. En la auditoría queda «Lectura de documento
   (cámara)», el tipo (DNI, NIE/TIE, pasaporte) y si hubo avisos, **nunca los datos leídos**. Solo se devuelven los datos que el formulario puede usar.
 - **Permiso por rol**: «Leer documentos (cámara)» en Roles (se concede al crearlo a los roles que pueden crear o editar en cada app).
-- **Instalación**: `instalar.sh` y `actualizar.sh` lo instalan solos (Python, OpenCV y los modelos PP-OCR de PaddleOCR en formato ONNX,
-  que vienen dentro del paquete de PyPI `rapidocr_onnxruntime`; ~360 MB en `/opt/erp-ocr`). A mano: `sudo bash deploy/ocr-instalar.sh`;
+- **Instalación**: `instalar.sh` y `actualizar.sh` lo instalan solos (Python, OpenCV, PDFium y los modelos PP-OCRv6 de PaddleOCR en formato ONNX,
+  que vienen dentro del paquete de PyPI `rapidocr`; ~400 MB en `/opt/erp-ocr`). A mano: `sudo bash deploy/ocr-instalar.sh`;
   quitarlo: `sudo bash deploy/ocr-instalar.sh --quitar`; no instalarlo nunca: `OCR=0` en `/etc/erp/erp.env`. Si no está, el botón no aparece.
   Su estado se ve en el panel del sistema.
+
+## Facturas con la cámara y Proveedores
+
+En **Gastos** aparece arriba **🧾 ¿Tienes la factura? → 📷 Leer factura**: se hace una foto de la factura o se sube el **PDF** del proveedor.
+Se proponen **proveedor, NIF/CIF, nº de factura, fecha, base imponible, IVA, total** (y el concepto), se ven en la pantalla de revisión
+y, al aceptar, se **adjunta la factura** al gasto (foto o PDF, en «Factura»).
+
+- **Orden de fiabilidad**: 1) el **código QR tributario** (Veri*Factu de la AEAT o TicketBAI): NIF, número, fecha e importe oficiales;
+  2) el **texto del PDF** (sin OCR); 3) el **OCR** de la foto (se endereza si está girada o boca abajo). Se comprueba el **control del NIF/CIF**
+  y que **base + IVA = total**; si no cuadra (retención, recargo, varios tipos) se avisa. Nuestro propio CIF (el de las empresas) nunca se toma como proveedor.
+- **Proveedores** funciona como **Clientes**: si el NIF no está, al guardar el gasto se pregunta «¿Guardarlo como proveedor?»; si ya está,
+  se reconoce por su NIF (y se propone su categoría habitual). Al escribir el proveedor o su NIF se sugieren los existentes.
+- **Gastos** se prepara sola al actualizar: se crea Proveedores (con los permisos de Gastos) y se añaden **solo los campos que falten**
+  (proveedor, NIF, nº de factura, base, IVA, factura); no se quita ni cambia nada. Para otra app de gastos: **Apps y campos → ⋯ → 🧾 Leer facturas en esta app**.
+- La auditoría apunta «Lectura de factura con la cámara» (si venía del QR o del PDF y si el proveedor ya existía), sin importes ni datos.
 
 ## Clientes
 
@@ -516,7 +531,8 @@ server/
   dump.js         copias y traslados por flujo
   migrate.js      llevar la aplicación a otro servidor
   ocr.js, mrz.js  lector de documentos (cliente del servicio local) y banda MRZ con sus controles
-ocr/servicio.py   servicio local de lectura (OpenCV + PP-OCR en ONNX), solo en 127.0.0.1
+  factura.js      datos de una factura (QR Veri*Factu/TicketBAI, NIF, importes); proveedores.js: app Proveedores
+ocr/servicio.py   servicio local de lectura (OpenCV + PP-OCRv6 en ONNX + PDFium), solo en 127.0.0.1
 deploy/
   instalar.sh, actualizar.sh   instalación y actualización en Ubuntu
   mariadb-ajustes.sh           MariaDB según la RAM y el disco
@@ -529,6 +545,6 @@ deploy/
 scripts/restaurar.js           restaura una copia de la aplicación desde la consola
 public/           frontend (HTML + JS sin compilación)
 test/api.test.js  pruebas de integración (contra MariaDB)
-test/mrz.test.js  lectura de la banda MRZ (sin base de datos)
+test/mrz.test.js, test/factura.test.js  banda MRZ y facturas (sin base de datos)
 docker-compose.yml  MariaDB + aplicación
 ```

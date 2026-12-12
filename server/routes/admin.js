@@ -1048,6 +1048,16 @@ router.post('/apps/:id/fields', wrap(async (req, res) => {
   await audit(req, { entity: 'fields', entityId: id, appId: app.id, action: 'create', summary: `Nuevo campo "${d.label}" (${d.type}) en ${app.name}` });
   res.status(201).json({ id, key });
 }));
+// Preparar una app para leer facturas con la cámara (campos que falten, enlace con Proveedores)
+router.post('/apps/:id/invoice-setup', wrap(async (req, res) => {
+  const app = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  let r;
+  try { r = await require('../proveedores').setupInvoiceApp(app.id); } catch (e) { throw httpError(e.status || 500, e.message); }
+  await audit(req, { entity: 'apps', entityId: app.id, appId: app.id, action: 'update',
+    summary: `${app.name}: preparada para leer facturas${r.added.length ? ` (campos nuevos: ${r.added.join(', ')})` : ''}${r.providers_created ? '; creada la app Proveedores' : ''}` });
+  res.json(r);
+}));
 router.put('/fields/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM fields WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'Campo no encontrado');

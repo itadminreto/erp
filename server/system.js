@@ -133,8 +133,8 @@ async function health({ server, disk: dk, database: db, backups }) {
   const auditRows = Number(db.counts.audit || 0);
   if (auditRows > 2e6 && !Number(S.audit_keep_months)) add('info', `La auditoría tiene ${auditRows.toLocaleString('es-ES')} registros`, 'Puedes archivar los antiguos (Ajustes → Auditoría: guardar N meses).');
   // lector de documentos con la cámara (opcional)
-  if (await require('./ocr').availableNow()) add('ok', 'Lector de documentos (cámara) en marcha', 'DNI, NIE y pasaportes se leen en este servidor; las fotos no se guardan.');
-  else add('info', 'Lector de documentos (cámara) no instalado', 'Opcional. Para leer DNI, NIE y pasaportes con la cámara: «sudo bash deploy/ocr-instalar.sh».');
+  if (await require('./ocr').availableNow()) add('ok', 'Lector de documentos (cámara) en marcha', 'DNI, NIE, pasaportes y facturas se leen en este servidor; las fotos de documentos de identidad no se guardan.');
+  else add('info', 'Lector de documentos (cámara) no instalado', 'Opcional. Para leer DNI, NIE, pasaportes y facturas con la cámara: «sudo bash deploy/ocr-instalar.sh».');
   const live = require('./live').stats();
   add('info', `${live.users} usuario(s) conectados ahora`, `${live.connections} pestaña(s) con avisos en tiempo real`);
   const order = { bad: 0, warn: 1, info: 2, ok: 3 };

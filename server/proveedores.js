@@ -1,0 +1,119 @@
+'use strict';
+// Proveedores: igual que Clientes, pero para los gastos. Al guardar un gasto con un proveedor que no existe
+// se pregunta si se guarda; al escribir su nombre o NIF se rellenan sus datos. La relación es la misma de Clientes
+// (apps.client_sync), y además la app de gastos lleva la lectura de facturas (apps.doc_reader).
+const { all, get, run } = require('./db');
+
+const f = (key, label, type, width = 'md', extra = {}) => ({ key, label, type, width, show_in_list: 1, required: 0, unique_value: 0, height: 1, options: {}, ...extra });
+
+/** Aplicación «Proveedores». Las claves nombre / dni / telefono son las que usa el mecanismo de Clientes. */
+const PROVEEDORES = {
+  format: 'erp-app-structure', version: 1,
+  app: {
+    key: 'proveedores', name: 'Proveedores', icon: '🏭', color: '#f59e0b', description: 'Empresas y profesionales que nos facturan (se guardan solos desde los gastos)',
+    title_field: 'nombre', state_filter: 0,
+    fields: [
+      f('nombre', 'Nombre o razón social', 'text', 'lg', { required: 1 }),
+      f('dni', 'NIF / CIF', 'docid', 'sm', { unique_value: 1, options: { allowed: ['cif', 'dni', 'nie', 'pas'] } }),
+      f('telefono', 'Teléfono', 'phone', 'sm'), f('email', 'Email', 'email', 'md'), f('direccion', 'Dirección', 'text', 'lg'),
+      f('iban', 'Cuenta (IBAN)', 'iban', 'md', { show_in_list: 0 }),
+      f('categoria', 'Categoría habitual', 'text', 'sm', { show_in_list: 0, help: 'Para proponerla en sus gastos' }),
+      f('notas', 'Notas', 'textarea', 'full', { show_in_list: 0, height: 2 }),
+    ],
+    form_layout: { items: [{ section: 'Proveedor' }, 'nombre', 'dni', 'telefono', 'email', 'direccion', { section: 'Pago y notas' }, 'iban', 'categoria', 'notas'] },
+  },
+};
+
+/** Campos que necesita una app de gastos para guardar una factura (se añaden los que falten; nunca se quita nada). */
+const INVOICE_FIELDS = [
+  { role: 'proveedor', find: (x) => x.type === 'text' && /proveedor|emisor/i.test(x.key + ' ' + x.label), add: f('proveedor', 'Proveedor', 'text', 'md') },
+  { role: 'nif', find: (x) => x.type === 'docid', add: f('nif_proveedor', 'NIF / CIF del proveedor', 'docid', 'sm', { show_in_list: 0, options: { allowed: ['cif', 'dni', 'nie', 'pas'] } }) },
+  { role: 'numero', find: (x) => x.type === 'text' && /factura|n[uú]mero|num_?fra/i.test(x.key + ' ' + x.label), add: f('num_factura', 'Nº de factura', 'text', 'sm') },
+  { role: 'fecha', find: (x) => x.type === 'date' && /fecha/i.test(x.key + ' ' + x.label), add: f('fecha', 'Fecha', 'date', 'sm') },
+  { role: 'base', find: (x) => ['decimal', 'number'].includes(x.type) && /base/i.test(x.key + ' ' + x.label), add: f('base_imponible', 'Base imponible (€)', 'decimal', 'sm', { show_in_list: 0 }) },
+  { role: 'iva', find: (x) => ['decimal', 'number'].includes(x.type) && /iva|cuota/i.test(x.key + ' ' + x.label), add: f('cuota_iva', 'IVA (€)', 'decimal', 'sm', { show_in_list: 0 }) },
+  { role: 'total', find: (x) => ['decimal', 'number'].includes(x.type) && /importe|total/i.test(x.key + ' ' + x.label) && !/base|iva/i.test(x.key + ' ' + x.label), add: f('importe', 'Importe total (€)', 'decimal', 'sm') },
+  { role: 'concepto', find: (x) => ['text', 'textarea'].includes(x.type) && /concepto|descrip/i.test(x.key + ' ' + x.label), add: null },
+  { role: 'categoria', find: (x) => ['select', 'text'].includes(x.type) && /categor|tipo de gasto/i.test(x.key + ' ' + x.label), add: null },
+  { role: 'archivo', find: (x) => x.type === 'file', add: f('factura', 'Factura (foto o PDF)', 'file', 'full', { show_in_list: 0 }) },
+];
+
+/** Crea «Proveedores» si no existe (permisos: los mismos que la app de gastos). */
+async function ensureProveedoresApp(fromApp) {
+  let prov = await get("SELECT id FROM apps WHERE `key` = 'proveedores'");
+  if (prov) return { id: prov.id, created: false };
+  await require('./structure').importStructure(PROVEEDORES);
+  prov = await get("SELECT id FROM apps WHERE `key` = 'proveedores'");
+  if (fromApp) {
+    for (const p of await all('SELECT * FROM role_permissions WHERE app_id = ?', fromApp.id)) {
+      const cols = Object.keys(p).filter((k) => k.startsWith('can_') || k === 'only_own');
+      await run(`INSERT INTO role_permissions (role_id, app_id, ${cols.join(',')}) VALUES (?,?,${cols.map(() => '?').join(',')})`, p.role_id, prov.id, ...cols.map((k) => p[k]));
+    }
+  }
+  return { id: prov.id, created: true };
+}
+
+/**
+ * Prepara una app de gastos para leer facturas: crea Proveedores, añade los campos que falten,
+ * la enlaza con Proveedores (como Recados con Clientes) y guarda qué campo recibe cada dato de la factura.
+ * Idempotente. Devuelve { added: [etiquetas], map, providers_created }.
+ */
+async function setupInvoiceApp(appId) {
+  const app = await get('SELECT * FROM apps WHERE id = ?', appId);
+  if (!app || app.parent_app_id) throw Object.assign(new Error('Elige una aplicación principal (no un subapartado)'), { status: 400 });
+  const prov = await ensureProveedoresApp(app);
+  let fields = await all('SELECT id, `key`, label, type, sort FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', app.id);
+  const map = {}; const added = [];
+  let sort = (await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', app.id)).m ?? -1;
+  for (const spec of INVOICE_FIELDS) {
+    const ex = fields.find((x) => spec.find(x) && !Object.values(map).includes(x.key));
+    if (ex) { map[spec.role] = ex.key; continue; }
+    if (!spec.add) continue;
+    let key = spec.add.key; let n = 2;
+    while (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ?', app.id, key)) key = `${spec.add.key}_${n++}`;
+    const d = spec.add;
+    await run('INSERT INTO fields (app_id, `key`, label, type, width, show_in_list, required, unique_value, height, options, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      app.id, key, d.label, d.type, d.width, d.show_in_list, 0, 0, 1, JSON.stringify(d.options || {}), ++sort);
+    map[spec.role] = key; added.push(d.label);
+    fields = await all('SELECT id, `key`, label, type, sort FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', app.id);
+  }
+  // diseño del formulario: si no tenía, uno ordenado (factura / importes / documento); si tenía, los campos nuevos van al final
+  if (!app.form_layout) {
+    const sec = (title, roles) => [{ section: title }, ...roles.map((r) => map[r]).filter(Boolean)];
+    const used = new Set(Object.values(map));
+    const rest = fields.map((x) => x.key).filter((k) => !used.has(k));
+    const items = [...sec('Factura', ['fecha', 'proveedor', 'nif', 'numero']), ...sec('Gasto', ['concepto', 'categoria']), ...rest,
+      ...sec('Importes', ['base', 'iva', 'total']), ...sec('Documento', ['archivo'])];
+    await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify({ items }), app.id);
+  }
+  // enlace con Proveedores (si la app no está ya enlazada con otra, p. ej. Clientes)
+  let cs = null; try { cs = app.client_sync ? JSON.parse(app.client_sync) : null; } catch { cs = null; }
+  if (!cs || cs.app === 'proveedores') {
+    const m = { nombre: map.proveedor, dni: map.nif }; Object.keys(m).forEach((k) => { if (!m[k]) delete m[k]; });
+    await run('UPDATE apps SET client_sync = ? WHERE id = ?', JSON.stringify({ app: 'proveedores', link: null, map: m, noun: 'proveedor', icon: '🏭' }), app.id);
+  }
+  await run('UPDATE apps SET doc_reader = ? WHERE id = ?', JSON.stringify({ kind: 'invoice', map }), app.id);
+  await require('./search').invalidateApp(app.id).catch(() => {});
+  return { added, map, providers_created: prov.created };
+}
+
+/** Migración: la app «Gastos» (si existe) queda lista para leer facturas, con Proveedores. Una vez. */
+async function ensureGastos() {
+  const g = await get("SELECT id FROM apps WHERE `key` = 'gastos' AND parent_app_id IS NULL");
+  if (!g) return null;
+  return setupInvoiceApp(g.id);
+}
+
+/** Proveedor por NIF (de la empresa activa). */
+async function findByNif(companyId, nif) {
+  if (!nif) return null;
+  const app = await get("SELECT id FROM apps WHERE `key` = 'proveedores' AND active = 1");
+  if (!app) return null;
+  const r = await get(`SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+    AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.dni'), '-', ''), ' ', '')) = ? ORDER BY id DESC LIMIT 1`, app.id, companyId, String(nif).toUpperCase().replace(/[\s-]/g, ''));
+  if (!r) return null;
+  let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
+  return { id: r.id, number: r.number, nombre: d.nombre || '', categoria: d.categoria || '' };
+}
+
+module.exports = { PROVEEDORES, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif };

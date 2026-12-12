@@ -3,12 +3,14 @@
 
 Escucha solo en 127.0.0.1: el ERP le pasa una imagen y recibe el texto que ve en ella.
 No guarda las imágenes ni el texto leído, ni lo escribe en el registro: todo se queda en memoria
-mientras dura la petición. Usa los modelos PP-OCR de PaddleOCR en formato ONNX (paquete
-rapidocr_onnxruntime, que los lleva dentro: no descarga nada) y OpenCV para preparar la imagen.
+mientras dura la petición. Usa los modelos PP-OCRv6 de PaddleOCR en formato ONNX (paquete
+rapidocr, que los lleva dentro: no descarga nada), OpenCV para preparar la imagen y leer códigos QR,
+y PDFium (pypdfium2) para sacar el texto de las facturas en PDF.
 
   GET  /salud               -> {"ok": true, "motor": "...", "version": "..."}
-  POST /leer?modo=mrz|texto  (cuerpo: la imagen JPEG/PNG/WebP)
-       -> {"lineas": [{"t": texto, "c": confianza, "b": [x, y, ancho, alto]}], "giro": 0, "ancho": W, "alto": H, "ms": 123}
+  POST /leer?modo=mrz|texto|factura  (cuerpo: la imagen JPEG/PNG/WebP o un PDF)
+       -> {"lineas": [{"t": texto, "c": confianza, "b": [x, y, ancho, alto]}], "qr": ["..."], "fuente": "ocr|pdf",
+           "giro": 0, "ancho": W, "alto": H, "ms": 123}
 
 Variables: OCR_PORT (8765), OCR_HOST (127.0.0.1), OCR_HILOS (núcleos para el motor; por defecto la mitad).
 """
@@ -24,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 import numpy as np
 
-MAX_BYTES = 15 * 1024 * 1024
+MAX_BYTES = 25 * 1024 * 1024
 LADO_MAX = 2000
 LADO_MIN = 900
 
@@ -36,14 +38,15 @@ _version = ''
 def motor():
     global _motor, _version
     if _motor is None:
-        from rapidocr_onnxruntime import RapidOCR
+        from rapidocr import RapidOCR
         try:
             from importlib.metadata import version
-            _version = version('rapidocr_onnxruntime')
+            _version = version('rapidocr')
         except Exception:  # noqa: BLE001
             _version = '?'
         hilos = int(os.environ.get('OCR_HILOS') or max(1, (os.cpu_count() or 2) // 2))
-        _motor = RapidOCR(intra_op_num_threads=hilos, inter_op_num_threads=1)
+        _motor = RapidOCR(params={'Global.log_level': 'error', 'EngineConfig.onnxruntime.intra_op_num_threads': hilos,
+                                  'EngineConfig.onnxruntime.inter_op_num_threads': 1})
     return _motor
 
 
@@ -74,11 +77,11 @@ GIROS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 270: cv2.ROTATE_90_COUNTERCLOCKWI
 MRZ_RE = re.compile(r'[A-Z0-9<]{25,}')
 
 
-def ocr(img):
+def ocr(img, cls=True):
     with _cerrojo:
-        res, _ = motor()(img)
+        r = motor()(img, use_cls=cls)
     out = []
-    for caja, texto, conf in res or []:
+    for caja, texto, conf in zip(r.boxes if r.boxes is not None else [], r.txts or [], r.scores or []):
         xs = [p[0] for p in caja]
         ys = [p[1] for p in caja]
         out.append({'t': str(texto), 'c': round(float(conf), 3),
@@ -91,20 +94,89 @@ def lineas_mrz(lineas):
     return sum(1 for x in lineas if MRZ_RE.search(x['t'].replace(' ', '').upper()) and '<' in x['t'])
 
 
+def qrs(img):
+    """Códigos QR de la imagen (Veri*Factu, TicketBAI…)."""
+    out = []
+    det = cv2.QRCodeDetector()
+    for variante in (img, cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)):
+        try:
+            ok, textos, _, _ = det.detectAndDecodeMulti(variante)
+        except cv2.error:
+            ok, textos = False, []
+        if ok:
+            out += [t for t in textos if t and t not in out]
+        if out:
+            break
+    if not out:  # QR pequeño: se prueba ampliando
+        h, w = img.shape[:2]
+        if max(h, w) < 2600:
+            g = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (w * 2, h * 2), interpolation=cv2.INTER_CUBIC)
+            try:
+                t, _, _ = det.detectAndDecode(g)
+                if t:
+                    out.append(t)
+            except cv2.error:
+                pass
+    return out
+
+
+def leer_pdf(datos):
+    """Factura en PDF: su texto (si lo tiene) y la primera página como imagen (para el QR o, si es un escaneo, el OCR)."""
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(datos)
+    try:
+        lineas = []
+        for i in range(min(len(pdf), 3)):
+            pag = pdf[i]
+            texto = pag.get_textpage().get_text_range()
+            alto = pag.get_height()
+            for n, linea in enumerate(texto.splitlines()):
+                linea = linea.strip()
+                if linea:
+                    lineas.append({'t': linea, 'c': 1.0, 'b': [0, int(i * alto + n), 0, 0], 'p': i + 1})
+        img = pdf[0].render(scale=200 / 72).to_numpy()
+        img = cv2.cvtColor(img, cv2.COLOR_RGBA2BGR if img.shape[2] == 4 else cv2.COLOR_RGB2BGR)
+        return lineas, img
+    finally:
+        pdf.close()
+
+
 def leer(datos, modo):
+    if datos[:5] == b'%PDF-':
+        lineas, img = leer_pdf(datos)
+        codigos = qrs(img)
+        if sum(len(x['t']) for x in lineas) >= 40:
+            return {'lineas': lineas, 'qr': codigos, 'fuente': 'pdf', 'giro': 0, 'ancho': img.shape[1], 'alto': img.shape[0]}
+        datos = cv2.imencode('.png', img)[1].tobytes()  # PDF escaneado: sin texto, se lee como una foto
     base = preparar(datos)
+    if modo == 'factura':
+        r = leer_imagen(base, 'texto')
+        r['qr'] = qrs(base)
+        r['fuente'] = 'ocr'
+        return r
+    return leer_imagen(base, modo)
+
+
+def puntos(lineas, modo):
+    """Lo bien leída que está una orientación: líneas MRZ, o texto con confianza alta."""
+    if modo == 'mrz':
+        return lineas_mrz(lineas)
+    # solo cuenta el texto en horizontal: una foto girada también se lee, pero con las líneas en vertical
+    return sum(min(len(x['t']), 30) for x in lineas if x['c'] >= 0.8 and x['b'][2] >= x['b'][3]) / 10
+
+
+def leer_imagen(base, modo):
     mejor = None
     for variante in (lambda i: i, contraste):
         for giro, rot in GIROS.items():
             img = variante(base if rot is None else cv2.rotate(base, rot))
-            lineas = ocr(img)
-            n = lineas_mrz(lineas) if modo == 'mrz' else len(lineas)
+            # en un texto, sin enderezar cada línea: así un papel girado o boca abajo puntúa bajo y se prueba otro giro
+            lineas = ocr(img, cls=(modo == 'mrz'))
+            n = puntos(lineas, modo)
             if mejor is None or n > mejor[0]:
                 mejor = (n, lineas, giro, img.shape[1], img.shape[0])
-            if (modo == 'mrz' and n >= 2) or (modo != 'mrz' and n >= 3):
+            if (modo == 'mrz' and n >= 2) or (modo != 'mrz' and n >= 12):
                 return {'lineas': lineas, 'giro': giro, 'ancho': img.shape[1], 'alto': img.shape[0]}
-            if modo != 'mrz' and giro == 0 and n == 0:
-                continue
         if modo != 'mrz':
             break
     _, lineas, giro, w, h = mejor
@@ -132,7 +204,7 @@ class Manejador(BaseHTTPRequestHandler):
             return self.responder(404, {'error': 'No existe'})
         try:
             motor()
-            self.responder(200, {'ok': True, 'motor': 'rapidocr-onnx (PP-OCR)', 'version': _version})
+            self.responder(200, {'ok': True, 'motor': 'rapidocr (PP-OCRv6, ONNX)', 'version': _version})
         except Exception as e:  # noqa: BLE001
             self.responder(500, {'ok': False, 'error': str(e)[:200]})
 

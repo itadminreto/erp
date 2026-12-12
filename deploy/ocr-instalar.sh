@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Lector de documentos con la cámara (OCR local, opcional): DNI, NIE/TIE y pasaportes.
-# Instala un entorno de Python aparte (/opt/erp-ocr) con los modelos PP-OCR de PaddleOCR en ONNX (vienen dentro del
-# paquete de PyPI: no se descarga nada más) y el servicio «erp-ocr», que solo escucha en 127.0.0.1 y no puede salir a la red.
+# Lector de documentos con la cámara (OCR local, opcional): DNI, NIE/TIE, pasaportes y facturas (foto o PDF).
+# Instala un entorno de Python aparte (/opt/erp-ocr) con los modelos PP-OCRv6 de PaddleOCR en ONNX (vienen dentro del
+# paquete «rapidocr» de PyPI: no se descarga nada más), OpenCV (QR) y PDFium (facturas en PDF) y el servicio «erp-ocr», que solo escucha en 127.0.0.1 y no puede salir a la red.
 # Uso: sudo bash deploy/ocr-instalar.sh            (instalar o actualizar)
 #      sudo bash deploy/ocr-instalar.sh --quitar   (parar y quitar el servicio)
 # Para no instalarlo nunca con instalar.sh / actualizar.sh: OCR=0 en /etc/erp/erp.env
@@ -30,12 +30,12 @@ install -d -m 0755 "$OCR_DIR"
 [[ -x "$OCR_DIR/venv/bin/python" ]] || python3 -m venv "$OCR_DIR/venv"
 PIP=("$OCR_DIR/venv/bin/pip" --disable-pip-version-check --no-input -q --timeout 60 --retries 3)
 "${PIP[@]}" install --upgrade pip >/dev/null 2>&1 || true
+# versión anterior del motor (rapidocr_onnxruntime + opencv-python): se quita
+"$OCR_DIR/venv/bin/pip" show rapidocr_onnxruntime >/dev/null 2>&1 && "${PIP[@]}" uninstall -y rapidocr_onnxruntime >/dev/null || true
+CV_OLD=0; if "$OCR_DIR/venv/bin/pip" show opencv-python >/dev/null 2>&1; then "${PIP[@]}" uninstall -y opencv-python >/dev/null; CV_OLD=1; fi
 "${PIP[@]}" install -r "$APP_DIR/ocr/requirements.txt"
-"${PIP[@]}" install --no-deps "rapidocr_onnxruntime==1.2.3"
-# por si una instalación anterior trajo opencv-python (con librerías gráficas): se queda solo la versión headless
-if "$OCR_DIR/venv/bin/pip" show opencv-python >/dev/null 2>&1; then
-  "${PIP[@]}" uninstall -y opencv-python >/dev/null; "${PIP[@]}" install --force-reinstall --no-deps opencv-python-headless
-fi
+# las dos versiones de OpenCV comparten carpeta: al quitar la antigua, se reinstala la «headless» (sin librerías gráficas)
+(( CV_OLD )) && "${PIP[@]}" install --force-reinstall --no-deps opencv-python-headless
 install -m 0644 "$APP_DIR/ocr/servicio.py" "$OCR_DIR/servicio.py"
 "$OCR_DIR/venv/bin/python" -I "$OCR_DIR/servicio.py" --probar
 

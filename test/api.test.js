@@ -3091,3 +3091,59 @@ test('lectura de documentos con la cámara: servicio opcional, permiso por rol, 
     assert.equal((await A('POST', '/apps/fichas/ocr/documento', undefined, { form: new FormData() })).status, 400);
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
+
+test('facturas: preparar Gastos (campos, Proveedores), leer factura y dar de alta el proveedor como un cliente', async () => {
+  const http = require('http');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, { company: ids.company, ...o });
+  // una app de gastos sencilla, como la de partida
+  const g = (await A('POST', '/admin/apps', { key: 'gastos', name: 'Gastos', icon: '💶' })).body;
+  for (const f of [{ label: 'Fecha', key: 'fecha', type: 'date' }, { label: 'Concepto', key: 'concepto', type: 'text' }, { label: 'Importe (€)', key: 'importe', type: 'decimal' }]) {
+    assert.equal((await A('POST', `/admin/apps/${g.id}/fields`, f)).status, 201);
+  }
+  const st = await A('POST', `/admin/apps/${g.id}/invoice-setup`);
+  assert.equal(st.status, 200, JSON.stringify(st.body));
+  assert.equal(st.body.providers_created, true);
+  assert.deepEqual(st.body.map, { proveedor: 'proveedor', nif: 'nif_proveedor', numero: 'num_factura', fecha: 'fecha', base: 'base_imponible', iva: 'cuota_iva', total: 'importe', concepto: 'concepto', archivo: 'factura' });
+  assert.equal((await A('POST', `/admin/apps/${g.id}/invoice-setup`)).body.added.length, 0, 'se puede repetir sin duplicar');
+  const apps = (await A('GET', '/admin/apps')).body;
+  const ga = apps.find((x) => x.key === 'gastos');
+  assert.equal(JSON.parse(ga.client_sync).app, 'proveedores');
+  assert.ok(apps.some((x) => x.key === 'proveedores'));
+  // servicio falso que «lee» una factura
+  const fake = http.createServer((req, res) => {
+    req.resume(); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      const rows = ['TALLERES HERMANOS GARCÍA, S.L.', 'CIF: B12345674', 'Nº factura: F2026-0147', 'Fecha: 03/12/2026', 'Base imponible 200,90 €', 'IVA 21% 42,19 €', 'TOTAL FACTURA 243,09 €'];
+      res.end(JSON.stringify({ lineas: rows.map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })), qr: [], fuente: 'pdf', ms: 3 }));
+    });
+  });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  process.env.OCR_URL = `http://127.0.0.1:${fake.address().port}`; ocr.reset();
+  const form = () => { const f = new FormData(); f.append('imagen', new Blob([Buffer.from('%PDF-1.4 falso')], { type: 'application/pdf' }), 'f.pdf'); return f; };
+  try {
+    const r1 = await A('POST', '/apps/gastos/ocr/factura', undefined, { form: form() });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r1.body.invoice.nif, 'B12345674'); assert.equal(r1.body.invoice.total, 243.09); assert.equal(r1.body.provider, null);
+    assert.equal(r1.body.map.total, 'importe');
+    // en una app sin lectura de facturas no se puede
+    assert.equal((await A('POST', '/apps/fichas/ocr/factura', undefined, { form: form() })).status, 400);
+    // gasto nuevo con ese proveedor: no existe → se guarda como proveedor (igual que los clientes)
+    const data = { nombre: 'Neumáticos', fecha: '2026-12-03', proveedor: 'Talleres Hermanos García, S.L.', nif_proveedor: 'B12345674', num_factura: 'F2026-0147', importe: 243.09 };
+    const mt = (await A('POST', '/apps/gastos/client-match', { data, center_id: ids.c1 })).body;
+    assert.equal(mt.applies, true); assert.equal(mt.exists, false);
+    const sv = await A('POST', '/apps/gastos/records', { center_id: ids.c1, data, save_client: true });
+    assert.equal(sv.status, 201, JSON.stringify(sv.body));
+    assert.equal(sv.body.client.status, 'created');
+    const provs = (await A('GET', '/apps/proveedores/records?size=50')).body.rows;
+    assert.ok(provs.some((p) => p.data.dni === 'B12345674' && /García/.test(p.data.nombre)));
+    // segunda factura del mismo proveedor: se reconoce por su NIF
+    const r2 = (await A('POST', '/apps/gastos/ocr/factura', undefined, { form: form() })).body;
+    assert.ok(r2.provider && /García/.test(r2.provider.nombre));
+    const au = (await A('GET', '/admin/audit?q=' + encodeURIComponent('Lectura de factura'))).body;
+    const rows = au.rows || au;
+    assert.ok(rows.some((x) => x.action === 'ocr' && /proveedor ya existente/.test(x.summary)));
+    assert.ok(!JSON.stringify(rows).includes('243'), 'la auditoría no guarda importes');
+  } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
+});

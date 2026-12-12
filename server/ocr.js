@@ -48,4 +48,10 @@ async function readIdDocument(buf) {
   return { mrz, ms: res.ms, lines: (res.lineas || []).length };
 }
 
-module.exports = { available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };
+/** Factura (foto o PDF): texto, códigos QR y de dónde sale el texto (pdf | ocr). */
+async function readInvoice(buf) {
+  const res = await readImage(buf, 'factura');
+  return { lines: res.lineas || [], qr: res.qr || [], source: res.fuente || 'ocr', ms: res.ms };
+}
+
+module.exports = { readInvoice, available, availableNow, readImage, readIdDocument, status: () => ({ ...cache }), reset: () => { cache = { at: 0, ok: false, info: null }; } };
