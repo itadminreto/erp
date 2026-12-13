@@ -3218,6 +3218,16 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
     assert.equal(pr.body.vehicle.id, veh.body.id, 'la póliza es de un vehículo ya dado de alta');
     assert.ok(!/PERSONA/.test(JSON.stringify(pr.body)), 'el tomador no se lee');
     assert.equal((await A('POST', '/apps/gastos/ocr/poliza', undefined, { form: form() })).status, 400, 'otra app no lee pólizas');
+    // informe de la ITV: la próxima inspección va al campo del aviso
+    served = ['ITV ESTACIÓN Nº 3901', 'INFORME DE INSPECCIÓN TÉCNICA', 'Matrícula: 9999 ZZZ', 'Inspección: Periódica',
+      'Fecha de inspección: 12/05/2026', 'Kilometraje: 145.230', 'RESULTADO: FAVORABLE', 'Próxima inspección antes de: 12/05/2027'];
+    const ir = await A('POST', '/apps/vehiculos/ocr/itv', undefined, { form: form() });
+    assert.equal(ir.status, 200, JSON.stringify(ir.body));
+    const iv = ir.body.itv;
+    assert.equal(iv.resultado, 'Favorable'); assert.ok(iv.favorable); assert.equal(iv.proxima, '2027-05-12'); assert.equal(iv.fecha, '2026-05-12'); assert.equal(iv.km, 145230);
+    assert.equal(ir.body.map.proxima, 'itv_proxima'); assert.equal(ir.body.map.km, 'km');
+    assert.equal(ir.body.vehicle.id, veh.body.id);
+    assert.equal((await A('POST', '/apps/gastos/ocr/itv', undefined, { form: form() })).status, 400, 'otra app no lee informes de ITV');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
 

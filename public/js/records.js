@@ -2233,16 +2233,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (!meta.ocr || !editable || !docReader || docReader.kind !== 'vehicle') return null;
       return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🚗'),
         h('div.grow', h('b', rec ? '¿Completar con la documentación?' : '¿Tienes la documentación del vehículo?'),
-          h('div.muted.small', 'Haz una foto del permiso de circulación o de la ficha técnica (o sube el PDF): se rellenan matrícula, bastidor, marca, modelo, fechas, masas y datos técnicos. Con la póliza del seguro, la aseguradora, el nº de póliza, las fechas y el importe.')),
+          h('div.muted.small', 'Haz una foto del permiso de circulación o de la ficha técnica (o sube el PDF): se rellenan matrícula, bastidor, marca, modelo, fechas, masas y datos técnicos. Con la póliza del seguro, la aseguradora, el nº de póliza, las fechas y el importe; con el informe de la ITV, la próxima ITV y los kilómetros.')),
         h('div.row.ocr-banner-btns', h('button.btn.primary', { type: 'button', onclick: () => readVehicle() }, '📷 Leer permiso / ficha'),
-          h('button.btn', { type: 'button', onclick: () => readPolicy() }, '📄 Leer póliza del seguro')));
+          h('button.btn', { type: 'button', onclick: () => readPolicy() }, '📄 Leer póliza del seguro'),
+          h('button.btn', { type: 'button', onclick: () => readItv() }, '🔧 Leer informe de la ITV')));
     }
     // ----- copia en PDF de lo escaneado (DNI, pasaporte, tarjeta sanitaria, permiso, ficha técnica, factura) -----
     // Se guarda en un campo de archivos de la ficha o, si no tiene (Vehículos), en su subapartado de documentos.
     // Si la ficha aún no existe, la copia del subapartado se crea al pulsar «Crear».
     const pendingChildDocs = [];
     const COPY_RE = { id: /copia|document|identi|dni|pasaporte/i, health: /copia|document|sanit|tarjeta/i, vehicle: /permiso|ficha|document|archiv/i,
-      policy: /seguro|p[oó]liza|document|archiv/i, invoice: /factura|adjunt|archiv|document/i };
+      policy: /seguro|p[oó]liza|document|archiv/i, itv: /itv|inspecci|document|archiv/i, invoice: /factura|adjunt|archiv|document/i };
     async function copyTarget(kind) {
       const own = meta.fields.filter((f) => f.type === 'file' && f.active !== 0 && inputs[f.key] && inputs[f.key].addFile && !(f.options && f.options.readonly));
       const f = own.find((x) => COPY_RE[kind].test(x.key + ' ' + x.label)) || own[0];
@@ -2460,7 +2461,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const copy = await scanCopy(file, { kind: 'policy', small: false, name: `poliza-${aseg}-${po.poliza || ''}`, docType: 'Seguro / póliza',
         title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + po.matricula : ''}`,
         // el vencimiento va al campo de la ficha (el del aviso del seguro); en el documento, solo si la ficha no lo tiene (sin avisos repetidos)
-        extra: map.vencimiento && inputs[map.vencimiento] ? {} : { vencimiento: po.vencimiento } });
+        extra: { fecha: po.efecto, ...(map.vencimiento && inputs[map.vencimiento] ? {} : { vencimiento: po.vencimiento }) } });
       const mm = modal({
         title: `📄 Póliza de seguro leída${po.aseguradora ? ` · ${po.aseguradora}` : ''}`, size: 'lg',
         content: h('div.stack.ocr-result',
@@ -2489,6 +2490,91 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             }
             mm.close();
             if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la póliza`, 'ok'); announce(`${n} datos rellenados desde la póliza`); }
+            await copy.ask();
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
+    // ----- leer el informe de la ITV en una app de vehículos -----
+    async function readItv() {
+      const file = await captureDocument({ title: '🔧 Leer informe de la ITV', shape: 'itv', pdf: true });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/itv`, { method: 'POST', form: fd, busy: 'Leyendo el informe…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast('No se han encontrado los datos de un informe de la ITV. Prueba con la hoja del resultado, con luz y de frente, o con el PDF.', 'error'); return; }
+      const it = res.itv; const map = res.map || {};
+      const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const num = (n) => Number(n).toLocaleString('es-ES');
+      const normP = (x) => String(x).toUpperCase().replace(/[\s-]/g, '');
+      const rows = []; const notes = [];
+      const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      add('proxima', it.proxima, fmtD(it.proxima));
+      add('fecha', it.fecha, fmtD(it.fecha));
+      if (it.resultado && map.resultado) {
+        const f = fieldsByKey[map.resultado];
+        const ch = f && f.type === 'select' ? ((f.options && f.options.choices) || []) : null;
+        const v = ch ? ch.find((c) => c.toLowerCase() === it.resultado.toLowerCase()) || ch.find((c) => it.resultado.toLowerCase().startsWith(c.toLowerCase())) : it.resultado;
+        if (v) add('resultado', v);
+      }
+      // kilómetros: solo si no bajan (un cuentakilómetros no va hacia atrás)
+      const curKm = map.km ? Number(valueOf(map.km) || 0) : 0;
+      if (it.km && curKm && it.km < curKm) notes.push(`Kilómetros leídos: ${num(it.km)}, menos que los de la ficha (${num(curKm)}): no se proponen.`);
+      else add('km', it.km, it.km ? `${num(it.km)} km` : '');
+      if (it.proxima && !(map.proxima && inputs[map.proxima])) notes.push(`Próxima ITV leída: ${fmtD(it.proxima)}. Esta ficha no tiene un campo para la próxima ITV, así que no habrá aviso: pide que se añada (tipo Fecha).`);
+      const curPlate = map.matricula ? String(valueOf(map.matricula) || '') : '';
+      const otherCar = it.matricula && curPlate && normP(curPlate) !== normP(it.matricula);
+      if (it.matricula && !curPlate) add('matricula', it.matricula);
+      const ex = res.vehicle && (!rec || res.vehicle.id !== rec.id) ? res.vehicle : null;
+      const editors = [];
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído del informe'), h('th.nosort', 'Ahora en la ficha'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
+          const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'numeric', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+              : h('span', r.shown);
+          editors.push({ cb, ed, r });
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? num(cur) : cur;
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const plate = it.matricula || curPlate;
+      const copy = await scanCopy(file, { kind: 'itv', small: false, name: `ITV-${plate || ''}-${it.fecha || ''}`, docType: 'ITV',
+        title: `ITV ${it.resultado ? it.resultado.toLowerCase() + ' ' : ''}${plate ? plate + ' ' : ''}${it.fecha ? 'del ' + fmtD(it.fecha) : ''}`.trim(),
+        // la próxima ITV va a la ficha (la del aviso); en el documento, solo si la ficha no la tiene (sin avisos repetidos)
+        extra: { fecha: it.fecha, ...(map.proxima && inputs[map.proxima] ? {} : { vencimiento: it.proxima }) } });
+      const resBox = it.resultado ? (it.favorable ? h('div.ocr-ok', `✔ Resultado: ${it.resultado}${it.tipo ? ` (inspección ${it.tipo.toLowerCase()})` : ''}.`)
+        : h('div.ocr-bad', `⚠ Resultado: ${it.resultado.toUpperCase()}.`)) : h('div.ocr-bad', '⚠ No se ha leído el resultado: revísalo con el informe delante.');
+      const mm = modal({
+        title: `🔧 Informe de la ITV leído${it.fecha ? ` · ${fmtD(it.fecha)}` : ''}`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', resBox,
+            (it.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+            it.estacion ? h('div.muted.small', `ℹ ${it.estacion}.`) : null,
+            it.matricula ? h('div.muted.small', `ℹ Vehículo inspeccionado: ${it.matricula}.`) : null,
+            h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.')),
+          otherCar ? h('div.ocr-prov.new', `⚠ El informe es del vehículo ${it.matricula} y esta ficha es de ${curPlate}. No se ha marcado nada: revísalo.`) : null,
+          ex ? h('div.ocr-prov.new', '⚠ Esa matrícula es de otro vehículo: ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
+          notes.map((n) => h('div.muted.small', '• ', n)),
+          rows.length ? tbl : h('p.muted', 'No hay campos de la ITV en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: async () => {
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s.]|km/gi, '');
+              const inp = inputs[r.f.key]; if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el informe de la ITV`, 'ok'); announce(`${n} datos rellenados desde el informe de la ITV`); }
             await copy.ask();
           } }, '✔ Rellenar los marcados')],
       });

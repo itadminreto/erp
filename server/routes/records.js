@@ -415,6 +415,30 @@ router.post('/:appKey/ocr/tarjeta', upload.single('imagen'), wrap(async (req, re
 
 // Permiso de circulación o ficha técnica (foto o PDF) en una app de vehículos: datos propuestos.
 // La marca y el modelo se casan con la lista maestra (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf).
+// Informe de la ITV en una app de vehículos: resultado, fecha de la inspección, próxima ITV y kilómetros.
+router.post('/:appKey/ocr/itv', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'vehicle') throw httpError(400, 'Esta aplicación no está preparada para leer informes de la ITV');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto o el PDF del informe');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readVehicleDoc(req.file.buffer); } finally { req.file.buffer = null; }
+  const I = require('../itv');
+  const itv = I.parseItv({ lines: out.lines });
+  const rules = await all("SELECT name, date_field FROM notify_rules WHERE app_id = ? AND event = 'date' AND active = 1", req.appDef.id);
+  const map = I.itvFields(await appFields(req.appDef.id), cfg.map, { rules });
+  let vehicle = null;
+  if (itv.matricula && map.matricula) {
+    const r = await get(`SELECT id, number FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+      AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.${map.matricula}'), ' ', ''), '-', '')) = ? LIMIT 1`, req.appDef.id, req.companyId, itv.matricula.toUpperCase().replace(/[\s-]/g, ''));
+    if (r) vehicle = { id: r.id, number: r.number };
+  }
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id, summary: `Lectura del informe de la ITV con la cámara${out.source === 'pdf' ? ' (PDF)' : ''}${itv.ok ? '' : ' (con avisos)'}` });
+  res.json({ found: itv.found, ms: out.ms, source: out.source, map, itv, vehicle });
+}));
+
 // Póliza del seguro (o su recibo) en una app de vehículos: aseguradora, nº de póliza, fechas y prima.
 router.post('/:appKey/ocr/poliza', upload.single('imagen'), wrap(async (req, res) => {
   if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
