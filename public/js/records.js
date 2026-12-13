@@ -2430,6 +2430,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       add('prima', po.prima, po.prima ? `${money(po.prima)} €` : '');
       add('efecto', po.efecto, fmtD(po.efecto));
       add('vencimiento', po.vencimiento, fmtD(po.vencimiento));
+      // lo leído que no tiene dónde ir: se dice (p. ej. una ficha sin campo de vencimiento del seguro, y entonces no hay aviso)
+      const NAMES = { poliza: 'Nº de póliza', prima: 'Importe', efecto: 'Fecha de efecto', vencimiento: 'Vencimiento' };
+      for (const [role, val, shown] of [['poliza', po.poliza], ['prima', po.prima, po.prima ? `${money(po.prima)} €` : ''], ['efecto', po.efecto, fmtD(po.efecto)], ['vencimiento', po.vencimiento, fmtD(po.vencimiento)]]) {
+        if (val && !(map[role] && fieldsByKey[map[role]] && inputs[map[role]])) notes.push(`${NAMES[role]} leído: ${shown || val}. Esta ficha no tiene un campo para el ${NAMES[role].toLowerCase()} del seguro${role === 'vencimiento' ? ', así que no habrá aviso de vencimiento: pide que se añada (tipo Fecha, en la sección del seguro)' : ''}.`);
+      }
       // la matrícula: se propone si la ficha no tiene; si tiene otra, se avisa (¿es la póliza de otro vehículo?)
       const curPlate = map.matricula ? String(valueOf(map.matricula) || '') : '';
       const normP = (x) => String(x).toUpperCase().replace(/[\s-]/g, '');
@@ -2453,7 +2458,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         })));
       const aseg = po.aseguradora || 'Seguro';
       const copy = await scanCopy(file, { kind: 'policy', small: false, name: `poliza-${aseg}-${po.poliza || ''}`, docType: 'Seguro / póliza',
-        title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + po.matricula : ''}`, extra: { vencimiento: po.vencimiento } });
+        title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + po.matricula : ''}`,
+        // el vencimiento va al campo de la ficha (el del aviso del seguro); en el documento, solo si la ficha no lo tiene (sin avisos repetidos)
+        extra: map.vencimiento && inputs[map.vencimiento] ? {} : { vencimiento: po.vencimiento } });
       const mm = modal({
         title: `📄 Póliza de seguro leída${po.aseguradora ? ` · ${po.aseguradora}` : ''}`, size: 'lg',
         content: h('div.stack.ocr-result',

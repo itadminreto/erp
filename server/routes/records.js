@@ -427,7 +427,9 @@ router.post('/:appKey/ocr/poliza', upload.single('imagen'), wrap(async (req, res
   try { out = await ocr.readVehicleDoc(req.file.buffer); } finally { req.file.buffer = null; }
   const P = require('../poliza');
   const pol = P.parsePolicy({ lines: out.lines });
-  const map = P.policyFields(await appFields(req.appDef.id), cfg.map);
+  let layout = null; try { layout = JSON.parse(req.appDef.form_layout || 'null'); } catch { layout = null; }
+  const rules = await all("SELECT name, date_field FROM notify_rules WHERE app_id = ? AND event = 'date' AND active = 1", req.appDef.id);
+  const map = P.policyFields(await appFields(req.appDef.id), cfg.map, { rules, layout });
   // ¿de qué vehículo es? (por la matrícula asegurada, en la empresa activa)
   let vehicle = null;
   if (pol.matricula && map.matricula) {

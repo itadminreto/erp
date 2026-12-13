@@ -154,19 +154,48 @@ function parsePolicy({ lines }) {
   return out;
 }
 
-/** Los campos del seguro en una app de vehículos (por su clave o su nombre). */
-function policyFields(fields, cfgMap = {}) {
+/**
+ * Los campos del seguro en una app de vehículos. Por orden de preferencia:
+ * 1) el vencimiento: el campo del aviso automático por fecha del seguro («Vencimiento del seguro»), para que
+ *    la fecha leída caiga donde mira el aviso; 2) por su clave o su nombre («seguro_vencimiento», «Vto. póliza»…);
+ * 3) los campos de la misma sección del formulario que el nº de póliza o la aseguradora («Seguro»), aunque se
+ *    llamen solo «Vencimiento», «Alta» o «Importe».
+ * rules: [{ name, date_field }] (avisos por fecha de la app); layout: el diseño del formulario ({ items }).
+ */
+function policyFields(fields, cfgMap = {}, { rules = [], layout = null } = {}) {
+  const act = fields.filter((f) => f.active !== 0);
   const txt = (f) => fold(`${f.key} ${f.label}`);
-  const pick = (re, types, extra = () => true) => (fields.find((f) => types.includes(f.type) && re.test(txt(f)) && extra(f)) || {}).key || null;
+  const pick = (re, types, extra = () => true, from = act) => (from.find((f) => types.includes(f.type) && re.test(txt(f)) && extra(f)) || {}).key || null;
   const seguro = (f) => /seguro|poliza|asegura/.test(txt(f));
-  return {
+  const out = {
     matricula: cfgMap.matricula || pick(/matricula/, ['plate', 'text']),
     aseguradora: pick(/asegurador|compan/, ['select', 'text', 'lookup'], seguro),
     poliza: pick(/poliza/, ['text']),
-    prima: pick(/importe|prima|coste/, ['decimal', 'number'], seguro),
-    efecto: pick(/alta|efecto|inicio/, ['date'], seguro),
-    vencimiento: pick(/venc/, ['date'], seguro),
+    prima: pick(/importe|prima|coste|precio/, ['decimal', 'number'], seguro),
+    efecto: pick(/alta|efecto|inicio|desde/, ['date'], seguro),
+    vencimiento: pick(/venc|vto|caduc|renov|hasta|\bfin\b/, ['date'], seguro),
   };
+  // el aviso del seguro manda: su campo de fecha es el vencimiento
+  const rule = rules.find((r) => r.date_field && /seguro|poliza/.test(fold(r.name)) && act.some((f) => f.key === r.date_field && ['date', 'datetime'].includes(f.type)));
+  if (rule) out.vencimiento = rule.date_field;
+  // lo que falte: en la sección del formulario donde están la póliza o la aseguradora
+  const items = layout && Array.isArray(layout.items) ? layout.items : [];
+  const anchor = [out.poliza, out.aseguradora].find((k) => k && items.includes(k));
+  if (anchor) {
+    const at = items.indexOf(anchor);
+    let s0 = at; while (s0 > 0 && !(items[s0] && typeof items[s0] === 'object' && items[s0].section)) s0--;
+    let s1 = at + 1; while (s1 < items.length && !(items[s1] && typeof items[s1] === 'object' && items[s1].section)) s1++;
+    const keys = items.slice(s0, s1).filter((k) => typeof k === 'string');
+    const sec = keys.map((k) => act.find((f) => f.key === k)).filter(Boolean);
+    const used = () => Object.values(out);
+    const free = (f) => !used().includes(f.key);
+    out.vencimiento ||= pick(/venc|vto|caduc|renov|hasta|\bfin\b/, ['date'], free, sec);
+    out.efecto ||= pick(/alta|efecto|inicio|desde|contrat/, ['date'], free, sec);
+    out.prima ||= pick(/importe|prima|coste|precio|€/, ['decimal', 'number'], free, sec);
+    out.aseguradora ||= pick(/asegurador|compan|entidad/, ['select', 'text', 'lookup'], free, sec);
+  }
+  if (out.efecto && out.efecto === out.vencimiento) out.efecto = null;
+  return out;
 }
 
 module.exports = { parsePolicy, policyFields, datesIn, moneyIn, rowsOf, INSURERS };

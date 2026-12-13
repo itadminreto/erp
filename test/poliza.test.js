@@ -43,3 +43,14 @@ test('campos del seguro en la app de vehículos', () => {
     { key: 'seguro_alta', label: 'Alta del seguro', type: 'date' }, { key: 'seguro_vencimiento', label: 'Vencimiento seguro', type: 'date' }, { key: 'itv_vencimiento', label: 'Vencimiento ITV', type: 'date' }]);
   assert.deepEqual(m, { matricula: 'matricula', aseguradora: 'seguro_compania', poliza: 'seguro_poliza', prima: 'seguro_importe', efecto: 'seguro_alta', vencimiento: 'seguro_vencimiento' });
 });
+
+test('campos con otros nombres: el del aviso del seguro y los de la sección «Seguro»', () => {
+  const fields = [{ key: 'matricula', label: 'Matrícula', type: 'plate' }, { key: 'itv', label: 'Vencimiento ITV', type: 'date' },
+    { key: 'compania', label: 'Compañía', type: 'select' }, { key: 'num_poliza', label: 'Póliza', type: 'text' }, { key: 'precio', label: 'Precio', type: 'decimal' },
+    { key: 'desde', label: 'Alta', type: 'date' }, { key: 'vto', label: 'Vto.', type: 'date' }, { key: 'fecha_x', label: 'Renueva', type: 'date' }];
+  const layout = { items: [{ section: 'Vehículo' }, 'matricula', 'itv', { section: 'Seguro' }, 'compania', 'num_poliza', 'precio', 'desde', 'vto', { section: 'Otros' }, 'fecha_x'] };
+  assert.deepEqual(policyFields(fields, {}, { layout }), { matricula: 'matricula', aseguradora: 'compania', poliza: 'num_poliza', prima: 'precio', efecto: 'desde', vencimiento: 'vto' });
+  // si hay un aviso del seguro, su fecha manda
+  const m = policyFields(fields, {}, { layout, rules: [{ name: 'Próxima ITV', date_field: 'itv' }, { name: 'Vencimiento del seguro', date_field: 'fecha_x' }] });
+  assert.equal(m.vencimiento, 'fecha_x');
+});
