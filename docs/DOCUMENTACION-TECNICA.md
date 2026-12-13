@@ -418,7 +418,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 13/12/2026 | (este) | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
+| 13/12/2026 | 6841b60 | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
 | 13/12/2026 | ce88b68 | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |
 | 13/12/2026 | 8250df3 | Vehículos: leer el informe de la ITV (próxima ITV al campo del aviso, kilómetros y resultado) y guardar el PDF |
 | 13/12/2026 | 3033e5f | Póliza: el vencimiento va al campo del aviso del seguro |
