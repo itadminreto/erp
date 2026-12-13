@@ -2178,7 +2178,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
-      const attachCb = fileF ? h('input', { type: 'checkbox', checked: true, id: 'ocr-attach' }) : null;
+      const copy = await scanCopy(file, { kind: 'invoice', small: false, name: `factura-${inv.numero || 'sin-numero'}`,
+        title: `Factura ${inv.numero || ''}${inv.proveedor ? ' - ' + inv.proveedor : ''}`.replace('Factura  -', 'Factura -').trim(), field: fileF || undefined });
       // proveedor nuevo: se da de alta solo al rellenar (se puede desmarcar)
       const newProvCb = !supplier && inv.nif && !prov ? h('input', { type: 'checkbox', checked: true, id: 'ocr-newprov' }) : null;
       const contactTxt = [ct.telefono, ct.email, ct.direccion].filter(Boolean).join(' · ');
@@ -2197,7 +2198,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           (inv.warnings || []).filter((w) => !supplier || /NIF/.test(w)).map((w) => h('div.warn.small', '• ', w)), h('div.muted.small', 'ℹ ', srcTxt)),
           provBox,
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
-          fileF ? h('label.check', attachCb, `Adjuntar la factura en PDF en «${fileF.label}»`) : null,
           h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
           h('button.btn.primary', { onclick: async () => {
@@ -2212,7 +2212,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
               n++;
             }
-            if (fileF && attachCb.checked) { await inputs[fileF.key].addFile(await documentPdf(file, { title: `Factura ${inv.numero || ''} ${inv.proveedor || ''}`.trim() }), `factura-${(inv.numero || 'sin-numero').replace(/[^\w.-]+/g, '_')}.pdf`); n++; }
             if (newProvCb && newProvCb.checked) { // alta automática del proveedor, con lo que se haya corregido en la revisión
               const edited = (role) => { const e = editors.find((x) => x.r.f.key === map[role]); return e && e.ed.tagName === 'INPUT' ? e.ed.value.trim() : null; };
               try {
@@ -2223,6 +2222,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             }
             mm.close();
             if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la factura`, 'ok'); announce(`${n} datos rellenados desde la factura`); }
+            // la factura en PDF: se pregunta siempre (en Proveedores, solo si su ficha tiene dónde guardarla)
+            if (!supplier || copy.target) { if (await copy.ask()) toast('📄 Factura en PDF añadida: se guarda al pulsar «Guardar»', 'ok'); }
           } }, '✔ Rellenar los marcados')],
       });
     }
@@ -2232,14 +2233,16 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       if (!meta.ocr || !editable || !docReader || docReader.kind !== 'vehicle') return null;
       return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🚗'),
         h('div.grow', h('b', rec ? '¿Completar con la documentación?' : '¿Tienes la documentación del vehículo?'),
-          h('div.muted.small', 'Haz una foto del permiso de circulación o de la ficha técnica (o sube el PDF): se rellenan matrícula, bastidor, marca, modelo, fechas, masas y datos técnicos.')),
-        h('button.btn.primary', { type: 'button', onclick: () => readVehicle() }, '📷 Leer permiso / ficha'));
+          h('div.muted.small', 'Haz una foto del permiso de circulación o de la ficha técnica (o sube el PDF): se rellenan matrícula, bastidor, marca, modelo, fechas, masas y datos técnicos. Con la póliza del seguro, la aseguradora, el nº de póliza, las fechas y el importe.')),
+        h('div.row.ocr-banner-btns', h('button.btn.primary', { type: 'button', onclick: () => readVehicle() }, '📷 Leer permiso / ficha'),
+          h('button.btn', { type: 'button', onclick: () => readPolicy() }, '📄 Leer póliza del seguro')));
     }
     // ----- copia en PDF de lo escaneado (DNI, pasaporte, tarjeta sanitaria, permiso, ficha técnica, factura) -----
     // Se guarda en un campo de archivos de la ficha o, si no tiene (Vehículos), en su subapartado de documentos.
     // Si la ficha aún no existe, la copia del subapartado se crea al pulsar «Crear».
     const pendingChildDocs = [];
-    const COPY_RE = { id: /copia|document|identi|dni|pasaporte/i, health: /copia|document|sanit|tarjeta/i, vehicle: /permiso|ficha|document|archiv/i };
+    const COPY_RE = { id: /copia|document|identi|dni|pasaporte/i, health: /copia|document|sanit|tarjeta/i, vehicle: /permiso|ficha|document|archiv/i,
+      policy: /seguro|p[oó]liza|document|archiv/i, invoice: /factura|adjunt|archiv|document/i };
     async function copyTarget(kind) {
       const own = meta.fields.filter((f) => f.type === 'file' && f.active !== 0 && inputs[f.key] && inputs[f.key].addFile && !(f.options && f.options.readonly));
       const f = own.find((x) => COPY_RE[kind].test(x.key + ' ' + x.label)) || own[0];
@@ -2252,41 +2255,61 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       }
       return null;
     }
-    /** Casilla «Guardar también el documento en PDF» con una miniatura; apply() lo deja guardado o pendiente. */
-    async function scanCopy(file, { kind, small, name, title, docType }) {
-      const target = await copyTarget(kind).catch(() => null);
-      const thumb = h('div.ocr-thumb');
-      if (file.type === 'application/pdf') thumb.append(h('span', { 'aria-hidden': 'true' }, '📕'), h('span.small', 'PDF'));
-      else { const fr = new FileReader(); fr.onload = () => thumb.append(h('img', { src: fr.result, alt: 'Documento escaneado' })); fr.readAsDataURL(file); }
-      const memo = `erp-scan-copy-${kind}`;
-      let on = true; try { on = localStorage.getItem(memo) !== '0'; } catch { /* sin almacenamiento */ }
-      const cb = h('input', { type: 'checkbox', checked: !!target && on, disabled: !target, onchange: () => { try { localStorage.setItem(memo, cb.checked ? '1' : '0'); } catch { /* nada */ } } });
-      const box = h('div.ocr-copy', thumb, h('div.grow',
-        h('label.check', cb, h('span', h('b', '📄 Guardar también el documento en PDF'), target ? ` en ${target.label}` : '')),
-        h('div.muted.small', !target ? 'Esta aplicación no tiene ningún campo de archivos donde guardarlo: pide que se añada uno (tipo «Archivos»).'
-          : file.type === 'application/pdf' ? 'Se guarda el PDF tal cual lo has subido.' : 'La foto se guarda como una página PDF. Si no lo marcas, la foto no se guarda en ningún sitio.')));
+    /**
+     * Copia en PDF de lo escaneado: se prepara al leer (dónde iría) y, al pulsar «Rellenar», ask() PREGUNTA siempre
+     * si se guarda en la ficha (con una miniatura de la foto). Devuelve 1 si queda guardada o pendiente de «Guardar».
+     * field: un campo concreto (p. ej. el de la factura en Gastos); si no, el que corresponde al tipo de documento.
+     */
+    async function scanCopy(file, { kind, small, name, title, docType, field, extra = {} }) {
+      const target = field ? { field, label: `«${field.label}»` } : await copyTarget(kind).catch(() => null);
       const fname = `${name.replace(/[^\p{L}\d.-]+/gu, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'documento'}.pdf`;
+      async function save() {
+        const pdf = await documentPdf(file, { small, title });
+        if (!target.child) { await inputs[target.field.key].addFile(pdf, fname); return 1; }
+        // subapartado (p. ej. Documentos del vehículo): un registro nuevo con la copia
+        const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ko(fr.error); fr.readAsDataURL(pdf); });
+        const cf = target.childMeta.fields;
+        const tipoF = cf.find((x) => x.type === 'select' && /tipo/i.test(x.key));
+        const tipo = tipoF && docType ? ((tipoF.options && tipoF.options.choices) || []).find((c) => c.toLowerCase() === docType.toLowerCase()) : null;
+        const descF = target.childMeta.app && cf.find((x) => x.key === target.childMeta.app.title_field && x.type === 'text');
+        const fechaF = cf.find((x) => x.type === 'date' && /^fecha$/i.test(x.key));
+        const today = new Date(); const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const row = { [target.field.key]: [{ data, name: fname }], ...(tipo ? { [tipoF.key]: tipo } : {}), ...(descF ? { [descF.key]: title } : {}), ...(fechaF ? { [fechaF.key]: day } : {}) };
+        for (const [k, v] of Object.entries(extra)) if (v && cf.some((x) => x.key === k)) row[k] = v; // p. ej. el vencimiento de la póliza
+        const send = (parentId) => api(`/apps/${target.child.key}/records`, { method: 'POST', body: { parent_id: parentId, data: row } });
+        if (rec) { await send(rec.id); toast(`📄 Copia en PDF guardada en «${target.child.name}»`, 'ok'); return 1; }
+        pendingChildDocs.push({ send, label: target.child.name });
+        toast(`📄 La copia en PDF se guardará en «${target.child.name}» al crear la ficha`, 'ok');
+        return 1;
+      }
       return {
-        box,
-        async apply() {
-          if (!target || !cb.checked) return 0;
-          const pdf = await documentPdf(file, { small, title });
-          if (target.field && !target.child) { await inputs[target.field.key].addFile(pdf, fname); return 1; }
-          // subapartado (p. ej. Documentos del vehículo): un registro nuevo con la copia
-          const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ko(fr.error); fr.readAsDataURL(pdf); });
-          const cf = target.childMeta.fields;
-          const tipoF = cf.find((x) => x.type === 'select' && /tipo/i.test(x.key));
-          const tipo = tipoF && docType ? ((tipoF.options && tipoF.options.choices) || []).find((c) => c.toLowerCase() === docType.toLowerCase()) : null;
-          const descF = target.childMeta.app && cf.find((x) => x.key === target.childMeta.app.title_field && x.type === 'text');
-          const fechaF = cf.find((x) => x.type === 'date' && /^fecha$/i.test(x.key));
-          const today = new Date(); const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-          const row = { [target.field.key]: [{ data, name: fname }], ...(tipo ? { [tipoF.key]: tipo } : {}), ...(descF ? { [descF.key]: title } : {}), ...(fechaF ? { [fechaF.key]: day } : {}) };
-          const send = (parentId) => api(`/apps/${target.child.key}/records`, { method: 'POST', body: { parent_id: parentId, data: row } });
-          if (rec) { await send(rec.id); toast(`📄 Copia en PDF guardada en «${target.child.name}»`, 'ok'); return 1; }
-          pendingChildDocs.push({ send, label: target.child.name });
-          toast(`📄 La copia en PDF se guardará en «${target.child.name}» al crear la ficha`, 'ok');
-          return 1;
-        },
+        target,
+        ask: () => new Promise((resolve) => {
+          if (!target) { // sin sitio donde guardarla: se dice, sin preguntar
+            toast('No se guarda copia en PDF: esta aplicación no tiene ningún campo de archivos (pide que se añada uno de tipo «Archivos»)', 'error');
+            resolve(0); return;
+          }
+          const thumb = h('div.ocr-thumb.lg');
+          if (file.type === 'application/pdf') thumb.append(h('span', { 'aria-hidden': 'true' }, '📕'), h('span.small', 'PDF'));
+          else { const fr = new FileReader(); fr.onload = () => thumb.append(h('img', { src: fr.result, alt: 'Documento escaneado' })); fr.readAsDataURL(file); }
+          let done = false;
+          const end = async (yes) => {
+            if (done) return; done = true; q.close();
+            if (!yes) { resolve(0); return; }
+            try { resolve(await save()); } catch (e) { toastErr(e); resolve(0); }
+          };
+          const q = modal({
+            title: '📄 ¿Guardar el documento en PDF?', size: 'sm',
+            content: h('div.ocr-copy', thumb, h('div.grow',
+              h('p', '¿Quieres guardar ', h('b', title || 'el documento escaneado'), ' como PDF en ', target.child ? h('span', target.label, ' de la ficha') : h('span', 'la ficha, en ', target.label), '?'),
+              h('p.muted.small', file.type === 'application/pdf' ? 'Se guarda el PDF tal cual lo has subido.' : 'La foto se guarda como una página PDF.',
+                ' Si dices que no, ', file.type === 'application/pdf' ? 'el PDF' : 'la foto', ' no se guarda en ningún sitio.'))),
+            footer: [h('div.spacer'), h('button.btn', { type: 'button', onclick: () => end(false) }, 'No, solo los datos'),
+              h('button.btn.primary', { type: 'button', onclick: () => end(true) }, '📄 Sí, guardar en PDF')],
+            onClose: () => { if (!done) { done = true; resolve(0); } },
+          });
+          setTimeout(() => { const b = q.el && q.el.querySelector('.modal-foot .btn.primary'); if (b) b.focus(); }, 50);
+        }),
       };
     }
 
@@ -2360,7 +2383,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.', ' No se leen los datos del titular.')),
           ex ? h('div.ocr-prov.new', '⚠ Ya hay un vehículo con ', ex.by === 'bastidor' ? 'ese bastidor' : 'esa matrícula', ': ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
           notes.map((n) => h('div.muted.small', '• ', n)),
-          copy.box,
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
           h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
@@ -2376,9 +2398,91 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
               n++;
             }
-            let saved = 0; try { saved = await copy.apply(); } catch (e) { toastErr(e); }
             mm.close();
             if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+            await copy.ask();
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
+    // ----- leer la póliza del seguro (o su recibo) en una app de vehículos -----
+    async function readPolicy() {
+      const file = await captureDocument({ title: '📄 Leer póliza del seguro', shape: 'policy', pdf: true });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/poliza`, { method: 'POST', form: fd, busy: 'Leyendo la póliza…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast('No se han encontrado los datos de una póliza de seguro. Prueba con la hoja de las condiciones particulares, con luz y de frente, o con el PDF.', 'error'); return; }
+      const po = res.policy; const map = res.map || {};
+      const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const money = (n) => Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const rows = []; const notes = [];
+      const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      // aseguradora: en un desplegable, solo una de la lista
+      const af = map.aseguradora && fieldsByKey[map.aseguradora];
+      if (po.aseguradora && af) {
+        const ch = af.type === 'select' ? ((af.options && af.options.choices) || []) : null;
+        const hit = ch ? ch.find((c) => fold(c) === fold(po.aseguradora)) || ch.find((c) => fold(po.aseguradora).startsWith(fold(c)) && c.length > 2) : po.aseguradora;
+        if (hit) add('aseguradora', hit); else notes.push(`Aseguradora leída: «${po.aseguradora}». No está en la lista de «${af.label}»: elígela a mano o pide que se añada.`);
+      }
+      add('poliza', po.poliza);
+      add('prima', po.prima, po.prima ? `${money(po.prima)} €` : '');
+      add('efecto', po.efecto, fmtD(po.efecto));
+      add('vencimiento', po.vencimiento, fmtD(po.vencimiento));
+      // la matrícula: se propone si la ficha no tiene; si tiene otra, se avisa (¿es la póliza de otro vehículo?)
+      const curPlate = map.matricula ? String(valueOf(map.matricula) || '') : '';
+      const normP = (x) => String(x).toUpperCase().replace(/[\s-]/g, '');
+      const otherCar = po.matricula && curPlate && normP(curPlate) !== normP(po.matricula);
+      if (po.matricula && !curPlate) add('matricula', po.matricula);
+      const ex = res.vehicle && (!rec || res.vehicle.id !== rec.id) ? res.vehicle : null;
+      const editors = [];
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la póliza'), h('th.nosort', 'Ahora en la ficha'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
+          // la póliza nueva sustituye a la anterior: también se marca lo que cambia (salvo si es de otro vehículo)
+          const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+              : h('span', r.shown);
+          editors.push({ cb, ed, r });
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? money(cur) + ' €' : cur;
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      const aseg = po.aseguradora || 'Seguro';
+      const copy = await scanCopy(file, { kind: 'policy', small: false, name: `poliza-${aseg}-${po.poliza || ''}`, docType: 'Seguro / póliza',
+        title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + po.matricula : ''}`, extra: { vencimiento: po.vencimiento } });
+      const mm = modal({
+        title: `📄 Póliza de seguro leída${po.aseguradora ? ` · ${po.aseguradora}` : ''}`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', po.ok ? h('div.ocr-ok', '✔ Aseguradora, nº de póliza y fechas encontrados.') : h('div.ocr-bad', '⚠ Revisa los datos con la póliza delante.'),
+            (po.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+            po.modalidad ? h('div.muted.small', `ℹ Modalidad: ${po.modalidad}.`) : null,
+            po.matricula ? h('div.muted.small', `ℹ Vehículo asegurado: ${po.matricula}.`) : null,
+            h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.', ' No se leen los datos del tomador ni del conductor.')),
+          otherCar ? h('div.ocr-prov.new', `⚠ La póliza es del vehículo ${po.matricula} y esta ficha es de ${curPlate}. No se ha marcado nada: revísalo.`) : null,
+          ex ? h('div.ocr-prov.new', '⚠ Esa matrícula es de otro vehículo: ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
+          notes.map((n) => h('div.muted.small', '• ', n)),
+          rows.length ? tbl : h('p.muted', 'No hay campos del seguro en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: async () => {
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              const inp = inputs[r.f.key]; if (!v || !inp) continue;
+              try { inp.value = v; } catch { continue; }
+              const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              n++;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la póliza`, 'ok'); announce(`${n} datos rellenados desde la póliza`); }
+            await copy.ask();
           } }, '✔ Rellenar los marcados')],
       });
     }
@@ -2450,7 +2554,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             (c.warnings || []).map((w) => h('div.warn.small', '• ', w)),
             c.caducidad && !(c.warnings || []).some((w) => /caducada/.test(w)) ? h('div.muted.small', `ℹ Válida hasta ${fmt(c.caducidad)}.`) : null),
           nameBox,
-          copy.box,
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
           h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
@@ -2465,10 +2568,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
               n++;
             }
-            let saved = 0; try { saved = await copy.apply(); } catch (e) { toastErr(e); }
             mm.close();
-            if (saved && !n) toast('📄 Copia en PDF añadida: se guarda al pulsar «Guardar»', 'ok');
-            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la tarjeta${saved ? ' y copia en PDF añadida' : ''}`, 'ok'); announce(`${n} datos rellenados desde la tarjeta sanitaria`); }
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la tarjeta`, 'ok'); announce(`${n} datos rellenados desde la tarjeta sanitaria`); }
+            if (await copy.ask()) toast('📄 Copia en PDF añadida: se guarda al pulsar «Guardar»', 'ok');
           } }, '✔ Rellenar los marcados')],
       });
     }
@@ -2526,7 +2628,6 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               : h('div.ocr-bad', '⚠ Algún control no cuadra: revisa los datos con el documento delante.'),
           (d.warnings || []).map((w) => h('div.warn.small', '• ', w)),
           d.note ? h('div.muted.small', 'ℹ ', d.note) : null),
-          copy.box,
           rows.length ? tbl : h('p.muted', 'No hay campos en este formulario donde poner lo leído.'),
           h('p.muted.small', 'Solo se rellenan las casillas marcadas. Los datos no se guardan hasta que pulses «Guardar» en la ficha.')),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
@@ -2541,10 +2642,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
               n++;
             }
-            let saved = 0; try { saved = await copy.apply(); } catch (e) { toastErr(e); }
             mm.close();
-            if (saved && !n) toast('📄 Copia en PDF añadida: se guarda al pulsar «Guardar»', 'ok');
-            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento${saved ? ' y copia en PDF añadida' : ''}`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde el documento`, 'ok'); announce(`${n} datos rellenados desde el documento`); }
+            if (await copy.ask()) toast('📄 Copia en PDF añadida: se guarda al pulsar «Guardar»', 'ok');
           } }, '✔ Rellenar los marcados')],
       });
     }

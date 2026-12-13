@@ -84,8 +84,10 @@ def ocr(img, cls=True):
     for caja, texto, conf in zip(r.boxes if r.boxes is not None else [], r.txts or [], r.scores or []):
         xs = [p[0] for p in caja]
         ys = [p[1] for p in caja]
+        # inclinación del renglón (grados, del borde de arriba): con la foto algo girada, sirve para enderezar los renglones
+        ang = float(np.degrees(np.arctan2(caja[1][1] - caja[0][1], caja[1][0] - caja[0][0]))) if len(caja) >= 2 else 0.0
         out.append({'t': str(texto), 'c': round(float(conf), 3),
-                    'b': [int(min(xs)), int(min(ys)), int(max(xs) - min(xs)), int(max(ys) - min(ys))]})
+                    'b': [int(min(xs)), int(min(ys)), int(max(xs) - min(xs)), int(max(ys) - min(ys))], 'a': round(ang, 2)})
     out.sort(key=lambda x: (x['b'][1], x['b'][0]))
     return out
 

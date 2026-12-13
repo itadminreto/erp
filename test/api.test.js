@@ -3182,11 +3182,12 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
   assert.equal((await A('POST', `/admin/apps/${va.id}/vehicle-setup`)).body.added.length, 0, 'se puede repetir sin duplicar');
   const veh = await A('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '9999 ZZZ' } });
   assert.equal(veh.status, 201, JSON.stringify(veh.body));
+  let served = null; // lo que «lee» el servicio falso (por defecto, el permiso)
   const fake = http.createServer((req, res) => {
     req.resume(); req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
       if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
-      const rows = ['PERMISO DE CIRCULACIÓN', 'A 9999 ZZZ', 'C.1.1 PERSONA EJEMPLO', 'D.1 FORD', 'D.3 TRANSIT CUSTOM 2.0', 'E WF0XXXTTGXKA12345', 'F.2 3.000', 'J N1', 'P.3 DIESEL'];
+      const rows = served || ['PERMISO DE CIRCULACIÓN', 'A 9999 ZZZ', 'C.1.1 PERSONA EJEMPLO', 'D.1 FORD', 'D.3 TRANSIT CUSTOM 2.0', 'E WF0XXXTTGXKA12345', 'F.2 3.000', 'J N1', 'P.3 DIESEL'];
       res.end(JSON.stringify({ lineas: rows.map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })), fuente: 'pdf', ms: 2 }));
     });
   });
@@ -3206,6 +3207,17 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
     const rows = au.rows || au;
     assert.ok(rows.some((x) => x.action === 'ocr'));
     assert.ok(!/9999|WF0X|PERSONA/.test(JSON.stringify(rows)), 'la auditoría no guarda datos del documento');
+    // póliza del seguro: sus campos, la aseguradora y de qué vehículo es
+    served = ['Mapfre España, Compañía de Seguros', 'Nº de póliza: 0961780123456', 'Tomador: PERSONA EJEMPLO', 'Matrícula 9999 ZZZ',
+      'Fecha de efecto 01/03/2026', 'Vencimiento 01/03/2027', 'Terceros ampliado', 'Prima total 512,30 €'];
+    const pr = await A('POST', '/apps/vehiculos/ocr/poliza', undefined, { form: form() });
+    assert.equal(pr.status, 200, JSON.stringify(pr.body));
+    assert.deepEqual(pr.body.map, { matricula: 'matricula', aseguradora: 'seguro_compania', poliza: 'seguro_poliza', prima: 'seguro_importe', efecto: 'seguro_alta', vencimiento: 'seguro_vencimiento' });
+    const po = pr.body.policy;
+    assert.equal(po.aseguradora, 'Mapfre'); assert.equal(po.poliza, '0961780123456'); assert.equal(po.prima, 512.3); assert.equal(po.vencimiento, '2027-03-01'); assert.ok(po.ok);
+    assert.equal(pr.body.vehicle.id, veh.body.id, 'la póliza es de un vehículo ya dado de alta');
+    assert.ok(!/PERSONA/.test(JSON.stringify(pr.body)), 'el tomador no se lee');
+    assert.equal((await A('POST', '/apps/gastos/ocr/poliza', undefined, { form: form() })).status, 400, 'otra app no lee pólizas');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
 

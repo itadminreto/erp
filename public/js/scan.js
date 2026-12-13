@@ -8,6 +8,7 @@ const SHAPES = {
   passport: { label: 'Pasaporte', ratio: 125 / 88, hint: 'Encaja la página de la foto dentro del marco, con las dos líneas de abajo bien visibles' },
   health: { label: 'Tarjeta sanitaria', ratio: 85.6 / 54, hint: 'Encaja la tarjeta sanitaria por la cara del nombre y los números (con el código de barras, si lo tiene)', noband: true },
   vehicle: { label: 'Permiso o ficha técnica', ratio: 210 / 297, hint: 'Encaja el permiso de circulación o la ficha técnica entera, de frente y con luz', plain: true },
+  policy: { label: 'Póliza de seguro', ratio: 210 / 297, hint: 'Encaja la póliza (la hoja de las condiciones particulares) o el recibo del seguro, entera y de frente', plain: true },
   invoice: { label: 'Factura', ratio: 210 / 297, hint: 'Encaja la factura entera, de frente y con luz (el código QR, si lo tiene, ayuda)', plain: true },
 };
 
@@ -129,9 +130,10 @@ export function captureDocument(opts = {}) {
     function fallback(reason) {
       clear(body,
         h('div.scan-pick',
-          h('div.scan-pick-icon', { invoice: '🧾', vehicle: '🚗', health: '💳' }[shape] || '🪪'),
+          h('div.scan-pick-icon', { invoice: '🧾', vehicle: '🚗', health: '💳', policy: '📄' }[shape] || '🪪'),
           isInv ? h('p', 'Haz una foto de la ', h('b', 'factura entera'), ' o sube el ', h('b', 'PDF'), ' que te ha enviado el proveedor.')
             : shape === 'vehicle' ? h('p', 'Haz una foto del ', h('b', 'permiso de circulación'), ' o de la ', h('b', 'ficha técnica'), ' (entera), o sube el ', h('b', 'PDF'), ' de la DGT.')
+              : shape === 'policy' ? h('p', 'Haz una foto de la ', h('b', 'póliza del seguro'), ' (las condiciones particulares) o del ', h('b', 'recibo'), ', o sube el ', h('b', 'PDF'), ' que envía la aseguradora.')
               : shape === 'health' ? h('p', 'Haz una foto de la ', h('b', 'tarjeta sanitaria'), ' por la cara del ', h('b', 'nombre y los números'), ' (vale también la tarjeta sanitaria europea).')
                 : h('p', 'Haz una foto del ', h('b', 'DNI o NIE'), ' (mejor la cara de atrás, la de las líneas con «<<<», que se comprueba sola) o de la ', h('b', 'página de la foto del pasaporte'), '.'),
           h('p.muted.small', isA4 ? 'De frente, con luz y sin sombras. Con PDF es más fiable que con foto.' : 'Que se vea entero, con luz y sin reflejos, lo más recto posible.'),
