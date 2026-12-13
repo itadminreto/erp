@@ -105,6 +105,7 @@ const fichaFields = [
   f('apellido1', 'Primer apellido', 'text', 'md', { required: 1, show_in_list: 1 }),
   f('apellido2', 'Segundo apellido', 'text', 'md', list),
   f('dni', 'DNI / NIE / Pasaporte', 'docid', 'sm', { ...list, unique_value: 1 }),
+  f('documentos_archivos', 'Copias de los documentos', 'file', 'full', { help: 'DNI, pasaporte, tarjeta sanitaria… (al leerlos con la cámara se puede guardar aquí su copia en PDF)' }),
   // Estancia actual: se rellenan solos desde «Estancias» (un ingreso por línea, con su baja); no se escriben ni se ven en el
   // formulario (la cabecera del expediente los muestra), pero sí en el listado, los filtros, los informes y los permisos por casa
   f('estado', 'Estado', 'select', 'sm', { ...list, help: 'El de su ingreso actual', options: { readonly: true, hidden: true, choices: ['En programa', 'Voluntario', 'Baja'],
@@ -303,7 +304,7 @@ const FICHAS = {
     ],
     transfers: 1, no_company_move: 1, // cambio de centro: lo acepta el centro de destino (y allí se le asigna la casa)
     form_layout: layoutTabs([
-      ['Datos personales', ['foto', 'nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'obs_personales', 'obs_iniciales']],
+      ['Datos personales', ['foto', 'nombre', 'apellido1', 'apellido2', 'dni', 'sexo', 'fecha_nacimiento', 'pais_nacimiento', 'provincia_nacimiento', 'ciudad_nacimiento', 'ciudad_nacimiento_ext', 'nacionalidad', 'tarjeta_sanitaria', 'nss', 'documentos_archivos', 'obs_personales', 'obs_iniciales']],
       ['Contacto y familia', ['telefono', 'telefono2', 'email', ...DOM_KEYS, 'padre', 'padre_telefono', 'madre', 'madre_telefono', 'contacto', 'contacto_parentesco', 'contacto_telefono', 'obs_contacto']],
       ['Datos sociales', ['estado_civil', 'num_hijos', 'situacion_familiar', 'situacion_familiar_otros', 'tutelado', 'tutor', 'apoyo_familiar', 'idiomas', 'estudios', 'situacion_economica', 'profesion', 'obs_sociales']],
     ]),

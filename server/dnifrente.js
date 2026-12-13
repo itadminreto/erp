@@ -136,4 +136,32 @@ function parseDniFront(items) {
   return out;
 }
 
-module.exports = { parseDniFront, dateIn };
+/**
+ * Migración: las Fichas guardan la copia en PDF del DNI, pasaporte o tarjeta sanitaria leídos con la cámara.
+ * Si la app «fichas» no tiene ningún campo de archivos, se le añade «Copias de los documentos» en Datos personales.
+ */
+async function ensureFichasCopias() {
+  const { get, run } = require('./db');
+  const app = await get("SELECT id, form_layout FROM apps WHERE `key` = 'fichas' AND parent_app_id IS NULL");
+  if (!app) return null;
+  if (await get("SELECT id FROM fields WHERE app_id = ? AND type = 'file' AND active = 1", app.id)) return null;
+  let key = 'documentos_archivos'; let n = 2;
+  while (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ?', app.id, key)) key = `documentos_archivos_${n++}`;
+  const sort = (await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', app.id)).m ?? -1;
+  await run('INSERT INTO fields (app_id, `key`, label, type, width, show_in_list, required, unique_value, height, options, help, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    app.id, key, 'Copias de los documentos', 'file', 'full', 0, 0, 0, 1, '{}',
+    'DNI, pasaporte, tarjeta sanitaria… (al leerlos con la cámara se puede guardar aquí su copia en PDF)', sort + 1);
+  let lay = null; try { lay = JSON.parse(app.form_layout || 'null'); } catch { lay = null; }
+  if (lay && Array.isArray(lay.items)) {
+    const anchor = ['nss', 'tarjeta_sanitaria', 'nacionalidad', 'dni'].find((k) => lay.items.includes(k));
+    // sin ninguno de esos: al final de la primera sección (antes de la segunda)
+    const second = lay.items.findIndex((x, i) => i > 0 && x && typeof x === 'object' && x.section);
+    const at = anchor ? lay.items.indexOf(anchor) + 1 : second > 0 ? second : lay.items.length;
+    lay.items.splice(at, 0, key);
+    await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify(lay), app.id);
+  }
+  await require('./search').invalidateApp(app.id).catch(() => {});
+  return key;
+}
+
+module.exports = { parseDniFront, dateIn, ensureFichasCopias };

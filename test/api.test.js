@@ -3051,6 +3051,10 @@ test('lectura de documentos con la cámara: servicio opcional, permiso por rol, 
   await ocr.availableNow();
   assert.equal((await A('GET', '/apps/fichas')).body.ocr, false);
   assert.equal((await A('POST', '/apps/fichas/ocr/documento', undefined, { form: form() })).status, 503);
+  // las fichas tienen dónde guardar la copia en PDF del documento leído (y la migración no lo duplica)
+  const fileFields = (await A('GET', '/apps/fichas')).body.fields.filter((f) => f.type === 'file');
+  assert.ok(fileFields.some((f) => f.key === 'documentos_archivos'));
+  assert.equal(await require('../server/dnifrente').ensureFichasCopias(), null);
   // servicio falso que «lee» un DNI
   const l1 = 'IDESPBAA000589' + checkDigit('BAA000589') + '99999999R<<<<<<';
   const l2b = '800101' + checkDigit('800101') + 'F' + '310602' + checkDigit('310602') + 'ESP<<<<<<<<<<<';

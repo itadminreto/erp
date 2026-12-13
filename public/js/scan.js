@@ -35,6 +35,49 @@ async function fileToJpeg(file, pdf = false) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/**
+ * Copia en PDF de lo escaneado: si ya es un PDF, tal cual; si es una foto (JPEG), una página A4 con la foto.
+ * Las tarjetas (DNI, NIE, tarjeta sanitaria) y la página del pasaporte salen a un tamaño parecido al real, arriba;
+ * los documentos enteros (factura, permiso, ficha técnica) ocupan la página. Sin librerías: la foto va tal cual (JPEG).
+ */
+export async function documentPdf(file, { small = false, title = '' } = {}) {
+  if (file.type === 'application/pdf') return file;
+  let jpeg = file;
+  if (file.type !== 'image/jpeg') jpeg = await fileToJpeg(file);
+  const bytes = new Uint8Array(await jpeg.arrayBuffer());
+  const bmp = await createImageBitmap(jpeg);
+  const iw = bmp.width, ih = bmp.height; if (bmp.close) bmp.close();
+  const PW = 595.28, PH = 841.89, M = 42; // A4 en puntos, márgenes de 15 mm
+  const maxW = small ? 340 : PW - 2 * M, maxH = small ? 300 : PH - 2 * M; // tarjeta: unos 12 cm de ancho como mucho
+  const k = Math.min(maxW / iw, maxH / ih);
+  const w = +(iw * k).toFixed(2), hh = +(ih * k).toFixed(2);
+  const x = +((PW - w) / 2).toFixed(2), y = +(PH - M - hh).toFixed(2);
+  const enc = new TextEncoder();
+  const content = enc.encode(`q ${w} 0 0 ${hh} ${x} ${y} cm /Im0 Do Q\n`);
+  // texto del PDF en UTF-16 (tildes y «ñ» en el título)
+  const u16 = (t) => `<FEFF${[...String(t)].map((c) => { const n = c.codePointAt(0); return n > 0xffff ? '003F' : n.toString(16).toUpperCase().padStart(4, '0'); }).join('')}>`;
+  const parts = []; const offs = []; let len = 0;
+  const push = (b) => { const u = typeof b === 'string' ? enc.encode(b) : b; parts.push(u); len += u.length; };
+  const obj = (n, head, stream) => {
+    offs[n] = len;
+    push(`${n} 0 obj\n${head}\n`);
+    if (stream) { push('stream\n'); push(stream); push('\nendstream\n'); }
+    push('endobj\n');
+  };
+  push('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  obj(4, `<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>`, bytes);
+  obj(5, `<< /Length ${content.length} >>`, content);
+  obj(6, `<< /Title ${u16(title || 'Documento escaneado')} /Producer (ERP) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`);
+  const xref = len;
+  push(`xref\n0 7\n0000000000 65535 f \n${offs.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  push(`trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  const name = (file.name || 'documento').replace(/\.[^.]+$/, '') + '.pdf';
+  return new File(parts, name, { type: 'application/pdf' });
+}
+
 export const liveCameraPossible = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
 /**
@@ -52,7 +95,7 @@ export function captureDocument(opts = {}) {
     const isInv = shape === 'invoice';
     const isA4 = !!SHAPES[shape].plain; // documento entero (factura, permiso): admite PDF
     const privacy = h('p.muted.small.scan-privacy', isInv ? '🔒 Se lee en este servidor. Antes de rellenar nada verás lo leído; la factura solo se guarda si la adjuntas al gasto.'
-      : '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor. Antes de rellenar nada verás lo leído.');
+      : '🔒 La foto solo se usa para leer los datos: no se guarda en el servidor salvo que, al revisar lo leído, elijas guardar una copia en PDF.');
 
     const video = h('video.scan-video', { autoplay: true, playsinline: true, muted: true });
     const frame = h('div.scan-frame');

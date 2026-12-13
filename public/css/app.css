@@ -1376,5 +1376,11 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .ocr-prov { padding: 8px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
 .ocr-prov.new { background: var(--warn-bg); border-color: transparent; }
 .ocr-prov.known { background: var(--ok-bg); border-color: transparent; }
+.ocr-copy { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.ocr-copy .grow { min-width: 0; }
+.ocr-copy .muted { margin-top: 2px; }
+.ocr-thumb { flex: none; width: 96px; height: 64px; border-radius: 6px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 22px; line-height: 1.1; }
+.ocr-thumb img { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 560px) { .ocr-thumb { width: 64px; height: 44px; } }
 .ocr-review .ocr-edit.num { text-align: right; max-width: 140px; }
 @media (max-width: 640px) { .ocr-banner { flex-wrap: wrap; } .ocr-banner .btn { width: 100%; } }

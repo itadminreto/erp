@@ -931,6 +931,11 @@ async function init() {
     await require('./vehiculo').ensureVehiculos();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculo_ocr_v1', '1')");
   }
+  // Fichas: un campo de archivos para guardar la copia en PDF de los documentos leídos con la cámara. Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_fichas_copias_v1'")).length) {
+    await require('./dnifrente').ensureFichasCopias();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_copias_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
