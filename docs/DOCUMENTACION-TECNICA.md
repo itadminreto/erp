@@ -1,0 +1,411 @@
+# Documentación técnica del ERP
+
+> **Documento vivo.** Se actualiza con cada cambio que se sube al repositorio. La sección
+> [Registro de cambios](#13-registro-de-cambios) dice qué se ha hecho y cuándo.
+> Última revisión: **13/12/2026** (preparación para producción).
+
+Índice
+
+1. [Qué es](#1-qué-es)
+2. [Tecnologías y lenguajes](#2-tecnologías-y-lenguajes)
+3. [Arquitectura](#3-arquitectura)
+4. [Estructura del código](#4-estructura-del-código)
+5. [Base de datos](#5-base-de-datos)
+6. [Permisos y seguridad](#6-permisos-y-seguridad)
+7. [Lector de documentos (OCR)](#7-lector-de-documentos-ocr)
+8. [Instalación](#8-instalación)
+9. [Actualización, copias y recuperación](#9-actualización-copias-y-recuperación)
+10. [Configuración (variables de entorno)](#10-configuración-variables-de-entorno)
+11. [Pruebas](#11-pruebas)
+12. [Lista para pasar a producción](#12-lista-para-pasar-a-producción)
+13. [Registro de cambios](#13-registro-de-cambios)
+
+---
+
+## 1. Qué es
+
+Es una plataforma web **multi-empresa** de «aplicaciones sin programar». El super administrador crea aplicaciones (Vehículos,
+Fichas, Gastos, Recados, Credenciales…) con sus campos, el diseño del formulario, los avisos, los informes y las plantillas
+PDF. Después cada usuario trabaja con ellas según su rol, su empresa, su centro y su casa.
+
+Funciones principales:
+
+- **Aplicaciones dinámicas**: 27 tipos de campo, subapartados (por ejemplo Revisiones dentro de Vehículos) y campos
+  condicionales. Vistas de lista, tablero Kanban, estadísticas y calendario.
+- **Empresas, centros, casas y grupos de trabajo**. Los registros se pueden traspasar entre centros y pasar a otra empresa.
+- **Avisos** por fecha y por evento: campana, correo y escritorio. También avisos en tiempo real (SSE).
+- **Chat interno** con permisos de quién habla con quién, y adjuntos.
+- **Lectura de documentos con la cámara (OCR local)**: DNI/NIE/pasaporte, tarjeta sanitaria, facturas, permiso de
+  circulación, póliza de seguro e informe de la ITV. Además ofrece **guardar el documento en PDF** en la ficha.
+- **Programa de fichas** (Asociación Reto): expediente de cada persona, estancias, tratamientos con el vademécum de la
+  AEMPS, pre-ingresos e informes.
+- **Impresión**: informes configurables y un diseñador de plantillas PDF.
+- **Importación y exportación** CSV/Excel, carga del maestro de vehículos del programa Delphi y API con clave.
+- **Seguridad**: contraseñas cifradas, doble factor (TOTP), RADIUS, bloqueo por intentos fallidos, auditoría completa y
+  retención de la auditoría.
+- **Operación**: copias de seguridad, almacén de archivos (disco, NAS SMB/NFS, S3, SFTP o FTP), réplica en otro servidor,
+  traslado a otro servidor, trabajo sin conexión (PWA), accesibilidad y asistente por voz.
+
+## 2. Tecnologías y lenguajes
+
+| Capa | Tecnología | Versión |
+|---|---|---|
+| Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
+| Base de datos | **MariaDB** (SQL; los datos de cada registro van en una columna **JSON**) | 10.6 o más (probado con 10.11 y 11.4) |
+| Navegador | **JavaScript** con módulos ES, **HTML5** y **CSS3**, sin framework ni compilación | Navegadores actuales |
+| Lector de documentos | **Python 3** (servicio aparte): rapidocr (PaddleOCR PP-OCRv6 en ONNX), OpenCV, PDFium y zxing-cpp | Python 3.9 o más |
+| Scripts de sistema | **Bash** (instalación, actualización, copias, almacenes) | Ubuntu 24.04 |
+| Servidor web | **Nginx** (o Apache si ya existe), como proxy inverso | Paquete de Ubuntu |
+| Pruebas | `node:test` (incluido en Node) y **Playwright** para revisar la interfaz | — |
+| Integración continua | **GitHub Actions** con MariaDB 11.4 | `.github/workflows/ci.yml` |
+| Contenedor (opcional) | Docker / docker compose | `Dockerfile`, `docker-compose.yml` |
+
+**Dependencias de Node** (`package.json`). Son pocas a propósito: lo demás está hecho en el propio código (CSV, RADIUS,
+firma S3 v4, TOTP, cifrado, SSE…).
+
+| Paquete | Para qué |
+|---|---|
+| express | Servidor HTTP y rutas |
+| mariadb | Conexión con la base de datos |
+| bcryptjs | Huella de las contraseñas de los usuarios |
+| multer | Subida de archivos |
+| exceljs | Exportar e importar Excel (.xlsx) |
+| xlsx | **Solo** el script de consola que carga el `.xls` antiguo de Delphi. No se usa desde la web (ver §6) |
+| nodemailer | Correo saliente (SMTP) |
+| qrcode | Campo «Código QR» |
+| basic-ftp, ssh2-sftp-client | Almacén de archivos por FTP/FTPS y SFTP |
+| sortablejs, flag-icons, html2pdf.js | En el navegador: arrastrar para ordenar, banderas y PDF |
+
+`overrides` en `package.json` fuerza versiones corregidas de `unzipper`, `uuid` y `archiver`, que son dependencias
+internas de exceljs.
+
+## 3. Arquitectura
+
+```
+ Navegador (PC, móvil, PWA)                         Servidor Ubuntu
+ ─────────────────────────         ┌──────────────────────────────────────────────────────┐
+  index.html + public/js/*  ──HTTPS──▶ Nginx :80/:443 ──▶ Node.js «erp» 127.0.0.1:3000       │
+  service worker (sin conexión)    │                        │  ├─ MariaDB :3306 (base erp)  │
+  SSE /api/live (tiempo real)      │                        │  ├─ OCR «erp-ocr» 127.0.0.1:8765
+                                   │                        │  ├─ Almacén de archivos        │
+                                   │                        │  │   (/var/lib/erp/archivos,   │
+                                   │                        │  │    NAS, S3, SFTP, FTP)      │
+                                   │                        │  └─ Salidas opcionales: SMTP,  │
+                                   │                        │     RADIUS, centralita (AMI),  │
+                                   │                        │     CIMA (AEMPS), otro servidor│
+                                   └──────────────────────────────────────────────────────┘
+```
+
+- **Un solo proceso Node** atiende la API (`/api/...`), los archivos estáticos (`public/`) y las páginas públicas
+  (`/s/:code` para compartir contraseñas y `/qr/:token` para el código QR).
+- **Servicios systemd**: `erp` (la aplicación), `erp-ocr` (el lector, opcional) y `erp-almacen.path` (monta las carpetas
+  de red como root a petición de la aplicación). La copia diaria se lanza a las 03:15.
+- El navegador habla solo con su servidor (la política CSP no permite scripts de fuera ni en línea).
+- Las peticiones que cambian datos llevan la cabecera `X-Requested-With: erp` (protección CSRF) y la cookie de sesión
+  (`HttpOnly`, `SameSite=Lax` y `Secure` con HTTPS). Las integraciones usan `Authorization: Bearer erpk_…`.
+
+## 4. Estructura del código
+
+```
+erp/
+├── server/                 Servidor (Node.js)
+│   ├── index.js            Arranque, cabeceras de seguridad, acceso, sesión, rutas generales
+│   ├── routes/records.js   API de las aplicaciones: listados, registros, archivos, OCR, traspasos, importar/exportar
+│   ├── routes/admin.js     API del super admin: empresas, usuarios, roles, apps, campos, ajustes, copias, almacén…
+│   ├── db.js               Pool de MariaDB, transacciones, esquema y migraciones (se aplican solas al arrancar)
+│   ├── seed.js             Datos iniciales: super admin, aplicaciones de serie y roles
+│   ├── templates/          Plantillas de aplicaciones (vehículos, fichas), marcas, municipios y vademécum
+│   └── *.js                Un módulo por función (tabla de abajo)
+├── public/                 Navegador
+│   ├── index.html, sw.js, manifest.webmanifest, qr.html, share.html
+│   ├── css/app.css
+│   └── js/*.js             Un módulo por pantalla o función (tabla de abajo)
+├── ocr/servicio.py         Servicio local de lectura de documentos (+ requirements.txt)
+├── deploy/                 Instalación y operación del servidor (bash) y guía LEEME.md
+├── scripts/                Herramientas de consola (restaurar, importar vehículos de Delphi)
+├── test/                   Pruebas automáticas (node:test)
+├── docs/                   Esta documentación
+└── .github/workflows/ci.yml  Pruebas en cada envío
+```
+
+### Módulos del servidor (`server/`)
+
+| Módulo | Qué hace |
+|---|---|
+| auth.js | Sesiones, cookie, permisos por rol (`grantsFor`, `can`), duración y cierre por inactividad |
+| security.js | Bloqueo de usuario o IP por intentos fallidos |
+| totp.js | Doble factor con app de autenticación y códigos de recuperación |
+| radius.js | Validar contraseñas contra un servidor RADIUS (PAP), sin dependencias |
+| apikeys.js | Claves de API para integraciones (caducidad, IP permitidas, revocar) |
+| crypto.js | Cifrado AES-256-GCM de los campos «contraseña» y de los secretos de los ajustes |
+| audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
+| errlog.js | Registro de errores del servidor en un archivo propio |
+| fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas |
+| catalog.js | Listas maestras (marcas y modelos, municipios, medicamentos…) |
+| search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
+| notify.js, datestatus.js | Avisos por fecha y por evento, y estados que cambian solos con la fecha |
+| live.js | Tiempo real (Server-Sent Events) para el chat y los avisos |
+| chat.js | Chat interno |
+| reports.js, printtpl.js | Informes imprimibles y plantillas PDF |
+| clientes.js, proveedores.js | Altas automáticas de clientes (Recados) y proveedores (Gastos) |
+| qr.js | Campo «Código QR» y su página pública |
+| ami.js | Llamar desde el ERP con la centralita (Asterisk/FreePBX) |
+| mailer.js | Correo saliente |
+| storage.js | Almacén de archivos con huella SHA-256 y sin duplicados (disco, SMB, NFS, S3, SFTP, FTP) |
+| backup.js, dump.js | Copias de la aplicación (volcado por flujo) y restauración |
+| migrate.js | Traslado a otro servidor (directo con código o por paquete) |
+| ha.js, syncdelta.js | Alta disponibilidad: almacén de copias y réplica incremental |
+| system.js | Estado del sistema para el panel del super admin |
+| structure.js | Exportar e importar la estructura de una aplicación en JSON |
+| ocr.js | Cliente del servicio OCR |
+| mrz.js, dnifrente.js | DNI/NIE/pasaporte: zona MRZ (`<<<`) y cara de delante |
+| sanitaria.js | Tarjeta sanitaria (CIP, código SNS, NSS) |
+| factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
+| vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
+
+### Módulos del navegador (`public/js/`)
+
+| Módulo | Qué hace |
+|---|---|
+| app.js | Arranque, acceso, menú y rutas (`#/app/<clave>/<id>`, `#/admin/...`) |
+| core.js | Llamadas a la API, creación de elementos, ventanas y avisos |
+| records.js | Listado, formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
+| scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
+| admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
+| home.js, dossier.js, filters.js, search.js | Inicio configurable, expediente, filtros avanzados y búsqueda global |
+| notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
+| reports.js, tpl.js, print.js | Informes, diseñador de plantillas e impresión |
+| outbox.js | Cambios sin enviar cuando no hay conexión |
+| security.js, totp.js | Bloqueos y doble factor |
+| a11y.js, voice.js, voice-parse.js | Accesibilidad y asistente por voz |
+| qr-page.js, share-page.js | Páginas públicas, sin sesión |
+
+## 5. Base de datos
+
+MariaDB con `utf8mb4`. **Las tablas se crean y actualizan solas al arrancar** (`server/db.js`): cada migración tiene un
+nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanzar ningún SQL a mano al actualizar.
+
+### Modelo de datos de las aplicaciones
+
+- La definición está en `apps` (la aplicación) y `fields` (sus campos, con su tipo y opciones en JSON).
+- Todos los registros de todas las aplicaciones están en **una sola tabla `records`**, con estas columnas:
+  - `data` (JSON) guarda los valores por clave de campo;
+  - `company_id` y `center_id` dicen de quién es el registro;
+  - `parent_id` lo enlaza con su registro padre en los subapartados;
+  - `number` es el número correlativo por aplicación y empresa;
+  - `search_text` es el texto para la búsqueda rápida;
+  - `deleted_at` lo manda a la papelera (borrado suave).
+- Las columnas `dx_<campo>` son **columnas virtuales indexadas** sobre las fechas de los avisos (por ejemplo
+  `dx_itv_proxima`). Se crean solas al crear una regla de aviso por fecha.
+- Los archivos **no van dentro de la base de datos**. Se guardan en el almacén y la tabla `blobs` lleva la huella SHA-256
+  y en qué almacén están. `record_files`, `chat_files` y `app_files` apuntan a esa huella.
+
+### Tablas
+
+| Grupo | Tablas |
+|---|---|
+| Organización | `companies` (empresas), `centers` (centros), `houses` (casas), `work_groups`, `work_group_members` |
+| Usuarios y acceso | `users`, `sessions`, `roles`, `role_permissions` (14 permisos por app y rol, y «solo los suyos»), `user_assignments` (usuario → empresa › centro › casa › rol), `security_blocks`, `api_keys` |
+| Aplicaciones | `apps`, `fields`, `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras) |
+| Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `share_links` |
+| Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
+| Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
+| Personalización | `user_home`, `user_layouts` |
+| Archivos | `stores` (almacenes), `blobs`, `blob_copies` |
+| Sistema | `settings` (ajustes y migraciones aplicadas), `audit_log` |
+
+Para ver las columnas exactas en un servidor:
+
+```bash
+mariadb erp -e "SHOW TABLES"
+```
+
+```bash
+mariadb erp -e "SHOW CREATE TABLE records\G"
+```
+
+## 6. Permisos y seguridad
+
+- **Permisos**: un rol tiene, por aplicación, estos permisos: ver, crear, editar, borrar, ver papelera, restaurar,
+  eliminar definitivamente, importar, exportar, enviar por correo, ver contraseñas, compartir contraseñas, ver historial y
+  leer documentos con la cámara. Además puede limitarse a «solo los suyos».
+- Los permisos se asignan **por empresa › centro › casa**. Cada consulta filtra por la empresa activa y comprueba el
+  permiso sobre el registro (`getRecord` → `can`). Un subapartado usa los permisos de su aplicación padre, salvo que tenga
+  permisos propios (por ejemplo el curso clínico).
+- **Contraseñas de los usuarios**: bcrypt. **Contraseñas guardadas en campos** y secretos de los ajustes: AES-256-GCM con
+  `APP_SECRET`. Si se pierde esa clave, no se pueden descifrar.
+- **Cabeceras**: CSP estricta (sin scripts en línea ni de fuera), `X-Frame-Options DENY`, `nosniff`, HSTS con HTTPS y
+  `Permissions-Policy`.
+- **Acceso**: bloqueo por intentos fallidos (usuario e IP), doble factor opcional u obligatorio, RADIUS opcional, y
+  cierre de sesión por inactividad.
+- **Auditoría**: queda registrado quién ve, crea, cambia o borra, con el antes y el después. Las lecturas con la cámara
+  se apuntan **sin los datos del documento**. Las apps sensibles registran también las lecturas.
+- **Errores**: al usuario solo se le muestra un mensaje genérico. El detalle queda en `/var/lib/erp/logs/errores.log`.
+- **Dependencias con avisos conocidos** (`npm audit`, revisado el 13/12/2026):
+  - `xlsx`: avisos sin versión corregida en npm. Solo lo usa `scripts/importar-vehiculos-delphi.js`, desde la consola, con
+    un archivo que pone el administrador. No se usa desde la web.
+  - `glob` y `minimatch` dentro de `archiver` (exceljs): avisos moderados al comprimir carpetas del disco con patrones.
+    exceljs solo comprime datos en memoria, así que no se usa esa parte.
+
+## 7. Lector de documentos (OCR)
+
+- Es un servicio Python **local** (`ocr/servicio.py`). Escucha solo en `127.0.0.1:8765` y no puede salir a la red
+  (systemd lo limita).
+- Se instala en `/opt/erp-ocr` con `deploy/ocr-instalar.sh`. Lo instalan solos `instalar.sh` y `actualizar.sh`, salvo que
+  `/etc/erp/erp.env` tenga `OCR=0`.
+- **Las fotos no se guardan**: pasan solo por memoria. Después de leer, el ERP **pregunta siempre** si quieres guardar el
+  documento en PDF en la ficha (en un campo de archivo o en el subapartado «Documentos»).
+- Lo que se lee y dónde se pone:
+
+| Documento | Datos | Dónde |
+|---|---|---|
+| DNI, NIE/TIE, pasaporte | Nombre, apellidos, número, fechas, sexo y nacionalidad (MRZ o cara de delante) | Fichas, pre-ingresos, cualquier app con campo «documento» |
+| Tarjeta sanitaria | CIP, código SNS y nº de la Seguridad Social | Apps con esos campos |
+| Factura | Proveedor (NIF), número, fecha, base, IVA, total y QR | Gastos (da de alta el proveedor) |
+| Permiso de circulación / ficha técnica | Matrícula, bastidor, marca, modelo, fechas y masas | Vehículos |
+| Póliza del seguro | Aseguradora, nº de póliza, efecto, **vencimiento**, prima y modalidad | Vehículos |
+| Informe de la ITV | Resultado, fecha, **próxima ITV** y kilómetros | Vehículos |
+
+- El vencimiento del seguro y la próxima ITV van **al campo que usa su regla de aviso**, para que salgan en Avisos.
+
+## 8. Instalación
+
+La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**. Resumen para un servidor **Ubuntu 24.04** nuevo:
+
+1. Copia el paquete `erp-instalacion-AAAAMMDD-<commit>.tar.gz` al servidor y descomprímelo en `/opt`:
+
+```bash
+sudo tar xzf erp-instalacion-*.tar.gz -C /opt && sudo chown -R root:root /opt/erp
+```
+
+2. Instala (con el nombre o IP del servidor y el correo del administrador):
+
+```bash
+sudo -i SERVER_NAME=erp.tuempresa.com ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/deploy/instalar.sh
+```
+
+`instalar.sh` hace esto:
+
+- instala MariaDB y Node.js 22 y crea el usuario de sistema `erp`;
+- genera `/etc/erp/erp.env` con claves aleatorias (base de datos y `APP_SECRET`);
+- crea la base de datos, el servicio `erp`, el virtual host de Nginx (o Apache) y la copia diaria;
+- instala el lector de documentos;
+- al final pregunta si se recupera una copia, enseña la **contraseña temporal** del administrador (solo una vez) y prepara
+  la clave de GitHub para poder actualizar.
+
+3. Entra con el navegador, cambia la contraseña y crea la empresa, los centros, los usuarios y los roles.
+
+| Qué | Dónde |
+|---|---|
+| Código | `/opt/erp` |
+| Configuración y claves | `/etc/erp/erp.env` (solo root) — **hacer copia** |
+| Datos de la aplicación, registros de errores y auditoría archivada | `/var/lib/erp` |
+| Archivos (almacén de serie) | `/var/lib/erp/archivos` — **hacer copia** |
+| Copias diarias del sistema | `/var/backups/erp` (03:15, 14 días) |
+| Lector de documentos | `/opt/erp-ocr` |
+| Servicios | `systemctl status erp erp-ocr` · `journalctl -u erp -f` |
+
+## 9. Actualización, copias y recuperación
+
+- **Actualizar**:
+
+```bash
+sudo bash /opt/erp/deploy/actualizar.sh
+```
+
+  Hace una copia, `git pull`, `npm ci`, ajusta MariaDB, prepara los almacenes y el lector, reinicia y comprueba
+  `/api/health`. Las migraciones de la base de datos se aplican solas al arrancar.
+- **Crear el paquete** de instalación (en desarrollo):
+
+```bash
+bash deploy/crear-paquete.sh
+```
+
+- **Copias**: hay tres tipos.
+  - La copia diaria del sistema (`.sql.gz`, automática).
+  - La copia de la aplicación (*Ajustes → Copias de seguridad*, `.json.gz`), que puede ir también a un almacén externo.
+  - La copia completa: `deploy/copia-completa.sh` genera un `.tar` con la base de datos, las claves y los archivos.
+- **Recuperar**: `deploy/restaurar.sh <copia>`. Antes guarda una copia de lo que hay.
+- **Traslado a otro servidor**: *Ajustes → Llevar a otro servidor*.
+- **Réplica**: *Ajustes → Alta disponibilidad*.
+
+## 10. Configuración (variables de entorno)
+
+Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
+
+| Variable | Uso |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión a MariaDB |
+| `PORT`, `HOST` | Dónde escucha Node (`127.0.0.1:3000` detrás de Nginx) |
+| `APP_SECRET` | Clave de cifrado. **No perderla y no cambiarla** |
+| `PUBLIC_URL` | Dirección pública para los enlaces que se envían |
+| `COOKIE_SECURE=1` | **Obligatorio con HTTPS** |
+| `TRUST_PROXY=1` | Fiarse de la IP que pasa Nginx en la misma máquina |
+| `DATA_DIR` | Carpeta de datos (`/var/lib/erp`) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Super admin inicial |
+| `SEED_DEMO=0` | No crear la empresa de ejemplo |
+| `OCR=0`, `OCR_URL` | No instalar el lector o usar otro |
+| `SMTP_*` | Correo (también en *Ajustes*) |
+
+## 11. Pruebas
+
+- En desarrollo (necesita MariaDB; usa y borra la base `erp_test`):
+
+```bash
+npm test
+```
+
+- Hay **129 pruebas** a fecha 13/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+  réplica, los lectores de documentos, la voz, RADIUS…
+- GitHub Actions las pasa en cada envío a cualquier rama.
+- Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
+
+## 12. Lista para pasar a producción
+
+Revisión hecha el 13/12/2026:
+
+- ✔ Las 129 pruebas automáticas pasan.
+- ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
+- ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
+  estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
+- ✔ Los scripts de instalación pasan la revisión de `shellcheck`, y el servicio OCR la de sintaxis de Python.
+- ✔ Rutas revisadas:
+  - las de administración exigen super admin;
+  - las de aplicaciones comprueban empresa, aplicación y permiso;
+  - los nombres de archivo en descargas de copias, paquetes y auditoría están validados (sin rutas a otras carpetas);
+  - las órdenes SQL usan parámetros y el orden de los listados está en una lista cerrada.
+- ✔ Corregido: subir un archivo de más de 20 MB daba «Error interno del servidor». Ahora dice «El archivo es demasiado
+  grande» (413).
+- ✔ Corregido: dependencias internas de exceljs con fallos conocidos (`unzipper`, `uuid`, `archiver`), forzadas a
+  versiones corregidas.
+
+**En el servidor de producción:**
+
+1. Que el dominio apunte al servidor, activar **HTTPS** (`certbot --nginx -d …`), y en `/etc/erp/erp.env` poner
+   `COOKIE_SECURE=1` y `PUBLIC_URL=https://…`. Después `systemctl restart erp`.
+2. **Guardar fuera del servidor** una copia de `/etc/erp/erp.env` (lleva `APP_SECRET`).
+3. Configurar el correo SMTP en *Ajustes* y probarlo.
+4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
+5. Activar el doble factor al menos para los super admin.
+6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). MariaDB (3306) y el lector (8765) solo escuchan en local.
+7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
+
+## 13. Registro de cambios
+
+Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué cambia).
+
+| Fecha | Commit | Cambio |
+|---|---|---|
+| 13/12/2026 | (este) | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |
+| 13/12/2026 | 8250df3 | Vehículos: leer el informe de la ITV (próxima ITV al campo del aviso, kilómetros y resultado) y guardar el PDF |
+| 13/12/2026 | 3033e5f | Póliza: el vencimiento va al campo del aviso del seguro |
+| 13/12/2026 | 3d4d669 | Vehículos: leer la póliza del seguro; preguntar siempre si se guarda el PDF del documento |
+| 13/12/2026 | c8787a1 | Guardar en PDF el documento escaneado (DNI, tarjeta, permiso, factura) en la ficha |
+| 12/12/2026 | c01356c | DNI: lectura de la cara de delante y banda MRZ más robusta |
+| 12/12/2026 | fb7c852 | Copias: la copia diaria se guarda bien y se puede elegir el almacén |
+
+Para la historia completa:
+
+```bash
+git log --oneline
+```

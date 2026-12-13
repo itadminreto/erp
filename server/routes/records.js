@@ -307,6 +307,8 @@ const wrap = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (e) { fail(res, e); }
 };
 function fail(res, e) {
+  // archivo demasiado grande o mal enviado (multer): es un error de la petición, no del servidor
+  if (e && e.name === 'MulterError') e = httpError(e.code === 'LIMIT_FILE_SIZE' ? 413 : 400, e.code === 'LIMIT_FILE_SIZE' ? 'El archivo es demasiado grande' : 'El archivo no se ha enviado bien: vuelve a intentarlo');
   if (!e.status) console.error(e);
   if (res.headersSent) return res.end();
   // los errores inesperados no se enseñan tal cual (pueden llevar SQL o rutas internas): quedan en el registro del servidor
@@ -413,8 +415,6 @@ router.post('/:appKey/ocr/tarjeta', upload.single('imagen'), wrap(async (req, re
   res.json({ found: true, ms: out.ms, card });
 }));
 
-// Permiso de circulación o ficha técnica (foto o PDF) en una app de vehículos: datos propuestos.
-// La marca y el modelo se casan con la lista maestra (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf).
 // Informe de la ITV en una app de vehículos: resultado, fecha de la inspección, próxima ITV y kilómetros.
 router.post('/:appKey/ocr/itv', upload.single('imagen'), wrap(async (req, res) => {
   if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
@@ -465,6 +465,8 @@ router.post('/:appKey/ocr/poliza', upload.single('imagen'), wrap(async (req, res
   res.json({ found: pol.found, ms: out.ms, source: out.source, map, policy: pol, vehicle });
 }));
 
+// Permiso de circulación o ficha técnica (foto o PDF) en una app de vehículos: datos propuestos.
+// La marca y el modelo se casan con la lista maestra (VOLKSWAGEN → Volkswagen, «GOLF VARIANT» → Golf).
 router.post('/:appKey/ocr/vehiculo', upload.single('imagen'), wrap(async (req, res) => {
   if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
   let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }

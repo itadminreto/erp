@@ -3,6 +3,9 @@
 Plataforma web para gestionar **Credenciales, Correo, Fibras, Líneas, Vehículos y Recados** (y cualquier otra
 aplicación que se cree desde el panel de super admin, sin programar).
 
+> Documentación técnica completa (tecnologías, arquitectura, base de datos, instalación, seguridad y registro de cambios):
+> **[docs/DOCUMENTACION-TECNICA.md](docs/DOCUMENTACION-TECNICA.md)**.
+
 ## Puesta en marcha
 
 La aplicación usa **MariaDB** (10.6 o superior) como base de datos y **Node.js ≥ 18**.
