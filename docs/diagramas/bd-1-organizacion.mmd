@@ -1,0 +1,44 @@
+erDiagram
+  companies ||--o{ centers : "tiene"
+  centers ||--o{ houses : "tiene"
+  centers ||--o{ work_groups : "tiene"
+  work_groups ||--o{ work_group_members : "miembros"
+  users ||--o{ user_assignments : "asignado"
+  roles ||--o{ user_assignments : "con el rol"
+  companies ||--o{ user_assignments : "en la empresa"
+  centers |o--o{ user_assignments : "en el centro"
+  houses |o--o{ user_assignments : "en la casa"
+  roles ||--o{ role_permissions : "permisos"
+  users ||--o{ sessions : "sesiones"
+  users ||--o{ api_keys : "claves API"
+  companies {
+    int id PK
+    string name
+    string cif
+  }
+  centers {
+    int id PK
+    int company_id FK
+    string code
+    string kind "trabajo, coste o ambos"
+  }
+  users {
+    int id PK
+    string email
+    string password_hash "bcrypt"
+    bool is_superadmin
+    bool totp_enabled
+  }
+  user_assignments {
+    int user_id FK
+    int role_id FK
+    int company_id FK
+    int center_id FK "vacio: toda la empresa"
+    int house_id FK
+  }
+  role_permissions {
+    int role_id FK
+    int app_id FK
+    bool can_view "y 13 permisos mas"
+    bool only_own
+  }

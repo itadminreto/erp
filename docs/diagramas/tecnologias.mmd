@@ -1,0 +1,43 @@
+flowchart TB
+  subgraph L1["🌐 Navegador"]
+    direction LR
+    N1["HTML5 · CSS3"]
+    N2["JavaScript<br/>módulos ES · sin framework"]
+    N3["PWA · service worker<br/>trabajo sin conexión"]
+    N4["sortablejs · html2pdf.js<br/>flag-icons"]
+  end
+  subgraph L2["⚙️ Servidor de aplicación"]
+    direction LR
+    S1["Node.js 22<br/>JavaScript CommonJS"]
+    S2["Express 4<br/>API REST · SSE"]
+    S3["bcryptjs · multer · exceljs<br/>nodemailer · qrcode"]
+    S4["Hecho a mano: CSV · RADIUS · TOTP<br/>AES-256-GCM · firma S3 v4"]
+  end
+  subgraph L3["🔍 Lector de documentos"]
+    direction LR
+    O1["Python 3"]
+    O2["rapidocr · PP-OCRv6 ONNX"]
+    O3["OpenCV · PDFium · zxing-cpp"]
+  end
+  subgraph L4["🗄️ Datos"]
+    direction LR
+    D1["MariaDB 10.6+<br/>SQL + columnas JSON"]
+    D2["Almacén de archivos<br/>disco · SMB · NFS · S3 · SFTP · FTP"]
+  end
+  subgraph L5["🖥️ Sistema"]
+    direction LR
+    Y1["Ubuntu 24.04 · systemd"]
+    Y2["Nginx / Apache · certbot"]
+    Y3["Bash: instalar · actualizar<br/>copias · restaurar"]
+    Y4["GitHub Actions<br/>node:test · Playwright"]
+  end
+  N1 ~~~ N2 ~~~ N3 ~~~ N4
+  S1 ~~~ S2 ~~~ S3 ~~~ S4
+  O1 ~~~ O2 ~~~ O3
+  D1 ~~~ D2
+  Y1 ~~~ Y2 ~~~ Y3 ~~~ Y4
+  L1 ==> L2
+  L2 ==> L3
+  L3 ~~~ L4
+  L2 ==> L4
+  L4 ~~~ L5

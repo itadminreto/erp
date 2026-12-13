@@ -3,6 +3,9 @@
 > **Documento vivo.** Se actualiza con cada cambio que se sube al repositorio. La sección
 > [Registro de cambios](#13-registro-de-cambios) dice qué se ha hecho y cuándo.
 > Última revisión: **13/12/2026** (preparación para producción).
+>
+> Los diagramas son imágenes de `docs/img/`. Se generan desde su texto en `docs/diagramas/*.mmd` (formato Mermaid)
+> con `bash docs/diagramas/generar.sh`. Para cambiar un diagrama se edita el `.mmd` y se vuelve a generar.
 
 Índice
 
@@ -48,6 +51,8 @@ Funciones principales:
 
 ## 2. Tecnologías y lenguajes
 
+![Tecnologías por capas](img/tecnologias.png)
+
 | Capa | Tecnología | Versión |
 |---|---|---|
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
@@ -81,20 +86,7 @@ internas de exceljs.
 
 ## 3. Arquitectura
 
-```
- Navegador (PC, móvil, PWA)                         Servidor Ubuntu
- ─────────────────────────         ┌──────────────────────────────────────────────────────┐
-  index.html + public/js/*  ──HTTPS──▶ Nginx :80/:443 ──▶ Node.js «erp» 127.0.0.1:3000       │
-  service worker (sin conexión)    │                        │  ├─ MariaDB :3306 (base erp)  │
-  SSE /api/live (tiempo real)      │                        │  ├─ OCR «erp-ocr» 127.0.0.1:8765
-                                   │                        │  ├─ Almacén de archivos        │
-                                   │                        │  │   (/var/lib/erp/archivos,   │
-                                   │                        │  │    NAS, S3, SFTP, FTP)      │
-                                   │                        │  └─ Salidas opcionales: SMTP,  │
-                                   │                        │     RADIUS, centralita (AMI),  │
-                                   │                        │     CIMA (AEMPS), otro servidor│
-                                   └──────────────────────────────────────────────────────┘
-```
+![Arquitectura del sistema](img/arquitectura.png)
 
 - **Un solo proceso Node** atiende la API (`/api/...`), los archivos estáticos (`public/`) y las páginas públicas
   (`/s/:code` para compartir contraseñas y `/qr/:token` para el código QR).
@@ -105,6 +97,8 @@ internas de exceljs.
   (`HttpOnly`, `SameSite=Lax` y `Secure` con HTTPS). Las integraciones usan `Authorization: Bearer erpk_…`.
 
 ## 4. Estructura del código
+
+![Estructura del código](img/codigo.png)
 
 ```
 erp/
@@ -200,6 +194,20 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 - Los archivos **no van dentro de la base de datos**. Se guardan en el almacén y la tabla `blobs` lleva la huella SHA-256
   y en qué almacén están. `record_files`, `chat_files` y `app_files` apuntan a esa huella.
 
+### Diagramas de la base de datos
+
+**Organización, usuarios y acceso**
+
+![Base de datos: organización y acceso](img/bd-1-organizacion.png)
+
+**Aplicaciones, registros y archivos**
+
+![Base de datos: aplicaciones y registros](img/bd-2-aplicaciones.png)
+
+**Avisos, chat y auditoría**
+
+![Base de datos: avisos, chat y auditoría](img/bd-3-avisos-chat.png)
+
 ### Tablas
 
 | Grupo | Tablas |
@@ -226,6 +234,12 @@ mariadb erp -e "SHOW CREATE TABLE records\G"
 
 ## 6. Permisos y seguridad
 
+![Cómo se dan los permisos](img/permisos.png)
+
+Qué comprueba el servidor en cada cambio de datos:
+
+![Recorrido de una petición](img/peticion.png)
+
 - **Permisos**: un rol tiene, por aplicación, estos permisos: ver, crear, editar, borrar, ver papelera, restaurar,
   eliminar definitivamente, importar, exportar, enviar por correo, ver contraseñas, compartir contraseñas, ver historial y
   leer documentos con la cámara. Además puede limitarse a «solo los suyos».
@@ -248,6 +262,8 @@ mariadb erp -e "SHOW CREATE TABLE records\G"
     exceljs solo comprime datos en memoria, así que no se usa esa parte.
 
 ## 7. Lector de documentos (OCR)
+
+![Lectura de un documento con la cámara](img/lector.png)
 
 - Es un servicio Python **local** (`ocr/servicio.py`). Escucha solo en `127.0.0.1:8765` y no puede salir a la red
   (systemd lo limita).
@@ -293,6 +309,8 @@ sudo -i SERVER_NAME=erp.tuempresa.com ADMIN_EMAIL=admin@tuempresa.com bash /opt/
 - al final pregunta si se recupera una copia, enseña la **contraseña temporal** del administrador (solo una vez) y prepara
   la clave de GitHub para poder actualizar.
 
+![Pasos de la instalación](img/instalacion.png)
+
 3. Entra con el navegador, cambia la contraseña y crea la empresa, los centros, los usuarios y los roles.
 
 | Qué | Dónde |
@@ -306,6 +324,10 @@ sudo -i SERVER_NAME=erp.tuempresa.com ADMIN_EMAIL=admin@tuempresa.com bash /opt/
 | Servicios | `systemctl status erp erp-ocr` · `journalctl -u erp -f` |
 
 ## 9. Actualización, copias y recuperación
+
+| Actualización | Copias y recuperación |
+|---|---|
+| ![Actualización](img/actualizacion.png) | ![Copias](img/copias.png) |
 
 - **Actualizar**:
 
@@ -396,6 +418,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 13/12/2026 | (este) | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
 | 13/12/2026 | ce88b68 | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |
 | 13/12/2026 | 8250df3 | Vehículos: leer el informe de la ITV (próxima ITV al campo del aviso, kilómetros y resultado) y guardar el PDF |
 | 13/12/2026 | 3033e5f | Póliza: el vencimiento va al campo del aviso del seguro |

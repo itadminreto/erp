@@ -1,0 +1,33 @@
+flowchart LR
+  subgraph CLI["💻 Usuarios"]
+    direction TB
+    PC["Navegador en PC"]
+    MOV["Móvil / tablet<br/>app instalable PWA"]
+  end
+  subgraph SRV["🖥️ Servidor Ubuntu 24.04"]
+    NG["Nginx :80 / :443<br/>HTTPS · proxy inverso"]
+    subgraph NODE["⚙️ Servicio erp · Node.js 22 + Express · 127.0.0.1:3000"]
+      direction TB
+      WEB["Interfaz public/<br/>HTML · CSS · JS"]
+      API["API /api/…<br/>permisos · auditoría"]
+      LIVE["Tiempo real<br/>SSE /api/live"]
+    end
+    subgraph LOC["Solo en este servidor"]
+      direction TB
+      DB[("🗄️ MariaDB :3306<br/>base erp")]
+      OCR["🔍 erp-ocr · Python<br/>127.0.0.1:8765 · sin red"]
+      ALM[("📁 Almacén de archivos<br/>/var/lib/erp/archivos")]
+      COP[("💾 Copias diarias 03:15<br/>/var/backups/erp")]
+    end
+  end
+  EXT["🌐 Opcionales fuera del servidor<br/>NAS SMB/NFS · S3 · SFTP<br/>correo SMTP · RADIUS<br/>centralita AMI · servidor réplica"]
+  PC --> NG
+  MOV --> NG
+  NG --> WEB
+  NG --> API
+  NG --> LIVE
+  API --> DB
+  API --> OCR
+  API --> ALM
+  DB -.-> COP
+  API -.-> EXT

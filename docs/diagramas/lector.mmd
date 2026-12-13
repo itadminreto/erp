@@ -1,0 +1,23 @@
+sequenceDiagram
+  autonumber
+  actor U as 👤 Usuario
+  participant N as 🌐 Ficha en el navegador
+  participant E as ⚙️ Servidor ERP
+  participant O as 🔍 erp-ocr (local)
+  U->>N: 📷 foto o PDF del documento
+  N->>E: POST /ocr/documento · tarjeta · factura · vehiculo · poliza · itv
+  Note over E: ¿rol con permiso «cámara»?
+  E->>O: imagen (solo en memoria)
+  O-->>E: líneas de texto · códigos QR · banda MRZ
+  Note over E: interpretar: DNI, póliza, ITV…<br/>elegir el campo del aviso
+  Note over E: auditoría SIN los datos del documento
+  E-->>N: datos propuestos
+  N->>U: revisión: leído / ahora en la ficha
+  U->>N: ✔ Rellenar los marcados
+  N->>U: ¿Guardar el documento en PDF?
+  alt Sí
+    Note over N: crear PDF A4 con la foto
+    N->>E: guardar en la ficha o en «Documentos»
+  else No
+    Note over N: la foto se descarta
+  end

@@ -1,0 +1,49 @@
+erDiagram
+  apps ||--o{ fields : "campos"
+  apps ||--o{ records : "registros"
+  apps ||--o{ app_reports : "informes"
+  apps ||--o{ app_templates : "plantillas PDF"
+  apps ||--o{ record_counters : "numeracion"
+  records |o--o{ records : "hijo de"
+  records ||--o{ record_files : "archivos"
+  records ||--o{ record_transfers : "traspasos"
+  records ||--o{ qr_tokens : "codigo QR"
+  records ||--o{ share_links : "enlaces"
+  record_files }o--|| blobs : "contenido"
+  blobs }o--|| stores : "guardado en"
+  apps {
+    int id PK
+    string key "clave unica"
+    int parent_app_id FK "subapartado de"
+    json form_layout
+    json doc_reader
+  }
+  fields {
+    int id PK
+    int app_id FK
+    string key
+    string type "27 tipos"
+    json options
+  }
+  records {
+    int id PK
+    int app_id FK
+    int company_id FK
+    int center_id FK
+    int parent_id FK
+    int number "correlativo"
+    json data "valores de los campos"
+    text search_text
+    datetime deleted_at "papelera"
+    date dx_campo "virtual, avisos"
+  }
+  blobs {
+    string hash PK "SHA-256"
+    int size
+    int store_id FK
+  }
+  stores {
+    int id PK
+    string type "disco, smb, nfs, s3, sftp, ftp"
+    json config "cifrado"
+  }

@@ -1,0 +1,22 @@
+flowchart TB
+  subgraph F1["1 · Preparar el servidor"]
+    direction LR
+    A["📦 Copiar el paquete<br/>a /opt"] --> B["▶️ sudo bash deploy/instalar.sh<br/>SERVER_NAME · ADMIN_EMAIL"]
+  end
+  subgraph F2["2 · instalar.sh: sistema"]
+    direction LR
+    C["MariaDB<br/>+ ajustes de memoria"] --> D["Node.js 22"] --> E["Usuario de sistema erp<br/>/var/lib/erp"] --> F["🔑 /etc/erp/erp.env<br/>claves · APP_SECRET"]
+  end
+  subgraph F3["3 · instalar.sh: aplicación"]
+    direction LR
+    G["Base de datos<br/>y usuario"] --> H["npm ci<br/>servicio erp"] --> I["Nginx o Apache"] --> J["Copia diaria<br/>03:15"] --> K["🔍 Lector<br/>erp-ocr"]
+  end
+  subgraph F4["4 · Terminar"]
+    direction LR
+    L{"¿Recuperar<br/>una copia?"} -- Sí --> M["restaurar.sh"]
+    L -- No --> N["Instalación vacía"]
+    M --> O["Contraseña temporal<br/>+ clave de GitHub"]
+    N --> O
+    O --> P["🔒 HTTPS certbot<br/>COOKIE_SECURE=1"] --> Q["✅ En marcha"]
+  end
+  F1 --> F2 --> F3 --> F4

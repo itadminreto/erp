@@ -1,0 +1,7 @@
+flowchart LR
+  U["👤 Usuario"] --> A["Asignación<br/>empresa › centro › casa"]
+  A --> RO["🛡️ Rol"]
+  RO --> RP["<b>Permisos por aplicación</b><br/>ver · crear · editar · borrar<br/>papelera · restaurar<br/>eliminar definitivamente<br/>importar · exportar · correo<br/>contraseñas · historial<br/>cámara (leer documentos)<br/>☐ solo los suyos"]
+  RP --> AP["🧩 Aplicación"]
+  AP --> SUB["Subapartados<br/>heredan los permisos<br/>o tienen los suyos"]
+  SA["⭐ Super admin"] -.-> TODO["Todo + panel de administración"]

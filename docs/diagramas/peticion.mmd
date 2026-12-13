@@ -1,0 +1,16 @@
+sequenceDiagram
+  autonumber
+  participant N as 🌐 Navegador
+  participant X as Nginx
+  participant E as Node · Express
+  participant B as 🗄️ MariaDB
+  N->>X: PUT /api/apps/vehiculos/records/42<br/>cookie de sesión + X-Requested-With: erp
+  X->>E: proxy a 127.0.0.1:3000
+  Note over E: cabeceras de seguridad · control CSRF
+  E->>B: sesión válida y no caducada
+  E->>B: app activa · permisos del rol en la empresa
+  E->>B: registro de la empresa · permiso «editar» en su centro
+  Note over E: validar campos (DNI, matrícula, fechas…) · cifrar contraseñas
+  E->>B: transacción: guardar datos + search_text + auditoría
+  E-->>N: 200 OK
+  E-)N: aviso en tiempo real a otros usuarios (SSE)

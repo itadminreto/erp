@@ -1,0 +1,7 @@
+flowchart TB
+  A["▶️ sudo bash deploy/actualizar.sh"] --> B["💾 Copia de seguridad previa"]
+  B --> C["git pull"] --> D["npm ci"] --> E["Ajustes de MariaDB<br/>almacenes · lector"]
+  E --> F["Reiniciar el servicio erp"] --> G["Migraciones de la base de datos<br/>(se aplican solas)"]
+  G --> H{"¿Responde<br/>/api/health?"}
+  H -- Sí --> I["✅ Actualizado"]
+  H -- No --> J["⚠️ Muestra cómo volver<br/>a la versión anterior"]

@@ -1,0 +1,17 @@
+flowchart LR
+  subgraph ORIG["Datos"]
+    DB[("MariaDB")]
+    ENV["erp.env<br/>APP_SECRET"]
+    ARC[("Almacén<br/>de archivos")]
+  end
+  DB --> D1["💾 Copia diaria del sistema<br/>.sql.gz · 03:15 · 14 días"]
+  ENV --> D1
+  DB --> D2["📋 Copia de la aplicación<br/>Ajustes · .json.gz"]
+  D2 -.-> OFF["☁️ Almacén de copias<br/>externo"]
+  DB --> D3["📦 Copia completa<br/>copia-completa.sh · .tar"]
+  ENV --> D3
+  ARC --> D3
+  DB --> REP["🔁 Réplica incremental<br/>otro servidor"]
+  D1 --> R["♻️ restaurar.sh"]
+  D2 --> R
+  D3 --> R

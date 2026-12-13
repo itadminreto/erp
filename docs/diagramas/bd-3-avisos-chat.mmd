@@ -1,0 +1,31 @@
+erDiagram
+  apps ||--o{ notify_rules : "reglas"
+  notify_rules ||--o{ notifications : "genera"
+  notify_rules ||--o{ notify_sent : "enviados"
+  notify_rules ||--o{ due_done : "hechos"
+  users ||--o{ notifications : "recibe"
+  chat_conversations ||--o{ chat_members : "miembros"
+  chat_conversations ||--o{ chat_messages : "mensajes"
+  chat_messages ||--o{ chat_files : "adjuntos"
+  users ||--o{ chat_members : "participa"
+  users ||--o{ audit_log : "acciones"
+  notify_rules {
+    int id PK
+    int app_id FK
+    string event "date, create, update"
+    string date_field
+    int days_before
+  }
+  notifications {
+    int id PK
+    int user_id FK
+    int record_id FK
+    datetime read_at
+  }
+  audit_log {
+    int id PK
+    datetime ts
+    int user_id FK
+    string action
+    json changes "antes y despues"
+  }
