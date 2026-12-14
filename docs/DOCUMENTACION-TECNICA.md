@@ -435,7 +435,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 14/12/2026 | (pendiente) | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
+| 14/12/2026 | 314a4ca | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
 | 14/12/2026 | 47aaae1 | Firma: el botón «Firmar escribiendo el nombre» sale siempre (antes solo en modo accesible) |
 | 14/12/2026 | c8f1c71 | Avisos «a los usuarios del centro»: si la sede no tiene usuarios, van a los super admin (o a quien guarda) y se avisa en pantalla; al guardar se dice a quién llegó |
 | 14/12/2026 | daa298e | Vehículos › Documentos: leer multas (datos de la multa, plazo de 20 días y, por la matrícula, el vehículo y su sede en cualquiera de las empresas del usuario) |
