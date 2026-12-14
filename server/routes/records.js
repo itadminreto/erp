@@ -2162,7 +2162,10 @@ ${outro ? `<tr><td style="padding:14px 28px 4px;font-size:14px;line-height:1.6">
     ? await all(`SELECT id, name, size FROM app_files WHERE app_id = ? AND deleted_at IS NULL AND id IN (${b.files.map(() => '?').join(',')})`, req.appDef.id, ...b.files.map((x) => Number(x.id || x)))
     : [];
   const parteName = `${req.appDef.name}_${rec.number}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf';
-  return { to, cc, subject, message, html, text, files, parte: b.attach_pdf !== false ? parteName : null, logo, rows };
+  // PDF de una plantilla (p. ej. «Certificado de donación»): lo dibuja el navegador, como el parte
+  const tp = b.template_id ? await get('SELECT id, name FROM app_templates WHERE id = ? AND app_id = ? AND deleted_at IS NULL', b.template_id, req.appDef.id) : null;
+  const tpl = tp ? { id: tp.id, name: tp.name, filename: `${tp.name}_${rec.number}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf' } : null;
+  return { to, cc, subject, message, html, text, files, parte: b.attach_pdf !== false ? parteName : null, tpl, logo, rows };
 }
 /** Membrete del parte (impresión y PDF): empresa con su CIF y el centro de coste de quien lo imprime (como en el correo). */
 /**
@@ -2198,7 +2201,7 @@ router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) =>
   const e = await buildEmail(req, rec, b, req.body || {});
   // en la vista previa el logo va incrustado (en el correo, como imagen adjunta)
   const html = e.html && e.logo ? e.html.replace('cid:logo@erp', `data:${e.logo[1]};base64,${e.logo[2]}`) : e.html;
-  res.json({ to: e.to, cc: e.cc, subject: e.subject, message: e.message, html, text: e.text, files: e.files, parte: e.parte, review: b.review !== false });
+  res.json({ to: e.to, cc: e.cc, subject: e.subject, message: e.message, html, text: e.text, files: e.files, parte: e.parte, tpl: e.tpl, review: b.review !== false });
 }));
 /**
  * Acción «Pasar a otra aplicación» (p. ej. en Pre-ingresos, «Dar ingreso»): busca el registro de destino (por el campo
@@ -2371,6 +2374,8 @@ router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
   };
   // 1) el parte en PDF (generado en el navegador con el diseño de la impresión)
   if (e.parte && body.pdf && body.include_parte !== false) attachments.push({ filename: e.parte, content: pdfOf(body.pdf, 'El parte'), contentType: 'application/pdf' });
+  // 1 bis) el PDF de la plantilla del botón (p. ej. el certificado de donación)
+  if (e.tpl && body.tpl_pdf && body.include_tpl !== false) attachments.push({ filename: e.tpl.filename, content: pdfOf(body.tpl_pdf, `«${e.tpl.name}»`), contentType: 'application/pdf' });
   // 2) PDF fijos del botón (los que el usuario deja marcados)
   const keep = Array.isArray(body.files) ? body.files.map(Number) : e.files.map((f) => f.id);
   for (const f of e.files.filter((x) => keep.includes(x.id))) {

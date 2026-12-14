@@ -958,6 +958,9 @@ function cleanButton(b, byKey) {
     out.subject = str(b.subject, 200) || '{app} Nº {numero}';
     out.body = String(b.body ?? '').slice(0, 4000);
     out.attach_pdf = b.attach_pdf !== false; // adjuntar el parte en PDF (por defecto sí)
+    // PDF de una plantilla de la app (p. ej. el certificado de donación) y casilla «enviar al guardar» en el formulario
+    out.template_id = Number(b.template_id) > 0 ? Number(b.template_id) : 0;
+    out.on_save = !!b.on_save;
     // constructor del correo
     out.cc_fixed = str(b.cc_fixed, 300).split(/[,;\s]+/).filter(Boolean).join(', ');
     if (out.cc_fixed && !out.cc_fixed.split(', ').every((e) => EMAIL_RE.test(e))) throw httpError(400, `Botón «${out.label}»: hay un email de copia no válido`);

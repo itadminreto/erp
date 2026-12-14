@@ -1431,6 +1431,10 @@ export async function renderFormDesigner(root, appId) {
       const toFixed = h('input', { value: b.to_fixed || '', placeholder: 'jefe@empresa.com, oficina@empresa.com' });
       const subject = h('input', { value: b.subject || '{app} Nº {numero}' });
       const attachPdf = h('input', { type: 'checkbox', checked: b.attach_pdf !== false });
+      // PDF de una plantilla de la app (p. ej. el certificado de donación) y casilla al guardar
+      const tplSel = h('select', h('option', { value: '' }, '— Ninguna —'));
+      api(`/admin/apps/${app.id}/templates`).then((list) => { (list || []).forEach((t) => tplSel.append(h('option', { value: t.id, selected: Number(b.template_id) === t.id }, `📄 ${t.name}`))); }).catch(() => {});
+      const onSave = h('input', { type: 'checkbox', checked: !!b.on_save });
       const body = h('textarea', { rows: 4, value: b.body !== undefined ? b.body : 'Buenos días:\n\nLe enviamos los datos de su solicitud.', placeholder: 'Buenos días:\n\nLe enviamos los datos de su solicitud.' });
       // constructor del correo: estilo, campos que se envían (en orden), despedida, copia, PDF fijos y revisión antes de enviar
       const style = h('select', h('option', { value: 'pro', selected: b.style !== 'plain' }, 'Profesional (con el logo y los datos en una tabla)'), h('option', { value: 'plain', selected: b.style === 'plain' }, 'Texto sencillo'));
@@ -1499,9 +1503,11 @@ export async function renderFormDesigner(root, appId) {
           h('label.check', signName, 'Firmar también con el nombre de quien lo envía (si no, firma el centro)'),
           h('div.field', h('label', 'PDF adjuntos'),
             h('label.check', attachPdf, 'El parte del registro en PDF (igual que el impreso)'),
+            h('div.field', { style: { margin: '6px 0 0' } }, h('label', 'El PDF de esta plantilla (se diseña en «Plantillas PDF»)'), tplSel),
             h('div.muted.small', { style: { margin: '6px 0 2px' } }, `PDF fijos de ${app.name}:`), filesBox,
             h('div', h('button.btn.sm', { type: 'button', onclick: () => up.click() }, '📎 Subir PDF'), up)),
           h('label.check', review, 'Revisar antes de enviar (permite cambiar destinatarios, asunto y texto, ver el correo y añadir otro PDF)'),
+          h('label.check', onSave, 'Mostrar también una casilla junto a «Guardar» para enviarlo al guardar (p. ej. «Enviar certificado de donación»)'),
           h('p.help', 'Necesita el correo saliente (SMTP) configurado en Ajustes. Las respuestas llegan al correo de quien lo envía.')),
         print: h('p.muted', 'Imprime el parte del registro (debe estar guardado).'),
         duplicate: h('p.muted', 'Abre un registro nuevo con los mismos datos (sin fotos, firmas ni contraseñas).'),
@@ -1532,7 +1538,7 @@ export async function renderFormDesigner(root, appId) {
           if (action.value === 'convert' && !cvTarget.value) return toast('Elige la aplicación de destino', 'error');
           if (action.value === 'convert') Object.assign(b, { target: cvTarget.value, child: cvChild.value, match: cvMatch.value ? [cvMatch.value] : [], link_field: cvLink.value, center_field: cvCenter.value });
           Object.assign(b, { label: label.value.trim(), icon: icon.value.trim(), color: color.value, action: action.value, confirm: confirmTxt.value.trim(),
-            sets: action.value === 'convert' ? (cvSetF.value ? [{ field: cvSetF.value, value: cvSetV.value }] : []) : sets, save: save.checked, url: url.value.trim(), to_field: toField.value, to_fixed: toFixed.value.trim(), subject: subject.value, body: body.value, attach_pdf: attachPdf.checked,
+            sets: action.value === 'convert' ? (cvSetF.value ? [{ field: cvSetF.value, value: cvSetV.value }] : []) : sets, save: save.checked, url: url.value.trim(), to_field: toField.value, to_fixed: toFixed.value.trim(), subject: subject.value, body: body.value, attach_pdf: attachPdf.checked, template_id: Number(tplSel.value) || 0, on_save: onSave.checked,
             cc_fixed: ccFixed.value.trim(), style: style.value, outro: outro.value, skip_empty: skipEmpty.checked, review: review.checked, sign_name: signName.checked,
             fields: action.value === 'email' ? [...fieldList.children].filter((el) => el.querySelector('input').checked).map((el) => el.dataset.k) : b.fields,
             files: action.value === 'email' ? [...fileSel].filter((id) => appFiles.some((x) => x.id === id)).map((id) => ({ id, name: appFiles.find((x) => x.id === id).name })) : b.files,

@@ -823,6 +823,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       await outputTemplate(tp, ctxs, { pdf, filename: tplFilename(tp, recs.length === 1 ? recs[0] : null), title: recs.length === 1 ? `${meta.app.name} Nº ${recs[0].number}` : tp.name });
     } catch (e) { toastErr(e); }
   }
+  /** PDF (Blob) de una plantilla para un registro, sin descargarlo (p. ej. para adjuntarlo a un correo). */
+  async function templatePdf(tplId, rec) {
+    const list = await templates();
+    let tp = list.find((t) => t.id === Number(tplId));
+    if (!tp) { tplList = null; tp = (await templates()).find((t) => t.id === Number(tplId)); }
+    if (!tp) throw new Error('La plantilla del PDF ya no existe: revísala en el botón de correo');
+    const lh = await api(`/apps/${key}/records/${rec.id}/letterhead`).catch(() => null);
+    return outputTemplate(tp, [await tplCtx(tp, rec, lh)], { pdf: true, download: false, title: tp.name });
+  }
   /** Botón con las plantillas de la app (imprimir o PDF con cada una). */
   function templatesMenu(recsFn, label = '📄 Plantillas', { small = false, up = false } = {}) {
     const holder = h('span.tpl-menu');
@@ -1897,14 +1906,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
      * Revisar el correo antes de enviarlo: destinatarios, asunto, mensaje, adjuntos (el parte, PDF fijos y otros que se añadan)
      * y la vista previa tal como llegará.
      */
-    async function sendEmailDialog(b) {
-      const url = `/apps/${key}/records/${rec.id}/action/${b.id}`;
+    async function sendEmailDialog(b, r = rec) {
+      const url = `/apps/${key}/records/${r.id}/action/${b.id}`;
       const pv = await api(url + '/preview', { method: 'POST', body: {} });
       const to = h('input', { id: 'ml-to', value: pv.to || '', placeholder: 'cliente@correo.com' });
       const cc = h('input', { id: 'ml-cc', value: pv.cc || '', placeholder: 'Opcional' });
       const subject = h('input', { id: 'ml-subject', value: pv.subject || '' });
       const msg = h('textarea', { id: 'ml-msg', rows: 6, value: pv.message || '' });
       const parte = h('input', { type: 'checkbox', checked: !!pv.parte });
+      const tplCb = h('input', { type: 'checkbox', checked: !!pv.tpl });
       const fixed = pv.files.map((f) => ({ f, cb: h('input', { type: 'checkbox', checked: true }) }));
       const extra = []; // { name, data, size }
       const extraBox = h('div.stack', { style: { gap: '4px' } });
@@ -1932,12 +1942,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         if (!to.value.trim()) return toast('Indica a quién se envía', 'error');
         sendBtn.disabled = true;
         try {
-          const body = { to: to.value, cc: cc.value, subject: subject.value, message: msg.value, include_parte: parte.checked,
+          const body = { to: to.value, cc: cc.value, subject: subject.value, message: msg.value, include_parte: parte.checked, include_tpl: tplCb.checked,
             files: fixed.filter((x) => x.cb.checked).map((x) => x.f.id), extra: extra.map(({ name, data }) => ({ name, data })) };
-          if (pv.parte && parte.checked) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(rec))); }
-          const r = await api(url, { method: 'POST', body });
-          toast(`✉️ Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.length} PDF` : ''}`, 'ok');
-          announce(`Correo enviado a ${r.to}`);
+          if (pv.parte && parte.checked) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(r))); }
+          if (pv.tpl && tplCb.checked) { toast(`Generando «${pv.tpl.name}» en PDF…`); body.tpl_pdf = await blobToBase64(await templatePdf(pv.tpl.id, r)); }
+          const sent = await api(url, { method: 'POST', body });
+          toast(`✉️ Correo enviado a ${sent.to}${sent.attachments.length ? ` con ${sent.attachments.length} PDF` : ''}`, 'ok');
+          announce(`Correo enviado a ${sent.to}`);
           dm.close();
         } catch (e) { toastErr(e); sendBtn.disabled = false; }
       } }, '✉️ Enviar');
@@ -1946,6 +1957,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           h('div.stack',
             fld('Para', to), fld('Con copia (CC)', cc), fld('Asunto', subject), fld('Mensaje', msg),
             h('div.field', h('label', 'Adjuntos'),
+              pv.tpl ? h('label.check', tplCb, `📕 ${pv.tpl.name} (${pv.tpl.filename})`) : null,
               pv.parte ? h('label.check', parte, `📕 Parte en PDF (${pv.parte})`) : null,
               fixed.map((x) => h('label.check', x.cb, `📕 ${x.f.name}`)),
               extraBox,
@@ -2032,6 +2044,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (b.review !== false) { await sendEmailDialog(b); return; }
             const body = {};
             if (b.attach_pdf !== false) { toast('Generando el parte en PDF…'); body.pdf = await blobToBase64(await docPdf(await parteFor(rec))); }
+            if (b.template_id) { toast('Generando el PDF…'); body.tpl_pdf = await blobToBase64(await templatePdf(b.template_id, rec)); }
             const r = await api(`/apps/${key}/records/${rec.id}/action/${b.id}`, { method: 'POST', body });
             toast(`Correo enviado a ${r.to}${r.attachments.length ? ` con ${r.attachments.join(', ')}` : ''}`, 'ok');
           } else if (b.action === 'convert') {
@@ -2074,7 +2087,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       return have.some((x) => want.includes(x) || (sf.type === 'checkbox' && want.some((w) => ['si', 'sí', '1'].includes(w))));
     }
     const condFields = meta.fields.filter((f) => f.options && f.options.show_if && fieldEls[f.key]);
+    // «al guardar»: casillas de los botones de correo con esa opción (p. ej. «Enviar certificado de donación»)
+    const onSaveChecks = P.email ? Object.values(buttonsById).filter((b) => b.action === 'email' && b.on_save).map((b) => {
+      const cb = h('input', { type: 'checkbox' });
+      const el = h('label.check.on-save', { title: `Al guardar, ${b.label.toLowerCase()}` }, cb, ` ${b.icon || '✉️'} ${b.label}`);
+      return { b, cb, el };
+    }) : [];
     function evalButtons() {
+      for (const x of onSaveChecks) { x.el.hidden = !conditionOk(x.b); if (x.el.hidden) x.cb.checked = false; }
       for (const [bk, b] of Object.entries(buttonsById)) fieldEls[bk].hidden = !conditionOk(b);
       for (const f of condFields) fieldEls[f.key].hidden = !shownByCond(f);
     }
@@ -3497,7 +3517,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', 'aria-label': 'Imprimir', onclick: () => printRecord(rec) }, '🖨', h('span.lbl', ' Imprimir')),
       h('button.btn', { title: 'Descargar el parte en PDF', 'aria-label': 'PDF', onclick: () => downloadPdf(rec) }, '⬇', h('span.lbl', ' PDF')), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
-    footer.push(h('div.spacer'), h('button.btn.foot-cancel', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
+    footer.push(h('div.spacer'), ...(editable && !(rec && rec.deleted_at) ? onSaveChecks.map((x) => x.el) : []), h('button.btn.foot-cancel', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
     if (editable && !(rec && rec.deleted_at)) {
       const saveBtn = h('button.btn.primary', { onclick: async () => {
         saveBtn.disabled = true;
@@ -3586,7 +3606,22 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             await api(`/apps/${key}/records/${rec.id}/transfer`, { method: 'POST', body: { to_center: transferTo, note: transferNote } });
             toast(`Cambios guardados y traspaso enviado a ${centerLabel(transferTo)}: queda pendiente de que lo acepten`, 'ok');
           } else toast(isNew ? 'Registro creado' : 'Cambios guardados', 'ok');
+          // casillas «al guardar» marcadas (p. ej. enviar el certificado de donación): con el registro ya guardado
+          const toSend = onSaveChecks.filter((x) => x.cb.checked && !x.el.hidden).map((x) => x.b);
           m.close(); load(); onCountsChanged && onCountsChanged();
+          if (toSend.length) {
+            (async () => {
+              const saved = await api(`/apps/${key}/records/${(res && res.id) || rec.id}`);
+              for (const b of toSend) {
+                if (b.review !== false) { await sendEmailDialog(b, saved); continue; }
+                const sb = {};
+                if (b.attach_pdf !== false) sb.pdf = await blobToBase64(await docPdf(await parteFor(saved)));
+                if (b.template_id) sb.tpl_pdf = await blobToBase64(await templatePdf(b.template_id, saved));
+                const sent = await api(`/apps/${key}/records/${saved.id}/action/${b.id}`, { method: 'POST', body: sb });
+                toast(`✉️ ${b.label}: enviado a ${sent.to}`, 'ok');
+              }
+            })().catch(toastErr);
+          }
           if (onSaved) onSaved(res);
           // ficha nueva con expediente: se abre ya en su expediente, con el formulario de su primer ingreso
           else if (isNew && res && res.id && (meta.children || []).some((c) => c.episodes)) openRecord({ id: res.id }, {}, { autoNew: true });

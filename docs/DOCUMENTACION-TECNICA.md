@@ -44,6 +44,8 @@ Funciones principales:
 - **Programa de fichas** (Asociación Reto): expediente de cada persona, estancias, tratamientos con el vademécum de la
   AEMPS, pre-ingresos e informes.
 - **Impresión**: informes configurables y un diseñador de plantillas PDF.
+- **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
+  envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
 - **Importación y exportación** CSV/Excel, carga del maestro de vehículos del programa Delphi y API con clave.
 - **Seguridad**: contraseñas cifradas, doble factor (TOTP), RADIUS, bloqueo por intentos fallidos, auditoría completa y
   retención de la auditoría.
@@ -158,6 +160,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
+| donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`). Solo se añade lo que falta: lo que se cambie después se respeta |
 
 ### Módulos del navegador (`public/js/`)
 
@@ -395,7 +398,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **132 pruebas** a fecha 14/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **133 pruebas** a fecha 14/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -404,7 +407,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (132 el 14/12/2026, con las multas).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (133 el 14/12/2026, con las multas y el certificado de donación).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -436,6 +439,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 14/12/2026 | (pendiente) | Certificado de donación en Recados: plantilla PDF editable, botón de correo que la adjunta (`template_id`) y casilla «al guardar» (`on_save`). Arreglo: la lista de datos del botón de correo ya no se aplasta |
 | 14/12/2026 | 706256d | Avisos de ITV, seguro y tarjeta de transporte: si la sede no tiene usuarios, van a los super admin |
 | 14/12/2026 | 314a4ca | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
 | 14/12/2026 | 47aaae1 | Firma: el botón «Firmar escribiendo el nombre» sale siempre (antes solo en modo accesible) |

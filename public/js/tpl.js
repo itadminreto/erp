@@ -128,12 +128,13 @@ export function pageHtml(tpl, ctx) {
 }
 
 /** Imprime (o descarga en PDF) la plantilla para uno o varios registros: una hoja por registro. */
-export async function outputTemplate(tpl, ctxs, { pdf = false, filename = 'documento.pdf', title = tpl.name } = {}) {
+export async function outputTemplate(tpl, ctxs, { pdf = false, filename = 'documento.pdf', title = tpl.name, download = true } = {}) {
   const [w, hh] = pageSize(tpl.config.page);
   const pages = ctxs.map((c) => pageHtml(tpl, c));
   const opts = { title, pages, w, h: hh, css: PAGE_CSS };
   if (!pdf) return printPages(opts);
   const blob = await pagesPdf(opts);
+  if (!download) return blob; // p. ej. para adjuntarlo a un correo
   const a = h('a', { href: URL.createObjectURL(blob), download: filename });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   return blob;

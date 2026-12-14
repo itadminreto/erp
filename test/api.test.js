@@ -1767,6 +1767,51 @@ test('constructor de envío: campos elegidos, correo profesional, CC, PDF fijos 
   }
 });
 
+test('certificado de donación: campos, plantilla editable y botón que la adjunta (también al guardar)', async () => {
+  const { SMTPServer } = require('smtp-server');
+  const { simpleParser } = require('mailparser');
+  const received = [];
+  const smtp = new SMTPServer({ authOptional: true, disabledCommands: ['STARTTLS'], onData(stream, s, cb) { simpleParser(stream).then((m) => { received.push(m); cb(); }, cb); } });
+  await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const items = rec.fields.map((f) => f.key);
+  try {
+    // la instalación deja los campos de la donación y la plantilla (que se puede cambiar en el diseñador)
+    for (const k of ['fecha_donacion', 'bienes_donados', 'valoracion']) assert.ok(items.includes(k), k);
+    const tpls = (await admin.call('GET', `/admin/apps/${rec.id}/templates`)).body;
+    const tp = tpls.find((t) => t.name === 'Certificado de donación');
+    assert.ok(tp, 'plantilla del certificado');
+    const cfg = typeof tp.config === 'string' ? JSON.parse(tp.config) : tp.config;
+    assert.ok(JSON.stringify(cfg).includes('{{valoracion}}'));
+    await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(smtp.server.address().port), smtp_user: '', smtp_from: 'partes@test.com', smtp_secure: '0' });
+    const d = await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'certdon', label: 'Enviar certificado de donación', action: 'email',
+      condition: { field: 'valoracion', op: 'filled' }, to_field: 'email', subject: 'Certificado de donación Nº {numero}', body: 'Gracias.', style: 'pro', fields: [],
+      attach_pdf: false, template_id: tp.id, on_save: true, review: true } }] });
+    assert.equal(d.status, 200, JSON.stringify(d.body));
+    const b = JSON.parse((await admin.call('GET', '/apps/recados')).body.app.form_layout).items.find((x) => x.button && x.button.id === 'certdon').button;
+    assert.equal(b.template_id, tp.id); assert.equal(b.on_save, true);
+    const r = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Recogida', email: 'donante@test.com', valoracion: 120, bienes_donados: '1 sofá' } })).body;
+    const pv = (await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon/preview`, {})).body;
+    assert.equal(pv.to, 'donante@test.com'); assert.equal(pv.parte, null);
+    assert.deepEqual(pv.tpl, { id: tp.id, name: 'Certificado de donación', filename: `Certificado_de_donacion_${r.number}.pdf` });
+    const pdf = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4\n% certificado\n%%EOF').toString('base64');
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon`, { tpl_pdf: Buffer.from('<html>').toString('base64') })).status, 400);
+    const s = await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon`, { tpl_pdf: pdf });
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+    assert.deepEqual(s.body.attachments, [`Certificado_de_donacion_${r.number}.pdf`]);
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.deepEqual(received.pop().attachments.map((a) => a.filename), [`Certificado_de_donacion_${r.number}.pdf`]);
+    // quitado en la revisión: no se adjunta
+    const s2 = await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon`, { tpl_pdf: pdf, include_tpl: false });
+    assert.deepEqual(s2.body.attachments, []);
+  } finally {
+    await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
+    await admin.call('PUT', '/admin/settings', { smtp_host: '' });
+    await new Promise((ok) => smtp.close(ok));
+  }
+});
+
 test('correo: en el encabezado y la firma, el centro de coste de quien lo envía', async () => {
   const apps = (await admin.call('GET', '/admin/apps')).body;
   const rec = apps.find((a) => a.key === 'recados');
@@ -2767,7 +2812,8 @@ test('plantillas de impresión: validación, una sola por defecto, visibles en l
   assert.deepEqual(lab.body.config.page, { size: 'custom', orientation: 'portrait', w: 100, h: 50 });
   assert.equal(lab.body.config.elements[0].x, 100); assert.equal(lab.body.config.elements[0].y, -10); assert.equal(lab.body.config.elements[0].size, 72);
   // solo una por defecto
-  const list = (await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body;
+  const own = (l) => l.filter((t) => t.name !== 'Certificado de donación'); // la del certificado viene con la instalación
+  const list = own((await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body);
   assert.equal(list.length, 2); assert.equal(list.filter((t) => t.is_default).length, 1); assert.equal(list[0].name, 'Etiqueta');
   const up = await admin.call('PUT', `/admin/templates/${t1.body.id}`, { name: 'Parte cliente v2', config: base, is_default: true });
   assert.equal(up.status, 200); assert.equal(up.body.name, 'Parte cliente v2');
@@ -2776,7 +2822,7 @@ test('plantillas de impresión: validación, una sola por defecto, visibles en l
   const child = apps.find((a) => a.parent_app_id);
   if (child) assert.equal((await admin.call('POST', `/admin/apps/${child.id}/templates`, { name: 'X', config: base })).status, 400);
   assert.equal((await admin.call('DELETE', `/admin/templates/${lab.body.id}`)).status, 200);
-  assert.equal((await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body.length, 1);
+  assert.equal(own((await admin.call('GET', '/apps/recados/templates', undefined, { company: ids.company })).body).length, 1);
   assert.equal((await admin.call('DELETE', `/admin/templates/${t1.body.id}`)).status, 200);
 });
 

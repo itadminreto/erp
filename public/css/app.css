@@ -868,7 +868,7 @@ img.flag { flex: none; width: 24px; height: 18px; border-radius: 3px; object-fit
 .mail-prev-col { display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; }
 iframe.mail-preview { width: 100%; height: min(62vh, 620px); border: 1px solid var(--border); border-radius: 10px; background: #f3f4f8; }
 @media (max-width: 860px) { .mail-dialog { grid-template-columns: 1fr; } iframe.mail-preview { height: 420px; } }
-.mail-fields .sort-item { padding: 4px 8px; min-height: 0; }
+.mail-fields .sort-item { padding: 4px 8px; min-height: 0; flex-shrink: 0; }
 .mail-fields .sort-item .check { margin: 0; }
 
 /* ---------- clientes: sugerencias y relacionados ---------- */

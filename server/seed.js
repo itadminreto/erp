@@ -151,6 +151,7 @@ async function seed() {
     await require('./structure').importStructure(require('./templates/vehiculos').VEHICULOS);
     await require('./vehiculo').ensureVehiculos(); // con la lectura del permiso de circulación y la ficha técnica
     await require('./multa').ensureMultas(); // y, en sus documentos, la de las multas
+    await require('./donaciones').ensureDonaciones(); // Recados: certificado de donación
 
     // Clientes (se guardan solos desde Recados)
     await require('./clientes').ensureClientes();
