@@ -290,7 +290,9 @@ Qué comprueba el servidor en cada cambio de datos:
   - se leen con el botón «📷 Leer la multa» o solas, al elegir el tipo «Multa» y adjuntar el archivo;
   - con la matrícula se busca el vehículo en **todas las empresas del usuario** (donde pueda ver los vehículos). El
     documento se guarda en ese vehículo, y por eso en su centro (si es de otra empresa, se guarda en esa empresa). El
-    aviso «Multa» llega a los usuarios de ese centro;
+    aviso «Multa» llega a los usuarios de ese centro (menos a quien la añade). Si el centro no tiene a nadie asignado,
+    el aviso va a los super admin y, si quien la añade es el único, a él mismo, y se le explica en pantalla. Esto vale
+    para todos los avisos por evento enviados «a los usuarios del centro». Al guardar se dice a quién ha llegado;
   - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
   - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
     cuenta desde la fecha de notificación si viene en el documento; si no, desde hoy (y se avisa de que se revise);
@@ -432,6 +434,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 14/12/2026 | (pendiente) | Avisos «a los usuarios del centro»: si la sede no tiene usuarios, van a los super admin (o a quien guarda) y se avisa en pantalla; al guardar se dice a quién llegó |
 | 14/12/2026 | daa298e | Vehículos › Documentos: leer multas (datos de la multa, plazo de 20 días y, por la matrícula, el vehículo y su sede en cualquiera de las empresas del usuario) |
 | 13/12/2026 | 6841b60 | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
 | 13/12/2026 | ce88b68 | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |

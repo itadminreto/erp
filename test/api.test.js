@@ -1440,6 +1440,15 @@ test('aviso de multa: quien la añade lo recibe si está puesto a mano y se le d
   const r3 = (await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: lonely.id, data: { tipo: 'Seguro / póliza', descripcion: 'x', archivos: [{ data: pdf, name: 'x.pdf' }] } })).body;
   assert.deepEqual(r3.notified, [], 'no es multa: no lanza el aviso');
   await admin.call('PUT', `/admin/rules/${rule.id}`, { name: 'Multa', event: rule.event, cond_field: 'tipo', cond_value: 'Multa', to_center: true, users: [] });
+  // sede sin usuarios asignados: el aviso no se pierde (super admin o, si es quien la añade, a él mismo) y se dice por qué
+  const co = (await admin.call('POST', '/admin/companies', { name: 'Empresa sin usuarios' })).body.id;
+  const empty = (await admin.call('POST', '/admin/centers', { company_id: co, code: 'VAC', name: 'Sede vacía', kind: 'ambos' })).body.id;
+  const ve = (await admin.call('POST', '/apps/vehiculos/records', { center_id: empty, data: { matricula: '6163 MLT', estado: 'Activo' } }, { company: co })).body;
+  const r4 = (await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: ve.id, data: { tipo: 'Multa', descripcion: 'Velocidad', archivos: [{ data: pdf, name: 'm.pdf' }] } }, { company: co })).body;
+  const n4 = r4.notified.find((n) => n.rule === 'Multa');
+  assert.ok(n4 && n4.count >= 1 && ['admins', 'self'].includes(n4.fallback), JSON.stringify(r4.notified));
+  assert.equal(n4.center, 'Sede vacía');
+  if (n4.fallback === 'self') assert.ok((await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items.some((n) => /Multa: vehículo 6163 MLT/.test(n.title) && /Sede vacía/.test(n.body)));
 });
 
 test('avisos: registro borrado, sin acceso tras un traspaso y pestaña del subapartado al abrir', async () => {

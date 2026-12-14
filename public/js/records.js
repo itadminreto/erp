@@ -3563,7 +3563,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             : res.client.status === 'updated' ? `${cI} Ficha del ${cN} actualizada (${res.client.fields.join(', ')})` : `${cI} Ya era ${cN} (mismo ${res.client.by}): no se ha duplicado`, 'ok'), 300);
           // avisos automáticos que ha lanzado este guardado (p. ej. «Multa»): a cuántos ha llegado
           for (const n of (res && res.notified) || []) {
-            setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado a ${n.count} usuario${n.count === 1 ? '' : 's'}${n.email ? ' (también por correo)' : ''}`
+            const who = (n.names || []).length ? `: ${n.names.join(', ')}${n.count > n.names.length ? '…' : ''}` : '';
+            if (n.fallback) {
+              // el centro no tiene a nadie: se dice claro (no solo en un mensaje que desaparece)
+              setTimeout(() => { const dm = modal({ title: `🔔 Aviso «${n.rule}»`, size: 'sm',
+                content: h('div.stack', h('p', `Nadie${n.fallback === 'self' ? ' más' : ''} del centro ${n.center ? `«${n.center}» ` : ''}puede recibir este aviso: no tiene usuarios asignados con acceso a ${(meta.parent_app || meta.app).name}.`),
+                  h('p', n.fallback === 'admins' ? `Se ha enviado a los super admin${who}.` : 'Se ha dejado en tus avisos para que no se pierda.'),
+                  h('p.muted.small', 'Para que llegue a la sede, asigna a sus usuarios ese centro en Administración → Usuarios.')),
+                footer: [h('div.spacer'), h('button.btn.primary', { onclick: () => dm.close() }, 'Entendido')] }); }, 400);
+              continue;
+            }
+            setTimeout(() => toast(n.count ? `🔔 Aviso «${n.rule}» enviado${n.center ? ` al centro ${n.center}` : ''}${who || ` a ${n.count} usuario${n.count === 1 ? '' : 's'}`}${n.email ? ' (también por correo)' : ''}`
               : `🔔 Aviso «${n.rule}»: no hay a quién avisar (revisa sus destinatarios en Apps y campos → Avisos automáticos)`, n.count ? 'ok' : 'error'), 400);
           }
           // copias en PDF escaneadas antes de crear la ficha (p. ej. el permiso, en Documentos del vehículo)

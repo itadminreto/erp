@@ -70,7 +70,16 @@ async function fireRules(req, event, rec, data, before = null) {
     const ids = await recipients(rule, req.companyId, rec.center_id);
     // quien lo hace ya lo sabe, salvo que esté puesto a mano en el aviso
     const explicit = parse(rule.users, []).map(Number);
-    const to = [...new Set(ids)].filter((id) => id !== req.user.id || explicit.includes(id));
+    let to = [...new Set(ids)].filter((id) => id !== req.user.id || explicit.includes(id));
+    // nadie en el centro (p. ej. una sede sin usuarios asignados todavía): el aviso no se pierde. Va a los super admin
+    // y, si quien guarda es el único, a él mismo (queda en su campana como pendiente).
+    let fallback = '';
+    if (!to.length && rule.to_center) {
+      const admins = (await all('SELECT id FROM users WHERE is_superadmin = 1 AND active = 1 AND deleted_at IS NULL')).map((u) => u.id);
+      to = admins.filter((id) => id !== req.user.id);
+      fallback = to.length ? 'admins' : 'self';
+      if (!to.length) to = [req.user.id];
+    }
     if (!to.length) { out.push({ rule: rule.name, count: 0 }); continue; }
     // texto: «Multa en vehículo 1234 ABC: Exceso de velocidad»
     const parent = req.parentApp && rec.parent_id ? await get('SELECT number, data FROM records WHERE id = ?', rec.parent_id) : null;
@@ -80,10 +89,12 @@ async function fireRules(req, event, rec, data, before = null) {
     const n = await notify(to, {
       company_id: req.companyId, app_id: req.appDef.id, record_id: rec.id, kind: 'rule',
       title: `${rule.name}${pTitle ? `: ${req.parentApp.name.replace(/s$/, '').toLowerCase()} ${pTitle}` : `: ${title}`}`,
-      body: [pTitle ? title : '', center ? `Centro: ${center.name}` : '', `${event === 'create' ? 'Añadido' : 'Modificado'} por ${req.user.name}`].filter(Boolean).join(' · '),
+      body: [pTitle ? title : '', center ? `Centro: ${center.name}` : '', `${event === 'create' ? 'Añadido' : 'Modificado'} por ${req.user.name}`,
+        fallback ? `Nadie más del centro${center ? ` ${center.name}` : ''} tiene acceso: asígnale usuarios en Administración` : ''].filter(Boolean).join(' · '),
       link_app: req.parentApp ? req.parentApp.key : req.appDef.key, link_record: req.parentApp ? rec.parent_id : rec.id,
     }, { email: !!rule.email });
-    out.push({ rule: rule.name, count: n, email: !!rule.email });
+    const names = (await all(`SELECT name FROM users WHERE id IN (${to.map(() => '?').join(',')}) ORDER BY name`, ...to)).map((u) => u.name);
+    out.push({ rule: rule.name, count: n, email: !!rule.email, names: names.slice(0, 12), center: center ? center.name : '', fallback });
   }
   return out;
 }
