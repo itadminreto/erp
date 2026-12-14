@@ -208,9 +208,10 @@ async function runDateRules(now = new Date()) {
       const ins = await run('INSERT IGNORE INTO notify_sent (rule_id, record_id, due, stage) VALUES (?,?,?,?)', rule.id, r.id, r.due, stage);
       if (!ins.changes) continue;
       let to = await recipients(rule, r.company_id, r.center_id);
-      // documentos de vehículos (multas, seguros…) de una sede sin usuarios: el aviso no se pierde, va a los super admin
+      // vehículos (ITV, seguro, tarjeta de transporte) y sus documentos (multas…) de una sede sin usuarios:
+      // el aviso no se pierde, va a los super admin
       let noCenter = false;
-      if (!to.length && rule.to_center && /"kind":"fine"/.test(rule.doc_reader || '')) {
+      if (!to.length && rule.to_center && /"kind":"(?:fine|vehicle)"/.test(rule.doc_reader || '')) {
         to = (await all('SELECT id FROM users WHERE is_superadmin = 1 AND active = 1 AND deleted_at IS NULL')).map((u) => u.id);
         noCenter = true;
       }

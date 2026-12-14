@@ -1451,8 +1451,13 @@ test('aviso de multa: quien la añade lo recibe si está puesto a mano y se le d
   // y el aviso por fecha («Documento que vence», el plazo de la multa) también va a los super admin
   const soon = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
   await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: ve.id, data: { tipo: 'Multa', descripcion: 'Plazo', vencimiento: soon, archivos: [{ data: pdf, name: 'p.pdf' }] } }, { company: co });
+  // y los de la ficha del vehículo (ITV y seguro)
+  await admin.call('PUT', `/apps/vehiculos/records/${ve.id}`, { data: { itv_proxima: soon, seguro_vencimiento: soon } }, { company: co });
   await admin.call('POST', '/admin/date-rules/run');
-  assert.ok((await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items.some((n) => /Documento que vence: vehículo 6163 MLT/.test(n.title) && /Nadie del centro Sede vacía/.test(n.body)));
+  const mine = (await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items;
+  for (const re of [/Documento que vence: vehículo 6163 MLT/, /Próxima ITV: 6163 MLT/, /Vencimiento del seguro: 6163 MLT/]) {
+    assert.ok(mine.some((n) => re.test(n.title) && /Nadie del centro Sede vacía/.test(n.body)), `${re} → ${JSON.stringify(mine.map((n) => n.title))}`);
+  }
   if (n4.fallback === 'self') assert.ok((await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items.some((n) => /Multa: vehículo 6163 MLT/.test(n.title) && /Sede vacía/.test(n.body)));
 });
 

@@ -292,8 +292,9 @@ Qué comprueba el servidor en cada cambio de datos:
     documento se guarda en ese vehículo, y por eso en su centro (si es de otra empresa, se guarda en esa empresa). El
     aviso «Multa» llega a los usuarios de ese centro (menos a quien la añade). Si el centro no tiene a nadie asignado,
     el aviso va a los super admin y, si quien la añade es el único, a él mismo, y se le explica en pantalla. Esto vale
-    para todos los avisos por evento enviados «a los usuarios del centro», y también para el aviso por fecha
-    «Documento que vence» de los documentos de vehículos. Al guardar se dice a quién ha llegado;
+    para todos los avisos por evento enviados «a los usuarios del centro», y también para los avisos por fecha
+    de los vehículos (próxima ITV, vencimiento del seguro y de la tarjeta de transporte) y de sus documentos
+    («Documento que vence»). Al guardar se dice a quién ha llegado;
   - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
   - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
     cuenta desde la fecha de notificación si viene en el documento; si no, desde hoy (y se avisa de que se revise);
@@ -435,6 +436,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 14/12/2026 | (pendiente) | Avisos de ITV, seguro y tarjeta de transporte: si la sede no tiene usuarios, van a los super admin |
 | 14/12/2026 | 314a4ca | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
 | 14/12/2026 | 47aaae1 | Firma: el botón «Firmar escribiendo el nombre» sale siempre (antes solo en modo accesible) |
 | 14/12/2026 | c8f1c71 | Avisos «a los usuarios del centro»: si la sede no tiene usuarios, van a los super admin (o a quien guarda) y se avisa en pantalla; al guardar se dice a quién llegó |
