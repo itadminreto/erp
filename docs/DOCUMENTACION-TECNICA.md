@@ -39,7 +39,8 @@ Funciones principales:
 - **Avisos** por fecha y por evento: campana, correo y escritorio. También avisos en tiempo real (SSE).
 - **Chat interno** con permisos de quién habla con quién, y adjuntos.
 - **Lectura de documentos con la cámara (OCR local)**: DNI/NIE/pasaporte, tarjeta sanitaria, facturas, permiso de
-  circulación, póliza de seguro e informe de la ITV. Además ofrece **guardar el documento en PDF** en la ficha.
+  circulación, póliza de seguro, informe de la ITV y **multas** (la multa va sola al vehículo de su matrícula y a su sede).
+  Además ofrece **guardar el documento en PDF** en la ficha.
 - **Programa de fichas** (Asociación Reto): expediente de cada persona, estancias, tratamientos con el vademécum de la
   AEMPS, pre-ingresos e informes.
 - **Impresión**: informes configurables y un diseñador de plantillas PDF.
@@ -156,6 +157,7 @@ erp/
 | sanitaria.js | Tarjeta sanitaria (CIP, código SNS, NSS) |
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
+| multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
 
 ### Módulos del navegador (`public/js/`)
 
@@ -281,8 +283,20 @@ Qué comprueba el servidor en cada cambio de datos:
 | Permiso de circulación / ficha técnica | Matrícula, bastidor, marca, modelo, fechas y masas | Vehículos |
 | Póliza del seguro | Aseguradora, nº de póliza, efecto, **vencimiento**, prima y modalidad | Vehículos |
 | Informe de la ITV | Resultado, fecha, **próxima ITV** y kilómetros | Vehículos |
+| Multa de tráfico | Organismo, expediente, fecha y hora, lugar, hecho, precepto, importe (y con el 50 %), puntos, matrícula y plazo | Vehículos › Documentos |
 
 - El vencimiento del seguro y la próxima ITV van **al campo que usa su regla de aviso**, para que salgan en Avisos.
+- **Multas** (`POST /api/apps/vehiculos_documentos/ocr/multa`):
+  - se leen con el botón «📷 Leer la multa» o solas, al elegir el tipo «Multa» y adjuntar el archivo;
+  - con la matrícula se busca el vehículo en **todas las empresas del usuario** (donde pueda ver los vehículos). El
+    documento se guarda en ese vehículo, y por eso en su centro (si es de otra empresa, se guarda en esa empresa). El
+    aviso «Multa» llega a los usuarios de ese centro;
+  - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
+  - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
+    cuenta desde la fecha de notificación si viene en el documento; si no, desde hoy (y se avisa de que se revise);
+  - los campos de la multa (`multa_expediente`, `multa_organismo`, `multa_hora`, `multa_lugar`, `multa_hecho`,
+    `multa_precepto`, `multa_importe`, `multa_importe_reducido`, `multa_puntos`, `multa_conductor` y `multa_estado`) solo
+    se ven con el tipo «Multa» (campo condicional). Del titular no se lee nada.
 
 ## 8. Instalación
 
@@ -377,7 +391,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **129 pruebas** a fecha 13/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **132 pruebas** a fecha 14/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -386,7 +400,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasan.
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (132 el 14/12/2026, con las multas).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -418,6 +432,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 14/12/2026 | (pendiente) | Vehículos › Documentos: leer multas (datos de la multa, plazo de 20 días y, por la matrícula, el vehículo y su sede en cualquiera de las empresas del usuario) |
 | 13/12/2026 | 6841b60 | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
 | 13/12/2026 | ce88b68 | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |
 | 13/12/2026 | 8250df3 | Vehículos: leer el informe de la ITV (próxima ITV al campo del aviso, kilómetros y resultado) y guardar el PDF |

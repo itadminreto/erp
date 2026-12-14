@@ -439,6 +439,48 @@ router.post('/:appKey/ocr/itv', upload.single('imagen'), wrap(async (req, res) =
   res.json({ found: itv.found, ms: out.ms, source: out.source, map, itv, vehicle });
 }));
 
+// Multa de tráfico en los documentos de los vehículos: datos de la multa y, por la matrícula, el vehículo (en cualquiera
+// de las empresas del usuario) y su sede: el documento se guarda en ese vehículo y avisa a los usuarios de su centro.
+router.post('/:appKey/ocr/multa', upload.single('imagen'), wrap(async (req, res) => {
+  if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'fine' || !req.parentApp) throw httpError(400, 'Esta aplicación no está preparada para leer multas');
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) throw httpError(400, 'Falta la foto o el PDF de la multa');
+  const ocr = require('../ocr');
+  if (!(await ocr.availableNow())) throw httpError(503, 'El lector de documentos no está instalado en este servidor');
+  let out;
+  try { out = await ocr.readVehicleDoc(req.file.buffer); } finally { req.file.buffer = null; }
+  const fine = require('../multa').parseFine({ lines: out.lines });
+  let pcfg = null; try { pcfg = JSON.parse(req.parentApp.doc_reader || 'null'); } catch { pcfg = null; }
+  const plateKey = (pcfg && pcfg.map && pcfg.map.matricula) || null;
+  const vehicles = [];
+  if (fine.matricula && plateKey && /^[a-z][a-z0-9_]{0,49}$/.test(plateKey)) {
+    // en todas las empresas del usuario donde pueda ver los vehículos (la multa llega a quien lleva la flota)
+    const comps = (req.companies || []).filter((c) => c.id);
+    const rows = comps.length ? await all(`SELECT r.id, r.number, r.company_id, r.center_id, r.created_by, r.data, ce.name center_name FROM records r
+      LEFT JOIN centers ce ON ce.id = r.center_id
+      WHERE r.app_id = ? AND r.company_id IN (${comps.map(() => '?').join(',')}) AND r.deleted_at IS NULL
+      AND UPPER(REPLACE(REPLACE(JSON_VALUE(r.data, '$.${plateKey}'), ' ', ''), '-', '')) = ? ORDER BY r.company_id = ? DESC, r.id DESC LIMIT 10`,
+    req.parentApp.id, ...comps.map((c) => c.id), fine.matricula.toUpperCase().replace(/[\s-]/g, ''), req.companyId) : [];
+    for (const r of rows) {
+      const g = r.company_id === req.companyId ? req.grants : await grantsFor(req.user, r.company_id, permAppId(req.appDef));
+      if (!can(g, 'view', req.user, { center_id: r.center_id })) continue;
+      let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
+      const v = { id: r.id, number: r.number, company_id: r.company_id, company_name: (comps.find((c) => c.id === r.company_id) || {}).name || '',
+        center_id: r.center_id, center_name: r.center_name || '', matricula: d[plateKey] || fine.matricula, can_create: can(g, 'create', req.user, { center_id: r.center_id }) };
+      // ¿en qué sede estaba el día de la multa? (traspasos aceptados después de esa fecha)
+      if (fine.fecha) {
+        const t = await get(`SELECT t.from_center, c.name FROM record_transfers t LEFT JOIN centers c ON c.id = t.from_center
+          WHERE t.record_id = ? AND t.status = 'accepted' AND t.resolved_at > ? ORDER BY t.resolved_at ASC LIMIT 1`, r.id, `${fine.fecha} 23:59:59`);
+        if (t && t.from_center && t.from_center !== r.center_id) v.center_then = { id: t.from_center, name: t.name || '' };
+      }
+      vehicles.push(v);
+    }
+  }
+  await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id, summary: `Lectura de una multa con la cámara${out.source === 'pdf' ? ' (PDF)' : ''}${fine.ok ? '' : ' (con avisos)'}` });
+  res.json({ found: fine.found, ms: out.ms, source: out.source, map: cfg.map, fine, vehicles });
+}));
+
 // Póliza del seguro (o su recibo) en una app de vehículos: aseguradora, nº de póliza, fechas y prima.
 router.post('/:appKey/ocr/poliza', upload.single('imagen'), wrap(async (req, res) => {
   if (!req.grants.scan.length) throw httpError(403, 'Tu rol no puede leer documentos con la cámara');

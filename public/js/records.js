@@ -2580,6 +2580,130 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       });
     }
 
+    // ----- leer una multa en los documentos de un vehículo: sus datos y, por la matrícula, a qué vehículo (y sede) va -----
+    let saveCompany = null; // la multa es de un vehículo de otra empresa del usuario: se guarda en esa empresa
+    let fineRead = false;
+    const isFineTipo = () => !!(docReader && docReader.kind === 'fine' && docReader.map && docReader.map.tipo && String(valueOf(docReader.map.tipo) || '').toLowerCase() === 'multa');
+    function fineBanner() {
+      if (!meta.ocr || !editable || !docReader || docReader.kind !== 'fine') return null;
+      if (rec && String((rec.data || {})[docReader.map.tipo] || '').toLowerCase() !== 'multa') return null;
+      return h('div.ocr-banner', h('span.ocr-banner-ico', { 'aria-hidden': 'true' }, '🚨'),
+        h('div.grow', h('b', rec ? '¿Completar con la multa?' : '¿Es una multa?'),
+          h('div.muted.small', 'Haz una foto de la notificación de la multa o sube el PDF: se rellenan el expediente, el organismo, la fecha, el lugar, el hecho, el importe, los puntos y el plazo, y por la matrícula se guarda en su vehículo (y llega a su sede).',
+            rec ? '' : ' Si eliges «Multa» y adjuntas el archivo, se lee sola.')),
+        h('div.row.ocr-banner-btns', h('button.btn.primary', { type: 'button', onclick: () => readFine() }, '📷 Leer la multa')));
+    }
+    async function readFine(given = null) {
+      const file = given || await captureDocument({ title: '🚨 Leer la multa', shape: 'fine', pdf: true });
+      if (!file) return;
+      const fd = new FormData(); fd.append('imagen', file);
+      let res;
+      try { res = await api(`/apps/${key}/ocr/multa`, { method: 'POST', form: fd, busy: 'Leyendo la multa…' }); } catch (e) { toastErr(e); return; }
+      if (!res.found) { toast('No se han encontrado los datos de una multa. Prueba con la hoja de la notificación entera, con luz y de frente, o con el PDF.', 'error'); return; }
+      fineRead = true;
+      const fi = res.fine; const map = res.map || {};
+      const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
+      const eur = (n) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+      // ¿a qué vehículo va? fijo si el documento ya es de uno (o se abre desde su ficha); si no, el de la matrícula
+      const fixed = isChild && (rec || embedded) && parentRef ? parentRef : null;
+      const vehicles = res.vehicles || [];
+      let chosen = fixed ? vehicles.find((v) => v.id === fixed.id) || null : vehicles.find((v) => v.can_create) || null;
+      const mismatch = !!(fixed && fi.matricula && !vehicles.some((v) => v.id === fixed.id));
+      const desc = `Multa${fi.organismo ? ` ${fi.organismo}` : ''}${fi.hecho ? `: ${fi.hecho.replace(/[.…]+$/, '').slice(0, 90)}` : ''}${fi.importe ? ` (${eur(fi.importe)})` : ''}`;
+      const rows = []; const editors = [];
+      const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
+      add('descripcion', desc);
+      add('fecha', fi.fecha, fmtD(fi.fecha));
+      add('vencimiento', fi.plazo, `${fmtD(fi.plazo)} (20 días ${fi.plazo_desde === 'notificacion' ? 'desde la notificación' : 'desde hoy'})`);
+      add('expediente', fi.expediente); add('organismo', fi.organismo); add('hora', fi.hora); add('lugar', fi.lugar);
+      add('hecho', fi.hecho); add('precepto', fi.precepto);
+      add('importe', fi.importe, fi.importe ? eur(fi.importe) : ''); add('importe_reducido', fi.importe_reducido, fi.importe_reducido ? eur(fi.importe_reducido) : '');
+      add('puntos', fi.puntos, fi.puntos === 0 ? 'Sin pérdida de puntos' : fi.puntos);
+      if (map.estado && !valueOf(map.estado)) add('estado', 'Pendiente');
+      const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la multa'), h('th.nosort', 'Ahora'))),
+        h('tbody', rows.map((r) => {
+          const cur = String(valueOf(r.f.key) || '');
+          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.trim().toLowerCase() === r.value.trim().toLowerCase());
+          const cb = h('input', { type: 'checkbox', checked: !same && !mismatch, disabled: same, 'aria-label': `Usar ${r.f.label}` });
+          const ed = ['text', 'textarea'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: String(r.value).replace('.', ','), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+              : h('span', r.shown);
+          editors.push({ cb, ed, r });
+          return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
+            h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', r.f.type === 'date' ? fmtD(cur) : cur, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
+        })));
+      // el vehículo y su sede
+      const vLabel = (v) => `${v.matricula} · ${v.center_name || 'sin centro'}${v.company_id !== state.companyId ? ` (${v.company_name})` : ''}`;
+      let vehBox;
+      if (fixed) {
+        vehBox = mismatch ? h('div.ocr-prov.new', `⚠ La multa es del vehículo ${fi.matricula} y este documento es de ${fixed.title}. No se ha marcado nada: revísalo.`)
+          : h('div.ocr-ok', `✔ Vehículo ${fixed.title}${chosen && chosen.center_name ? ` · ${chosen.center_name}` : ''}: el aviso llega a los usuarios de su centro.`);
+      } else if (!vehicles.length) {
+        vehBox = h('div.ocr-prov.new', fi.matricula ? `⚠ La matrícula ${fi.matricula} no está en ${meta.parent_app.name.toLowerCase()}${(state.me.companies || []).length > 1 ? ' de ninguna de tus empresas' : ''}: elige el vehículo a mano.` : '⚠ No se ha leído la matrícula: elige el vehículo a mano.');
+      } else if (vehicles.length === 1) {
+        const v = vehicles[0];
+        vehBox = v.can_create ? h('div.ocr-ok', `✔ Vehículo ${vLabel(v)}: la multa se guarda en su ficha y avisa a los usuarios de ese centro.`)
+          : h('div.ocr-prov.new', `⚠ El vehículo ${vLabel(v)} es de un centro donde no puedes añadir documentos: avisa a su responsable.`);
+      } else {
+        vehBox = h('div.stack', h('div.small', 'Hay varios vehículos con esa matrícula. ¿En cuál se guarda?'),
+          vehicles.map((v) => h('label.row', h('input', { type: 'radio', name: 'fine-veh', checked: chosen === v, disabled: !v.can_create, onchange: () => { chosen = v; } }), ` ${vLabel(v)}${v.can_create ? '' : ' (sin permiso)'}`)));
+      }
+      const then = chosen && chosen.center_then ? h('div.warn.small', `• El día de la multa el vehículo estaba en ${chosen.center_then.name}; ahora está en ${chosen.center_name || 'otro centro'}. Se guarda en el vehículo (centro actual): revisa quién conducía.`) : null;
+      const mm = modal({
+        title: `🚨 Multa leída${fi.expediente ? ` · ${fi.expediente}` : ''}`, size: 'lg',
+        content: h('div.stack.ocr-result',
+          h('div.ocr-checks', vehBox, then,
+            fi.clase ? h('div.muted.small', `ℹ ${fi.clase}${fi.organismo ? ` · ${fi.organismo}` : ''}.`) : null,
+            /identificaci/i.test(fi.clase || '') ? h('div.warn.small', '• Hay que identificar al conductor dentro del plazo (si no, la multa es mayor): apúntalo en «Conductor».') : null,
+            (fi.warnings || []).map((w) => h('div.warn.small', '• ', w)),
+            h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.')),
+          rows.length ? tbl : h('p.muted', 'No hay campos de la multa en este formulario donde poner lo leído.'),
+          h('p.muted.small', 'Solo se rellenan las casillas marcadas. Nada se guarda hasta que pulses «Guardar».')),
+        footer: [h('div.spacer'), h('button.btn', { onclick: () => mm.close() }, 'Cancelar'),
+          h('button.btn.primary', { onclick: async () => {
+            const setVal = (k, v) => {
+              const inp = inputs[k]; if (!inp) return false;
+              try { inp.value = v; } catch { return false; }
+              const el = [...document.querySelectorAll(`[id="f-${k}"]`)].pop() || (inp.dispatchEvent ? inp : null);
+              if (el) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+              return true;
+            };
+            // tipo «Multa» primero (enseña los campos de la multa)
+            if (map.tipo && !isFineTipo()) {
+              const tf = fieldsByKey[map.tipo]; const c = ((tf && tf.options && tf.options.choices) || []).find((x) => x.toLowerCase() === 'multa');
+              if (c) setVal(map.tipo, c);
+            }
+            let n = 0;
+            for (const { cb, ed, r } of editors) {
+              if (!cb.checked) continue;
+              let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
+              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s€]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.');
+              if (v !== '' && setVal(r.f.key, v)) n++;
+            }
+            try { evalButtons(); } catch { /* sin campos condicionales */ }
+            // el vehículo: el documento va a su ficha (y con ella a su centro); si es de otra empresa, se guarda allí
+            if (!fixed && chosen && chosen.can_create && isChild) {
+              parentRef = { id: chosen.id, title: chosen.matricula };
+              saveCompany = chosen.company_id !== state.companyId ? chosen.company_id : null;
+              const pin = parentBox && parentBox.querySelector('input');
+              if (pin) { pin.value = chosen.matricula; pin.readOnly = true; }
+              const help = parentBox && parentBox.querySelector('.help');
+              if (help) help.textContent = `${chosen.center_name ? `Centro: ${chosen.center_name}` : 'Sin centro'}${saveCompany ? ` · Empresa: ${chosen.company_name}` : ''} (por la matrícula de la multa)`;
+            }
+            mm.close();
+            if (n) { toast(`${n} dato${n === 1 ? '' : 's'} rellenado${n === 1 ? '' : 's'} desde la multa`, 'ok'); announce(`${n} datos rellenados desde la multa`); }
+            // el archivo de la multa: si se ha leído desde el botón, se adjunta (el PDF tal cual; la foto, en PDF)
+            if (!given && map.archivos && inputs[map.archivos] && inputs[map.archivos].addFile) {
+              try {
+                const pdf = file.type === 'application/pdf' ? file : await documentPdf(file, { small: false, title: desc });
+                await inputs[map.archivos].addFile(pdf, `multa-${String(fi.expediente || fi.matricula || 'sin-numero').replace(/[^\w.-]+/g, '_')}.pdf`);
+                toast('📄 La multa queda adjunta: se guarda al pulsar «Guardar»', 'ok');
+              } catch (e) { toastErr(e); }
+            }
+          } }, '✔ Rellenar los marcados')],
+      });
+    }
+
     // ----- leer la tarjeta sanitaria (autonómica o europea): nº de tarjeta, código SNS, nº de la Seguridad Social -----
     async function readHealthCard() {
       const file = await captureDocument({ title: '💳 Leer tarjeta sanitaria', shape: 'health' });
@@ -2930,7 +3054,11 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ko(fr.error); fr.readAsDataURL(file); });
               list.push({ data, name: file.name, size: file.size, mime: file.type }); input.changed = true;
             }
+            const picked = [...pick.files];
             pick.value = ''; draw();
+            // documentos de vehículos: al adjuntar una multa (tipo «Multa»), se lee sola
+            const fineFile = picked.find((x) => /pdf|image/.test(x.type));
+            if (fineFile && meta.ocr && !fineRead && docReader && docReader.kind === 'fine' && docReader.map.archivos === f.key && isFineTipo()) readFine(fineFile);
           } });
           // arrastrar y soltar
           const zone = h('div.file-field', box, !dis ? h('div.file-actions', h('button.btn.sm', { type: 'button', onclick: () => pick.click() }, '📎 Añadir documentos'),
@@ -3263,6 +3391,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       dossierBox,
       invoiceBanner(),
       vehicleBanner(),
+      fineBanner(),
       h('div.form-top',
         isChild ? parentBox : meta.centers.length ? h('div.field', h('label', meta.app.center_kind === 'coste' ? 'Centro de coste' : 'Centro de trabajo / coste'), centerSelect) : null,
         transferBox,
@@ -3412,7 +3541,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           if (!isNew) body.base = baseOf(rec, body);
           if (isNew) body.op_key = formOpKey; // si se reenvía (sin conexión, doble clic…), no se duplica
           const path = isNew ? `/apps/${key}/records` : `/apps/${key}/records/${rec.id}`;
-          const send = (b) => api(path, { method: isNew ? 'POST' : 'PUT', body: b });
+          const send = (b) => api(path, { method: isNew ? 'POST' : 'PUT', body: b, ...(saveCompany ? { company: saveCompany } : {}) });
           let res;
           try { res = await send(body); } catch (err) {
             if (isNetworkError(err) && offlineOn() && !transferTo) {

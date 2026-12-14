@@ -3228,6 +3228,26 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
     assert.equal(ir.body.map.proxima, 'itv_proxima'); assert.equal(ir.body.map.km, 'km');
     assert.equal(ir.body.vehicle.id, veh.body.id);
     assert.equal((await A('POST', '/apps/gastos/ocr/itv', undefined, { form: form() })).status, 400, 'otra app no lee informes de ITV');
+    // multa en los documentos del vehículo: sus datos y, por la matrícula, el vehículo y su centro
+    const da = (await A('GET', '/admin/apps')).body.find((x) => x.key === 'vehiculos_documentos');
+    assert.equal(JSON.parse(da.doc_reader).kind, 'fine');
+    served = ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390123456789', 'Titular: PERSONA EJEMPLO',
+      'Fecha de la denuncia: 14/03/2026 Hora: 10:45', 'Matrícula: 9999 ZZZ', 'Hecho denunciado: Circular a 112 km/h teniendo limitada la velocidad a 90 km/h',
+      'Precepto infringido: Art. 48.1 RGC', 'Puntos: 2', 'Importe: 300,00 €', 'Con reducción del 50 %: 150,00 €', 'Fecha de notificación: 20/03/2026'];
+    const fr = await A('POST', '/apps/vehiculos_documentos/ocr/multa', undefined, { form: form() });
+    assert.equal(fr.status, 200, JSON.stringify(fr.body));
+    assert.equal(fr.body.fine.importe, 300); assert.equal(fr.body.fine.plazo, '2026-04-09'); assert.equal(fr.body.map.importe, 'multa_importe');
+    assert.equal(fr.body.vehicles.length, 1); assert.equal(fr.body.vehicles[0].id, veh.body.id);
+    assert.equal(fr.body.vehicles[0].center_id, ids.c1); assert.ok(fr.body.vehicles[0].can_create);
+    assert.ok(!JSON.stringify(fr.body).includes('PERSONA'), 'el titular no se lee');
+    assert.equal((await A('POST', '/apps/vehiculos/ocr/multa', undefined, { form: form() })).status, 400, 'los vehículos no leen multas (sus documentos sí)');
+    // el documento de la multa queda en el centro del vehículo (y lanza el aviso «Multa»)
+    const doc = await A('POST', '/apps/vehiculos_documentos/records', { parent_id: veh.body.id, data: { tipo: 'Multa', descripcion: 'Multa DGT', multa_importe: 300,
+      multa_expediente: '390123456789', archivos: [{ name: 'multa.pdf', data: 'data:application/pdf;base64,JVBERi0xLjQK' }] } });
+    assert.equal(doc.status, 201, JSON.stringify(doc.body));
+    const dr = (await A('GET', `/apps/vehiculos_documentos/records/${doc.body.id}`)).body;
+    assert.equal(dr.center_id, ids.c1); assert.equal(Number(dr.data.multa_importe), 300);
+    assert.ok(doc.body.notified.some((n) => n.rule === 'Multa'));
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
 

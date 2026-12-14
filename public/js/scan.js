@@ -10,6 +10,7 @@ const SHAPES = {
   vehicle: { label: 'Permiso o ficha técnica', ratio: 210 / 297, hint: 'Encaja el permiso de circulación o la ficha técnica entera, de frente y con luz', plain: true },
   itv: { label: 'Informe de la ITV', ratio: 210 / 297, hint: 'Encaja el informe de la inspección (la hoja con el resultado y la próxima fecha), entero y de frente', plain: true },
   policy: { label: 'Póliza de seguro', ratio: 210 / 297, hint: 'Encaja la póliza (la hoja de las condiciones particulares) o el recibo del seguro, entera y de frente', plain: true },
+  fine: { label: 'Multa', ratio: 210 / 297, hint: 'Encaja la notificación de la multa entera (la hoja con la matrícula, el hecho y el importe), de frente y con luz', plain: true },
   invoice: { label: 'Factura', ratio: 210 / 297, hint: 'Encaja la factura entera, de frente y con luz (el código QR, si lo tiene, ayuda)', plain: true },
 };
 

@@ -936,6 +936,11 @@ async function init() {
     await require('./dnifrente').ensureFichasCopias();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_fichas_copias_v1', '1')");
   }
+  // Vehículos › Documentos: leer multas (campos de la multa, visibles con el tipo «Multa», y la lectura). Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_multas_v1'")).length) {
+    await require('./multa').ensureMultas();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_multas_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
