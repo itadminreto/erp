@@ -439,7 +439,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 14/12/2026 | (pendiente) | Certificado de donación en Recados: plantilla PDF editable, botón de correo que la adjunta (`template_id`) y casilla «al guardar» (`on_save`). Arreglo: la lista de datos del botón de correo ya no se aplasta |
+| 14/12/2026 | 44e1f2e | Certificado de donación en Recados: plantilla PDF editable, botón de correo que la adjunta (`template_id`) y casilla «al guardar» (`on_save`). Arreglo: la lista de datos del botón de correo ya no se aplasta |
 | 14/12/2026 | 706256d | Avisos de ITV, seguro y tarjeta de transporte: si la sede no tiene usuarios, van a los super admin |
 | 14/12/2026 | 314a4ca | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
 | 14/12/2026 | 47aaae1 | Firma: el botón «Firmar escribiendo el nombre» sale siempre (antes solo en modo accesible) |
