@@ -1448,6 +1448,11 @@ test('aviso de multa: quien la añade lo recibe si está puesto a mano y se le d
   const n4 = r4.notified.find((n) => n.rule === 'Multa');
   assert.ok(n4 && n4.count >= 1 && ['admins', 'self'].includes(n4.fallback), JSON.stringify(r4.notified));
   assert.equal(n4.center, 'Sede vacía');
+  // y el aviso por fecha («Documento que vence», el plazo de la multa) también va a los super admin
+  const soon = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+  await admin.call('POST', '/apps/vehiculos_documentos/records', { parent_id: ve.id, data: { tipo: 'Multa', descripcion: 'Plazo', vencimiento: soon, archivos: [{ data: pdf, name: 'p.pdf' }] } }, { company: co });
+  await admin.call('POST', '/admin/date-rules/run');
+  assert.ok((await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items.some((n) => /Documento que vence: vehículo 6163 MLT/.test(n.title) && /Nadie del centro Sede vacía/.test(n.body)));
   if (n4.fallback === 'self') assert.ok((await admin.call('GET', '/notifications?limit=300', undefined, { company: co })).body.items.some((n) => /Multa: vehículo 6163 MLT/.test(n.title) && /Sede vacía/.test(n.body)));
 });
 

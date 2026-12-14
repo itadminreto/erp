@@ -109,7 +109,7 @@ const daysBetween = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7
 const closedOf = (app) => { try { return app.status_field ? JSON.parse(app.closed_values || '[]').map(plain) : []; } catch { return []; } };
 
 /** Reglas por fecha activas, con su app. */
-const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.icon app_icon, a.title_field, a.parent_app_id, a.own_perms, a.status_field, a.closed_values
+const dateRules = () => all(`SELECT r.*, a.\`key\` app_key, a.name app_name, a.icon app_icon, a.title_field, a.parent_app_id, a.own_perms, a.status_field, a.closed_values, a.doc_reader
   FROM notify_rules r JOIN apps a ON a.id = r.app_id AND a.active = 1 WHERE r.event = 'date' AND r.active = 1 AND r.date_field IS NOT NULL`);
 
 /**
@@ -207,14 +207,21 @@ async function runDateRules(now = new Date()) {
       const stage = left === 0 ? 'day' : 'pre';
       const ins = await run('INSERT IGNORE INTO notify_sent (rule_id, record_id, due, stage) VALUES (?,?,?,?)', rule.id, r.id, r.due, stage);
       if (!ins.changes) continue;
-      const to = await recipients(rule, r.company_id, r.center_id);
+      let to = await recipients(rule, r.company_id, r.center_id);
+      // documentos de vehículos (multas, seguros…) de una sede sin usuarios: el aviso no se pierde, va a los super admin
+      let noCenter = false;
+      if (!to.length && rule.to_center && /"kind":"fine"/.test(rule.doc_reader || '')) {
+        to = (await all('SELECT id FROM users WHERE is_superadmin = 1 AND active = 1 AND deleted_at IS NULL')).map((u) => u.id);
+        noCenter = true;
+      }
       if (!to.length) continue;
       const who = r.parent_title ? `${r.parent_app.name.replace(/s$/, '').toLowerCase()} ${r.parent_title}` : r.title;
       sent += await notify(to, {
         company_id: r.company_id, app_id: rule.app_id, record_id: r.id, kind: 'date', rule_id: rule.id, due: r.due,
         title: `${rule.name}: ${who}`,
         body: [`${r.field_label}: ${left === 0 ? `vence hoy (${fmtEs(r.due)})` : `vence el ${fmtEs(r.due)} (en ${left} día${left === 1 ? '' : 's'})`}`,
-          r.parent_title ? r.title : '', r.center_name ? `Centro: ${r.center_name}` : ''].filter(Boolean).join(' · '),
+          r.parent_title ? r.title : '', r.center_name ? `Centro: ${r.center_name}` : '',
+          noCenter ? `Nadie del centro${r.center_name ? ` ${r.center_name}` : ''} tiene acceso: asígnale usuarios en Administración` : ''].filter(Boolean).join(' · '),
         link_app: r.link_app, link_record: r.link_record,
       }, { email: !!rule.email });
     }
