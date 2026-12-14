@@ -434,7 +434,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 14/12/2026 | (pendiente) | Avisos «a los usuarios del centro»: si la sede no tiene usuarios, van a los super admin (o a quien guarda) y se avisa en pantalla; al guardar se dice a quién llegó |
+| 14/12/2026 | c8f1c71 | Avisos «a los usuarios del centro»: si la sede no tiene usuarios, van a los super admin (o a quien guarda) y se avisa en pantalla; al guardar se dice a quién llegó |
 | 14/12/2026 | daa298e | Vehículos › Documentos: leer multas (datos de la multa, plazo de 20 días y, por la matrícula, el vehículo y su sede en cualquiera de las empresas del usuario) |
 | 13/12/2026 | 6841b60 | Documento gráfico: 12 diagramas (tecnologías, arquitectura, código, base de datos, permisos, peticiones, lector, instalación, actualización y copias) generados desde `docs/diagramas` |
 | 13/12/2026 | ce88b68 | Revisión previa a producción: versiones corregidas de dependencias de exceljs, mensaje claro con archivos de más de 20 MB y esta documentación |
