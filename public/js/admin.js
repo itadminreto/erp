@@ -1272,36 +1272,140 @@ function backupCard(s) {
 }
 
 // ---------- auditoría ----------
+// Categorías de la auditoría (las mismas que en el servidor, /admin/audit?cat=…)
+const AUDIT_CATS = [['', 'Todo', '🗂'], ['datos', 'Cambios en los datos', '✏️'], ['accesos', 'Accesos', '🔑'], ['sensibles', 'Datos sensibles', '👁'],
+  ['envios', 'Envíos y exportaciones', '📤'], ['seguridad', 'Seguridad', '🛡'], ['otros', 'Otros', '•']];
+const AUDIT_ENTITY = { auth: 'Acceso', companies: 'Empresas', centers: 'Centros', houses: 'Casas', work_groups: 'Grupos de trabajo', users: 'Usuarios', roles: 'Roles',
+  apps: 'Apps y campos', app: 'Apps y campos', fields: 'Campos', settings: 'Ajustes', backup: 'Copias', catalog: 'Listas maestras', reports: 'Informes', security: 'Seguridad', chat: 'Comunicaciones' };
+
 export async function renderAudit(root) {
-  const [apps, users] = await Promise.all([api('/admin/apps'), api('/admin/users?trash=1')]);
-  const q = { page: 1 };
-  const sel = (k, opts, ph) => h('select', { style: { width: 'auto' }, onchange: (e) => { q[k] = e.target.value; q.page = 1; load(); } }, h('option', { value: '' }, ph), opts);
-  const box = h('div.card');
-  const qs = () => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v !== undefined));
-  clear(root, head('Auditoría', 'Trazabilidad completa de todos los cambios, accesos y consultas de contraseñas',
-    h('button.btn', { onclick: () => download('/admin/audit/export?' + qs() + '&format=xlsx', 'auditoria.xlsx') }, '⬇ Excel')),
-  h('div.toolbar',
-    h('div.search', h('input', { type: 'search', placeholder: 'Buscar: Nº, línea, matrícula, correo, usuario…', 'aria-label': 'Buscar en la auditoría por Nº, número de línea, matrícula, correo, usuario o cambios', style: { minWidth: '300px' }, oninput: debounce((e) => { q.q = e.target.value; q.page = 1; load(); }, 300) })),
-    sel('app_id', apps.map((a) => h('option', { value: a.id }, a.name)), 'Todas las apps'),
-    sel('user_id', users.map((u) => h('option', { value: u.id }, u.name)), 'Todos los usuarios'),
-    sel('action', Object.entries(ACTION_LABELS).map(([k, [l]]) => h('option', { value: k }, l)), 'Todas las acciones'),
-    h('input', { type: 'date', style: { width: 'auto' }, title: 'Desde', onchange: (e) => { q.from = e.target.value; load(); } }),
-    h('input', { type: 'date', style: { width: 'auto' }, title: 'Hasta', onchange: (e) => { q.to = e.target.value; load(); } })),
-  box);
-  async function load() {
-    const r = await api('/admin/audit?' + qs());
-    const pages = Math.max(1, Math.ceil(r.total / 100));
-    clear(box, h('div.table-wrap', h('table.data', h('thead', h('tr', ['Fecha', 'Usuario', 'Empresa', 'App', 'Registro', 'Acción', 'Resumen', 'Cambios'].map((t) => h('th.nosort', t)))),
-      h('tbody', r.rows.map((a) => {
-        const [l, c] = ACTION_LABELS[a.action] || [a.action, ''];
-        return h('tr', { style: { cursor: 'default' } }, h('td.small', fmtDateTime(a.ts)), h('td', a.user_name || ''), h('td.small', a.company_name || ''), h('td.small', a.app_name || a.entity),
-          h('td.small', a.rec_number ? [h('strong', `Nº ${a.rec_number}`), a.rec_title ? h('div', String(a.rec_title)) : null] : ''),
-          h('td', h('span.chip', { class: c }, l)), h('td', { style: { whiteSpace: 'normal', maxWidth: '360px' } }, `${a.summary || ''}${a.entity_id ? ` (#${a.entity_id})` : ''}`),
-          h('td.small', { style: { whiteSpace: 'normal', maxWidth: '420px' } }, a.changes.slice(0, 8).map((ch) => h('div', `${ch.field}: ${String(ch.from ?? '')} → ${String(ch.to ?? '')}`)), a.changes.length > 8 ? `… +${a.changes.length - 8}` : ''));
-      })))),
-    h('div.pager', h('span.muted.small', `${r.total} eventos`), h('button.btn.sm', { disabled: q.page <= 1, onclick: () => { q.page--; load(); } }, '‹'), h('span.small', `${q.page} / ${pages}`), h('button.btn.sm', { disabled: q.page >= pages, onclick: () => { q.page++; load(); } }, '›')));
+  const [apps, users, companies, centers] = await Promise.all([api('/admin/apps'), api('/admin/users?trash=1'), api('/admin/companies').catch(() => []), api('/admin/centers').catch(() => [])]);
+  const appById = Object.fromEntries(apps.map((a) => [a.id, a]));
+  const fieldOf = (appId, k) => ((appById[appId] || {}).fields || []).find((f) => f.key === k);
+  const centerName = Object.fromEntries(centers.map((c) => [c.id, [c.code, c.name].filter(Boolean).join(' · ')]));
+  const SPECIAL = { _centro: 'Centro', _center: 'Centro', _casa: 'Casa', _company: 'Empresa', _estado: 'Estado', center_id: 'Centro', company_id: 'Empresa' };
+  const fieldLabel = (a, k) => (fieldOf(a.app_id, k) || {}).label || SPECIAL[k] || (/^[a-z0-9_]+$/.test(k) ? (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, ' ') : k);
+  // valor legible: fechas, sí/no, archivos, firmas, imágenes, centros…; los vacíos como «—»
+  const fmtVal = (a, k, v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const f = fieldOf(a.app_id, k);
+    if (typeof v === 'boolean' || (f && f.type === 'checkbox')) return v === true || v === 1 || v === '1' ? 'Sí' : 'No';
+    if (Array.isArray(v)) {
+      if (v.some((x) => x && typeof x === 'object')) { const names = v.map((x) => x && x.name).filter(Boolean); return `📎 ${v.length} archivo${v.length === 1 ? '' : 's'}${names.length ? `: ${names.join(', ')}` : ''}`; }
+      return v.join(', ');
+    }
+    if (typeof v === 'object') return v.img ? '✍ Firma' : v.token ? '▦ Código QR' : v.count != null ? `📎 ${v.count} documento(s)` : JSON.stringify(v);
+    const t = String(v);
+    if (/^data:image\//.test(t)) return '🖼 Imagen';
+    if (/^data:/.test(t)) return '📎 Archivo';
+    if (k === '_centro' || k === 'center_id' || (f && f.type === 'center')) return centerName[Number(t)] || t;
+    if (f && ['decimal', 'number', 'money'].includes(f.type) && t !== '' && !isNaN(Number(t))) return Number(t).toLocaleString('es-ES', { maximumFractionDigits: 4 });
+    if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return fmtDate(t);
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t)) return fmtDateTime(t);
+    return t;
+  };
+  const toLocal = (ts) => new Date(String(ts).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(ts)) || String(ts).includes('T') ? '' : 'Z'));
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dayLabel = (d) => {
+    const today = new Date(); const y = new Date(); y.setDate(y.getDate() - 1);
+    const long = d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    return dayKey(d) === dayKey(today) ? `Hoy · ${long}` : dayKey(d) === dayKey(y) ? `Ayer · ${long}` : long.charAt(0).toUpperCase() + long.slice(1);
+  };
+  const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('');
+
+  const q = { page: 1, size: 50 };
+  const qs = () => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v !== undefined && v !== null));
+  const reload = () => { q.page = 1; load(); };
+  const sel = (k, opts, ph, label) => h('div.field', h('label', label), h('select', { 'data-k': k, onchange: (e) => { q[k] = e.target.value; reload(); } }, h('option', { value: '' }, ph), opts));
+  const search = h('input', { type: 'search', placeholder: 'Nº, matrícula, DNI, correo, usuario, texto del cambio…', 'aria-label': 'Buscar en la auditoría',
+    oninput: debounce((e) => { q.q = e.target.value.trim(); reload(); }, 300) });
+  const from = h('input', { type: 'date', 'aria-label': 'Desde', onchange: (e) => { q.from = e.target.value; preset(null); reload(); } });
+  const to = h('input', { type: 'date', 'aria-label': 'Hasta', onchange: (e) => { q.to = e.target.value; preset(null); reload(); } });
+  const iso = (d) => dayKey(d);
+  const PRESETS = [['Hoy', 0], ['7 días', 6], ['30 días', 29], ['Todo', null]];
+  const presetBtns = PRESETS.map(([l, n]) => h('button.btn.sm.ghost', { type: 'button', onclick: () => {
+    if (n === null) { q.from = ''; q.to = ''; } else { const d = new Date(); d.setDate(d.getDate() - n); q.from = iso(d); q.to = iso(new Date()); }
+    from.value = q.from; to.value = q.to; preset(l); reload();
+  } }, l));
+  const preset = (l) => presetBtns.forEach((b) => b.classList.toggle('on', b.textContent === l));
+  preset('Todo');
+  const catBar = h('div.aud-cats', { role: 'tablist', 'aria-label': 'Tipo de evento' });
+  const list = h('div.aud-list');
+  const pager = h('div.aud-pager');
+  const clearBtn = h('button.btn.sm.ghost', { type: 'button', onclick: () => renderAudit(root) }, '✕ Limpiar filtros');
+
+  clear(root, head('Auditoría', 'Quién hizo qué y cuándo: cambios en los datos, accesos, consultas de datos sensibles y envíos',
+    h('button.btn', { onclick: () => download('/admin/audit/export?' + qs() + '&format=xlsx', 'auditoria.xlsx'), title: 'Descarga lo que se ve con los filtros actuales' }, '⬇ Exportar a Excel')),
+  h('div.card.aud-filters',
+    h('div.aud-top', h('div.aud-search', h('span.aud-search-ico', { 'aria-hidden': 'true' }, '🔍'), search),
+      h('button.btn.aud-more', { type: 'button', 'aria-expanded': 'false', onclick: (e) => { const f = e.currentTarget.closest('.aud-filters'); const o = f.classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', String(o)); } }, '⚙ Filtros')),
+    h('div.aud-grid',
+      sel('user_id', users.map((u) => h('option', { value: u.id }, u.name + (u.deleted_at ? ' (eliminado)' : ''))), 'Todos', 'Usuario'),
+      companies.length > 1 ? sel('company_id', companies.map((c) => h('option', { value: c.id }, c.name)), 'Todas', 'Empresa') : null,
+      sel('app_id', apps.filter((a) => !a.parent_app_id).map((a) => h('option', { value: a.id }, a.name)), 'Todas', 'Aplicación'),
+      sel('action', Object.entries(ACTION_LABELS).sort((x, y) => x[1][0].localeCompare(y[1][0])).map(([k, [l]]) => h('option', { value: k }, l)), 'Todas', 'Acción'),
+      h('div.field.aud-range', h('label', 'Fechas (desde – hasta)'), h('div.aud-range-in', from, h('span.muted', '–'), to))),
+    h('div.aud-presets', h('span.muted.small', 'Periodo:'), presetBtns, h('div.spacer'), clearBtn)),
+  catBar, h('div.card.aud-card', list, pager));
+
+  function drawCats(st) {
+    clear(catBar, AUDIT_CATS.filter(([k]) => k !== 'otros' || st.otros).map(([k, l, ico]) => h('button.aud-cat', { type: 'button', role: 'tab', 'aria-selected': String((q.cat || '') === k), class: (q.cat || '') === k ? 'on' : '',
+      onclick: () => { q.cat = k; reload(); } }, h('span', { 'aria-hidden': 'true' }, ico), ` ${l}`, h('span.aud-n', Number(k ? st[k] : st.total).toLocaleString('es-ES')))));
   }
-  load().catch(toastErr);
+  function changesTable(a) {
+    const vals = a.changes.map((ch) => { const k = String(ch.field ?? ''); return [k, fmtVal(a, k, ch.from), fmtVal(a, k, ch.to)]; });
+    // en un alta solo hay valores nuevos, y en un borrado solo antiguos: una sola columna
+    const onlyTo = vals.every(([, f0]) => f0 === null), onlyFrom = !onlyTo && vals.every(([, , t0]) => t0 === null);
+    const cell = (v, cls) => h('td', { class: cls }, v === null ? h('span.muted', '—') : h('div.aud-val', { title: v.length > 120 ? v : null }, v));
+    const rows = vals.map(([k, f0, t0]) => h('tr', h('th', { scope: 'row' }, fieldLabel(a, k)),
+      onlyTo ? cell(t0, 'aud-new') : onlyFrom ? cell(f0, 'aud-old') : [cell(f0, 'aud-from'), cell(t0, 'aud-to')]));
+    return h('div.aud-diff', { class: onlyTo || onlyFrom ? 'one' : '' }, h('table', h('thead', h('tr', h('th', 'Campo'),
+      onlyTo ? h('th', 'Valor') : onlyFrom ? h('th', 'Valor que tenía') : [h('th', 'Antes'), h('th', 'Después')])), h('tbody', rows)));
+  }
+  function eventRow(a) {
+    const [l, c] = ACTION_LABELS[a.action] || [a.action, ''];
+    const d = toLocal(a.ts);
+    const app = appById[a.app_id];
+    const summary = String(a.summary || '').replace(/\s*\(#\d+\)\s*$/, '');
+    const ctx = a.entity === 'auth' ? [a.company_name].filter(Boolean) : [a.company_name, app ? app.name : AUDIT_ENTITY[a.entity] || a.entity].filter(Boolean);
+    const recLink = a.entity === 'record' && a.rec_number && app ? h('a.aud-rec', { href: `#/app/${app.key}/${a.entity_id}`, title: 'Abrir el registro' }, `Nº ${a.rec_number}${a.rec_title ? ` · ${String(a.rec_title).slice(0, 60)}` : ''}`) : null;
+    const n = a.changes.length;
+    const detail = h('div.aud-detail', { hidden: true });
+    const toggle = n ? h('button.btn.sm.ghost.aud-toggle', { type: 'button', 'aria-expanded': 'false', onclick: () => {
+      const open = detail.hidden; detail.hidden = !open; toggle.setAttribute('aria-expanded', String(open));
+      toggle.lastChild.textContent = open ? ' ▴' : ' ▾';
+      if (open && !detail.firstChild) detail.append(changesTable(a));
+    } }, `${n} cambio${n === 1 ? '' : 's'}`, h('span', ' ▾')) : null;
+    return h('div.aud-ev', { class: c ? `t-${c}` : '' },
+      h('div.aud-time', { title: d.toLocaleString('es-ES') }, d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })),
+      h('div.aud-who', h('span.aud-av', { 'aria-hidden': 'true' }, initials(a.user_name)), h('div', h('div.aud-name', a.user_name || 'Sistema'), a.ip ? h('div.muted.small', a.ip) : null)),
+      h('div.aud-what',
+        h('div.aud-line', h('span.chip', { class: c }, l), h('span.aud-sum', summary || '—')),
+        h('div.aud-ctx.muted.small', ctx.join(' · '), recLink ? [ctx.length ? ' · ' : '', recLink] : null, a.entity !== 'record' && a.entity !== 'auth' && a.entity_id ? ` · #${a.entity_id}` : '')),
+      h('div.aud-act', toggle), detail);
+  }
+  let seq = 0;
+  async function load() {
+    const my = ++seq;
+    list.classList.add('loading');
+    try {
+      const [r, st] = await Promise.all([api('/admin/audit?' + qs()), api('/admin/audit/stats?' + qs())]);
+      if (my !== seq) return;
+      drawCats(st);
+      const groups = [];
+      for (const a of r.rows) { const d = toLocal(a.ts); const k = dayKey(d); if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, d, rows: [] }); groups[groups.length - 1].rows.push(a); }
+      clear(list, r.rows.length ? groups.map((g) => h('section.aud-day', h('h3.aud-day-h', dayLabel(g.d), h('span.muted.small', ` · ${g.rows.length} evento${g.rows.length === 1 ? '' : 's'}${r.total > q.size ? ' en esta página' : ''}`)), g.rows.map(eventRow)))
+        : h('div.empty', 'No hay eventos con estos filtros.'));
+      const pages = Math.max(1, Math.ceil(r.total / q.size));
+      const first = r.total ? (q.page - 1) * q.size + 1 : 0, last = Math.min(q.page * q.size, r.total);
+      clear(pager, h('span.muted.small', r.total ? `Mostrando ${first.toLocaleString('es-ES')}–${last.toLocaleString('es-ES')} de ${Number(r.total).toLocaleString('es-ES')} eventos` : ''), h('div.spacer'),
+        h('label.small.muted', 'Por página ', h('select', { onchange: (e) => { q.size = Number(e.target.value); reload(); } }, [25, 50, 100, 200].map((n) => h('option', { value: n, selected: n === q.size }, n)))),
+        h('button.btn.sm', { disabled: q.page <= 1, 'aria-label': 'Página anterior', onclick: () => { q.page--; load(); list.scrollIntoView({ block: 'start' }); } }, '‹'),
+        h('span.small', `${q.page} / ${pages}`),
+        h('button.btn.sm', { disabled: q.page >= pages, 'aria-label': 'Página siguiente', onclick: () => { q.page++; load(); list.scrollIntoView({ block: 'start' }); } }, '›'));
+    } catch (e) { toastErr(e); } finally { if (my === seq) list.classList.remove('loading'); }
+  }
+  load();
 }
 
 // ---------- diseñador visual de formularios ----------

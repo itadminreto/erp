@@ -377,6 +377,7 @@ export const ACTION_LABELS = {
   create: ['Alta', 'ok'], update: ['Modificación', ''], delete: ['Papelera', 'danger'], restore: ['Restaurado', 'ok'], purge: ['Borrado definitivo', 'danger'],
   view: ['Consulta (datos sensibles)', 'warn'], reveal: ['Contraseña vista', 'warn'], share: ['Contraseña enviada', 'warn'], share_open: ['Enlace abierto', 'warn'], export: ['Exportación', ''], import: ['Importación', ''],
   ocr: ['Lectura de documento (cámara)', 'warn'], backup: ['Copia de seguridad', 'ok'], email: ['Correo enviado', 'warn'], login: ['Acceso', ''], logout_forced: ['Desconexión forzada', 'warn'], login_failed: ['Acceso fallido', 'danger'], password: ['Cambio contraseña', 'warn'],
+  transfer: ['Traspaso', ''], convert: ['Paso a otra aplicación', ''], call: ['Llamada', ''], test: ['Prueba', ''], blocked: ['Bloqueo', 'danger'], unblock: ['Desbloqueo', 'ok'],
 };
 
 /**

@@ -899,6 +899,14 @@ test('panel del sistema: estado, sesiones con IP y navegador, desconectar e inac
   assert.equal((await admin.call('GET', '/me')).status, 200);
   // auditoría
   assert.ok((await admin.call('GET', '/admin/audit?action=logout_forced')).body.total >= 2);
+  // categorías: el recuento cuadra con el listado filtrado y no depende de la categoría elegida
+  const st = (await admin.call('GET', '/admin/audit/stats?cat=seguridad')).body;
+  assert.ok(st.seguridad >= 2 && st.datos > 0 && st.accesos > 0);
+  assert.equal(st.total, ['datos', 'accesos', 'sensibles', 'envios', 'seguridad', 'otros'].reduce((x, k) => x + st[k], 0));
+  const seg = (await admin.call('GET', '/admin/audit?cat=seguridad&size=200')).body;
+  assert.equal(seg.total, st.seguridad);
+  assert.ok(seg.rows.every((r) => ['login_failed', 'logout_forced', 'password', 'blocked', 'unblock'].includes(r.action)));
+  assert.equal((await admin.call('GET', `/admin/audit?company_id=${ids.company}&size=5`)).body.rows.every((r) => r.company_id === ids.company), true);
 });
 
 test('vehículos: subapartados, traspasos con aceptación del centro de destino y estructura exportable', async () => {

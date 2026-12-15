@@ -1585,7 +1585,15 @@ router.delete('/storage/:id', wrap(async (req, res) => {
  * afectado (número de línea, matrícula, correo, Nº…), sin contraseñas, firmas ni imágenes. Ignora espacios y guiones
  * (612 34 56 78 = 612345678; 1234-ABC = 1234ABC).
  */
-async function auditQuery(qs) {
+// Categorías de la auditoría (filtro rápido y recuento): qué tipo de acción es cada una
+const AUDIT_CATS = {
+  datos: ['create', 'update', 'delete', 'restore', 'purge', 'import', 'transfer', 'convert'],
+  accesos: ['login'],
+  sensibles: ['view', 'reveal', 'share', 'share_open', 'ocr'],
+  envios: ['email', 'export', 'backup', 'call', 'test'],
+  seguridad: ['login_failed', 'logout_forced', 'password', 'blocked', 'unblock'],
+};
+async function auditQuery(qs, { noCat = false } = {}) {
   const where = ['1'], params = [];
   if (qs.q) {
     const term = String(qs.q).trim();
@@ -1616,6 +1624,11 @@ async function auditQuery(qs) {
   }
   if (qs.entity) { where.push('a.entity = ?'); params.push(qs.entity); }
   if (qs.action) { where.push('a.action = ?'); params.push(qs.action); }
+  if (qs.cat && !noCat) {
+    if (qs.cat === 'otros') { const all = Object.values(AUDIT_CATS).flat(); where.push(`a.action NOT IN (${all.map(() => '?').join(',')})`); params.push(...all); }
+    else if (AUDIT_CATS[qs.cat]) { where.push(`a.action IN (${AUDIT_CATS[qs.cat].map(() => '?').join(',')})`); params.push(...AUDIT_CATS[qs.cat]); }
+  }
+  if (qs.company_id) { where.push('a.company_id = ?'); params.push(Number(qs.company_id)); }
   if (qs.app_id) { where.push('a.app_id = ?'); params.push(Number(qs.app_id)); }
   if (qs.user_id) { where.push('a.user_id = ?'); params.push(Number(qs.user_id)); }
   if (qs.from) { where.push('a.ts >= ?'); params.push(qs.from); }
@@ -1633,6 +1646,18 @@ router.get('/audit', wrap(async (req, res) => {
   const total = (await get(`SELECT COUNT(*) n FROM audit_log a WHERE ${where}`, ...params)).n;
   const rows = await all(`${AUDIT_SELECT} WHERE ${where} ORDER BY a.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size);
   res.json({ total, rows: rows.map((r) => ({ ...r, changes: r.changes ? JSON.parse(r.changes) : [] })) });
+}));
+// Recuento por categoría con los demás filtros (para los botones de categoría)
+router.get('/audit/stats', wrap(async (req, res) => {
+  const { where, params } = await auditQuery(req.query, { noCat: true });
+  const rows = await all(`SELECT a.action, COUNT(*) n FROM audit_log a WHERE ${where} GROUP BY a.action`, ...params);
+  const out = { total: 0, otros: 0, ...Object.fromEntries(Object.keys(AUDIT_CATS).map((k) => [k, 0])) };
+  for (const r of rows) {
+    const n = Number(r.n); out.total += n;
+    const cat = Object.keys(AUDIT_CATS).find((k) => AUDIT_CATS[k].includes(r.action));
+    out[cat || 'otros'] += n;
+  }
+  res.json(out);
 }));
 router.get('/audit/export', wrap(async (req, res) => {
   const { where, params } = await auditQuery(req.query);

@@ -59,6 +59,7 @@ Funciones principales:
 
 | Capa | Tecnología | Versión |
 |---|---|---|
+| 15/12/2026 | (pendiente) | Auditoría rediseñada: eventos por días, categorías con recuento, filtros ordenados (plegables en el móvil) y cambios en tabla «Antes / Después» con los nombres de los campos y valores legibles |
 | 15/12/2026 | a95282a | Correo de envío por empresa (Empresas → «Correo de envío», con prueba); el de Ajustes pasa a ser el correo por defecto. Los documentos y avisos salen por el de la empresa del registro |
 | 15/12/2026 | 16c645b | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
@@ -260,7 +261,9 @@ Qué comprueba el servidor en cada cambio de datos:
   `Permissions-Policy`.
 - **Acceso**: bloqueo por intentos fallidos (usuario e IP), doble factor opcional u obligatorio, RADIUS opcional, y
   cierre de sesión por inactividad.
-- **Auditoría**: queda registrado quién ve, crea, cambia o borra, con el antes y el después. Las lecturas con la cámara
+- **Auditoría**: queda registrado quién ve, crea, cambia o borra, con el antes y el después. La pantalla lo muestra por días,
+  con filtros (usuario, empresa, aplicación, acción, fechas), categorías con su recuento (`/admin/audit/stats`; cambios en
+  los datos, accesos, datos sensibles, envíos, seguridad) y el detalle de cada cambio en una tabla «Antes / Después». Las lecturas con la cámara
   se apuntan **sin los datos del documento**. Las apps sensibles registran también las lecturas.
 - **Errores**: al usuario solo se le muestra un mensaje genérico. El detalle queda en `/var/lib/erp/logs/errores.log`.
 - **Dependencias con avisos conocidos** (`npm audit`, revisado el 13/12/2026):
