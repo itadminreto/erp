@@ -59,7 +59,7 @@ Funciones principales:
 
 | Capa | Tecnología | Versión |
 |---|---|---|
-| 15/12/2026 | (pendiente) | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
+| 15/12/2026 | 16c645b | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
 | Base de datos | **MariaDB** (SQL; los datos de cada registro van en una columna **JSON**) | 10.6 o más (probado con 10.11 y 11.4) |
 | Navegador | **JavaScript** con módulos ES, **HTML5** y **CSS3**, sin framework ni compilación | Navegadores actuales |
