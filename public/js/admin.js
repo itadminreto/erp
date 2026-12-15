@@ -850,6 +850,15 @@ export async function renderAppsAdmin(root, onChange) {
 }
 
 // ---------- ajustes ----------
+const SECRET_KEYS = ['smtp_pass', 'radius_secret', 'ami_secret'];
+/**
+ * Tras guardar: apunta lo guardado en el objeto de ajustes que comparten todos los apartados, para que al cambiar de
+ * apartado y volver se vea lo guardado (antes se volvía a dibujar con lo que había al abrir Ajustes), y avisa al menú.
+ */
+function keepSaved(s, body) {
+  for (const [k, v] of Object.entries(body)) s[k] = SECRET_KEYS.includes(k) ? (v ? '••••••••' : '') : v;
+  window.dispatchEvent(new Event('erp-settings-dots'));
+}
 export async function renderSettings(root, initial = '') {
   const s = await api('/admin/settings');
   const inp = (k, attrs = {}) => h('input', { value: s[k] || '', ...attrs });
@@ -864,7 +873,7 @@ export async function renderSettings(root, initial = '') {
   const opt = (el, title, help) => h('label.set-opt', el, h('span', h('strong', title), help ? h('span.muted.small', help) : null));
   const save = async (msg = 'Ajustes guardados') => {
     const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));
-    try { await api('/admin/settings', { method: 'PUT', body }); toast(msg, 'ok'); } catch (e) { toastErr(e); }
+    try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast(msg, 'ok'); } catch (e) { toastErr(e); }
   };
   const foot = (...btns) => h('div.set-foot', ...btns);
   const card = (title, ...kids) => h('div.card.card-pad.stack', title ? h('h3.set-sub', title) : null, ...kids);
@@ -920,11 +929,15 @@ export async function renderSettings(root, initial = '') {
     if (focus) { pane.querySelector('h2').setAttribute('tabindex', '-1'); pane.querySelector('h2').focus({ preventScroll: true }); if (innerWidth < 900) pane.scrollIntoView({ block: 'start' }); }
     const l = links.get(x.id); l && l.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
-  // el punto de «Copias de seguridad» sigue a lo guardado (sin recargar Ajustes)
+  // los puntos de «activado» del menú siguen a lo guardado (sin recargar Ajustes)
+  const DOTS = { general: () => s.offline_mode !== '0', correo: () => !!s.smtp_host, acceso: () => s.radius_enabled === '1' || s.totp_required_admins === '1',
+    centralita: () => s.ami_enabled === '1', copias: () => s.backup_auto !== '0' };
   const dots = () => {
     if (!document.body.contains(nav)) { window.removeEventListener('erp-settings-dots', dots); return; }
-    const d = links.get('copias') && links.get('copias').querySelector('.set-dot');
-    if (d) { const v = on(s.backup_auto !== '0'); d.className = `set-dot ${v}`; d.title = v === 'on' ? 'Activado' : 'Desactivado'; }
+    for (const [id, fn] of Object.entries(DOTS)) {
+      const d = links.get(id) && links.get(id).querySelector('.set-dot');
+      if (d) { const v = on(fn()); d.className = `set-dot ${v}`; d.title = v === 'on' ? 'Activado' : 'Desactivado'; }
+    }
   };
   window.addEventListener('erp-settings-dots', dots);
   clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.settings', nav, pane));
@@ -1061,7 +1074,7 @@ function amiCard(s) {
       const sync = () => { box.hidden = f.ami_cid_mode.value !== 'ddi'; }; f.ami_cid_mode.addEventListener('change', sync); sync(); return box; })(),
     h('div.row', h('div.spacer'), h('button.btn.primary', { onclick: async () => {
       const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value.trim()]));
-      try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes de la centralita guardados', 'ok'); } catch (e) { toastErr(e); }
+      try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast('Ajustes de la centralita guardados', 'ok'); } catch (e) { toastErr(e); }
     } }, 'Guardar centralita')),
     h('h3', 'Probar'),
     h('p.muted.small', 'Con los ajustes guardados. «Probar conexión» solo entra en la centralita; con extensión y número, hace una llamada de prueba de verdad.'),
@@ -1109,7 +1122,7 @@ function radiusCard(s) {
     h('label.check', f.radius_fallback, 'Si el servidor RADIUS no responde, permitir la contraseña local del ERP'),
     h('div.row', h('div.spacer'), h('button.btn.primary', { onclick: async () => {
       const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));
-      try { await api('/admin/settings', { method: 'PUT', body }); toast('Ajustes de RADIUS guardados', 'ok'); } catch (e) { toastErr(e); }
+      try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast('Ajustes de RADIUS guardados', 'ok'); } catch (e) { toastErr(e); }
     } }, 'Guardar RADIUS')),
     h('h3', 'Probar'),
     h('p.muted.small', 'Prueba con un usuario y contraseña reales (usa los ajustes guardados).'),
