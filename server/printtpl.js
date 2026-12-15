@@ -1,12 +1,15 @@
 'use strict';
 // Plantillas de impresión (PDF) diseñadas por el administrador para cada aplicación: una hoja (A4, A5, carta o
 // a medida, p. ej. etiquetas) con elementos colocados en milímetros: textos con {{campos}}, campos con su
-// etiqueta, logotipo, imágenes, firmas, QR, líneas, recuadros y la tabla de un subapartado.
+// etiqueta, logotipo, imágenes, firmas, QR, líneas, recuadros, la tabla de un subapartado y una imagen fija
+// (`stamp`: el sello o la firma escaneados, guardados dentro de la plantilla).
 // Aquí solo se valida y se limpia la configuración; el dibujo lo hace el navegador (public/js/tpl.js).
 const httpError = (status, msg) => Object.assign(new Error(msg), { status });
 
 const SIZES = { A4: [210, 297], A5: [148, 210], A6: [105, 148], letter: [216, 279] };
-const TYPES = ['text', 'field', 'logo', 'image', 'signature', 'qr', 'line', 'rect', 'table'];
+const TYPES = ['text', 'field', 'logo', 'image', 'signature', 'qr', 'line', 'rect', 'table', 'stamp'];
+const STAMP_MAX = 900 * 1024; // caracteres del data: URI de cada imagen fija (~650 KB de imagen)
+const STAMP_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const num = (v, min, max, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n * 10) / 10)) : def; };
 const color = (v, def) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toLowerCase() : def);
 const str = (v, max) => String(v ?? '').slice(0, max);
@@ -33,6 +36,7 @@ function cleanTemplate(input, fields, children = []) {
   const keys = new Set(fields.map((f) => f.key));
   const META = ['_number', '_center', '_created_at', '_updated_at', '_created_by', '_company'];
   const elements = [];
+  let stamps = 0;
   const list = Array.isArray(c.elements) ? c.elements : [];
   if (list.length > 300) throw httpError(400, 'Demasiados elementos en la plantilla (máximo 300)');
   for (const e of list) {
@@ -46,7 +50,7 @@ function cleanTemplate(input, fields, children = []) {
       o.valign = ['top', 'middle', 'bottom'].includes(e.valign) ? e.valign : 'top';
       o.color = color(e.color, '#111111');
     }
-    if (['text', 'field', 'rect', 'logo', 'image', 'signature', 'qr', 'table'].includes(e.type)) {
+    if (['text', 'field', 'rect', 'logo', 'image', 'signature', 'qr', 'table', 'stamp'].includes(e.type)) {
       o.border = num(e.border, 0, 3, 0);
       o.border_color = color(e.border_color, '#333333');
       o.bg = e.bg ? color(e.bg, null) : null;
@@ -65,6 +69,12 @@ function cleanTemplate(input, fields, children = []) {
     }
     if (e.type === 'field') { o.label = e.label !== false; o.label_text = str(e.label_text, 100); }
     if (e.type === 'image') o.index = num(e.index, 0, 50, 0);
+    if (e.type === 'stamp') {
+      const src = String(e.src || '');
+      if (src && (src.length > STAMP_MAX || !STAMP_RE.test(src))) throw httpError(400, 'Sello o firma: la imagen debe ser PNG, JPG o WebP y ocupar menos de 650 KB');
+      if (src && ++stamps > 10) throw httpError(400, 'Como mucho 10 imágenes fijas por plantilla');
+      o.src = src; o.name = str(e.name, 80);
+    }
     if (e.type === 'table') {
       const ch = children.find((x) => x.key === e.child);
       if (!ch) throw httpError(400, 'Tabla: elige un subapartado');

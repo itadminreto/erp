@@ -85,6 +85,8 @@ export function elementHtml(e, ctx) {
       const v = rec && rec.data[e.field];
       return `<div ${base} style="${box(e)}">${v && v.img ? `<img src="${esc(v.img)}" alt="">` : ctx.design ? `<span class="ph">✍ ${esc((fieldsByKey[e.field] || {}).label || 'Firma')}</span>` : ''}</div>`;
     }
+    case 'stamp': // imagen fija subida en el diseñador (sello, firma escaneada…)
+      return `<div ${base} style="${box(e)}">${/^data:image\/(png|jpeg|webp);base64,/.test(e.src || '') ? `<img src="${esc(e.src)}" alt="">` : ctx.design ? '<span class="ph">🖋 Sello o firma: elige la imagen</span>' : ''}</div>`;
     case 'qr': {
       const src = rec && rec.id && rec.data[e.field] ? `/api/apps/${esc(ctx.appKey)}/records/${rec.id}/qr/${esc(e.field)}?img=1` : '';
       return `<div ${base} style="${box(e)}">${src ? `<img src="${src}" alt="">` : ctx.design ? '<span class="ph">▦ QR</span>' : ''}</div>`;
@@ -153,10 +155,42 @@ const NEW = {
   line: { w: 80, h: 0.3, border: 0.3 },
   rect: { w: 60, h: 30, border: 0.3 },
   table: { w: 180, h: 60, size: 9, max_rows: 30 },
+  stamp: { w: 45, h: 25 },
 };
-const TYPE_LABEL = { text: 'Texto', field: 'Campo', logo: 'Logotipo', image: 'Imagen', signature: 'Firma', qr: 'Código QR', line: 'Línea', rect: 'Recuadro', table: 'Tabla de subapartado' };
-const TYPE_ICON = { text: '𝐓', field: '▭', logo: '🏢', image: '🖼', signature: '✍', qr: '▦', line: '―', rect: '▢', table: '▤' };
+const TYPE_LABEL = { text: 'Texto', field: 'Campo', logo: 'Logotipo', image: 'Imagen', signature: 'Firma', qr: 'Código QR', line: 'Línea', rect: 'Recuadro', table: 'Tabla de subapartado', stamp: 'Sello o firma (imagen)' };
+const TYPE_ICON = { text: '𝐓', field: '▭', logo: '🏢', image: '🖼', signature: '✍', qr: '▦', line: '―', rect: '▢', table: '▤', stamp: '🖋' };
 const uid = () => Math.random().toString(36).slice(2, 10);
+
+/**
+ * Prepara la imagen de un sello o una firma escaneados: la reduce (máx. 1200 px) y, si se pide, vuelve
+ * transparente el fondo blanco del papel para que se pueda poner encima de una línea o de un texto.
+ * Devuelve { src (data: URI PNG/JPEG), w, h } con las medidas en píxeles.
+ */
+export async function prepareStamp(file, clearBg = true) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Elige una imagen PNG, JPG o WebP');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('No se puede leer la imagen')); i.src = url; });
+    for (const max of [1200, 900, 600, 400]) {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * k)), hgt = Math.max(1, Math.round(img.naturalHeight * k));
+      const c = document.createElement('canvas'); c.width = w; c.height = hgt;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, hgt);
+      if (clearBg) {
+        const d = g.getImageData(0, 0, w, hgt); const px = d.data;
+        for (let i = 0; i < px.length; i += 4) {
+          const light = Math.min(px[i], px[i + 1], px[i + 2]); // lo casi blanco, fuera; el borde, suavizado
+          if (light >= 235) px[i + 3] = 0; else if (light > 200) px[i + 3] = Math.round(px[i + 3] * (235 - light) / 35);
+        }
+        g.putImageData(d, 0, 0);
+      }
+      let src = c.toDataURL('image/png');
+      if (src.length > 900 * 1024 && !clearBg) src = c.toDataURL('image/jpeg', 0.85);
+      if (src.length <= 900 * 1024) return { src, w, h: hgt };
+    }
+    throw new Error('La imagen es demasiado grande');
+  } finally { URL.revokeObjectURL(url); }
+}
 
 /** Plantilla de ejemplo para empezar: cabecera con logo, Nº y fecha, y los primeros campos. */
 function starter(app, fields) {
@@ -266,8 +300,10 @@ export async function renderTemplateDesigner(root, appId, tplId) {
     if (type === 'image') e.field = fields.find((f) => f.type === 'image').key;
     if (type === 'signature') e.field = fields.find((f) => f.type === 'signature').key;
     if (type === 'qr') e.field = fields.find((f) => f.type === 'qr').key;
+    if (type === 'stamp') { e.src = ''; e.x = 120; e.y = 220; }
     if (type === 'table') { e.child = children[0].key; e.columns = children[0].fields.slice(0, 4).map((f) => f.key); e.w = Math.min(e.w, W - 30); }
     cfg.elements.push(e); sel = e.id; commit(); draw();
+    if (type === 'stamp') { const pick = props.querySelector('.stamp-pick'); if (pick) pick.click(); }
   }
 
   // ----- hoja -----
@@ -401,6 +437,26 @@ export async function renderTemplateDesigner(root, appId, tplId) {
     }
     if (e.type === 'image') specific.push(fld('Campo de imagen', selIn(e, 'field', fields.filter((f) => f.type === 'image').map((f) => [f.key, f.label]))), fld('Nº de imagen (1 = la primera)', h('input', { type: 'number', min: 1, max: 50, value: (e.index || 0) + 1, onchange: (ev) => { e.index = Math.max(0, Number(ev.target.value) - 1); commit(); draw(); } })));
     if (e.type === 'signature') specific.push(fld('Campo de firma', selIn(e, 'field', fields.filter((f) => f.type === 'signature').map((f) => [f.key, f.label]))));
+    if (e.type === 'stamp') {
+      const clearBg = h('input', { type: 'checkbox', checked: true });
+      const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, onchange: async () => {
+        const f = file.files[0]; file.value = '';
+        if (!f) return;
+        try {
+          const im = await prepareStamp(f, clearBg.checked);
+          e.src = im.src; e.name = f.name.slice(0, 80);
+          // encaja en el hueco que había, con la proporción de la imagen y centrada en él
+          const r = Math.min(e.w / im.w, e.h / im.h), nw = Math.round(im.w * r * 10) / 10, nh = Math.round(im.h * r * 10) / 10;
+          e.x = Math.round((e.x + (e.w - nw) / 2) * 10) / 10; e.y = Math.round((e.y + (e.h - nh) / 2) * 10) / 10; e.w = nw; e.h = nh;
+          commit(); draw();
+        } catch (err) { toastErr(err); }
+      } });
+      specific.push(h('div.field', h('label', 'Imagen fija (sello, firma escaneada…)'),
+        e.src ? h('div.stamp-prev', h('img', { src: e.src, alt: '' }), h('span.muted.small', e.name || 'imagen')) : h('p.muted.small', 'Todavía no hay imagen.'),
+        h('div.row', { style: { gap: '6px', flexWrap: 'wrap' } }, h('button.btn.sm.stamp-pick', { type: 'button', onclick: () => file.click() }, e.src ? '🖼 Cambiar imagen…' : '🖼 Elegir imagen…'), file),
+        h('label.check', clearBg, 'Quitar el fondo blanco (para escaneos y fotos del papel)'),
+        h('p.muted.small', 'Se guarda dentro de la plantilla: sale igual en todos los PDF. Mejor un PNG con fondo transparente.')));
+    }
     if (e.type === 'qr') specific.push(fld('Campo QR', selIn(e, 'field', fields.filter((f) => f.type === 'qr').map((f) => [f.key, f.label]))));
     if (e.type === 'table') {
       const ch = children.find((c) => c.key === e.child) || children[0];

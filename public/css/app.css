@@ -1387,3 +1387,4 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 @media (max-width: 560px) { .ocr-thumb { width: 64px; height: 44px; } }
 .ocr-review .ocr-edit.num { text-align: right; max-width: 140px; }
 @media (max-width: 640px) { .ocr-banner { flex-wrap: wrap; } .ocr-banner .btn { width: 100%; } .ocr-banner-btns { max-width: none; width: 100%; } }
+.stamp-prev { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .stamp-prev img { max-width: 120px; max-height: 60px; object-fit: contain; border: 1px dashed var(--border); border-radius: 6px; background: repeating-conic-gradient(#eef0f4 0 25%, #fff 0 50%) 0 0 / 12px 12px; }

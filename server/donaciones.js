@@ -17,6 +17,9 @@ const DONATION_FIELDS = [
 ];
 
 const T = (id, x, y, w, h, text, more = {}) => ({ id, type: 'text', x, y, w, h, text, size: 11, ...more });
+/** Hueco para el sello o la firma escaneados: vacío hasta que se elige la imagen en el diseñador. */
+const STAMP = { id: 'sello', type: 'stamp', x: 125, y: 239, w: 60, h: 18, src: '' };
+
 /** Plantilla del certificado (se edita después en el diseñador). `k`: claves de los campos de la app. */
 function certificateConfig(k) {
   const v = (role, fallback = '') => (k[role] ? `{{${k[role]}}}` : fallback);
@@ -35,6 +38,7 @@ function certificateConfig(k) {
       T('p3', 15, 196, 180, 16, 'Los bienes donados se destinarán única y exclusivamente al cumplimiento de los fines sociales de la entidad.', {}),
       T('p4', 15, 214, 180, 12, 'Y para que conste a los efectos oportunos, se expide el presente certificado a {{_hoy}}.', {}),
       T('fdo', 115, 232, 80, 6, 'Por {{_empresa}}', { size: 10, align: 'center' }),
+      STAMP,
       { id: 'linea', type: 'line', x: 120, y: 258, w: 70, h: 0.3, border: 0.3 },
       T('fdo2', 115, 260, 80, 6, 'Firma y sello', { size: 9, align: 'center', color: '#444444' }),
       T('rgpd', 15, 272, 180, 14, 'Protección de datos: {{_empresa}} es responsable del tratamiento de sus datos personales, que se tratan para gestionar los donativos y aportaciones recibidas y cumplir las obligaciones legales. Puede ejercer sus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad dirigiéndose a la entidad.', { size: 7, color: '#555555' }),
@@ -58,6 +62,17 @@ const certificateButton = (k, templateId) => ({
  * Prepara una app de recados para el certificado de donación: campos que falten (sección «Donación»), la plantilla
  * del certificado y el botón de envío. Idempotente: no duplica ni pisa lo que ya exista (si se cambió, se respeta).
  */
+/** Plantillas del certificado ya creadas: se les añade el hueco del sello y la firma (si no tienen ya una imagen fija). */
+async function addStampSlot() {
+  const { all, run } = require('./db');
+  for (const t of await all('SELECT id, config FROM app_templates WHERE name = ? AND deleted_at IS NULL', TEMPLATE_NAME)) {
+    let cfg; try { cfg = JSON.parse(t.config); } catch { continue; }
+    if (!Array.isArray(cfg.elements) || cfg.elements.some((e) => e && e.type === 'stamp')) continue;
+    cfg.elements.push({ ...STAMP });
+    await run('UPDATE app_templates SET config = ? WHERE id = ?', JSON.stringify(cfg), t.id);
+  }
+}
+
 async function setupDonationApp(appId) {
   const { all, get, run } = require('./db');
   const app = await get('SELECT * FROM apps WHERE id = ?', appId);
@@ -118,4 +133,4 @@ async function ensureDonaciones() {
   return a ? setupDonationApp(a.id) : null;
 }
 
-module.exports = { setupDonationApp, ensureDonaciones, certificateConfig, TEMPLATE_NAME, BUTTON_ID };
+module.exports = { setupDonationApp, ensureDonaciones, addStampSlot, certificateConfig, TEMPLATE_NAME, BUTTON_ID };

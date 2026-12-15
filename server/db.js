@@ -946,6 +946,11 @@ async function init() {
     await require('./donaciones').ensureDonaciones();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_donaciones_v1', '1')");
   }
+  // Certificado de donación: hueco para la imagen del sello y la firma (elemento «stamp» de las plantillas). Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_donaciones_v2'")).length) {
+    await require('./donaciones').addStampSlot();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_donaciones_v2', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

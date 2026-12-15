@@ -1784,6 +1784,17 @@ test('certificado de donación: campos, plantilla editable y botón que la adjun
     assert.ok(tp, 'plantilla del certificado');
     const cfg = typeof tp.config === 'string' ? JSON.parse(tp.config) : tp.config;
     assert.ok(JSON.stringify(cfg).includes('{{valoracion}}'));
+    assert.ok(cfg.elements.some((e) => e.type === 'stamp' && e.src === ''), 'hueco para el sello y la firma');
+    // imagen fija (sello o firma escaneados): solo PNG/JPG/WebP y de tamaño razonable
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const withStamp = (src) => admin.call('PUT', `/admin/templates/${tp.id}`, { name: tp.name, config: { ...cfg, elements: cfg.elements.map((e) => (e.type === 'stamp' ? { ...e, src } : e)) } });
+    const okS = await withStamp(png);
+    assert.equal(okS.status, 200, JSON.stringify(okS.body));
+    assert.equal(okS.body.config.elements.find((e) => e.type === 'stamp').src, png);
+    assert.equal((await withStamp('data:image/svg+xml;base64,PHN2Zz4=')).status, 400, 'SVG no (podría llevar código)');
+    assert.equal((await withStamp('javascript:alert(1)')).status, 400);
+    assert.equal((await withStamp('data:image/png;base64,' + 'A'.repeat(1000 * 1024))).status, 400, 'demasiado grande');
+    assert.equal((await withStamp('')).status, 200);
     await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(smtp.server.address().port), smtp_user: '', smtp_from: 'partes@test.com', smtp_secure: '0' });
     const d = await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'certdon', label: 'Enviar certificado de donación', action: 'email',
       condition: { field: 'valoracion', op: 'filled' }, to_field: 'email', subject: 'Certificado de donación Nº {numero}', body: 'Gracias.', style: 'pro', fields: [],

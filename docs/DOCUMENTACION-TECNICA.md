@@ -43,7 +43,8 @@ Funciones principales:
   Además ofrece **guardar el documento en PDF** en la ficha.
 - **Programa de fichas** (Asociación Reto): expediente de cada persona, estancias, tratamientos con el vademécum de la
   AEMPS, pre-ingresos e informes.
-- **Impresión**: informes configurables y un diseñador de plantillas PDF.
+- **Impresión**: informes configurables y un diseñador de plantillas PDF (con imágenes fijas, p. ej. el sello y la firma
+  escaneados, a los que se les puede quitar el fondo blanco).
 - **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
   envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
 - **Importación y exportación** CSV/Excel, carga del maestro de vehículos del programa Delphi y API con clave.
@@ -58,6 +59,7 @@ Funciones principales:
 
 | Capa | Tecnología | Versión |
 |---|---|---|
+| 15/12/2026 | (pendiente) | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
 | Base de datos | **MariaDB** (SQL; los datos de cada registro van en una columna **JSON**) | 10.6 o más (probado con 10.11 y 11.4) |
 | Navegador | **JavaScript** con módulos ES, **HTML5** y **CSS3**, sin framework ni compilación | Navegadores actuales |
@@ -143,7 +145,7 @@ erp/
 | notify.js, datestatus.js | Avisos por fecha y por evento, y estados que cambian solos con la fecha |
 | live.js | Tiempo real (Server-Sent Events) para el chat y los avisos |
 | chat.js | Chat interno |
-| reports.js, printtpl.js | Informes imprimibles y plantillas PDF |
+| reports.js, printtpl.js | Informes imprimibles y plantillas PDF (`printtpl` valida los elementos; la imagen fija `stamp` solo admite PNG/JPG/WebP en `data:` y hasta ~650 KB) |
 | clientes.js, proveedores.js | Altas automáticas de clientes (Recados) y proveedores (Gastos) |
 | qr.js | Campo «Código QR» y su página pública |
 | ami.js | Llamar desde el ERP con la centralita (Asterisk/FreePBX) |
@@ -160,7 +162,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
-| donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`). Solo se añade lo que falta: lo que se cambie después se respeta |
+| donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
 
 ### Módulos del navegador (`public/js/`)
 
