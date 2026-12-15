@@ -100,11 +100,46 @@ function logoCell(r, after) {
     } }, '✕') : null);
 }
 
+/** Correo de envío propio de la empresa: servidor SMTP, usuario, contraseña y remitente; con prueba. */
+async function companyMail(r, after) {
+  let s;
+  try { s = await api(`/admin/companies/${r.id}/mail`); } catch (e) { toastErr(e); return; }
+  const inp = (k, attrs = {}) => h('input', { value: s[k] || '', ...attrs });
+  const f = { host: inp('host', { placeholder: 'smtp.office365.com' }), port: inp('port', { placeholder: '587', inputmode: 'numeric' }), user: inp('user', { placeholder: 'envios@empresa.org', autocomplete: 'off' }),
+    pass: inp('pass', { type: 'password', autocomplete: 'new-password' }), from: inp('from', { placeholder: `${r.name} <envios@empresa.org>` }),
+    secure: h('input', { type: 'checkbox', checked: !!s.secure }) };
+  const fld = (l, el, help) => h('div.field', h('label', l), el, help ? h('div.help', help) : null);
+  const body = () => ({ host: f.host.value, port: f.port.value, user: f.user.value, pass: f.pass.value, from: f.from.value, secure: f.secure.checked });
+  const save = async () => { const v = await api(`/admin/companies/${r.id}/mail`, { method: 'PUT', body: body() }); f.pass.value = v.pass; s = v; return v; };
+  const testTo = h('input', { type: 'email', placeholder: 'Tu correo (vacío: el tuyo)' });
+  const m = modal({ title: `✉️ Correo de envío · ${r.name}`, content: h('div.stack',
+    h('p.muted', 'Los correos de esta empresa (documentos, certificados, avisos…) salen desde esta cuenta. ',
+      s.default_host ? `Si se deja el servidor vacío se usa el correo por defecto de Ajustes (${s.default_host}).` : 'Si se deja vacío no se podrá enviar: en Ajustes tampoco hay correo por defecto.'),
+    h('div.two-col', fld('Servidor SMTP', f.host), fld('Puerto', f.port, '587 (STARTTLS) o 465 (SSL)'),
+      fld('Usuario', f.user), fld('Contraseña', f.pass, s.pass ? 'Guardada. Déjala así para no cambiarla.' : null),
+      fld('Remitente', f.from, 'Nombre y dirección que verá quien lo recibe. Vacío: el nombre de la empresa con el usuario.'),
+      h('div.field', h('label', 'Seguridad'), h('label.check', f.secure, 'SSL/TLS directo (puerto 465)'))),
+    h('div.row', { style: { gap: '8px', alignItems: 'flex-end' } }, h('div.field.grow', { style: { margin: 0 } }, h('label', 'Probar enviando a'), testTo),
+      h('button.btn', { onclick: async (ev) => {
+        const b = ev.currentTarget; b.disabled = true;
+        try { await save(); const t = await api(`/admin/companies/${r.id}/mail/test`, { method: 'POST', body: testTo.value ? { to: testTo.value } : {} });
+          toast(t.own ? 'Correo de prueba enviado con el correo de la empresa' : 'Correo de prueba enviado con el correo por defecto de Ajustes', 'ok'); after(); } catch (e) { toastErr(e); } finally { b.disabled = false; }
+      } }, '✉️ Guardar y probar'))),
+  footer: [!s.host ? null : h('button.btn.ghost', { onclick: async () => {
+      if (!(await confirmDlg(`¿Quitar el correo propio de ${r.name}? Usará el correo por defecto de Ajustes.`))) return;
+      try { await api(`/admin/companies/${r.id}/mail`, { method: 'PUT', body: { host: '' } }); toast('Correo de la empresa quitado', 'ok'); m.close(); after(); } catch (e) { toastErr(e); }
+    } }, 'Quitar'), h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+    h('button.btn.primary', { onclick: async () => { try { await save(); toast('Correo de envío guardado', 'ok'); m.close(); after(); } catch (e) { toastErr(e); } } }, 'Guardar')] });
+}
+
 export function renderCompanies(root, onChange) {
   return simpleEntity(root, {
     title: 'Empresas', sub: 'Entorno multi-empresa: cada empresa tiene sus centros, usuarios y datos separados', path: 'companies', newLabel: 'Nueva empresa', onChange, entity: 'companies',
     columns: [{ label: 'Logo', render: (r, reload) => logoCell(r, async () => { await reload(); onChange && onChange(); }) },
-      { key: 'name', label: 'Nombre' }, { key: 'cif', label: 'CIF' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Teléfono' }, { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
+      { key: 'name', label: 'Nombre' }, { key: 'cif', label: 'CIF' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Teléfono' },
+      { label: 'Correo de envío', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.smtp_host ? '' : 'ghost', title: r.smtp_host ? `${r.smtp_host}${r.smtp_user ? ` · ${r.smtp_user}` : ''}` : 'Usa el correo por defecto de Ajustes',
+        onclick: (e) => { e.stopPropagation(); companyMail(r, reload); } }, r.smtp_host ? `✉️ ${r.smtp_from || r.smtp_user || r.smtp_host}` : '✉️ Por defecto') },
+      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
     form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true }],
   });
 }
@@ -839,6 +874,7 @@ export async function renderSettings(root, initial = '') {
     h('div.set-opts', opt(f.offline_mode, '📡 Permitir trabajar sin conexión', 'Cada dispositivo guarda una copia de lo que se ha abierto (se borra al cerrar sesión) y los cambios hechos sin red se envían al volver; si otro ha cambiado lo mismo entretanto, se pregunta qué hacer. Por http funciona con la pestaña abierta; para abrir o recargar el ERP sin red hace falta HTTPS.')),
     foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios')));
   const mail = () => card(null,
+    h('p.muted', 'Cada empresa puede tener su propio correo de envío (Empresas → columna «Correo de envío»). Este se usa para las empresas que no lo tienen y para los avisos que no son de ninguna empresa. Puede quedar vacío si todas tienen el suyo.'),
     h('div.two-col', fld('Servidor', f.smtp_host), fld('Puerto', f.smtp_port), fld('Usuario', f.smtp_user), fld('Contraseña', f.smtp_pass), fld('Remitente', f.smtp_from), h('div.field', h('label', 'Seguridad'), h('label.check', f.smtp_secure, 'SSL/TLS directo (puerto 465)'))),
     h('div.set-opts', opt(f.notify_email_offline, '✉️ Avisar por correo a quien no tiene el ERP abierto', 'De los mensajes de Comunicaciones sin leer (a los 5 minutos, sin el texto) y de los registros que le asignan.')),
     foot(h('button.btn', { onclick: async () => { try { await api('/admin/settings/test-mail', { method: 'POST', body: {} }); toast('Correo de prueba enviado', 'ok'); } catch (e) { toastErr(e); } } }, '✉️ Enviar correo de prueba'),
@@ -853,7 +889,7 @@ export async function renderSettings(root, initial = '') {
   const on = (v) => v ? 'on' : 'off';
   const SECTIONS = [
     { group: 'Plataforma', id: 'general', icon: '🏢', title: 'General', sub: 'Nombre, dirección pública y trabajo sin conexión', build: platform, dot: on(s.offline_mode !== '0') },
-    { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo saliente', sub: 'Servidor SMTP para avisos, documentos y recuperación de contraseña', build: mail, dot: on(!!s.smtp_host) },
+    { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo por defecto', sub: 'Para las empresas sin correo propio (cada empresa configura el suyo en Empresas)', build: mail, dot: on(!!s.smtp_host) },
     { group: 'Seguridad', id: 'acceso', icon: '🔐', title: 'Inicio de sesión', sub: 'Verificación en dos pasos y autenticación con RADIUS (NPS, FreeRADIUS…)', build: login, dot: on(s.radius_enabled === '1' || s.totp_required_admins === '1') },
     { group: 'Seguridad', id: 'api', icon: '🔑', title: 'Claves de API', sub: 'Acceso de otros programas sin iniciar sesión', build: apiKeysCard },
     { group: 'Seguridad', id: 'auditoria', icon: '🗂', title: 'Auditoría', sub: 'Cuánto tiempo se guarda el historial de cambios y accesos', build: auditKeepCard },

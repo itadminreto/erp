@@ -334,7 +334,7 @@ router.put('/conversations/:id', wrap(async (req, res) => {
 async function mailUnread() {
   const { getSetting, sendMail } = require('./mailer');
   if ((await getSetting('notify_email_offline', '1')) !== '1') return 0;
-  if (!((await getSetting('smtp_host')) || process.env.SMTP_HOST)) return 0;
+  if (!(await require('./mailer').mailAvailable())) return 0;
   const rows = await all(`SELECT m.user_id, m.conversation_id, MAX(x.id) max_id, COUNT(*) n, c.kind, c.title,
       GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ') senders
     FROM chat_members m
@@ -359,7 +359,7 @@ async function mailUnread() {
     const n = list.reduce((a, r) => a + Number(r.n), 0);
     const lines = list.map((r) => `• ${r.n} de ${r.senders}${r.kind === 'group' && r.title ? ` (grupo «${r.title}»)` : ''}`);
     try {
-      await sendMail({ to: u.email, subject: `Tienes ${n} mensaje${n === 1 ? '' : 's'} sin leer en Comunicaciones`,
+      await sendMail({ to: u.email, userId: uid, subject: `Tienes ${n} mensaje${n === 1 ? '' : 's'} sin leer en Comunicaciones`,
         text: `Hola ${u.name}:\n\nTienes mensajes sin leer en Comunicaciones:\n${lines.join('\n')}\n\n${url ? `Para leerlos: ${url}/#/chat\n\n` : ''}(Este aviso se envía cuando no tienes el ERP abierto.)` });
       sent++;
       await mark();

@@ -21,16 +21,16 @@ async function notify(userIds, n, { email = false } = {}) {
   live.publish(ids, 'notif', { title: String(n.title).slice(0, 300) });
   if (email === 'offline') {
     const { getSetting } = require('./mailer');
-    const on = (await getSetting('notify_email_offline', '1')) === '1' && !!((await getSetting('smtp_host')) || process.env.SMTP_HOST);
+    const on = (await getSetting('notify_email_offline', '1')) === '1' && await require('./mailer').mailAvailable(n.company_id || null);
     ids = on ? ids.filter((id) => !live.isOnline(id)) : [];
   }
   if (email && ids.length) {
     // por correo, sin bloquear el guardado (si falla el SMTP solo queda en el registro del servidor)
     const { sendMail } = require('./mailer');
-    const users = await all(`SELECT email FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND active = 1 AND deleted_at IS NULL`, ...ids);
+    const users = await all(`SELECT id, email FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND active = 1 AND deleted_at IS NULL`, ...ids);
     const url = String((await require('./mailer').getSetting('public_url')) || process.env.PUBLIC_URL || '').replace(/\/$/, '');
     for (const u of users) {
-      sendMail({ to: u.email, subject: n.title, text: `${n.body || ''}\n\n${url ? `${url}/#/avisos` : ''}` }).catch((e) => console.warn('Aviso por correo no enviado:', e.message));
+      sendMail({ to: u.email, companyId: n.company_id || null, userId: u.id, subject: n.title, text: `${n.body || ''}\n\n${url ? `${url}/#/avisos` : ''}` }).catch((e) => console.warn('Aviso por correo no enviado:', e.message));
     }
   }
   return userIds.length ? new Set(userIds.map(Number).filter(Boolean)).size : 0;

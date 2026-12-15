@@ -1029,6 +1029,7 @@ const MIGRATIONS = [
   'ALTER TABLE centers ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
   'ALTER TABLE centers ADD COLUMN IF NOT EXISTS region VARCHAR(80) NULL',
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
+  'ALTER TABLE companies ADD COLUMN IF NOT EXISTS smtp TEXT NULL', // correo de envío propio de la empresa (JSON; la contraseña cifrada)
 ];
 
 /**

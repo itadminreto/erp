@@ -35,7 +35,7 @@ Funciones principales:
 
 - **Aplicaciones dinámicas**: 27 tipos de campo, subapartados (por ejemplo Revisiones dentro de Vehículos) y campos
   condicionales. Vistas de lista, tablero Kanban, estadísticas y calendario.
-- **Empresas, centros, casas y grupos de trabajo**. Los registros se pueden traspasar entre centros y pasar a otra empresa.
+- **Empresas, centros, casas y grupos de trabajo**. Cada empresa puede enviar los correos desde su propia cuenta. Los registros se pueden traspasar entre centros y pasar a otra empresa.
 - **Avisos** por fecha y por evento: campana, correo y escritorio. También avisos en tiempo real (SSE).
 - **Chat interno** con permisos de quién habla con quién, y adjuntos.
 - **Lectura de documentos con la cámara (OCR local)**: DNI/NIE/pasaporte, tarjeta sanitaria, facturas, permiso de
@@ -59,6 +59,7 @@ Funciones principales:
 
 | Capa | Tecnología | Versión |
 |---|---|---|
+| 15/12/2026 | (pendiente) | Correo de envío por empresa (Empresas → «Correo de envío», con prueba); el de Ajustes pasa a ser el correo por defecto. Los documentos y avisos salen por el de la empresa del registro |
 | 15/12/2026 | 16c645b | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
 | Base de datos | **MariaDB** (SQL; los datos de cada registro van en una columna **JSON**) | 10.6 o más (probado con 10.11 y 11.4) |
@@ -149,7 +150,7 @@ erp/
 | clientes.js, proveedores.js | Altas automáticas de clientes (Recados) y proveedores (Gastos) |
 | qr.js | Campo «Código QR» y su página pública |
 | ami.js | Llamar desde el ERP con la centralita (Asterisk/FreePBX) |
-| mailer.js | Correo saliente |
+| mailer.js | Correo saliente: el de la empresa (`companies.smtp`, contraseña cifrada) y, si no tiene, el de Ajustes o `SMTP_*` |
 | storage.js | Almacén de archivos con huella SHA-256 y sin duplicados (disco, SMB, NFS, S3, SFTP, FTP) |
 | backup.js, dump.js | Copias de la aplicación (volcado por flujo) y restauración |
 | migrate.js | Traslado a otro servidor (directo con código o por paquete) |
@@ -390,7 +391,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Super admin inicial |
 | `SEED_DEMO=0` | No crear la empresa de ejemplo |
 | `OCR=0`, `OCR_URL` | No instalar el lector o usar otro |
-| `SMTP_*` | Correo (también en *Ajustes*) |
+| `SMTP_*` | Correo por defecto (también en *Ajustes*); cada empresa puede tener el suyo en *Empresas* |
 
 ## 11. Pruebas
 
@@ -400,7 +401,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **133 pruebas** a fecha 14/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **134 pruebas** a fecha 15/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -409,7 +410,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (133 el 14/12/2026, con las multas y el certificado de donación).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -429,7 +430,8 @@ Revisión hecha el 13/12/2026:
 1. Que el dominio apunte al servidor, activar **HTTPS** (`certbot --nginx -d …`), y en `/etc/erp/erp.env` poner
    `COOKIE_SECURE=1` y `PUBLIC_URL=https://…`. Después `systemctl restart erp`.
 2. **Guardar fuera del servidor** una copia de `/etc/erp/erp.env` (lleva `APP_SECRET`).
-3. Configurar el correo SMTP en *Ajustes* y probarlo.
+3. Configurar el correo de envío de cada empresa (*Empresas* → «Correo de envío») y probarlo. El de *Ajustes* queda
+   como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
 4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
 5. Activar el doble factor al menos para los super admin.
 6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). MariaDB (3306) y el lector (8765) solo escuchan en local.

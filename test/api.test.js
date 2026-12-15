@@ -1823,6 +1823,70 @@ test('certificado de donación: campos, plantilla editable y botón que la adjun
   }
 });
 
+test('correo de envío por empresa: el suyo si lo tiene; si no, el de Ajustes', async () => {
+  const { SMTPServer } = require('smtp-server');
+  const { simpleParser } = require('mailparser');
+  const mk = async (box) => { const s = new SMTPServer({ authOptional: true, disabledCommands: ['STARTTLS'], onAuth(a, ses, cb) { box.auth = a.username + ':' + a.password; cb(null, { user: a.username }); },
+    onData(stream, ses, cb) { simpleParser(stream).then((m) => { box.push(m); cb(); }, cb); } }); await new Promise((ok) => s.listen(0, '127.0.0.1', ok)); return s; };
+  const general = []; const own = [];
+  const sg = await mk(general); const so = await mk(own);
+  const wait = () => new Promise((ok) => setTimeout(ok, 300));
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rec = apps.find((a) => a.key === 'recados');
+  const items = rec.fields.map((f) => f.key);
+  try {
+    await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(sg.server.address().port), smtp_user: '', smtp_from: 'general@test.com', smtp_secure: '0' });
+    await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items: [...items, { button: { id: 'mailco', label: 'Enviar', action: 'email', to_fixed: 'cliente@test.com', style: 'plain', fields: ['titulo'], attach_pdf: false, review: false } }] });
+    const r = (await admin.call('POST', '/apps/recados/records', { center_id: ids.c1, data: { titulo: 'Con correo de empresa' } })).body;
+    // sin correo propio: sale por el de Ajustes
+    const v0 = (await admin.call('GET', `/admin/companies/${ids.company}/mail`)).body;
+    assert.equal(v0.host, ''); assert.equal(v0.default_host, '127.0.0.1');
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailco`, {})).status, 200);
+    await wait(); assert.equal(general.pop().from.value[0].address, 'general@test.com');
+    // datos no válidos
+    assert.equal((await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: 'mal host;', port: '25' })).status, 400);
+    assert.equal((await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '127.0.0.1', port: '99999' })).status, 400);
+    assert.equal((await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '127.0.0.1', from: 'sin arroba' })).status, 400);
+    // con correo propio: sale por el suyo, con su usuario y contraseña (guardada cifrada y nunca devuelta)
+    const put = await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '127.0.0.1', port: String(so.server.address().port), user: 'envios@empresa.test', pass: 'Secreta1', from: '' });
+    assert.equal(put.status, 200, JSON.stringify(put.body)); assert.equal(put.body.pass, '••••••••');
+    const raw = (await db.get('SELECT smtp FROM companies WHERE id = ?', ids.company)).smtp;
+    assert.ok(!raw.includes('Secreta1'), 'la contraseña se guarda cifrada');
+    const list = (await admin.call('GET', '/admin/companies')).body;
+    const co = list.find((c) => c.id === ids.company);
+    assert.equal(co.smtp_host, '127.0.0.1'); assert.ok(!JSON.stringify(list).includes('pass'), 'la lista no lleva la contraseña');
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailco`, {})).status, 200);
+    await wait();
+    const m = own.pop();
+    assert.ok(m, 'sale por el servidor de la empresa'); assert.equal(general.length, 0);
+    assert.equal(m.from.value[0].address, 'envios@empresa.test'); assert.equal(m.from.value[0].name, co.name, 'remitente: el nombre de la empresa');
+    assert.equal(own.auth, 'envios@empresa.test:Secreta1');
+    // cambiar otros datos sin reescribir la contraseña la mantiene
+    await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '127.0.0.1', port: String(so.server.address().port), user: 'envios@empresa.test', pass: '••••••••', from: 'Mi empresa <envios@empresa.test>' });
+    const t = await admin.call('POST', `/admin/companies/${ids.company}/mail/test`, { to: 'yo@test.com' });
+    assert.equal(t.status, 200, JSON.stringify(t.body)); assert.equal(t.body.own, true);
+    await wait();
+    const tm = own.pop(); assert.equal(tm.from.value[0].name, 'Mi empresa'); assert.equal(own.auth, 'envios@empresa.test:Secreta1');
+    // otra empresa sin correo propio sigue con el de Ajustes
+    const co2 = (await admin.call('POST', '/admin/companies', { name: 'Otra con correo general' })).body;
+    const t2 = await admin.call('POST', `/admin/companies/${co2.id}/mail/test`, { to: 'yo@test.com' });
+    assert.equal(t2.body.own, false); await wait(); assert.equal(general.pop().to.text, 'yo@test.com');
+    // sin correo en Ajustes, la empresa sin correo propio no puede enviar; la que lo tiene, sí
+    await admin.call('PUT', '/admin/settings', { smtp_host: '' });
+    assert.equal((await admin.call('POST', `/admin/companies/${co2.id}/mail/test`, {})).status, 400);
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/mailco`, {})).status, 200);
+    // quitarlo: vuelve al de Ajustes
+    assert.equal((await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '' })).status, 200);
+    assert.equal((await db.get('SELECT smtp FROM companies WHERE id = ?', ids.company)).smtp, null);
+    await admin.call('DELETE', `/admin/companies/${co2.id}`);
+  } finally {
+    await admin.call('PUT', `/admin/companies/${ids.company}/mail`, { host: '' });
+    await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
+    await admin.call('PUT', '/admin/settings', { smtp_host: '' });
+    await new Promise((ok) => sg.close(ok)); await new Promise((ok) => so.close(ok));
+  }
+});
+
 test('correo: en el encabezado y la firma, el centro de coste de quien lo envía', async () => {
   const apps = (await admin.call('GET', '/admin/apps')).body;
   const rec = apps.find((a) => a.key === 'recados');

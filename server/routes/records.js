@@ -2388,7 +2388,7 @@ router.post('/:appKey/records/:id/action/:bid', wrap(async (req, res) => {
   }
   if (attachments.reduce((a, x) => a + x.content.length, 0) > 20 * 1024 * 1024) throw httpError(400, 'Los adjuntos superan 20 MB en total');
   if (e.html && e.logo) attachments.push({ filename: 'logo', content: Buffer.from(e.logo[2], 'base64'), contentType: e.logo[1], cid: 'logo@erp' });
-  await sendMail({ to: to.join(', '), cc: cc.join(', '), replyTo: req.user.email, subject: e.subject, text: e.text, html: e.html, attachments });
+  await sendMail({ to: to.join(', '), cc: cc.join(', '), replyTo: req.user.email, subject: e.subject, text: e.text, html: e.html, attachments, companyId: rec.company_id || req.companyId });
   const pdfs = attachments.filter((a) => !a.cid).map((a) => a.filename);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'email', appId: req.appDef.id, companyId: req.companyId,
     summary: `Correo «${b.label}» enviado a ${to.join(', ')}${cc.length ? ` (CC ${cc.join(', ')})` : ''}${pdfs.length ? ` con ${pdfs.length} PDF (${pdfs.join(', ')})` : ''}` });
@@ -2439,7 +2439,7 @@ router.post('/:appKey/records/:id/share', wrap(async (req, res) => {
   const result = { code, link, expires_hours: h, text };
   if (channel === 'email') {
     if (!to) throw httpError(400, 'Indica el email de destino');
-    await sendMail({ to, subject: `${req.appDef.name}: ${title}`, text });
+    await sendMail({ to, subject: `${req.appDef.name}: ${title}`, text, companyId: rec.company_id || req.companyId });
     result.sent = true;
   } else if (channel === 'whatsapp') {
     result.url = `https://wa.me/${String(to).replace(/[^\d]/g, '')}?text=${encodeURIComponent(text)}`;

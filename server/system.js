@@ -128,7 +128,10 @@ async function health({ server, disk: dk, database: db, backups }) {
   if (Number(blk.n)) add('warn', `${Number(blk.n)} bloqueo(s) de seguridad activos`, 'Usuarios o IP con demasiados intentos fallidos (menú Seguridad).');
   // correo y dirección pública (avisos por correo, enlaces)
   const S = Object.fromEntries((await all("SELECT `key`, value FROM settings WHERE `key` IN ('smtp_host', 'public_url', 'audit_keep_months')")).map((r) => [r.key, r.value]));
-  if (!S.smtp_host && !process.env.SMTP_HOST) add('info', 'Correo saliente sin configurar', 'Sin él no se envían avisos por correo ni recuperaciones (Ajustes → Correo saliente).');
+  if (!S.smtp_host && !process.env.SMTP_HOST) {
+    const own = (await all("SELECT name, smtp FROM companies WHERE deleted_at IS NULL AND active = 1")).filter((c) => { try { return !!JSON.parse(c.smtp || '{}').host; } catch { return false; } });
+    if (!own.length) add('info', 'Correo de envío sin configurar', 'Sin él no se envían avisos ni documentos por correo (Empresas → Correo de envío, o Ajustes → Correo por defecto).');
+  }
   if (!S.public_url && !process.env.PUBLIC_URL) add('info', 'Falta la URL pública', 'Los enlaces de los correos no llevan dirección (Ajustes → General).');
   const auditRows = Number(db.counts.audit || 0);
   if (auditRows > 2e6 && !Number(S.audit_keep_months)) add('info', `La auditoría tiene ${auditRows.toLocaleString('es-ES')} registros`, 'Puedes archivar los antiguos (Ajustes → Auditoría: guardar N meses).');

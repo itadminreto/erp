@@ -159,7 +159,7 @@ router.put('/entity-fields/:entity/:id', wrap(async (req, res) => {
 // ---------- empresas y centros ----------
 crud('companies', 'companies', ['name', 'cif', 'address', 'email', 'phone', 'notes', 'active'], {
   orderBy: 'name',
-  listSql: 'SELECT id, name, cif, address, email, phone, notes, active, created_at, deleted_at, extra, (logo IS NOT NULL) has_logo FROM companies',
+  listSql: "SELECT id, name, cif, address, email, phone, notes, active, created_at, deleted_at, extra, (logo IS NOT NULL) has_logo, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.host')) smtp_host, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.from')) smtp_from, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.user')) smtp_user FROM companies",
   validate: (d, before) => { if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio'); if ('active' in d) d.active = bool(d.active); },
 });
 /** Miembros de los grupos de trabajo (usuarios). */
@@ -257,6 +257,50 @@ crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'no
     if ('company_id' in d) d.company_id = Number(d.company_id);
   },
 });
+
+// Correo de envío propio de la empresa (servidor SMTP y remitente). Vacío: se usa el correo por defecto de Ajustes.
+const MASK = '••••••••';
+const mailView = (s) => ({ host: s.host || '', port: String(s.port || ''), secure: !!s.secure, user: s.user || '', pass: s.pass ? MASK : '', from: s.from || '' });
+async function companyMailRow(id) {
+  const c = await get('SELECT id, name, smtp FROM companies WHERE id = ? AND deleted_at IS NULL', Number(id));
+  if (!c) throw httpError(404, 'Empresa no encontrada');
+  let s = {}; try { s = c.smtp ? JSON.parse(c.smtp) || {} : {}; } catch { s = {}; }
+  return { c, s };
+}
+router.get('/companies/:id/mail', wrap(async (req, res) => {
+  const { s } = await companyMailRow(req.params.id);
+  const d = await require('../mailer').defaultSmtp();
+  res.json({ ...mailView(s), default_host: d ? d.host : '' });
+}));
+router.put('/companies/:id/mail', wrap(async (req, res) => {
+  const { c, s: before } = await companyMailRow(req.params.id);
+  const b = req.body || {};
+  const host = String(b.host || '').trim().toLowerCase();
+  if (host && !/^[a-z0-9.-]+$/.test(host)) throw httpError(400, 'Servidor de correo no válido');
+  const port = String(b.port || '').trim();
+  if (port && !(/^\d+$/.test(port) && Number(port) > 0 && Number(port) < 65536)) throw httpError(400, 'Puerto no válido');
+  const user = String(b.user || '').trim().slice(0, 200);
+  const from = String(b.from || '').trim().slice(0, 200);
+  if (from && !/@/.test(from)) throw httpError(400, 'El remitente debe incluir una dirección de correo (p. ej. Asociación <envios@dominio.org>)');
+  let pass = before.pass || '';
+  if (typeof b.pass === 'string' && b.pass !== MASK) pass = b.pass ? encrypt(b.pass) : '';
+  const s = host ? { host, port: port || '587', secure: !!b.secure && b.secure !== '0', user, pass, from } : null;
+  await run('UPDATE companies SET smtp = ? WHERE id = ?', s ? JSON.stringify(s) : null, c.id);
+  const show = (x) => (x && x.host ? `${x.host}:${x.port || 587}${x.user ? ` (${x.user})` : ''}${x.from ? ` · ${x.from}` : ''}` : 'correo por defecto');
+  const changes = show(before) !== show(s) || (before.pass || '') !== pass ? [{ field: 'Correo de envío', from: show(before), to: show(s) + ((before.pass || '') !== pass ? ' · contraseña cambiada' : '') }] : [];
+  if (changes.length) await audit(req, { entity: 'companies', entityId: c.id, action: 'update', summary: `Correo de envío: ${c.name}`, changes });
+  res.json(mailView(s || {}));
+}));
+router.post('/companies/:id/mail/test', wrap(async (req, res) => {
+  const { c } = await companyMailRow(req.params.id);
+  const { resolveSmtp } = require('../mailer');
+  const S = await resolveSmtp({ companyId: c.id });
+  const to = String((req.body || {}).to || req.user.email);
+  await sendMail({ to, companyId: c.id, subject: `Prueba de correo · ${c.name}`,
+    text: `El correo de envío de ${c.name} funciona.\n\n${S && S.company ? `Enviado con el correo propio de la empresa (${S.host}).` : 'La empresa no tiene correo propio: se ha usado el correo por defecto de Ajustes.'}` });
+  await audit(req, { entity: 'companies', entityId: c.id, action: 'update', summary: `Prueba del correo de envío de ${c.name} a ${to}` });
+  res.json({ ok: true, own: !!(S && S.company) });
+}));
 
 // Logo de empresa (PNG, JPG, WebP o GIF; máx. 2 MB). Se guarda en la propia BD para que entre en las copias.
 router.post('/companies/:id/logo', uploadLogo.single('file'), wrap(async (req, res) => {
