@@ -3148,6 +3148,46 @@ test('programa de fichas: pre-ingreso → dar ingreso (crea o actualiza la ficha
   const inc = (await A('GET', `/apps/fichas_incidencias/records?parent=${ficha.id}`)).body.rows;
   assert.ok(inc.some((r) => r.data.resumen === 'Discusión en el comedor'));
 
+  // importar fichas con fotos: un fichero exportado antes (dos columnas «Estado»: la del campo y la del registro),
+  // un valor fuera de la lista que se empareja, la foto por su nombre en la columna o, si no viene, por el DNI
+  {
+    const csv = 'Nombre;Primer apellido;DNI / NIE / Pasaporte;Estado;Sexo;Foto;Creado;Estado\n'
+      + 'Pepe;Ruiz;11111111H;En programa;Varón;pepe.jpg;2026-01-01;Activo\n'
+      + 'Luisa;Mora;22222222J;En programa;Mujer;;2026-01-01;Activo\n'
+      + 'Ana;Sanz;33333333P;En programa;Mujer;no-esta.jpg;2026-01-01;Activo\n';
+    const fd1 = new FormData(); fd1.append('file', new Blob([csv]), 'fichas.csv');
+    const pv = await admin.call('POST', '/apps/fichas/import/preview', undefined, { form: fd1, company: ids.company });
+    assert.equal(pv.status, 200, JSON.stringify(pv.body));
+    assert.deepEqual(pv.body.mapping, ['nombre', 'apellido1', 'dni', 'estado', 'sexo', 'foto', '', ''], 'la 2ª «Estado» y «Creado» no se importan');
+    assert.ok(pv.body.distinct[4].includes('Varón'));
+    assert.deepEqual(pv.body.targets.find((t) => t.key === 'sexo').choices, ['Hombre', 'Mujer']);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const fd2 = new FormData(); fd2.append('token', pv.body.token);
+    fd2.append('files', new Blob([png], { type: 'image/png' }), 'Pepe.JPG');
+    fd2.append('files', new Blob([png], { type: 'image/png' }), '22222222J.png');
+    fd2.append('files', new Blob(['MZ']), 'virus.exe');
+    const up = await admin.call('POST', '/apps/fichas/import/files', undefined, { form: fd2, company: ids.company });
+    assert.equal(up.status, 200, JSON.stringify(up.body)); assert.equal(up.body.total, 2); assert.deepEqual(up.body.rejected, ['virus.exe']);
+    const base = { token: pv.body.token, mapping: pv.body.mapping, default_center: ids.c2, photo_match: 'dni' };
+    const sim = (await A('POST', '/apps/fichas/import/commit', { ...base, dry_run: true })).body;
+    assert.ok(sim.errors.some((e) => /Fila 2: Sexo: "Varón" no está entre las opciones/.test(e)), JSON.stringify(sim));
+    const ok = (await A('POST', '/apps/fichas/import/commit', { ...base, value_map: { sexo: { 'Varón': 'Hombre' } } })).body;
+    assert.equal(ok.created, 2, JSON.stringify(ok)); assert.equal(ok.photos, 2);
+    assert.deepEqual(ok.errors, ['Fila 4: Foto: no está «no-esta.jpg» entre las fotos y archivos subidos']);
+    const rows = (await A('GET', '/apps/fichas/records?size=200')).body.rows;
+    const pepe = rows.find((r) => r.data.nombre === 'Pepe' && r.data.apellido1 === 'Ruiz');
+    const luisa = rows.find((r) => r.data.nombre === 'Luisa' && r.data.apellido1 === 'Mora');
+    assert.equal(pepe.data.sexo, 'Hombre');
+    const full = (await A('GET', `/apps/fichas/records/${pepe.id}`)).body;
+    assert.equal(full.data.foto.length, 1); assert.equal(full.data.foto[0].name, 'Pepe.JPG');
+    assert.equal((await A('GET', `/apps/fichas/records/${luisa.id}`)).body.data.foto[0].name, '22222222J.png', 'por el DNI');
+    const img = await admin.call('GET', `/apps/fichas/records/${pepe.id}/files/${full.data.foto[0].id}`, undefined, { company: ids.company });
+    assert.equal(img.status, 200);
+    // la importación ya no existe: los archivos temporales se han borrado
+    assert.equal((await admin.call('POST', '/apps/fichas/import/files', undefined, { form: fd2, company: ids.company })).status, 400);
+    for (const r of [pepe, luisa]) await A('DELETE', `/apps/fichas/records/${r.id}`);
+  }
+
   // permisos por casa: Lucía tiene el rol de Acogida solo en «Casa Uno» (centro c2): ve y da de alta solo personas de esa casa
   const otraCasa = (await A('POST', '/admin/houses', { center_id: ids.c2, name: 'Casa Sur' })).body;
   const otra = (await A('POST', '/apps/fichas/records', { center_id: ids.c2, data: { nombre: 'Rosa', apellido1: 'Gil' } })).body;

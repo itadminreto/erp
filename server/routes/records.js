@@ -2492,7 +2492,7 @@ router.get('/:appKey/export', wrap(async (req, res) => {
   for (const cid of cids) { Object.assign(groups, await groupsMap(cid)); for (const c of await companyCenters(cid)) centersById[c.id] = c; }
   const fields = req.fields.filter((f) => f.type !== 'password' || withPw);
   const links = await resolveLinks(req, rows);
-  const header = ['Nº', ...(multi ? ['Empresa'] : []), ...(req.parentApp ? [req.parentApp.name] : []), 'Centro', ...fields.map((f) => f.label), 'Creado', 'Modificado', 'Estado'];
+  const header = ['Nº', ...(multi ? ['Empresa'] : []), ...(req.parentApp ? [req.parentApp.name] : []), 'Centro', ...fields.map((f) => f.label), 'Creado', 'Modificado', 'Estado del registro'];
   const matrix = rows.map((r) => {
     const d = JSON.parse(r.data);
     const rowCanPw = withPw && can(gOf(r), 'view_passwords', req.user, r);
@@ -2515,8 +2515,22 @@ router.get('/:appKey/template', wrap(async (req, res) => {
 }));
 
 // ---------- importación ----------
-const pendingImports = new Map(); // token -> { rows, header, userId, expires }
-setInterval(() => { const n = Date.now(); for (const [k, v] of pendingImports) if (v.expires < n) pendingImports.delete(k); }, 60e3).unref();
+const pendingImports = new Map(); // token -> { rows, header, userId, expires, files }
+const IMPORT_DIR = require('path').join(require('os').tmpdir(), 'erp-import');
+const dropImport = (token) => {
+  const p = pendingImports.get(token);
+  pendingImports.delete(token);
+  if (p && p.files && p.files.size) require('fs').promises.rm(require('path').join(IMPORT_DIR, token), { recursive: true, force: true }).catch(() => {});
+};
+setInterval(() => { const n = Date.now(); for (const [k, v] of pendingImports) if (v.expires < n) dropImport(k); }, 60e3).unref();
+// nombre de archivo para buscarlo: sin carpeta, en minúsculas, sin tildes; también sin la extensión
+const fileKey = (s) => String(s || '').split(/[\\/]/).pop().trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const stemKey = (s) => fileKey(s).replace(/\.[a-z0-9]{1,5}$/, '');
+const compactKey = (s) => stemKey(s).replace(/[^a-z0-9]/g, '');
+const MIME_BY_EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet' };
+const uploadImportFiles = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 50 } });
 
 async function readSheet(file, app = null) {
   const name = (file.originalname || '').toLowerCase();
@@ -2553,23 +2567,65 @@ router.post('/:appKey/import/preview', upload.single('file'), wrap(async (req, r
   const rows = matrix.slice(1);
   const targets = [{ key: '_id', label: 'Nº (actualizar existente)' },
     ...(req.parentApp ? [{ key: '_parent', label: `${req.parentApp.name} (Nº o ${req.parentApp.title_field})` }] : [{ key: '_center', label: 'Centro (código o nombre)' }]),
-    ...req.fields.filter((f) => !['signature', 'image'].includes(f.type)).map((f) => ({ key: f.key, label: f.label, type: f.type }))];
+    ...req.fields.filter((f) => f.type !== 'signature')
+      .map((f) => ({ key: f.key, label: f.label + (f.type === 'image' ? ' (nombre de la foto)' : f.type === 'file' ? ' (nombre del archivo)' : ''), type: f.type,
+        ...(['select', 'multiselect'].includes(f.type) ? { choices: f.options.choices || [] } : {}) }))];
+  // columnas que solo pone la exportación: no son datos que importar
+  const EXPORT_ONLY = ['estadodelregistro', 'creado', 'modificado', 'empresa'];
+  const used = new Set();
   const mapping = header.map((h) => {
+    const t = guess(h);
+    if (!t || used.has(t)) return ''; // la misma columna dos veces (p. ej. «Estado» en un fichero exportado antes): solo la primera
+    used.add(t); return t;
+  });
+  function guess(h) {
     const n = norm(h);
+    if (EXPORT_ONLY.includes(n)) return '';
     if (['id', 'n', 'no', 'numero', 'num', 'nparte', 'numerodetrabajo', 'ntrabajo'].includes(n)) return '_id';
     if (req.parentApp && [norm(req.parentApp.name), norm(req.parentApp.title_field), norm(req.parentApp.key), 'mat', 'matricula'].includes(n)) return '_parent';
     if (!req.parentApp && ['centro', 'center', 'centrodetrabajo', 'centrodecoste', 'cc'].includes(n)) return '_center';
-    const f = req.fields.find((x) => norm(x.label) === n || norm(x.key) === n);
+    const f = req.fields.find((x) => x.type !== 'signature' && (norm(x.label) === n || norm(x.key) === n));
     return f ? f.key : '';
+  }
+  // valores distintos de cada columna (hasta 60), para emparejar los que no están entre las opciones de una lista
+  const distinct = header.map((_, i) => {
+    const set = new Set();
+    for (const r of rows) { const v = String(r[i] ?? '').trim(); if (v) { for (const x of v.split(/\s*[,;|]\s*/)) if (x) set.add(x); if (set.size > 60) return null; } }
+    return [...set];
   });
   const token = shortCode(16);
   pendingImports.set(token, { header, rows, userId: req.user.id, appId: req.appDef.id, companyId: req.companyId, expires: Date.now() + 30 * 60e3 });
-  res.json({ token, header, mapping, targets, total: rows.length, sample: rows.slice(0, 5) });
+  res.json({ token, header, mapping, targets, total: rows.length, sample: rows.slice(0, 5), distinct });
+}));
+
+// Fotos y documentos para la importación: se suben aparte (varias tandas) y se asocian a cada fila al importar
+router.post('/:appKey/import/files', uploadImportFiles.array('files', 50), wrap(async (req, res) => {
+  if (!req.grants.import.length) throw httpError(403, 'Sin permiso de importación');
+  const token = String((req.body || {}).token || '');
+  const p = pendingImports.get(token);
+  if (!p || p.userId !== req.user.id || p.appId !== req.appDef.id || p.companyId !== req.companyId) throw httpError(400, 'La importación ha caducado, vuelve a subir el fichero');
+  p.files = p.files || new Map();
+  const fs = require('fs').promises, path = require('path');
+  const dir = path.join(IMPORT_DIR, token);
+  await fs.mkdir(dir, { recursive: true });
+  const bad = [];
+  for (const f of req.files || []) {
+    const name = String(f.originalname || '').split(/[\\/]/).pop().replace(/[\r\n"<>|:*?]+/g, '_').slice(0, 200);
+    const ext = (name.match(/\.([a-z0-9]{1,5})$/i) || [])[1];
+    const mime = MIME_BY_EXT[String(ext || '').toLowerCase()];
+    if (!mime) { bad.push(name); continue; }
+    if (p.files.size >= 5000) throw httpError(400, 'Como mucho 5.000 archivos por importación');
+    const file = path.join(dir, `${p.files.size}.bin`);
+    await fs.writeFile(file, f.buffer);
+    p.files.set(fileKey(name), { path: file, name, mime, size: f.buffer.length });
+  }
+  p.expires = Date.now() + 30 * 60e3;
+  res.json({ total: p.files.size, rejected: bad });
 }));
 
 router.post('/:appKey/import/commit', wrap(async (req, res) => {
   if (!req.grants.import.length) throw httpError(403, 'Sin permiso de importación');
-  const { token, mapping = [], default_center = null, match_field = '', dry_run = false } = req.body || {};
+  const { token, mapping = [], default_center = null, match_field = '', dry_run = false, value_map = {}, photo_match = '' } = req.body || {};
   const p = pendingImports.get(token);
   if (!p || p.userId !== req.user.id || p.appId !== req.appDef.id || p.companyId !== req.companyId) throw httpError(400, 'La importación ha caducado, vuelve a subir el fichero');
   const centers = await visibleCenters(req);
@@ -2584,7 +2640,32 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
     return c.id;
   };
   const matchF = match_field ? req.fields.find((f) => f.key === match_field && f.type !== 'password') : null;
-  const result = { created: 0, updated: 0, skipped: 0, errors: [] };
+  const result = { created: 0, updated: 0, skipped: 0, errors: [], photos: 0 };
+  const byKey = Object.fromEntries(req.fields.map((f) => [f.key, f]));
+  // valores de una lista que no estaban entre sus opciones: a qué opción corresponde cada uno ('' = dejarlo vacío)
+  const vmap = {};
+  for (const [k, m] of Object.entries(value_map && typeof value_map === 'object' ? value_map : {})) {
+    if (!byKey[k] || !m || typeof m !== 'object') continue;
+    vmap[k] = Object.fromEntries(Object.entries(m).map(([a, b]) => [String(a).trim().toLowerCase(), String(b ?? '')]));
+  }
+  const mapVal = (k, v) => {
+    const m = vmap[k]; if (!m) return v;
+    if (byKey[k].type === 'multiselect') return String(v ?? '').split(/\s*[,;|]\s*/).map((x) => (x.trim().toLowerCase() in m ? m[x.trim().toLowerCase()] : x)).filter(Boolean).join(', ');
+    const s = String(v ?? '').trim().toLowerCase();
+    return s in m ? m[s] : v;
+  };
+  // fotos y documentos subidos: por el nombre que trae la columna o, si no trae, por el valor de otro campo (p. ej. el DNI)
+  const files = p.files || new Map();
+  const byStem = new Map(); const byCompact = new Map();
+  for (const [k, f] of files) { if (!byStem.has(stemKey(k))) byStem.set(stemKey(k), f); if (!byCompact.has(compactKey(k))) byCompact.set(compactKey(k), f); }
+  const photoBy = photo_match && byKey[photo_match] ? photo_match : (photo_match === '_id' ? '_id' : '');
+  const photoField = req.fields.find((f) => f.type === 'image');
+  const readFile = async (f, field) => {
+    const buf = await require('fs').promises.readFile(f.path);
+    if (field.type === 'image' && !/^image\/(jpeg|png|webp)$/.test(f.mime)) throw new Error(`${field.label}: «${f.name}» no es una imagen JPG, PNG o WebP`);
+    return { data: `data:${f.mime};base64,${buf.toString('base64')}`, name: f.name };
+  };
+  const findFile = (name) => files.get(fileKey(name)) || byStem.get(stemKey(name)) || null;
 
   // Cada fila va en su propio SAVEPOINT; en simulación se deshace todo al final.
   const DRY = Symbol('dry');
@@ -2594,21 +2675,46 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
         const row = p.rows[i];
         await run(`SAVEPOINT fila`);
         try {
-          const input = {}; let centerId; let recId = null; let parentRef;
-          mapping.forEach((target, col) => {
-            if (!target) return;
+          const input = {}; let centerId; let recId = null; let parentRef; const fileRefs = {}; let rowPhotos = 0;
+          for (const [col, target] of mapping.entries()) {
+            if (!target) continue;
             const v = row[col];
             if (target === '_id') { if (String(v).trim()) recId = Number(v); }
             else if (target === '_center') centerId = findCenter(v);
             else if (target === '_parent') parentRef = v;
-            else input[target] = v ?? '';
-          });
+            else if (byKey[target] && ['image', 'file'].includes(byKey[target].type)) { if (String(v ?? '').trim()) (fileRefs[target] = fileRefs[target] || []).push(...String(v).split(/\s*[,;|\n]\s*/).filter(Boolean)); }
+            else input[target] = vmap[target] ? mapVal(target, v) : (v ?? '');
+          }
+          // fotos y archivos de la fila
+          const newFiles = {};
+          if (files.size) {
+            for (const [k, names] of Object.entries(fileRefs)) {
+              for (const n of names) {
+                if (/^\d+\s+(imagen|imagenes|imágenes|documento)/i.test(n)) continue; // texto de una exportación («1 imagen»)
+                const f = findFile(n);
+                if (!f) throw new Error(`${byKey[k].label}: no está «${n}» entre las fotos y archivos subidos`);
+                (newFiles[k] = newFiles[k] || []).push(await readFile(f, byKey[k]));
+              }
+            }
+            if (photoBy && photoField && !newFiles[photoField.key]) {
+              const v = photoBy === '_id' ? (recId ? String(recId) : '') : String(input[photoBy] ?? '').replace(/^[A-Z]{2}:/, '');
+              const f = v.trim() && (byStem.get(stemKey(v)) || byCompact.get(compactKey(v)));
+              if (f) newFiles[photoField.key] = [await readFile(f, photoField)];
+            }
+          }
           let existing = null;
           if (recId) existing = await get('SELECT * FROM records WHERE number = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', recId, req.appDef.id, req.companyId);
           if (!existing && matchF && input[matchF.key] !== undefined && String(input[matchF.key]).trim()) {
             const v = normalize(matchF, input[matchF.key], { users });
             existing = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
               AND LOWER(${jv(matchF.key, '')}) = LOWER(?) LIMIT 1`, req.appDef.id, req.companyId, String(v));
+          }
+          for (const [k, list] of Object.entries(newFiles)) {
+            const f = byKey[k];
+            const prev = existing ? (JSON.parse(existing.data)[k] || []) : [];
+            const keep = f.type === 'file' || (f.type === 'image' && f.options.multiple) ? prev.filter((x) => x && x.id && !list.some((n) => n.name === x.name)).map((x) => ({ id: x.id })) : [];
+            input[k] = [...keep, ...list];
+            rowPhotos += list.length;
           }
           if (existing) {
             if (!can(req.grants, 'edit', req.user, existing)) throw new Error('sin permiso para modificar este registro');
@@ -2645,6 +2751,7 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             result.created++;
           }
           await run(`RELEASE SAVEPOINT fila`);
+          result.photos += rowPhotos;
         } catch (e) {
           await run(`ROLLBACK TO SAVEPOINT fila`);
           result.errors.push(`Fila ${i + 2}: ${e.message}`);
@@ -2655,9 +2762,9 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
   } catch (e) { if (e !== DRY) throw e; }
 
   if (!dry_run) {
-    pendingImports.delete(token);
+    dropImport(token);
     await audit(req, { entity: 'app', entityId: req.appDef.id, action: 'import', appId: req.appDef.id, companyId: req.companyId,
-      summary: `Importación: ${result.created} altas, ${result.updated} modificaciones, ${result.errors.length} errores` });
+      summary: `Importación: ${result.created} altas, ${result.updated} modificaciones${result.photos ? `, ${result.photos} fotos/archivos` : ''}, ${result.errors.length} errores` });
   }
   res.json(result);
 }));

@@ -1466,3 +1466,9 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
   .aud-grid { grid-template-columns: 1fr 1fr; }
   .aud-range { grid-column: 1 / -1; }
 }
+/* importación: valores fuera de la lista */
+.imp-vals { display: flex; flex-direction: column; gap: 6px; }
+.imp-vals + .imp-vals { border-top: 1px solid var(--border); padding-top: 10px; }
+.imp-val { display: grid; grid-template-columns: minmax(120px, 1fr) auto minmax(160px, 1.3fr); gap: 8px; align-items: center; }
+.imp-from { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .imp-val { grid-template-columns: 1fr; } .imp-val > .muted { display: none; } }

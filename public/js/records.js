@@ -3758,6 +3758,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
 
   // ----- importación -----
+  // palabras que suelen significar lo mismo en ficheros de otros programas (para proponer la opción)
+  const IMPORT_SYN = [['hombre', 'varon', 'masculino', 'h', 'v', 'male'], ['mujer', 'femenino', 'f', 'm', 'female'],
+    ['si', 's', 'yes', 'y', 'x', '1', 'true', 'verdadero'], ['no', 'n', '0', 'false', 'falso'],
+    ['activo', 'alta', 'enactivo'], ['baja', 'inactivo', 'debaja']];
   function openImport() {
     const fileInp = h('input', { type: 'file', accept: '.csv,.xlsx,.txt' });
     const step = h('div.stack');
@@ -3776,21 +3780,81 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       try { step2(await api(`/apps/${key}/import/preview`, { method: 'POST', form: fd })); } catch (e) { toastErr(e); }
     }
     function step2(p) {
-      const sels = p.header.map((hd, i) => h('select', h('option', { value: '' }, '— Ignorar —'), p.targets.map((t) => h('option', { value: t.key, selected: p.mapping[i] === t.key }, t.label))));
+      const sels = p.header.map((hd, i) => h('select', { onchange: () => drawValues() }, h('option', { value: '' }, '— Ignorar —'), p.targets.map((t) => h('option', { value: t.key, selected: p.mapping[i] === t.key }, t.label))));
+      const tByKey = Object.fromEntries(p.targets.map((t) => [t.key, t]));
+      const nrm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+      // valores que no están entre las opciones de una lista: a qué opción corresponde cada uno
+      const valueMap = {}; // campo → { valor del fichero: opción ('' = vacío) }
+      const valuesBox = h('div');
+      function drawValues() {
+        const blocks = [];
+        sels.forEach((sel, i) => {
+          const t = tByKey[sel.value];
+          if (!t || !t.choices || !t.choices.length || !p.distinct[i]) return;
+          const unknown = p.distinct[i].filter((v) => !t.choices.some((c) => c.toLowerCase() === v.toLowerCase()));
+          if (!unknown.length) return;
+          valueMap[t.key] = valueMap[t.key] || {};
+          blocks.push(h('div.imp-vals', h('div.imp-vals-h', h('strong', t.label), h('span.muted.small', ` · columna «${p.header[i]}»`)),
+            unknown.map((v) => {
+              if (!(v in valueMap[t.key])) { // propuesta: la opción que se escribe igual sin tildes, o que contiene el valor (o al revés)
+                const syn = IMPORT_SYN.find((g2) => g2.includes(nrm(v)));
+                const g = t.choices.find((c) => nrm(c) === nrm(v)) || (syn && t.choices.find((c) => syn.includes(nrm(c))))
+                  || t.choices.find((c) => nrm(v).length > 2 && (nrm(c).includes(nrm(v)) || nrm(v).includes(nrm(c))));
+                valueMap[t.key][v] = g || '';
+              }
+              const sel2 = h('select', { onchange: (e) => { valueMap[t.key][v] = e.target.value; } }, h('option', { value: '' }, '— Dejarlo vacío —'),
+                t.choices.map((c) => h('option', { value: c, selected: valueMap[t.key][v] === c }, c)));
+              return h('div.imp-val', h('span.imp-from', `«${v}»`), h('span.muted', '→'), sel2);
+            })));
+        });
+        clear(valuesBox, blocks.length ? h('div.card.card-pad.stack', h('div', h('strong', '⚠️ Valores que no están en la lista'),
+          h('p.muted.small', 'Elige a qué opción corresponde cada uno. Si lo dejas vacío, el campo queda sin rellenar (el resto de la fila se importa).')), blocks) : null);
+      }
+      // fotos y documentos: se suben aquí y se asocian por el nombre que trae la columna o por el DNI
+      const fileTargets = p.targets.filter((t) => t.type === 'image' || t.type === 'file');
+      const imgTarget = p.targets.find((t) => t.type === 'image');
+      const docF = meta.fields.find((f) => f.type === 'docid');
+      const photoMatch = h('select', h('option', { value: '' }, 'No'), h('option', { value: '_id' }, 'Sí, por el Nº (1234.jpg)'),
+        meta.fields.filter((f) => ['docid', 'text', 'plate', 'phone', 'email'].includes(f.type)).map((f) => h('option', { value: f.key, selected: docF && f.key === docF.key }, `Sí, por «${f.label}»${f.type === 'docid' ? ' (12345678Z.jpg)' : ''}`)));
+      const upInfo = h('span.muted.small', 'Ningún archivo subido.');
+      let uploading = 0;
+      const pickFiles = h('input', { type: 'file', multiple: true, accept: 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt', hidden: true, onchange: async () => {
+        const list = [...pickFiles.files]; pickFiles.value = '';
+        if (!list.length) return;
+        uploading++; importBtn2.disabled = true;
+        let done = 0; const rejected = [];
+        try {
+          for (let i = 0; i < list.length; i += 15) {
+            const fd = new FormData(); fd.append('token', p.token);
+            for (const f of list.slice(i, i + 15)) fd.append('files', await shrinkPhoto(f), f.name.replace(/\.(png|webp|jpe?g|heic)$/i, (x) => (f.type.startsWith('image/') ? '.jpg' : x)));
+            const r = await api(`/apps/${key}/import/files`, { method: 'POST', form: fd });
+            done = Math.min(list.length, i + 15); rejected.push(...r.rejected);
+            upInfo.textContent = `Subiendo… ${done} de ${list.length} · ${r.total} archivo${r.total === 1 ? '' : 's'} en total`;
+            if (done >= list.length) upInfo.textContent = `✔ ${r.total} archivo${r.total === 1 ? '' : 's'} subido${r.total === 1 ? '' : 's'}${rejected.length ? ` · no admitidos: ${rejected.slice(0, 5).join(', ')}${rejected.length > 5 ? '…' : ''}` : ''}`;
+          }
+        } catch (e) { toastErr(e); upInfo.textContent = `Se han subido ${done} de ${list.length}.`; } finally { uploading--; importBtn2.disabled = false; }
+      } });
+      const filesBox = fileTargets.length ? h('div.card.card-pad.stack', h('strong', '📷 Fotos y documentos'),
+        h('p.muted.small', `Sube las fotos (y documentos) de las ${meta.app.name.toLowerCase()}: puedes elegir muchas a la vez. Cada una se asocia a su fila por el nombre de archivo que ponga la columna ${fileTargets.map((t) => `«${t.label.replace(/ \(.*\)$/, '')}»`).join(' o ')}${imgTarget ? ' o, si no lo pone, por el DNI u otro dato (p. ej. 12345678Z.jpg)' : ''}. Las fotos grandes se reducen antes de subirlas.`),
+        h('div.row', { style: { gap: '10px', alignItems: 'center', flexWrap: 'wrap' } }, h('button.btn', { type: 'button', onclick: () => pickFiles.click() }, '📷 Añadir fotos o archivos…'), pickFiles, upInfo),
+        imgTarget ? h('div.field', { style: { margin: 0, maxWidth: '420px' } }, h('label', `Si la fila no trae foto, buscarla por el nombre del archivo`), photoMatch) : null) : null;
       const defCenter = h('select', meta.can_create_without_center ? h('option', { value: '' }, '— Sin centro —') : null, meta.centers.filter((c) => c.can_create).map((c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, `${c.code ? c.code + ' · ' : ''}${c.name}`)));
       const matchSel = h('select', h('option', { value: '' }, 'No: crear siempre registros nuevos'), meta.fields.filter((f) => f.type !== 'password').map((f) => h('option', { value: f.key, selected: f.unique_value }, `Sí, si coincide «${f.label}»`)));
       const result = h('div');
       const run = async (dry) => {
         try {
-          const r = await api(`/apps/${key}/import/commit`, { method: 'POST', body: { token: p.token, mapping: sels.map((s) => s.value), default_center: defCenter.value || null, match_field: matchSel.value, dry_run: dry } });
+          if (uploading) return toast('Espera a que terminen de subirse las fotos', 'error');
+          const r = await api(`/apps/${key}/import/commit`, { method: 'POST', body: { token: p.token, mapping: sels.map((s) => s.value), default_center: defCenter.value || null, match_field: matchSel.value, dry_run: dry,
+            value_map: valueMap, photo_match: fileTargets.length ? photoMatch.value : '' } });
           clear(result, h('div.result-box',
-            h('div.row', h('span.chip.ok', `${r.created} altas`), h('span.chip', `${r.updated} modificaciones`), h('span.chip', `${r.skipped} sin cambios`), r.errors.length ? h('span.chip.danger', `${r.errors.length} errores`) : null,
+            h('div.row', h('span.chip.ok', `${r.created} altas`), h('span.chip', `${r.updated} modificaciones`), h('span.chip', `${r.skipped} sin cambios`), r.photos ? h('span.chip.ok', `📷 ${r.photos} fotos/archivos`) : null, r.errors.length ? h('span.chip.danger', `${r.errors.length} errores`) : null,
               dry ? h('strong', '(simulación: no se ha guardado nada)') : h('strong', '✔ Importación completada')),
             r.errors.length ? h('ul.small', r.errors.slice(0, 200).map((e) => h('li', e))) : null));
           if (!dry) { load(); onCountsChanged && onCountsChanged(); importBtn2.disabled = true; }
         } catch (e) { toastErr(e); }
       };
       const importBtn2 = h('button.btn.primary', { onclick: () => run(false) }, 'Importar');
+      drawValues();
       clear(step,
         h('p', `${p.total} filas detectadas. Revisa a qué campo corresponde cada columna:`),
         h('div.table-wrap', h('table.map-table', h('thead', h('tr', h('th', 'Columna del fichero'), h('th', 'Ejemplo'), h('th', 'Campo destino'))),
@@ -3798,10 +3862,23 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         h('div.two-col',
           meta.centers.length ? h('div.field', h('label', 'Centro por defecto (si no viene en el fichero)'), defCenter) : h('div'),
           h('div.field', h('label', '¿Actualizar registros existentes?'), matchSel)),
+        valuesBox, filesBox,
         result,
         h('div.row', h('button.btn', { onclick: step1 }, '← Volver'), h('div.spacer'), h('button.btn', { onclick: () => run(true) }, '🔍 Simular'), importBtn2));
     }
     step1();
+  }
+  /** Foto para importar: si es grande, se reduce a 1600 px en JPEG (los documentos van tal cual). */
+  async function shrinkPhoto(f) {
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 900 * 1024) return f;
+    try {
+      const bmp = await createImageBitmap(f);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+      return b || f;
+    } catch { return f; }
   }
 
   // sin listado: devuelve cómo abrir sus formularios (el expediente de la ficha abre así las estancias)

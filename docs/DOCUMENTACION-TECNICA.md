@@ -47,7 +47,9 @@ Funciones principales:
   escaneados, a los que se les puede quitar el fondo blanco).
 - **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
   envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
-- **Importación y exportación** CSV/Excel, carga del maestro de vehículos del programa Delphi y API con clave.
+- **Importación y exportación** CSV/Excel (al importar se emparejan los valores que no están en la lista y se suben fotos y
+  documentos, asociados por el nombre del archivo o por el DNI/Nº), carga del maestro de vehículos del programa Delphi y
+  API con clave.
 - **Seguridad**: contraseñas cifradas, doble factor (TOTP), RADIUS, bloqueo por intentos fallidos, auditoría completa y
   retención de la auditoría.
 - **Operación**: copias de seguridad, almacén de archivos (disco, NAS SMB/NFS, S3, SFTP o FTP), réplica en otro servidor,
@@ -59,10 +61,6 @@ Funciones principales:
 
 | Capa | Tecnología | Versión |
 |---|---|---|
-| 15/12/2026 | 7f1c004 | Ajustes: al cambiar de apartado y volver (Inicio de sesión, Centralita, Correo…) se ve lo guardado, y los puntos de «activado» del menú se actualizan al guardar |
-| 15/12/2026 | 25f8d81 | Auditoría rediseñada: eventos por días, categorías con recuento, filtros ordenados (plegables en el móvil) y cambios en tabla «Antes / Después» con los nombres de los campos y valores legibles |
-| 15/12/2026 | a95282a | Correo de envío por empresa (Empresas → «Correo de envío», con prueba); el de Ajustes pasa a ser el correo por defecto. Los documentos y avisos salen por el de la empresa del registro |
-| 15/12/2026 | 16c645b | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | Servidor | **JavaScript** con **Node.js** (CommonJS) y **Express 4** | Node 22 (vale 20 o más) |
 | Base de datos | **MariaDB** (SQL; los datos de cada registro van en una columna **JSON**) | 10.6 o más (probado con 10.11 y 11.4) |
 | Navegador | **JavaScript** con módulos ES, **HTML5** y **CSS3**, sin framework ni compilación | Navegadores actuales |
@@ -447,6 +445,11 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Importar: se ignoran las columnas propias de la exportación («Estado del registro», Creado, Modificado, Empresa) y las repetidas; los valores que no están en la lista se emparejan con una opción antes de importar; se pueden importar fotos y documentos (por el nombre del archivo en la columna o por el DNI/Nº). La exportación llama «Estado del registro» a su última columna
+| 15/12/2026 | 7f1c004 | Ajustes: al cambiar de apartado y volver (Inicio de sesión, Centralita, Correo…) se ve lo guardado, y los puntos de «activado» del menú se actualizan al guardar |
+| 15/12/2026 | 25f8d81 | Auditoría rediseñada: eventos por días, categorías con recuento, filtros ordenados (plegables en el móvil) y cambios en tabla «Antes / Después» con los nombres de los campos y valores legibles |
+| 15/12/2026 | a95282a | Correo de envío por empresa (Empresas → «Correo de envío», con prueba); el de Ajustes pasa a ser el correo por defecto. Los documentos y avisos salen por el de la empresa del registro |
+| 15/12/2026 | 16c645b | Plantillas PDF: elemento «Sello o firma (imagen)» con la imagen guardada en la plantilla y opción de quitar el fondo blanco; el certificado de donación trae su hueco |
 | 14/12/2026 | 44e1f2e | Certificado de donación en Recados: plantilla PDF editable, botón de correo que la adjunta (`template_id`) y casilla «al guardar» (`on_save`). Arreglo: la lista de datos del botón de correo ya no se aplasta |
 | 14/12/2026 | 706256d | Avisos de ITV, seguro y tarjeta de transporte: si la sede no tiene usuarios, van a los super admin |
 | 14/12/2026 | 314a4ca | Aviso «Documento que vence» (documentos de vehículos): si la sede no tiene usuarios, va a los super admin |
