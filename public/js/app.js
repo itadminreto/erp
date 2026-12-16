@@ -74,24 +74,46 @@ function renderLogin() {
   const extBox = h('div.stack.login-ext', { hidden: true, style: { gap: '6px' } }, h('label.check', extOn, '📞 Usar mi extensión de la centralita'), extField);
   const syncExt = () => { extField.hidden = !extOn.checked; if (extOn.checked && !ext.value) ext.focus(); };
   extOn.addEventListener('change', syncExt); syncExt();
-  api('/login-options').then((o) => { extBox.hidden = !o.ami; }).catch(() => {});
-  document.body.classList.add('center-page');
-  clear(root, h('form.card.login-card', {
+  // marca de la organización (Ajustes → Pantalla de acceso): logo, nombre, texto y color
+  const mark = h('div.login-mark', 'G');
+  const bTitle = h('h1.login-title', 'Gestión de Aplicaciones');
+  const bSub = h('p.login-sub', 'Accede con tu usuario corporativo.');
+  const mMark = h('div.login-mark.sm', 'G');
+  const mTitle = h('strong', 'Gestión de Aplicaciones');
+  const side = h('aside.login-side', h('div.login-side-in', mark, bTitle, bSub), h('div.login-foot', `© ${new Date().getFullYear()}`));
+  const wrap = h('div.login-wrap');
+  api('/login-options').then((o) => {
+    extBox.hidden = !o.ami;
+    const t = o.title || 'Gestión de Aplicaciones';
+    bTitle.textContent = t; mTitle.textContent = t; document.title = `Iniciar sesión · ${t}`;
+    side.lastChild.textContent = `© ${new Date().getFullYear()} ${t}`;
+    if (o.subtitle) bSub.textContent = o.subtitle;
+    if (o.color) wrap.style.setProperty('--brand', o.color);
+    const ini = t.trim().charAt(0).toUpperCase() || 'G';
+    for (const el of [mark, mMark]) {
+      if (o.logo) clear(el, h('img', { src: `/api/login-logo?v=${o.logo}`, alt: t })), el.classList.add('has-img');
+      else el.textContent = ini;
+    }
+  }).catch(() => {});
+  document.body.classList.add('center-page', 'login-page');
+  const form = h('form.login-card', {
     onsubmit: async (e) => {
       e.preventDefault(); btn.disabled = true; err.hidden = true;
       const useExt = !extBox.hidden && extOn.checked && ext.value.trim();
       if (!extBox.hidden && extOn.checked && !/^[A-Za-z0-9_-]{1,20}$/.test(ext.value.trim())) { err.textContent = 'Escribe tu extensión (números, sin espacios) o desmarca la casilla'; err.hidden = false; btn.disabled = false; ext.focus(); return; }
       try { localStorage.setItem('loginExtOn', extOn.checked ? '1' : '0'); if (useExt) localStorage.setItem('loginExt', ext.value.trim()); } catch { /* nada */ }
-      const enter = async () => { document.body.classList.remove('center-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); };
+      const enter = async () => { document.body.classList.remove('center-page', 'login-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); };
       try {
         const r = await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } });
         if (r.need_totp) return totpLoginStep(e.target, r.ticket, enter, () => renderLogin());
         await enter();
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     },
-  }, h('h1.brand', { style: { padding: 0 } }, h('div.logo', 'G'), 'Gestión de Aplicaciones'),
-  h('p.muted', 'Accede con tu usuario corporativo.'),
-  h('div.field', h('label', { for: 'login-email' }, 'Email o usuario'), email), h('div.field', h('label', { for: 'login-pass' }, 'Contraseña'), pass), extBox, err, btn));
+  }, h('div.login-mobile', mMark, mTitle),
+  h('div', h('h2.login-h', 'Iniciar sesión'), h('p.muted', 'Entra con tu correo o usuario y tu contraseña.')),
+  h('div.field', h('label', { for: 'login-email' }, 'Email o usuario'), email), h('div.field', h('label', { for: 'login-pass' }, 'Contraseña'), pass), extBox, err, btn);
+  clear(root, wrap);
+  wrap.append(side, h('main.login-main', form));
   document.title = 'Iniciar sesión · Gestión de Aplicaciones';
   setTimeout(() => email.focus(), 0);
 }
@@ -145,7 +167,7 @@ document.addEventListener('click', async (e) => {
 }, true);
 
 function buildShell() {
-  document.body.classList.remove('center-page');
+  document.body.classList.remove('center-page', 'login-page');
   nav = h('nav.nav', { 'aria-label': 'Menú principal' });
   content = h('main.content', { id: 'main', tabindex: '-1' });
   const companySel = state.me.companies.length > 1
@@ -193,7 +215,8 @@ function buildShell() {
         state.me.extension ? `📞 ${state.me.extension}` : '📞 Sin ext.')) : null),
     userDrop));
   const company = state.me.companies.find((c) => c.id === state.companyId);
-  const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' }) : h('div.logo', 'G');
+  const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' })
+    : state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: '' }) : h('div.logo', 'G');
   // plegar el menú (en pantallas anchas): solo iconos; se recuerda en este ordenador
   const collapsed = (() => { try { return localStorage.getItem('navCollapsed') === '1'; } catch { return false; } })();
   const foldBtn = h('button.btn.ghost.icon.fold-btn', { type: 'button', onclick: () => setCollapsed(!shell.classList.contains('nav-collapsed')) });

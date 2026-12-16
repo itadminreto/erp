@@ -312,7 +312,7 @@ const SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS settings (
     \`key\` VARCHAR(50) PRIMARY KEY,
-    value TEXT
+    value MEDIUMTEXT
   )`,
   `CREATE TABLE IF NOT EXISTS entity_fields (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1030,6 +1030,7 @@ const MIGRATIONS = [
   'ALTER TABLE centers ADD COLUMN IF NOT EXISTS region VARCHAR(80) NULL',
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS smtp TEXT NULL', // correo de envío propio de la empresa (JSON; la contraseña cifrada)
+  'ALTER TABLE settings MODIFY value MEDIUMTEXT', // cabe el logo de la pantalla de acceso (data URI)
 ];
 
 /**

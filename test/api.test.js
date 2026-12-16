@@ -207,6 +207,31 @@ test('logo de empresa: subir, ver y borrar', async () => {
   assert.equal((await admin.call('GET', `/companies/${ids.company}/logo`)).status, 404);
 });
 
+test('pantalla de acceso: logo, nombre, texto y color de la organización', async () => {
+  const anon = client();
+  let o = await anon.call('GET', '/login-options');
+  assert.equal(o.status, 200); assert.equal(o.body.logo, '');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'logo.png');
+  assert.equal((await admin.call('POST', '/admin/settings/login-logo', undefined, { form: fd })).status, 200);
+  const anaC = client(); await anaC.login('ana@test.com', 'anapass123');
+  const fd2 = new FormData(); fd2.append('file', new Blob([png], { type: 'image/png' }), 'logo.png');
+  assert.equal((await anaC.call('POST', '/admin/settings/login-logo', undefined, { form: fd2 })).status, 403, 'solo el super admin');
+  const bad = new FormData(); bad.append('file', new Blob(['<svg onload="alert(1)"></svg>'], { type: 'image/svg+xml' }), 'x.svg');
+  assert.equal((await admin.call('POST', '/admin/settings/login-logo', undefined, { form: bad })).status, 400, 'SVG con código: rechazado');
+  assert.equal((await admin.call('PUT', '/admin/settings', { login_color: 'rojo' })).status, 400);
+  assert.equal((await admin.call('PUT', '/admin/settings', { login_title: 'Mi Asociación', login_subtitle: 'Bienvenido', login_color: '#e85d1a' })).status, 200);
+  o = await anon.call('GET', '/login-options');
+  assert.deepEqual([o.body.title, o.body.subtitle, o.body.color], ['Mi Asociación', 'Bienvenido', '#e85d1a']);
+  assert.match(o.body.logo, /^[0-9a-f]{10}$/);
+  const img = await anon.call('GET', '/login-logo');
+  assert.equal(img.status, 200, 'el logo se ve sin iniciar sesión'); assert.deepEqual(img.body, png);
+  assert.equal((await admin.call('GET', '/me')).body.brand_logo, o.body.logo);
+  assert.equal((await admin.call('DELETE', '/admin/settings/login-logo')).status, 200);
+  assert.equal((await anon.call('GET', '/login-logo')).status, 404);
+  await admin.call('PUT', '/admin/settings', { login_title: '', login_subtitle: '', login_color: '' });
+});
+
 test('filtro por rango de fechas (calendario)', async () => {
   await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { itv_proxima: '2027-03-05' } });
   const inR = await admin.call('GET', '/apps/vehiculos/records?date_field=itv_proxima&from=2027-03-01&to=2027-03-31');

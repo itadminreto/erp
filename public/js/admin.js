@@ -893,11 +893,13 @@ export async function renderSettings(root, initial = '') {
       h('div.set-opts', opt(f.totp_required_admins, '🔐 Exigirla a los super administradores', 'Para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta».')),
       foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios'))),
     (() => { const c = radiusCard(s); const t = c.querySelector('h2'); if (t) t.textContent = 'Autenticación RADIUS'; return c; })()];
+  const loginLook = () => loginLookCard(s);
   const haOf = (i) => haCards(() => window.dispatchEvent(new Event('erp-backups')))[i];
 
   const on = (v) => v ? 'on' : 'off';
   const SECTIONS = [
     { group: 'Plataforma', id: 'general', icon: '🏢', title: 'General', sub: 'Nombre, dirección pública y trabajo sin conexión', build: platform, dot: on(s.offline_mode !== '0') },
+    { group: 'Plataforma', id: 'acceso-aspecto', icon: '🖼️', title: 'Pantalla de acceso', sub: 'Logo, nombre, texto y color de la organización en la pantalla de entrada', build: loginLook },
     { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo por defecto', sub: 'Para las empresas sin correo propio (cada empresa configura el suyo en Empresas)', build: mail, dot: on(!!s.smtp_host) },
     { group: 'Seguridad', id: 'acceso', icon: '🔐', title: 'Inicio de sesión', sub: 'Verificación en dos pasos y autenticación con RADIUS (NPS, FreeRADIUS…)', build: login, dot: on(s.radius_enabled === '1' || s.totp_required_admins === '1') },
     { group: 'Seguridad', id: 'api', icon: '🔑', title: 'Claves de API', sub: 'Acceso de otros programas sin iniciar sesión', build: apiKeysCard },
@@ -942,6 +944,57 @@ export async function renderSettings(root, initial = '') {
   window.addEventListener('erp-settings-dots', dots);
   clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.settings', nav, pane));
   show(cur);
+}
+
+// ---------- pantalla de acceso: logo y aspecto de la organización ----------
+function loginLookCard(s) {
+  const card = h('div.card.card-pad.stack');
+  let ver = '';
+  const title = h('input', { value: s.login_title || '', maxLength: 80, placeholder: s.app_name || 'Gestión de Aplicaciones' });
+  const sub = h('textarea', { rows: 2, maxLength: 300, placeholder: 'Accede con tu usuario corporativo.' }, s.login_subtitle || '');
+  const color = h('input', { type: 'color', value: s.login_color || '#4f46e5', style: { width: '56px', height: '38px', padding: '2px' } });
+  const colorTxt = h('input', { value: s.login_color || '', placeholder: '#4f46e5', maxLength: 7, style: { width: '110px' } });
+  color.addEventListener('input', () => { colorTxt.value = color.value; paint(); });
+  colorTxt.addEventListener('input', () => { if (/^#[0-9a-f]{6}$/i.test(colorTxt.value)) color.value = colorTxt.value; paint(); });
+  // vista previa en pequeño del panel de la izquierda
+  const pvMark = h('div.login-mark'); const pvTitle = h('div.login-title'); const pvSub = h('p.login-sub');
+  const preview = h('div.login-side.login-pv', h('div.login-side-in', pvMark, pvTitle, pvSub));
+  function paint() {
+    const t = title.value.trim() || s.app_name || 'Gestión de Aplicaciones';
+    preview.style.setProperty('--brand', /^#[0-9a-f]{6}$/i.test(colorTxt.value) ? colorTxt.value : '#4f46e5');
+    pvTitle.textContent = t; pvSub.textContent = sub.value.trim() || 'Accede con tu usuario corporativo.';
+    pvMark.classList.toggle('has-img', !!ver);
+    clear(pvMark, ver ? h('img', { src: `/api/login-logo?v=${ver}`, alt: '' }) : t.charAt(0).toUpperCase());
+    rmBtn.hidden = !ver;
+  }
+  [title, sub].forEach((el) => el.addEventListener('input', paint));
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg', hidden: true, onchange: async () => {
+    const f = file.files[0]; file.value = '';
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) return toast('La imagen pasa de 2 MB', 'error');
+    const fd = new FormData(); fd.append('file', f);
+    try { await api('/admin/settings/login-logo', { method: 'POST', form: fd }); await refresh(); toast('Logo guardado: ya sale en la pantalla de acceso', 'ok'); } catch (e) { toastErr(e); }
+  } });
+  const rmBtn = h('button.btn.ghost', { hidden: true, onclick: async () => {
+    if (!(await confirmDlg('¿Quitar el logo de la pantalla de acceso?', { ok: 'Quitar', danger: true }))) return;
+    try { await api('/admin/settings/login-logo', { method: 'DELETE' }); await refresh(); toast('Logo quitado', 'ok'); } catch (e) { toastErr(e); }
+  } }, 'Quitar logo');
+  async function refresh() { try { ver = (await api('/login-options')).logo || ''; } catch { ver = ''; } paint(); }
+  const save = async () => {
+    const body = { login_title: title.value.trim(), login_subtitle: sub.value.trim(), login_color: colorTxt.value.trim() };
+    try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast('Pantalla de acceso guardada', 'ok'); } catch (e) { toastErr(e); }
+  };
+  card.append(
+    h('div.login-look', preview,
+      h('div.stack',
+        h('div.field', h('label', 'Logo'), h('div.row', { style: { gap: '8px', flexWrap: 'wrap' } }, h('button.btn', { onclick: () => file.click() }, '🖼️ Subir logo…'), rmBtn, file),
+          h('div.help', 'PNG con fondo transparente o SVG, mejor horizontal. Máx. 2 MB. También sale arriba en el menú cuando la empresa no tiene logo propio.')),
+        h('div.field', h('label', 'Nombre que se muestra'), title, h('div.help', 'Vacío: el nombre de la plataforma (Ajustes → General).')),
+        h('div.field', h('label', 'Texto de bienvenida'), sub),
+        h('div.field', h('label', 'Color'), h('div.row', { style: { gap: '8px' } }, color, colorTxt), h('div.help', 'Color del panel y del botón «Entrar». Vacío: el morado de siempre.')))),
+    h('div.set-foot', h('a.btn.ghost', { href: '/', target: '_blank', rel: 'noopener' }, '↗ Ver la pantalla de acceso'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar cambios')));
+  refresh();
+  return card;
 }
 
 // ---------- auditoría: cuántos meses se guardan en la base de datos (lo anterior se archiva en un .gz) ----------

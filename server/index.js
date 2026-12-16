@@ -62,7 +62,21 @@ app.get('/api/health', wrap(async (req, res) => { await get('SELECT 1 ok'); res.
 // ---------- autenticación ----------
 const security = require('./security');
 // opciones de la pantalla de acceso (sin sesión): si hay centralita, se puede indicar la extensión
-app.get('/api/login-options', wrap(async (req, res) => { res.json({ ami: (await require('./ami').amiConfig()).enabled }); }));
+const loginLogoVer = async () => { const l = await getSetting('login_logo', ''); return l ? require('crypto').createHash('sha1').update(l).digest('hex').slice(0, 10) : ''; };
+// pantalla de acceso: lo que se ve antes de entrar (nombre, texto, color y si hay logo propio)
+app.get('/api/login-options', wrap(async (req, res) => {
+  res.json({ ami: (await require('./ami').amiConfig()).enabled,
+    title: (await getSetting('login_title', '')) || (await getSetting('app_name', '')) || 'Gestión de Aplicaciones',
+    subtitle: await getSetting('login_subtitle', ''), color: await getSetting('login_color', ''),
+    logo: await loginLogoVer() });
+}));
+app.get('/api/login-logo', wrap(async (req, res) => {
+  const m = (await getSetting('login_logo', '')).match(/^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,(.+)$/);
+  if (!m) throw httpError(404, 'Sin logo');
+  res.setHeader('Content-Type', m[1]); res.setHeader('Cache-Control', 'public, max-age=86400');
+  if (m[1] === 'image/svg+xml') res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.send(Buffer.from(m[2], 'base64'));
+}));
 app.post('/api/login', wrap(async (req, res) => {
   const { email = '', password = '' } = req.body || {};
   const ident = String(email).trim();
@@ -191,6 +205,7 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
+    brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché
     // trabajar sin conexión: ver lo ya abierto y guardar cambios que se envían al volver la red
     offline_mode: (await getSetting('offline_mode', '1')) !== '0',
     // servidor réplica: los cambios que se hagan aquí se pierden en la próxima sincronización

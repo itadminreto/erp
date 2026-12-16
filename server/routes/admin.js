@@ -1167,9 +1167,25 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode', 'login_title', 'login_subtitle', 'login_color'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
+// logo de la pantalla de acceso y del menú (PNG, JPG, WebP, GIF o SVG; máx. 2 MB), guardado en los ajustes
+const isSafeSvg = (buf) => { const t = buf.toString('utf8'); return /<svg[\s>]/i.test(t) && !/<script|\son[a-z]+\s*=|javascript:|<foreignObject|<iframe|<embed|<object/i.test(t); };
+router.post('/settings/login-logo', uploadLogo.single('file'), wrap(async (req, res) => {
+  if (!req.file) throw httpError(400, 'Falta la imagen');
+  const mime = req.file.mimetype === 'image/svg+xml' || /\.svg$/i.test(req.file.originalname || '') ? 'image/svg+xml' : req.file.mimetype;
+  if (![...LOGO_TYPES, 'image/svg+xml'].includes(mime)) throw httpError(400, 'Formato no admitido: usa PNG, JPG, WebP, GIF o SVG');
+  if (mime === 'image/svg+xml' && !isSafeSvg(req.file.buffer)) throw httpError(400, 'El SVG no es válido o lleva código (scripts): expórtalo de nuevo o usa PNG');
+  await run('INSERT INTO settings (`key`, value) VALUES (?,?) ON DUPLICATE KEY UPDATE value = VALUES(value)', 'login_logo', `data:${mime};base64,${req.file.buffer.toString('base64')}`);
+  await audit(req, { entity: 'settings', action: 'update', summary: 'Logo de la pantalla de acceso actualizado' });
+  res.json({ ok: true });
+}));
+router.delete('/settings/login-logo', wrap(async (req, res) => {
+  await run("DELETE FROM settings WHERE `key` = 'login_logo'");
+  await audit(req, { entity: 'settings', action: 'update', summary: 'Logo de la pantalla de acceso quitado' });
+  res.json({ ok: true });
+}));
 router.get('/settings', wrap(async (req, res) => {
   const out = Object.fromEntries(SETTINGS.map((k) => [k, '']));
   for (const r of await all('SELECT `key`, value FROM settings')) if (r.key in out) out[r.key] = r.value || '';
@@ -1202,6 +1218,8 @@ router.put('/settings', wrap(async (req, res) => {
       if (bad.length) throw httpError(400, `DDI por extensión: «${bad[0]}» no es válido (una por línea: 201=942123456)`);
     }
     if (k === 'ami_timeout' && v && !(Number(v) >= 5 && Number(v) <= 120)) throw httpError(400, 'Tiempo de llamada a la extensión: entre 5 y 120 segundos');
+    if (k === 'login_color' && v && !/^#[0-9a-fA-F]{6}$/.test(v)) throw httpError(400, 'Color no válido (formato #RRGGBB)');
+    if (['login_title', 'login_subtitle'].includes(k) && v.length > (k === 'login_title' ? 80 : 300)) throw httpError(400, k === 'login_title' ? 'El nombre es demasiado largo (máx. 80)' : 'El texto es demasiado largo (máx. 300)');
     if (k === 'session_hours' && v && !(Number(v) >= 1 && Number(v) <= 2160)) throw httpError(400, 'Duración de sesión: entre 1 y 2160 horas');
     if (k === 'session_idle_minutes' && v && !(Number(v) >= 0 && Number(v) <= 1440)) throw httpError(400, 'Inactividad: entre 0 (sin límite) y 1440 minutos');
     await run('INSERT INTO settings (`key`, value) VALUES (?,?) ON DUPLICATE KEY UPDATE value = VALUES(value)', k, v);
