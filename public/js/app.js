@@ -250,8 +250,9 @@ function buildShell() {
         state.me.extension ? `📞 ${state.me.extension}` : '📞 Sin ext.')) : null),
     userDrop, h('button.btn.ghost.icon.foot-out', { type: 'button', title: 'Cerrar sesión', 'aria-label': 'Cerrar sesión', onclick: logout }, '🚪')));
   const company = state.me.companies.find((c) => c.id === state.companyId);
-  const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' })
-    : state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: '' }) : h('div.logo', 'G');
+  // logo del menú: el de la organización (Ajustes → Pantalla de acceso) y, si no hay, el de la empresa
+  const brandIcon = state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: state.me.app_name })
+    : company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' }) : h('div.logo', 'G');
   // plegar el menú (en pantallas anchas): solo iconos; se recuerda en este ordenador
   const collapsed = (() => { try { return localStorage.getItem('navCollapsed') === '1'; } catch { return false; } })();
   const foldBtn = h('button.btn.ghost.icon.fold-btn', { type: 'button', onclick: () => setCollapsed(!shell.classList.contains('nav-collapsed')) });
@@ -264,7 +265,7 @@ function buildShell() {
   }
   const searchBtn = h('button.nav-search', { type: 'button', onclick: () => { shell.classList.remove('nav-open'); openSearch(); }, title: 'Buscar en todas las aplicaciones (Ctrl+K)', 'aria-keyshortcuts': 'Control+K' },
     h('span.ico', { 'aria-hidden': 'true' }, '🔍'), h('span.lbl', 'Buscar…'), h('kbd.lbl', 'Ctrl K'));
-  const sidebar = h('aside.sidebar', h('div.brand', brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, searchBtn, nav, userMenu);
+  const sidebar = h('aside.sidebar', h('div.brand', { class: state.me.brand_logo ? 'has-logo' : '' }, brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, searchBtn, nav, userMenu);
   const menuBtn = h('button.btn.ghost.icon', { 'aria-label': 'Abrir menú', 'aria-expanded': 'false', 'aria-controls': 'sidebar', onclick: () => {
     const open = shell.classList.toggle('nav-open'); menuBtn.setAttribute('aria-expanded', open);
     if (open) { const a = nav.querySelector('a'); a && a.focus(); }
@@ -432,9 +433,11 @@ function renderHome() {
       const y = window.scrollY; await refreshApps(); await renderHome(); window.scrollTo(0, y); if (typeof msg === 'string') announce(msg);
     },
     voiceButtons: () => (voiceApps().length ? h('div.row', voiceApps().map((a) => h('a.btn.primary.voice-start', { href: '#/voz/' + a.key }, `📞 Recoger ${a.name.toLowerCase()} por voz`))) : null),
-    appCards: () => (state.apps.length ? h('div.grid-cards', state.apps.map((a) => h('a.card.app-card', { href: '#/app/' + a.key },
-      h('div.top', h('div.app-ico', { style: { width: '44px', height: '44px', borderRadius: '12px', display: 'grid', placeItems: 'center', fontSize: '22px', background: a.color + '22' } }, a.icon), h('span.big', a.count)),
-      h('div', h('h2', a.name), h('div.muted.small', a.description || '')), homeStats(a)))) :
+    // accesos: fichas compactas (icono, nombre, total y lo pendiente); la descripción, al pasar el ratón
+    appCards: () => (state.apps.length ? h('div.app-tiles', state.apps.map((a) => h('a.card.app-tile', { href: '#/app/' + a.key, title: a.description || a.name, style: { '--ac': a.color || '#4f46e5' } },
+      h('span.app-tile-ico', { 'aria-hidden': 'true' }, a.icon),
+      h('span.app-tile-main', h('strong', a.name), homeStats(a)),
+      h('span.app-tile-n', { 'aria-label': `${a.count} registros` }, String(a.count))))) :
       h('div.card.empty', h('div.big', '🔒'), h('p', 'No tienes acceso a ninguna aplicación en esta empresa.'), h('p.muted.small', 'Pide a un administrador que te asigne un rol.'))),
   });
 }

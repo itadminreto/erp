@@ -71,8 +71,15 @@ export async function renderHomeDashboard(content, ctx) {
         } catch (e) { toastErr(e); }
       } }, 'Guardar')] });
   } }, '🏠 Usar como inicio de un programa');
+  // cabecera: saludo según la hora, fecha y empresa
+  const now = new Date();
+  const hello = now.getHours() < 6 ? 'Buenas noches' : now.getHours() < 14 ? 'Buenos días' : now.getHours() < 21 ? 'Buenas tardes' : 'Buenas noches';
+  const today = now.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   clear(content,
-    h('div.page-head', h('div.title', h('div', h('h1', `Hola, ${state.me.name.split(' ')[0]}`), h('div.muted', company ? company.name : 'Sin empresa asignada'))),
+    h('div.home-hero',
+      h('div.home-hello', h('div.home-date', today.charAt(0).toUpperCase() + today.slice(1)),
+        h('h1', `${hello}, ${state.me.name.split(' ')[0]}`),
+        h('div.home-co', company ? `🏢 ${company.name}` : 'Sin empresa asignada')),
       h('div.btn-group', addBtn, state.me.is_superadmin ? progBtn : null, resetBtn, editBtn)),
     grid);
   let sorter = null;
@@ -83,7 +90,14 @@ export async function renderHomeDashboard(content, ctx) {
     addBtn.hidden = !editing; resetBtn.hidden = !editing; progBtn.hidden = !editing;
     grid.classList.toggle('editing', editing);
     if (sorter) { sorter.destroy(); sorter = null; }
-    clear(grid, widgets.map(card));
+    // títulos de sección: agrupan los paneles seguidos de un mismo programa (Fichas, Pre-ingresos…) y los accesos
+    const items = []; let prev = null;
+    for (const w of widgets) {
+      const sec = editing ? null : sectionOf(w);
+      if (sec && sec.key !== (prev && prev.key)) items.push(sec.el);
+      prev = sec; items.push(card(w));
+    }
+    clear(grid, items);
     if (!widgets.length) grid.append(h('div.card.empty', h('p', 'No tienes paneles.'), h('button.btn.primary', { onclick: () => { editing = true; addWidget(); } }, '＋ Añadir panel')));
     if (editing) {
       sorter = sortable(grid, { handle: '.dash-handle', draggable: '.dash-w', onEnd: () => {
@@ -91,6 +105,18 @@ export async function renderHomeDashboard(content, ctx) {
         widgets.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)); save();
       } });
     }
+  }
+
+  function sectionOf(w) {
+    if (w.app && ['kpi', 'list'].includes(w.type)) {
+      const a = (state.apps || []).find((x) => x.key === w.app);
+      if (!a) return { key: 'app:' + w.app, el: h('div.dash-sec') };
+      return { key: 'app:' + w.app, el: h('div.dash-sec', h('span.dash-sec-ico', { style: { background: (a.color || '#4f46e5') + '22' }, 'aria-hidden': 'true' }, a.icon || '📁'),
+        h('h2', a.name), h('span.dash-sec-line'), h('a.dash-sec-go', { href: '#/app/' + a.key }, `Abrir ${a.name.toLowerCase()} →`)) };
+    }
+    if (w.type === 'apps') return { key: 'apps', el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '🗂'), h('h2', 'Tus aplicaciones'), h('span.dash-sec-line')) };
+    if (w.type === 'voice' && ctx.voiceButtons()) return { key: 'voice', el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '📞'), h('h2', 'Recogida por voz'), h('span.dash-sec-line')) };
+    return null;
   }
 
   function card(w) {
@@ -119,7 +145,7 @@ export async function renderHomeDashboard(content, ctx) {
       }
       case 'system': {
         if (!state.me.is_superadmin) return clear(body, editing ? h('div.card.card-pad.muted', 'Solo para el super admin') : null);
-        const sp = h('div.sys-panel'); clear(body, sp); return renderSystemPanel(sp);
+        const sp = h('div.sys-panel'); clear(body, sp); return renderSystemPanel(sp, { compact: true });
       }
       case 'voice': { const b = ctx.voiceButtons(); return clear(body, b || (editing ? h('div.card.card-pad.muted', '📞 Recogida por voz (ninguna app la tiene activada)') : null)); }
       case 'apps': return clear(body, ctx.appCards());

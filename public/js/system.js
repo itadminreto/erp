@@ -33,18 +33,55 @@ function device(ua = '') {
   return o ? `${b} · ${o}` : b;
 }
 
-export async function renderSystemPanel(container) {
+/**
+ * Panel del sistema. Con `compact` (en el inicio) se ve un resumen en una tarjeta (salud y cifras clave) y el panel
+ * completo se despliega con «Ver panel completo» (se recuerda en este navegador).
+ */
+export async function renderSystemPanel(container, { compact = false } = {}) {
   let data = null, timer = null, showAll = false;
   const p = prefs();
+  let expanded = !compact || !!p.expanded;
   const grid = h('div.sys-grid');
+  const summary = h('div.sys-sum');
   const stamp = h('span.muted.small', { 'aria-live': 'off' });
   const refreshCb = h('input', { type: 'checkbox', checked: p.refresh, onchange: () => { const q = prefs(); q.refresh = refreshCb.checked; savePrefs(q); schedule(); } });
+  const toggle = h('button.btn.sm', { type: 'button', onclick: () => { expanded = !expanded; const q = prefs(); q.expanded = expanded; savePrefs(q); layout(); draw(); } });
+  const tools = h('div.sys-tools', stamp, h('label.check.small', refreshCb, 'Actualizar cada 30 s'),
+    h('button.btn.sm', { onclick: () => load(true) }, '↻ Actualizar'),
+    h('button.btn.sm', { onclick: customize }, '⚙ Personalizar'));
   clear(container,
-    h('div.sys-head', h('h2', '🛠 Estado del sistema'), h('div.spacer'), stamp,
-      h('label.check.small', refreshCb, 'Actualizar cada 30 s'),
-      h('button.btn.sm', { onclick: () => load(true) }, '↻ Actualizar'),
-      h('button.btn.sm', { onclick: customize }, '⚙ Personalizar')),
-    grid);
+    h('div.sys-head', h('h2', '🛠 Estado del sistema'), h('div.spacer'), tools, compact ? toggle : null),
+    compact ? summary : null, grid);
+  function layout() {
+    grid.hidden = !expanded; tools.hidden = compact && !expanded;
+    toggle.textContent = expanded ? '▴ Ver resumen' : '▾ Ver panel completo';
+    toggle.setAttribute('aria-expanded', String(expanded));
+    if (compact) summary.hidden = expanded;
+  }
+  layout();
+  /** Resumen: cómo está todo en una frase, lo que conviene mirar y seis cifras. */
+  function drawSummary(d) {
+    const list = d.health || [];
+    const bad = list.filter((x) => x.level === 'bad'), warn = list.filter((x) => x.level === 'warn');
+    const st = bad.length ? 'bad' : warn.length ? 'warn' : 'ok';
+    const m = d.server.memory, k = d.disk.data || {};
+    const online = new Set(d.sessions.filter((x) => x.online).map((x) => x.user_id)).size;
+    const lastB = d.backups.last ? (Date.now() - new Date(d.backups.last.created_at).getTime()) / 1000 : null;
+    const tile = (ico, val, lbl, cls = '') => h('div.sys-tile', { class: cls }, h('span.sys-tile-ico', { 'aria-hidden': 'true' }, ico), h('strong', val), h('span', lbl));
+    clear(summary, h('div.card.sys-sum-card',
+      h('div.sys-sum-state', { class: st },
+        h('div.sys-sum-badge', st === 'ok' ? '✅' : st === 'warn' ? '⚠️' : '⛔'),
+        h('div', h('strong', st === 'ok' ? 'Todo en orden' : st === 'warn' ? `Funciona, con ${warn.length} aviso${warn.length === 1 ? '' : 's'}` : `${bad.length} punto${bad.length === 1 ? '' : 's'} necesita${bad.length === 1 ? '' : 'n'} atención`),
+          h('ul.sys-sum-list', [...bad, ...warn].slice(0, 3).map((x) => h('li', x.title))),
+          !bad.length && !warn.length ? h('div.muted.small', `${list.filter((x) => x.level === 'ok').length} comprobaciones correctas`) : null)),
+      h('div.sys-tiles',
+        tile('🟢', String(online), `usuario${online === 1 ? '' : 's'} en línea`, online ? 'ok' : ''),
+        tile('🧠', `${pct(m.used, m.total)} %`, 'memoria', pct(m.used, m.total) >= 90 ? 'danger' : pct(m.used, m.total) >= 75 ? 'warn' : ''),
+        tile('💽', k.total ? `${pct(k.used, k.total)} %` : '—', 'disco', k.total && pct(k.used, k.total) >= 90 ? 'danger' : k.total && pct(k.used, k.total) >= 75 ? 'warn' : ''),
+        tile('🗄️', bytes(d.database.size), 'base de datos'),
+        tile('💾', lastB === null ? 'Ninguna' : lastB < 3600 ? `${Math.max(1, Math.round(lastB / 60))} min` : lastB < 172800 ? `${Math.round(lastB / 3600)} h` : `${Math.round(lastB / 86400)} días`, lastB === null ? 'copia de seguridad' : 'desde la última copia', lastB === null || lastB > 2 * 86400 ? 'warn' : ''),
+        tile('🧯', String(d.errors_24h || 0), 'errores (24 h)', d.errors_24h ? 'danger' : ''))));
+  }
 
   function schedule() {
     clearInterval(timer);
@@ -211,6 +248,8 @@ export async function renderSystemPanel(container) {
 
   function draw() {
     if (!data) return;
+    if (compact) drawSummary(data);
+    if (!expanded) return;
     const q = prefs();
     const order = [...(q.order.includes('health') ? [] : ['health']), ...q.order.filter((k) => W[k]), ...Object.keys(WIDGETS).filter((k) => !q.order.includes(k) && k !== 'health')];
     const open = [...grid.querySelectorAll('details[open] > summary')].map((x) => x.textContent);
