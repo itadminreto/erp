@@ -214,7 +214,7 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
     roles: u.is_superadmin ? ['Super administrador'] : (await all(`SELECT DISTINCT r.name FROM user_assignments a JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
-    app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
+    app_name: (await getSetting('app_name', '')) || 'Gestión de Aplicaciones',
     login_notice: await loginNotice(u),
     ext_notice: await getSetting('ext_notice_text', ''), // texto del aviso al poner la extensión (vacío: el de siempre)
     brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché

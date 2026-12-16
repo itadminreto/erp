@@ -215,8 +215,19 @@ function buildShell() {
       h('div.muted.small', state.me.email),
       roleLabel ? h('div.muted.small', roleLabel) : null,
       state.me.ami ? h('div.small', state.me.extension ? `📞 Extensión ${state.me.extension}` : '📞 Sin extensión') : null));
-  const moreBtn = h('button.btn.ghost.icon.foot-more', { title: 'Mi cuenta', 'aria-label': 'Mi cuenta: perfil, tema, cerrar sesión…' }, '⋯');
-  const userDrop = dropdown(moreBtn, [
+  // cerrar sesión (avisa si quedan cambios hechos sin conexión sin enviar)
+  const logout = async () => {
+    const pend = await outboxList();
+    if (pend.length && !(await confirmDlg(`Tienes ${pend.length} cambio${pend.length === 1 ? '' : 's'} hecho${pend.length === 1 ? '' : 's'} sin conexión que aún no se ha${pend.length === 1 ? '' : 'n'} enviado. Si cierras sesión se perderá${pend.length === 1 ? '' : 'n'}.`, { ok: 'Cerrar sesión y perderlos', danger: true, title: 'Cambios sin enviar' }))) return openOutbox();
+    stopLive();
+    await clearOutbox();
+    clearDataCache();
+    try { localStorage.removeItem('erpOffline'); localStorage.removeItem('erpUser'); } catch { /* nada */ }
+    await api('/logout', { method: 'POST' }).catch(() => {});
+    location.reload();
+  };
+  // menú de la cuenta: en el pie del menú lateral y, en el móvil, arriba a la derecha
+  const accountItems = () => [
     { node: card }, '-',
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
@@ -227,24 +238,17 @@ function buildShell() {
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
     '-',
-    { label: '⎋ Cerrar sesión', onclick: async () => {
-      const pend = await outboxList();
-      if (pend.length && !(await confirmDlg(`Tienes ${pend.length} cambio${pend.length === 1 ? '' : 's'} hecho${pend.length === 1 ? '' : 's'} sin conexión que aún no se ha${pend.length === 1 ? '' : 'n'} enviado. Si cierras sesión se perderá${pend.length === 1 ? '' : 'n'}.`, { ok: 'Cerrar sesión y perderlos', danger: true, title: 'Cambios sin enviar' }))) return openOutbox();
-      stopLive();
-      await clearOutbox();
-      clearDataCache();
-      try { localStorage.removeItem('erpOffline'); localStorage.removeItem('erpUser'); } catch { /* nada */ }
-      await api('/logout', { method: 'POST' }).catch(() => {});
-      location.reload();
-    } },
-  ]);
+    { label: '🚪 Cerrar sesión', onclick: logout },
+  ];
+  const moreBtn = h('button.btn.ghost.icon.foot-more', { title: 'Mi cuenta', 'aria-label': 'Mi cuenta: perfil, tema, cerrar sesión…' }, '⋯');
+  const userDrop = dropdown(moreBtn, accountItems());
   userDrop.classList.add('up');
   const userMenu = h('div.foot',
     h('div.who', h('div.avatar', initials), h('div', { style: { flex: 1, minWidth: 0 } },
       h('div.foot-name', state.me.name),
       state.me.ami ? h('div.foot-sub', h('button.ext-chip', { class: state.me.extension ? '' : 'off', title: 'Extensión con la que llamas desde el ERP', onclick: changeExtension },
         state.me.extension ? `📞 ${state.me.extension}` : '📞 Sin ext.')) : null),
-    userDrop));
+    userDrop, h('button.btn.ghost.icon.foot-out', { type: 'button', title: 'Cerrar sesión', 'aria-label': 'Cerrar sesión', onclick: logout }, '🚪')));
   const company = state.me.companies.find((c) => c.id === state.companyId);
   const brandIcon = company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' })
     : state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: '' }) : h('div.logo', 'G');
@@ -267,7 +271,8 @@ function buildShell() {
   } }, '☰');
   sidebar.id = 'sidebar';
   sidebar.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shell.classList.contains('nav-open')) { shell.classList.remove('nav-open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.focus(); } });
-  const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name), h('div.spacer'), h('button.btn.ghost.icon', { 'aria-label': 'Buscar en todas las aplicaciones', onclick: () => openSearch() }, '🔍'));
+  const topUser = dropdown(h('button.btn.ghost.top-user', { type: 'button', title: state.me.name, 'aria-label': `Mi cuenta (${state.me.name}): perfil, cerrar sesión…` }, h('span.avatar.sm', initials)), accountItems());
+  const topbar = h('header.topbar', menuBtn, h('strong', state.me.app_name), h('div.spacer'), h('button.btn.ghost.icon', { 'aria-label': 'Buscar en todas las aplicaciones', onclick: () => openSearch() }, '🔍'), topUser);
   const skip = h('a.skip-link', { href: '#main', onclick: (e) => { e.preventDefault(); content.focus(); } }, 'Saltar al contenido');
   // servidor réplica: aviso fijo de que lo que se cambie aquí se pierde en la próxima sincronización
   const rp = state.me.replica;

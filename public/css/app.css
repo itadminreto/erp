@@ -36,7 +36,7 @@ h1 { font-size: 1.35rem; } h2 { font-size: 1.1rem; } h3 { font-size: .95rem; }
 .sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; z-index: 40; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 18px 18px 12px; font-weight: 700; font-size: 1.02rem; }
 .brand .logo { width: 32px; height: 32px; border-radius: 9px; background: var(--primary); color: var(--primary-text); display: grid; place-items: center; font-weight: 800; }
-.company-select { margin: 4px 14px 10px; }
+.company-select { margin: 4px 14px 10px; max-width: calc(100% - 28px); }
 .nav { padding: 4px 10px 16px; display: flex; flex-direction: column; gap: 2px; }
 .nav .section { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 14px 10px 6px; }
 .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; color: var(--text); }
@@ -1523,3 +1523,23 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .modal.notice { max-width: 720px; }
 .notice-text { max-height: 60vh; overflow: auto; line-height: 1.6; }
 .notice-text p { margin: 0 0 10px; } .notice-text p:last-child { margin-bottom: 0; }
+
+/* usuario siempre a la vista: en el menú lateral solo se desplaza la lista; el pie (nombre y salir) queda fijo */
+.sidebar { overflow: visible; }
+.sidebar .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sidebar .foot { flex: none; background: var(--surface); }
+.foot-out { flex: none; width: 34px; height: 34px; font-size: 1.1rem; color: var(--muted); }
+.foot-out:hover { color: var(--danger); background: var(--danger-bg); }
+.top-user { padding: 2px; border-radius: 50%; }
+.avatar.sm { width: 32px; height: 32px; font-size: .8rem; }
+.topbar .dropdown-menu { max-height: calc(100vh - 70px); overflow-y: auto; }
+@media (min-width: 901px) {
+  .nav-collapsed .sidebar { overflow: visible; }
+  .nav-collapsed .sidebar .nav { overflow-x: hidden; }
+}
+.topbar .spacer { flex: 1; }
+.topbar > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar .foot { position: relative; }
+.sidebar .foot .dropdown { position: static; }
+.sidebar .foot .dropdown.up .dropdown-menu { left: 10px; right: 10px; bottom: calc(100% - 4px); min-width: 0; }
+@media (min-width: 901px) { .nav-collapsed .sidebar .foot .dropdown.up .dropdown-menu { left: 8px; right: auto; min-width: 260px; } }
