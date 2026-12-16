@@ -250,9 +250,11 @@ function buildShell() {
         state.me.extension ? `📞 ${state.me.extension}` : '📞 Sin ext.')) : null),
     userDrop, h('button.btn.ghost.icon.foot-out', { type: 'button', title: 'Cerrar sesión', 'aria-label': 'Cerrar sesión', onclick: logout }, '🚪')));
   const company = state.me.companies.find((c) => c.id === state.companyId);
-  // logo del menú: el de la organización (Ajustes → Pantalla de acceso) y, si no hay, el de la empresa
-  const brandIcon = state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: state.me.app_name })
-    : company && company.has_logo ? h('img.logo-img', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: '' }) : h('div.logo', 'G');
+  // logo del menú: el de la empresa seleccionada (Empresas → logo); si no tiene, el de la organización
+  // (Ajustes → Pantalla de acceso); si tampoco, la «G»
+  const coLogo = !!(company && company.has_logo);
+  const brandIcon = coLogo ? h('img.logo-img.wide', { src: `/api/companies/${company.id}/logo?v=${Date.now()}`, alt: company.name })
+    : state.me.brand_logo ? h('img.logo-img.wide', { src: `/api/login-logo?v=${state.me.brand_logo}`, alt: state.me.app_name }) : h('div.logo', 'G');
   // plegar el menú (en pantallas anchas): solo iconos; se recuerda en este ordenador
   const collapsed = (() => { try { return localStorage.getItem('navCollapsed') === '1'; } catch { return false; } })();
   const foldBtn = h('button.btn.ghost.icon.fold-btn', { type: 'button', onclick: () => setCollapsed(!shell.classList.contains('nav-collapsed')) });
@@ -265,7 +267,7 @@ function buildShell() {
   }
   const searchBtn = h('button.nav-search', { type: 'button', onclick: () => { shell.classList.remove('nav-open'); openSearch(); }, title: 'Buscar en todas las aplicaciones (Ctrl+K)', 'aria-keyshortcuts': 'Control+K' },
     h('span.ico', { 'aria-hidden': 'true' }, '🔍'), h('span.lbl', 'Buscar…'), h('kbd.lbl', 'Ctrl K'));
-  const sidebar = h('aside.sidebar', h('div.brand', { class: state.me.brand_logo ? 'has-logo' : '' }, brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, searchBtn, nav, userMenu);
+  const sidebar = h('aside.sidebar', h('div.brand', { class: coLogo || state.me.brand_logo ? 'has-logo' : '' }, brandIcon, h('span.brand-name', state.me.app_name), foldBtn), companySel, searchBtn, nav, userMenu);
   const menuBtn = h('button.btn.ghost.icon', { 'aria-label': 'Abrir menú', 'aria-expanded': 'false', 'aria-controls': 'sidebar', onclick: () => {
     const open = shell.classList.toggle('nav-open'); menuBtn.setAttribute('aria-expanded', open);
     if (open) { const a = nav.querySelector('a'); a && a.focus(); }
