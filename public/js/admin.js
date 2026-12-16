@@ -1,5 +1,5 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy, noticeText } from './core.js';
 import { editReport } from './reports.js';
 import { templatesBox } from './tpl.js';
 import { migrationCard, uploadChunked } from './migration.js';
@@ -893,13 +893,13 @@ export async function renderSettings(root, initial = '') {
       h('div.set-opts', opt(f.totp_required_admins, '🔐 Exigirla a los super administradores', 'Para el resto de usuarios es opcional: la activa cada uno en «Mi cuenta».')),
       foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios'))),
     (() => { const c = radiusCard(s); const t = c.querySelector('h2'); if (t) t.textContent = 'Autenticación RADIUS'; return c; })()];
-  const loginLook = () => loginLookCard(s);
+  const loginLook = () => [loginLookCard(s), loginNoticeCard(s)];
   const haOf = (i) => haCards(() => window.dispatchEvent(new Event('erp-backups')))[i];
 
   const on = (v) => v ? 'on' : 'off';
   const SECTIONS = [
     { group: 'Plataforma', id: 'general', icon: '🏢', title: 'General', sub: 'Nombre, dirección pública y trabajo sin conexión', build: platform, dot: on(s.offline_mode !== '0') },
-    { group: 'Plataforma', id: 'acceso-aspecto', icon: '🖼️', title: 'Pantalla de acceso', sub: 'Logo, nombre, texto y color de la organización en la pantalla de entrada', build: loginLook },
+    { group: 'Plataforma', id: 'acceso-aspecto', icon: '🖼️', title: 'Pantalla de acceso', sub: 'Logo, nombre y color de la organización, y aviso o texto legal al entrar', build: loginLook },
     { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo por defecto', sub: 'Para las empresas sin correo propio (cada empresa configura el suyo en Empresas)', build: mail, dot: on(!!s.smtp_host) },
     { group: 'Seguridad', id: 'acceso', icon: '🔐', title: 'Inicio de sesión', sub: 'Verificación en dos pasos y autenticación con RADIUS (NPS, FreeRADIUS…)', build: login, dot: on(s.radius_enabled === '1' || s.totp_required_admins === '1') },
     { group: 'Seguridad', id: 'api', icon: '🔑', title: 'Claves de API', sub: 'Acceso de otros programas sin iniciar sesión', build: apiKeysCard },
@@ -995,6 +995,42 @@ function loginLookCard(s) {
     h('div.set-foot', h('a.btn.ghost', { href: '/', target: '_blank', rel: 'noopener' }, '↗ Ver la pantalla de acceso'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar cambios')));
   refresh();
   return card;
+}
+
+// ---------- aviso al iniciar sesión (texto legal, normas de uso…) y texto del aviso de la extensión ----------
+function loginNoticeCard(s) {
+  const on = h('input', { type: 'checkbox', checked: s.login_notice_on === '1' });
+  const title = h('input', { value: s.login_notice_title || '', maxLength: 120, placeholder: 'Aviso legal' });
+  const text = h('textarea', { rows: 9, maxLength: 20000, placeholder: 'Escribe aquí el aviso: protección de datos, confidencialidad, normas de uso…' }, s.login_notice_text || '');
+  const mode = h('select', h('option', { value: 'once', selected: s.login_notice_mode !== 'every' }, 'Una vez a cada persona (otra si cambia el texto)'),
+    h('option', { value: 'every', selected: s.login_notice_mode === 'every' }, 'En cada inicio de sesión'));
+  const accept = h('input', { type: 'checkbox', checked: s.login_notice_accept === '1' });
+  const ext = h('textarea', { rows: 4, maxLength: 20000, placeholder: 'La extensión solo funciona si estás conectado a una red de la empresa (en la oficina o con la VPN de la empresa).' }, s.ext_notice_text || '');
+  const fields = h('div.stack', { style: { gap: '12px' } },
+    h('div.field', h('label', 'Título'), title),
+    h('div.field', h('label', 'Texto'), text, h('div.help', 'Una línea en blanco separa párrafos. **Así** sale en negrita y las direcciones https://… salen como enlace.')),
+    h('div.two-col', h('div.field', h('label', 'Cuándo se muestra'), mode),
+      h('div.field', h('label', 'Aceptación'), h('label.check', accept, 'Pedir que lo acepten («He leído y acepto»)'),
+        h('div.help', 'Si no lo aceptan, se cierra la sesión. Quién lo acepta y cuándo queda en Auditoría → Accesos.'))));
+  const sync = () => { fields.style.opacity = on.checked ? '' : '.55'; };
+  on.addEventListener('change', sync); sync();
+  const preview = () => { if (!text.value.trim()) return toast('Escribe primero el texto', 'error');
+    const m = modal({ title: title.value.trim() || 'Aviso', size: 'notice', content: noticeText(text.value),
+      footer: accept.checked ? [h('button.btn', { onclick: () => m.close() }, 'No acepto (salir)'), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'He leído y acepto')]
+        : [h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Entendido')] }); };
+  const save = async () => {
+    if (on.checked && !text.value.trim()) return toast('Escribe el texto del aviso o desactívalo', 'error');
+    const body = { login_notice_on: on.checked ? '1' : '0', login_notice_title: title.value.trim(), login_notice_text: text.value.trim(),
+      login_notice_mode: mode.value, login_notice_accept: accept.checked ? '1' : '0', ext_notice_text: ext.value.trim() };
+    try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast('Avisos guardados: se verán en el próximo inicio de sesión', 'ok'); } catch (e) { toastErr(e); }
+  };
+  return h('div.card.card-pad.stack',
+    h('h3.set-sub', '📜 Aviso al iniciar sesión'),
+    h('div.set-opts', h('label.set-opt', on, h('span', h('strong', 'Mostrar un aviso al entrar'), h('span.muted.small', 'Para el texto legal, la confidencialidad de los datos o las normas de uso. Sale nada más iniciar sesión, antes de usar la aplicación.')))),
+    fields,
+    h('h3.set-sub', { style: { marginTop: '8px' } }, '📞 Aviso al usar la extensión de la centralita'),
+    h('div.field', ext, h('div.help', 'Sale al marcar «Usar mi extensión de la centralita» (lo de la VPN). Vacío: el texto de siempre.')),
+    h('div.set-foot', h('button.btn', { onclick: preview }, '👁 Vista previa del aviso'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar cambios')));
 }
 
 // ---------- auditoría: cuántos meses se guardan en la base de datos (lo anterior se archiva en un .gz) ----------

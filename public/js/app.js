@@ -1,5 +1,5 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
-import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError, clearDataCache } from './core.js';
+import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError, clearDataCache, noticeText } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
@@ -46,8 +46,38 @@ async function boot() {
   startChatPolling();
   if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); }
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
+  const fromLogin = justLoggedIn; justLoggedIn = false;
+  if (!(await loginNotice(fromLogin))) return;
   if (state.me.must_change_password) changePassword(true);
   else if (state.me.must_setup_totp) totpSettings({ forced: true });
+}
+
+let justLoggedIn = false;
+/**
+ * Aviso al iniciar sesión (Ajustes → Pantalla de acceso). «once»: hasta que la persona lo acepta (o cambia el texto);
+ * «every»: en cada inicio de sesión. Si hay que aceptarlo y no lo acepta, se cierra la sesión. Devuelve false si sale.
+ */
+function loginNotice(fromLogin) {
+  const n = state.me.login_notice;
+  if (!n) return Promise.resolve(true);
+  if (n.mode === 'once' ? n.acked : !(fromLogin || (n.accept && !n.acked))) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const answer = async (accepted) => {
+      if (done) return; done = true;
+      try { await api('/me/notice', { method: 'POST', body: { ver: n.ver, accepted } }); } catch { /* se sigue igual */ }
+      if (accepted) { n.acked = true; m.close(); resolve(true); return; }
+      m.close();
+      await api('/logout', { method: 'POST' }).catch(() => {});
+      toast('Para usar la aplicación tienes que aceptar el aviso', 'error');
+      resolve(false); setTimeout(() => location.reload(), 1200);
+    };
+    const m = modal({ title: n.title, size: 'notice', content: noticeText(n.text),
+      footer: n.accept
+        ? [h('button.btn', { onclick: () => answer(false) }, 'No acepto (salir)'), h('div.spacer'), h('button.btn.primary', { onclick: () => answer(true) }, 'He leído y acepto')]
+        : [h('div.spacer'), h('button.btn.primary', { onclick: () => answer(true) }, 'Entendido')],
+      onClose: () => { if (!done) answer(!n.accept); } });
+  });
 }
 
 function renderNoNetwork() {
@@ -102,7 +132,7 @@ function renderLogin() {
       const useExt = !extBox.hidden && extOn.checked && ext.value.trim();
       if (!extBox.hidden && extOn.checked && !/^[A-Za-z0-9_-]{1,20}$/.test(ext.value.trim())) { err.textContent = 'Escribe tu extensión (números, sin espacios) o desmarca la casilla'; err.hidden = false; btn.disabled = false; ext.focus(); return; }
       try { localStorage.setItem('loginExtOn', extOn.checked ? '1' : '0'); if (useExt) localStorage.setItem('loginExt', ext.value.trim()); } catch { /* nada */ }
-      const enter = async () => { document.body.classList.remove('center-page', 'login-page'); location.hash = '#/'; await boot(); if (useExt) extNotice(); };
+      const enter = async () => { document.body.classList.remove('center-page', 'login-page'); location.hash = '#/'; justLoggedIn = true; await boot(); if (useExt) extNotice(); };
       try {
         const r = await api('/login', { method: 'POST', body: { email: email.value, password: pass.value, extension: useExt || '' } });
         if (r.need_totp) return totpLoginStep(e.target, r.ticket, enter, () => renderLogin());
@@ -138,6 +168,7 @@ function changeExtension() {
 
 /** Al poner la extensión: solo funciona dentro de la red de la empresa (o con su VPN). */
 function extNotice() {
+  if (state.me && state.me.ext_notice) return noticeOnce('aviso-extension', noticeText(state.me.ext_notice), { title: '📞 Extensión de la centralita' });
   return noticeOnce('aviso-extension', h('div.stack', { style: { gap: '8px' } },
     h('p', 'La extensión solo funciona si estás conectado a una red de la empresa (en la oficina o con la VPN de la empresa).'),
     h('p.muted.small', 'Desde casa o desde el móvil sin VPN, la centralita no puede hacer sonar tu teléfono: los números se abrirán en este dispositivo.')),

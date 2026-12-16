@@ -378,6 +378,7 @@ export const ACTION_LABELS = {
   view: ['Consulta (datos sensibles)', 'warn'], reveal: ['Contraseña vista', 'warn'], share: ['Contraseña enviada', 'warn'], share_open: ['Enlace abierto', 'warn'], export: ['Exportación', ''], import: ['Importación', ''],
   ocr: ['Lectura de documento (cámara)', 'warn'], backup: ['Copia de seguridad', 'ok'], email: ['Correo enviado', 'warn'], login: ['Acceso', ''], logout_forced: ['Desconexión forzada', 'warn'], login_failed: ['Acceso fallido', 'danger'], password: ['Cambio contraseña', 'warn'],
   transfer: ['Traspaso', ''], convert: ['Paso a otra aplicación', ''], call: ['Llamada', ''], test: ['Prueba', ''], blocked: ['Bloqueo', 'danger'], unblock: ['Desbloqueo', 'ok'],
+  notice_ok: ['Aviso aceptado', 'ok'], notice_no: ['Aviso no aceptado', 'warn'],
 };
 
 /**
@@ -580,4 +581,18 @@ export function searchHint() {
   if (keys.has('vehiculos')) parts.push('matrícula');
   if (keys.has('clientes') || keys.has('recados')) parts.push('cliente');
   return parts.join(', ') + '…';
+}
+
+/**
+ * Texto con párrafos (línea en blanco), saltos de línea, **negrita** y enlaces (https://…), sin HTML:
+ * para los avisos que escribe el administrador (texto legal, normas, VPN…).
+ */
+export function noticeText(text) {
+  const inline = (line) => line.split(/(\*\*[^*]+\*\*|https?:\/\/[^\s<>"]+)/g).filter(Boolean).map((t) => {
+    if (/^\*\*[^*]+\*\*$/.test(t)) return h('strong', t.slice(2, -2));
+    if (/^https?:\/\//.test(t)) return h('a', { href: t, target: '_blank', rel: 'noopener noreferrer' }, t);
+    return document.createTextNode(t);
+  });
+  return h('div.notice-text', String(text || '').trim().split(/\n\s*\n/).map((par) => h('p',
+    par.split('\n').flatMap((line, i) => (i ? [h('br'), ...inline(line)] : inline(line))))));
 }

@@ -232,6 +232,26 @@ test('pantalla de acceso: logo, nombre, texto y color de la organización', asyn
   await admin.call('PUT', '/admin/settings', { login_title: '', login_subtitle: '', login_color: '' });
 });
 
+test('aviso al iniciar sesión: texto legal, aceptación por versión y auditoría', async () => {
+  const anaC = client(); await anaC.login('ana@test.com', 'anapass123');
+  assert.equal((await anaC.call('GET', '/me')).body.login_notice, null);
+  assert.equal((await admin.call('PUT', '/admin/settings', { login_notice_mode: 'siempre' })).status, 400);
+  assert.equal((await admin.call('PUT', '/admin/settings', { login_notice_on: '1', login_notice_title: 'Aviso legal', login_notice_text: 'Texto **legal**', login_notice_mode: 'once', login_notice_accept: '1', ext_notice_text: 'Usa la VPN' })).status, 200);
+  let me = (await anaC.call('GET', '/me')).body;
+  assert.deepEqual([me.login_notice.title, me.login_notice.mode, me.login_notice.accept, me.login_notice.acked, me.ext_notice], ['Aviso legal', 'once', true, false, 'Usa la VPN']);
+  assert.equal((await anaC.call('POST', '/me/notice', { ver: 'otra', accepted: true })).status, 409);
+  assert.equal((await anaC.call('POST', '/me/notice', { ver: me.login_notice.ver, accepted: true })).status, 200);
+  me = (await anaC.call('GET', '/me')).body;
+  assert.equal(me.login_notice.acked, true);
+  const au = await admin.call('GET', '/admin/audit?cat=accesos');
+  assert.ok((au.body.rows || au.body.items || au.body).some((r) => r.action === 'notice_ok' && /Aviso legal/.test(r.summary)), 'la aceptación queda en la auditoría');
+  // al cambiar el texto, hay que volver a aceptarlo
+  await admin.call('PUT', '/admin/settings', { login_notice_text: 'Texto legal nuevo' });
+  assert.equal((await anaC.call('GET', '/me')).body.login_notice.acked, false);
+  await admin.call('PUT', '/admin/settings', { login_notice_on: '0', login_notice_title: '', login_notice_text: '', login_notice_accept: '0', ext_notice_text: '' });
+  assert.equal((await anaC.call('GET', '/me')).body.login_notice, null);
+});
+
 test('filtro por rango de fechas (calendario)', async () => {
   await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { itv_proxima: '2027-03-05' } });
   const inR = await admin.call('GET', '/apps/vehiculos/records?date_field=itv_proxima&from=2027-03-01&to=2027-03-31');

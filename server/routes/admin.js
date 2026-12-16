@@ -1167,7 +1167,8 @@ router.put('/apps/:id/fields-order', wrap(async (req, res) => {
 const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'app_name', 'backup_auto', 'backup_keep',
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
-  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode', 'login_title', 'login_subtitle', 'login_color'];
+  'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode', 'login_title', 'login_subtitle', 'login_color',
+  'login_notice_on', 'login_notice_title', 'login_notice_text', 'login_notice_mode', 'login_notice_accept', 'ext_notice_text'];
 const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
 const radius = require('../radius');
 // logo de la pantalla de acceso y del menú (PNG, JPG, WebP, GIF o SVG; máx. 2 MB), guardado en los ajustes
@@ -1218,6 +1219,9 @@ router.put('/settings', wrap(async (req, res) => {
       if (bad.length) throw httpError(400, `DDI por extensión: «${bad[0]}» no es válido (una por línea: 201=942123456)`);
     }
     if (k === 'ami_timeout' && v && !(Number(v) >= 5 && Number(v) <= 120)) throw httpError(400, 'Tiempo de llamada a la extensión: entre 5 y 120 segundos');
+    if (k === 'login_notice_mode' && v && !['once', 'every'].includes(v)) throw httpError(400, 'Cuándo mostrar el aviso: «once» o «every»');
+    if (['login_notice_text', 'ext_notice_text'].includes(k) && v.length > 20000) throw httpError(400, 'El texto del aviso es demasiado largo (máx. 20.000 caracteres)');
+    if (k === 'login_notice_title' && v.length > 120) throw httpError(400, 'El título del aviso es demasiado largo (máx. 120)');
     if (k === 'login_color' && v && !/^#[0-9a-fA-F]{6}$/.test(v)) throw httpError(400, 'Color no válido (formato #RRGGBB)');
     if (['login_title', 'login_subtitle'].includes(k) && v.length > (k === 'login_title' ? 80 : 300)) throw httpError(400, k === 'login_title' ? 'El nombre es demasiado largo (máx. 80)' : 'El texto es demasiado largo (máx. 300)');
     if (k === 'session_hours' && v && !(Number(v) >= 1 && Number(v) <= 2160)) throw httpError(400, 'Duración de sesión: entre 1 y 2160 horas');
@@ -1606,7 +1610,7 @@ router.delete('/storage/:id', wrap(async (req, res) => {
 // Categorías de la auditoría (filtro rápido y recuento): qué tipo de acción es cada una
 const AUDIT_CATS = {
   datos: ['create', 'update', 'delete', 'restore', 'purge', 'import', 'transfer', 'convert'],
-  accesos: ['login'],
+  accesos: ['login', 'notice_ok', 'notice_no'],
   sensibles: ['view', 'reveal', 'share', 'share_open', 'ocr'],
   envios: ['email', 'export', 'backup', 'call', 'test'],
   seguridad: ['login_failed', 'logout_forced', 'password', 'blocked', 'unblock'],

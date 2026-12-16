@@ -1520,3 +1520,6 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .login-pv::before { width: 300px; height: 300px; right: -110px; top: -100px; }
 .login-pv::after { width: 220px; height: 220px; left: -90px; bottom: -90px; }
 @media (max-width: 860px) { .login-look { grid-template-columns: 1fr; } .login-pv { display: flex; min-height: 220px; } }
+.modal.notice { max-width: 720px; }
+.notice-text { max-height: 60vh; overflow: auto; line-height: 1.6; }
+.notice-text p { margin: 0 0 10px; } .notice-text p:last-child { margin-bottom: 0; }

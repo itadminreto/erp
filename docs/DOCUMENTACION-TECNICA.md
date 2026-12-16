@@ -47,7 +47,8 @@ Funciones principales:
   escaneados, a los que se les puede quitar el fondo blanco).
 - **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
   envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
-- **Pantalla de acceso** con el logo, el nombre, el texto y el color de la organización (*Ajustes → Pantalla de acceso*).
+- **Pantalla de acceso** con el logo, el nombre, el texto y el color de la organización, y aviso legal al iniciar sesión
+  con aceptación registrada (*Ajustes → Pantalla de acceso*).
 - **Importación y exportación** CSV/Excel (al importar se emparejan los valores que no están en la lista y se suben fotos y
   documentos, asociados por el nombre del archivo o por el DNI/Nº), carga del maestro de vehículos del programa Delphi y
   API con clave.
@@ -404,7 +405,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **135 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **136 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -413,7 +414,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 el 16/12/2026, con la pantalla de acceso).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 y 136 el 16/12/2026, con la pantalla de acceso y el aviso al iniciar sesión).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -439,7 +440,8 @@ Revisión hecha el 13/12/2026:
 5. Activar el doble factor al menos para los super admin.
 6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). MariaDB (3306) y el lector (8765) solo escuchan en local.
 7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
-8. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*.
+8. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
+   iniciar sesión y el texto del aviso de la extensión (VPN).
 
 ## 13. Registro de cambios
 
@@ -447,6 +449,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Aviso al iniciar sesión configurable (*Ajustes → Pantalla de acceso*): título y texto (párrafos, **negrita**, enlaces), una vez por persona o en cada inicio, y opción de pedir que lo acepten (si no, se cierra la sesión; queda en la auditoría como «Aviso aceptado / no aceptado»). Texto del aviso de la extensión (VPN) editable. Columna `users.notice_ack`; ruta `POST /api/me/notice` |
 | 16/12/2026 | cbcfefd | Pantalla de acceso nueva (panel de la organización + formulario; en el móvil, tarjeta con el logo). *Ajustes → Pantalla de acceso*: logo (PNG, JPG, WebP, GIF o SVG sin código), nombre, texto de bienvenida y color; el logo también sale en el menú si la empresa no tiene el suyo. `settings.value` pasa a MEDIUMTEXT; rutas `GET /api/login-logo` y `POST/DELETE /api/admin/settings/login-logo` |
 | 16/12/2026 | a9a3db3 | Importar: se ignoran las columnas propias de la exportación («Estado del registro», Creado, Modificado, Empresa) y las repetidas; los valores que no están en la lista se emparejan con una opción antes de importar; se pueden importar fotos y documentos (por el nombre del archivo en la columna o por el DNI/Nº). La exportación llama «Estado del registro» a su última columna
 | 15/12/2026 | 7f1c004 | Ajustes: al cambiar de apartado y volver (Inicio de sesión, Centralita, Correo…) se ve lo guardado, y los puntos de «activado» del menú se actualizan al guardar |

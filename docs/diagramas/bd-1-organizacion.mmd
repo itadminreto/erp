@@ -29,6 +29,7 @@ erDiagram
     string password_hash "bcrypt"
     bool is_superadmin
     bool totp_enabled
+    string notice_ack "aviso aceptado"
   }
   user_assignments {
     int user_id FK

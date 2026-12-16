@@ -63,6 +63,16 @@ app.get('/api/health', wrap(async (req, res) => { await get('SELECT 1 ok'); res.
 const security = require('./security');
 // opciones de la pantalla de acceso (sin sesión): si hay centralita, se puede indicar la extensión
 const loginLogoVer = async () => { const l = await getSetting('login_logo', ''); return l ? require('crypto').createHash('sha1').update(l).digest('hex').slice(0, 10) : ''; };
+// aviso al iniciar sesión (texto legal, normas de uso…): Ajustes → Pantalla de acceso. La versión cambia con el texto.
+async function loginNotice(u) {
+  if ((await getSetting('login_notice_on', '0')) !== '1') return null;
+  const title = (await getSetting('login_notice_title', '')) || 'Aviso';
+  const text = await getSetting('login_notice_text', '');
+  if (!text.trim()) return null;
+  const ver = require('crypto').createHash('sha1').update(`${title}\n${text}`).digest('hex').slice(0, 12);
+  return { title, text, ver, mode: (await getSetting('login_notice_mode', 'once')) === 'every' ? 'every' : 'once',
+    accept: (await getSetting('login_notice_accept', '0')) === '1', acked: !!u && u.notice_ack === ver };
+}
 // pantalla de acceso: lo que se ve antes de entrar (nombre, texto, color y si hay logo propio)
 app.get('/api/login-options', wrap(async (req, res) => {
   res.json({ ami: (await require('./ami').amiConfig()).enabled,
@@ -205,6 +215,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: await getSetting('app_name', 'Gestión de Aplicaciones'),
+    login_notice: await loginNotice(u),
+    ext_notice: await getSetting('ext_notice_text', ''), // texto del aviso al poner la extensión (vacío: el de siempre)
     brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché
     // trabajar sin conexión: ver lo ya abierto y guardar cambios que se envían al volver la red
     offline_mode: (await getSetting('offline_mode', '1')) !== '0',
@@ -251,6 +263,17 @@ async function checkExtension(ext) {
   if ((await ami.extensionExists(cfg, ext)) === false) throw httpError(400, `La extensión ${ext} no existe en la centralita`);
 }
 /** Cambiar o quitar la extensión de esta sesión. */
+// aceptar (o no) el aviso al iniciar sesión: queda en la auditoría; si no lo acepta, el navegador cierra la sesión
+app.post('/api/me/notice', requireAuth, wrap(async (req, res) => {
+  const n = await loginNotice(req.user);
+  if (!n) return res.json({ ok: true });
+  const accepted = !!(req.body || {}).accepted;
+  if (String((req.body || {}).ver || '') !== n.ver) throw httpError(409, 'El aviso ha cambiado: recarga la página');
+  if (accepted && !n.acked) await run('UPDATE users SET notice_ack = ? WHERE id = ?', n.ver, req.user.id);
+  if (n.accept || !accepted) await audit(req, { entity: 'auth', entityId: req.user.id, action: accepted ? 'notice_ok' : 'notice_no',
+    summary: `${accepted ? 'Aceptó' : 'No aceptó'} el aviso «${n.title}» (versión ${n.ver})` });
+  res.json({ ok: true });
+}));
 app.put('/api/me/extension', requireAuth, wrap(async (req, res) => {
   const ext = String((req.body || {}).extension || '').trim();
   if (ext && !require('./ami').EXT_RE.test(ext)) throw httpError(400, 'Extensión no válida (números o letras, sin espacios)');

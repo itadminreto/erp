@@ -1031,6 +1031,7 @@ const MIGRATIONS = [
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS extra LONGTEXT NULL',
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS smtp TEXT NULL', // correo de envío propio de la empresa (JSON; la contraseña cifrada)
   'ALTER TABLE settings MODIFY value MEDIUMTEXT', // cabe el logo de la pantalla de acceso (data URI)
+  'ALTER TABLE users ADD COLUMN IF NOT EXISTS notice_ack VARCHAR(20) NULL', // versión del aviso al iniciar sesión que ha aceptado
 ];
 
 /**
