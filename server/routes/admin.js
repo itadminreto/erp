@@ -567,7 +567,7 @@ router.put('/apps/:id', wrap(async (req, res) => {
     d.closed_values = JSON.stringify(list);
   }
   if ('voice_fields' in d) {
-    const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
+    const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
     let list = (Array.isArray(d.voice_fields) ? d.voice_fields : []).map(String).filter((k, i, a) => a.indexOf(k) === i);
     if (list.includes('*')) list = ['*']; // todos los campos que se pueden contestar hablando
     for (const k of list.filter((x) => x !== '*')) if (!appF[k] || !VOICE_TYPES.includes(appF[k].type)) throw httpError(400, `El campo «${k}» no se puede preguntar por voz`);

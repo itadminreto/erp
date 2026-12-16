@@ -171,7 +171,7 @@ function policyFields(fields, cfgMap = {}, { rules = [], layout = null } = {}) {
     matricula: cfgMap.matricula || pick(/matricula/, ['plate', 'text']),
     aseguradora: pick(/asegurador|compan/, ['select', 'text', 'lookup'], seguro),
     poliza: pick(/poliza/, ['text']),
-    prima: pick(/importe|prima|coste|precio/, ['decimal', 'number'], seguro),
+    prima: pick(/importe|prima|coste|precio/, ['decimal', 'number', 'miles', 'importe'], seguro),
     efecto: pick(/alta|efecto|inicio|desde/, ['date'], seguro),
     vencimiento: pick(/venc|vto|caduc|renov|hasta|\bfin\b/, ['date'], seguro),
   };
@@ -191,7 +191,7 @@ function policyFields(fields, cfgMap = {}, { rules = [], layout = null } = {}) {
     const free = (f) => !used().includes(f.key);
     out.vencimiento ||= pick(/venc|vto|caduc|renov|hasta|\bfin\b/, ['date'], free, sec);
     out.efecto ||= pick(/alta|efecto|inicio|desde|contrat/, ['date'], free, sec);
-    out.prima ||= pick(/importe|prima|coste|precio|€/, ['decimal', 'number'], free, sec);
+    out.prima ||= pick(/importe|prima|coste|precio|€/, ['decimal', 'number', 'miles', 'importe'], free, sec);
     out.aseguradora ||= pick(/asegurador|compan|entidad/, ['select', 'text', 'lookup'], free, sec);
   }
   if (out.efecto && out.efecto === out.vencimiento) out.efecto = null;

@@ -29,6 +29,7 @@ export function fmtField(f, v, ctx = {}) {
     case 'image': case 'file': return Array.isArray(v) ? `${v.length} archivo(s)` : '';
     case 'signature': return v && v.at ? `Firmado el ${fmtDateTime(v.at)}` : '';
     case 'qr': return v && v.pin ? String(v.pin) : '';
+    case 'miles': case 'importe': return Number.isFinite(Number(v)) ? Number(v).toLocaleString('es-ES', { minimumFractionDigits: f.type === 'importe' ? 2 : 0, maximumFractionDigits: f.type === 'importe' ? 2 : 0, useGrouping: 'always' }) + (f.type === 'importe' ? ' €' : '') : String(v);
     case 'number': case 'decimal': case 'currency': return Number.isFinite(Number(v)) ? Number(v).toLocaleString('es-ES') : String(v);
     default: return typeof v === 'object' ? '' : String(v);
   }

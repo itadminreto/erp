@@ -13,7 +13,7 @@ const DONATION_FIELDS = [
   ['dni', { key: 'donante_dni', label: 'DNI / NIF del donante', type: 'docid', width: 'md' }],
   ['fecha', { key: 'fecha_donacion', label: 'Fecha de la donación', type: 'date', width: 'sm' }],
   ['bienes', { key: 'bienes_donados', label: 'Relación de bienes donados', type: 'textarea', width: 'full', height: 3 }],
-  ['valoracion', { key: 'valoracion', label: 'Valoración de la donación (€)', type: 'decimal', width: 'sm' }],
+  ['valoracion', { key: 'valoracion', label: 'Valoración de la donación (€)', type: 'importe', width: 'sm' }],
 ];
 
 const T = (id, x, y, w, h, text, more = {}) => ({ id, type: 'text', x, y, w, h, text, size: 11, ...more });
@@ -88,7 +88,7 @@ async function setupDonationApp(appId) {
     dni: (fields.find((f) => f.type === 'docid') || {}).key,
     fecha: has('fecha_donacion') ? 'fecha_donacion' : null,
     bienes: has('bienes_donados') ? 'bienes_donados' : null,
-    valoracion: has('valoracion') ? 'valoracion' : find(/valoraci/, ['decimal', 'number']),
+    valoracion: has('valoracion') ? 'valoracion' : find(/valoraci/, ['decimal', 'number', 'miles', 'importe']),
   };
   const added = [];
   for (const [role, d] of DONATION_FIELDS) {

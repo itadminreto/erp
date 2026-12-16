@@ -1344,7 +1344,7 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   assert.equal(put.body.widgets[0].evil, undefined); assert.equal(put.body.widgets[1].days, 365);
   assert.equal((await av1.call('GET', '/apps/_home')).body.widgets[0].title, 'Coste flota');
   const src = (await av1.call('GET', '/apps/_home/sources')).body;
-  assert.ok(src.find((a) => a.key === 'vehiculos').fields.some((f) => f.key === 'valor_compra' && f.type === 'decimal'));
+  assert.ok(src.find((a) => a.key === 'vehiculos').fields.some((f) => f.key === 'valor_compra' && f.type === 'importe'));
   assert.ok(src.some((a) => a.key === 'vehiculos_documentos' && /›/.test(a.name)), 'subapartados también');
   // totales: el admin ve todo; av2 solo su centro
   const kAll = (await admin.call('POST', '/apps/_home/kpi', { app: 'vehiculos', metric: 'sum', field: 'valor_compra', group_by: '_center' })).body;
@@ -3620,4 +3620,22 @@ test('bastidor comprobado y sin repetir; centros sin nombre repetido en la empre
   assert.equal(fine.status, 201);
   assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${fine.body.id}`, { data: { matricula: '5510 BTD', km: 50 } }, { company: other })).status, 200);
   assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${fine.body.id}`, { data: { matricula: '5501 BTD' } }, { company: other })).status, 409, 'cambiarla a una de otra empresa, no');
+});
+
+test('separador de miles: km e importes se escriben «12.500» / «1.234,56» y se guardan como número', async () => {
+  const V = require('../server/validators');
+  for (const [t, n] of [['12.500', 12500], ['1.234,56', 1234.56], ['1,234.56', 1234.56], ['12 500 km', 12500], ['1.234,56 €', 1234.56], ['1,5', 1.5], ['1.234.567', 1234567], ['-3.000', -3000]]) assert.equal(V.parseNum(t), n, t);
+  assert.ok(Number.isNaN(V.parseNum('doce')));
+  assert.equal(V.fmtNum(1234.5, 'importe'), '1.234,50 €'); assert.equal(V.fmtNum(2500), '2.500');
+  const vf = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos').fields;
+  assert.equal(vf.find((f) => f.key === 'km').type, 'miles'); assert.equal(vf.find((f) => f.key === 'valor_compra').type, 'importe');
+  const sede = (await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'MIL', name: 'Sede miles', kind: 'ambos' })).body.id;
+  const r = await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '7701 MIL', km: '125.300', valor_compra: '18.450,5' } }, { company: ids.company });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.data.km, 125300); assert.equal(r.body.data.valor_compra, 18450.5);
+  assert.match((await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '7702 MIL', km: 'mucho' } }, { company: ids.company })).body.error, /Kilómetros: número no válido/);
+  const l = await admin.call('GET', `/apps/vehiculos/records?f_km__min=${encodeURIComponent('125.000')}&f_matricula=MIL`, undefined, { company: ids.company });
+  assert.deepEqual(l.body.rows.map((x) => x.data.matricula), ['7701 MIL']);
+  const c = (await admin.call('GET', '/apps/vehiculos/export?format=csv', undefined, { company: ids.company })).body.toString('utf8');
+  assert.match(c, /125\.300/); assert.match(c, /18\.450,50 €/);
 });

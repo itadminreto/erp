@@ -755,7 +755,7 @@ router.get('/_due/done', wrap(async (req, res) => {
 
 // ---------- inicio configurable: paneles de cada usuario (totales, recuentos, vencimientos…) ----------
 const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'list', 'due', 'note'];
-const NUMERIC = ['number', 'decimal'];
+const NUMERIC = ['number', 'decimal', 'miles', 'importe'];
 const GROUPABLE = ['select', 'lookup', 'user', 'center', 'group', 'checkbox', 'text'];
 /** Limpia la configuración de un panel (solo claves y valores conocidos). */
 function cleanWidget(w) {
@@ -1075,8 +1075,9 @@ function fieldCond(f, op, v, alias) {
     if (!Number.isInteger(n) || n < 0 || n > 150) throw httpError(400, 'Edad de filtro no válida');
     return { sql: `(COALESCE(${x}, '') <> '' AND TIMESTAMPDIFF(YEAR, LEFT(${x}, 10), CURDATE()) ${op === 'agemin' ? '>=' : '<='} ?)`, params: [n] };
   }
+  const numOf = (t) => (['miles', 'importe'].includes(f.type) ? require('../validators').parseNum(t) : Number(t.replace(',', '.'))); // «12.500» = doce mil quinientos
   if (op === 'min' || op === 'max') {
-    const n = Number(v.replace(',', '.'));
+    const n = numOf(v);
     if (!Number.isFinite(n)) throw httpError(400, 'Número de filtro no válido');
     return { sql: `(COALESCE(${x}, '') <> '' AND CAST(${x} AS DECIMAL(20,6)) ${op === 'min' ? '>=' : '<='} ?)`, params: [n] };
   }
@@ -1087,7 +1088,7 @@ function fieldCond(f, op, v, alias) {
     return { sql: op === 'not' || op === 'hasnot' ? `NOT ${sql}` : sql, params: vals };
   }
   if (f.type === 'checkbox') return { sql: `${x} = ?`, params: [v === '1' || v === 'true' ? 'true' : 'false'] };
-  if (['number', 'decimal'].includes(f.type) && op === 'eq') return { sql: `CAST(${x} AS DECIMAL(20,6)) = ?`, params: [Number(v.replace(',', '.'))] };
+  if (['number', 'decimal', 'miles', 'importe'].includes(f.type) && op === 'eq') return { sql: `CAST(${x} AS DECIMAL(20,6)) = ?`, params: [numOf(v)] };
   if (op === 'in') {
     const vals = v.split('|').filter(Boolean).slice(0, 100);
     if (!vals.length) return null;
@@ -1253,7 +1254,7 @@ async function listQuery(req, q, needPerm = null) {
     else if (q.sort === 'center') order = `c.code ${dir}, c.name ${dir}`;
     else if (q.sort === 'company') order = `company_name ${dir}`;
     else if (f) {
-      order = ['number', 'decimal'].includes(f.type) ? `CAST(${jv(f.key)} AS DECIMAL(20,6)) ${dir}`
+      order = ['number', 'decimal', 'miles', 'importe'].includes(f.type) ? `CAST(${jv(f.key)} AS DECIMAL(20,6)) ${dir}`
         : f.type === 'ip' ? `LENGTH(INET6_ATON(SUBSTRING_INDEX(${jv(f.key)}, '/', 1))) ${dir}, INET6_ATON(SUBSTRING_INDEX(${jv(f.key)}, '/', 1)) ${dir}`
         : `${jv(f.key)} ${dir}`;
     }
@@ -1990,7 +1991,7 @@ router.post('/:appKey/records/:id/restore', wrap(async (req, res) => { const r =
 router.delete('/:appKey/records/:id/purge', wrap(async (req, res) => { const r = await getRecord(req, req.params.id); await tx(() => purge(req, r)); res.json({ ok: true }); }));
 
 /** Campos que se pueden cambiar en bloque: los comunes (no únicos ni identificadores de cada registro). */
-const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
+const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
 const bulkable = (req, f) => f && BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== req.appDef.title_field && !(f.options && f.options.readonly);
 router.post('/:appKey/bulk', wrap(async (req, res) => {
   const { action } = req.body || {};
@@ -2227,7 +2228,7 @@ router.post('/:appKey/records/:id/action/:bid/preview', wrap(async (req, res) =>
  * destino (el ingreso, con su fecha, casa…); y deja el origen enlazado y con los valores indicados (Estado = Ingresado).
  * Usa los permisos del usuario en cada app.
  */
-const COPY_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'email', 'phone', 'url', 'select', 'multiselect', 'checkbox', 'docid', 'center', 'color', 'iban', 'lookup', 'user'];
+const COPY_TYPES = ['text', 'textarea', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'email', 'phone', 'url', 'select', 'multiselect', 'checkbox', 'docid', 'center', 'color', 'iban', 'lookup', 'user'];
 /**
  * Al aceptar un traspaso: en los subapartados con «uno abierto a la vez» (p. ej. Estancias) se cierra el abierto y se
  * abre otro en el centro de destino. Qué se pone lo dicen las opciones de cada campo:
@@ -2476,7 +2477,7 @@ async function exportRows(req) {
   if (ids) rows = rows.filter((r) => ids.includes(r.id));
   return rows;
 }
-async function sendSheet(res, name, header, matrix, format) {
+async function sendSheet(res, name, header, matrix, format, numFmts = []) {
   const fname = `${name}_${new Date().toISOString().slice(0, 10)}`;
   if (format === 'csv') {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -2487,7 +2488,7 @@ async function sendSheet(res, name, header, matrix, format) {
   const ws = wb.addWorksheet(name.slice(0, 31));
   ws.addRow(header).font = { bold: true };
   matrix.forEach((r) => ws.addRow(r));
-  ws.columns.forEach((c, i) => { c.width = Math.min(Math.max(String(header[i] || '').length + 4, 12), 50); });
+  ws.columns.forEach((c, i) => { c.width = Math.min(Math.max(String(header[i] || '').length + 4, 12), 50); if (numFmts[i]) c.numFmt = numFmts[i]; });
   ws.views = [{ state: 'frozen', ySplit: 1 }];
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: header.length } };
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -2514,19 +2515,23 @@ router.get('/:appKey/export', wrap(async (req, res) => {
     const d = JSON.parse(r.data);
     const rowCanPw = withPw && can(gOf(r), 'view_passwords', req.user, r);
     return [r.number, ...(multi ? [r.company_name || ''] : []), ...(req.parentApp ? [parentTitle(req, r) || (r.parent_number ? `Nº ${r.parent_number}` : '')] : []), r.center_code || r.center_name || '',
-      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '') : toText(f, d[f.key], users, groups, centersById, links))),
+      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '')
+        : ['miles', 'importe'].includes(f.type) && req.query.format !== 'csv' && d[f.key] !== '' && d[f.key] != null && Number.isFinite(Number(d[f.key])) ? Number(d[f.key]) // en Excel, número con formato
+          : toText(f, d[f.key], users, groups, centersById, links))),
       r.created_at, r.updated_at, r.deleted_at ? 'BORRADO' : 'Activo'];
   });
   await audit(req, { entity: 'app', entityId: req.appDef.id, action: 'export', appId: req.appDef.id, companyId: req.companyId,
     summary: `Exportación ${req.query.format === 'csv' ? 'CSV' : 'Excel'} de ${rows.length} registros${withPw ? ' (con contraseñas)' : ''}` });
-  await sendSheet(res, req.appDef.key, header, matrix, req.query.format);
+  const lead = header.length - fields.length - 3;
+  const fmts = fields.map((f) => (f.type === 'miles' ? '#,##0' : f.type === 'importe' ? '#,##0.00 "€"' : null));
+  await sendSheet(res, req.appDef.key, header, matrix, req.query.format, [...Array(lead).fill(null), ...fmts]);
 }));
 
 router.get('/:appKey/template', wrap(async (req, res) => {
   const header = ['Centro', ...req.fields.map((f) => f.label)];
   const example = ['CC01', ...req.fields.map((f) => ({
     select: (f.options.choices || [''])[0], multiselect: (f.options.choices || []).slice(0, 2).join(', '),
-    date: '31/12/2026', checkbox: 'Sí', number: '1', decimal: '1,5', email: 'nombre@dominio.com',
+    date: '31/12/2026', checkbox: 'Sí', number: '1', decimal: '1,5', miles: '12.500', importe: '1.234,56', email: 'nombre@dominio.com',
   }[f.type] ?? ''))];
   await sendSheet(res, `plantilla_${req.appDef.key}`, header, [example], req.query.format);
 }));

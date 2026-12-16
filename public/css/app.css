@@ -1633,3 +1633,7 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .lookup-logo { display: flex; align-items: center; gap: 8px; }
 .lookup-logo > select { flex: 1; min-width: 0; }
 .v-cell .cat-logo { margin-right: 6px; }
+/* Campos «número con separador de miles» e «importe» */
+.num-input { text-align: right; font-variant-numeric: tabular-nums; }
+.num-unit { color: var(--muted); font-weight: 600; align-self: center; }
+.num-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }

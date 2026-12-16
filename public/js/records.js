@@ -20,6 +20,25 @@ export function ageOf(d) {
  * Lo que el navegador sabía del registro al abrirlo: para que el servidor detecte si otro lo ha cambiado entretanto.
  * Además, los campos que el usuario no ha tocado se quitan de lo que se envía (así no se pisan los cambios de otro).
  */
+/**
+ * Casilla de número con separador de miles («miles» e «importe»): se ve «12.500» / «1.234,56» y se puede escribir
+ * a la española o a la inglesa; su .value devuelve el número limpio («12500», «1234.56»), así el resto del formulario
+ * (guardar, comparar, rellenar desde el lector de documentos) trabaja con números sin enterarse del formato.
+ */
+const VALUE = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function numInput(f, v, disabled = false) {
+  const imp = f.type === 'importe';
+  const show = (x) => { const n = V.parseNum(x); return x === '' || x == null ? '' : Number.isFinite(n) ? V.fmtNum(n, f.type).replace(/ €$/, '') : String(x); };
+  const el = h('input.num-input', { type: 'text', inputmode: imp ? 'decimal' : 'numeric', autocomplete: 'off', disabled, placeholder: imp ? '0,00' : '0' });
+  Object.defineProperty(el, 'value', {
+    configurable: true,
+    get() { const t = VALUE.get.call(this).trim(); if (!t) return ''; const n = V.parseNum(t); return Number.isFinite(n) ? String(imp ? Math.round(n * 100) / 100 : Math.round(n)) : t; },
+    set(x) { VALUE.set.call(this, show(x)); },
+  });
+  el.value = v ?? '';
+  el.addEventListener('blur', () => { const t = VALUE.get.call(el); if (Number.isFinite(V.parseNum(t))) VALUE.set.call(el, show(t)); });
+  return el;
+}
 const sameShown = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   || ((a ?? '') !== null && typeof (a ?? '') !== 'object' && typeof (b ?? '') !== 'object' && String(a ?? '') === String(b ?? ''));
 function baseOf(rec, body) {
@@ -405,6 +424,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (f && f.type === 'image') { const n = Array.isArray(r.data[c]) ? r.data[c].length : (r.data[c] && r.data[c].count) || 0; return n ? `${n} imagen${n > 1 ? 'es' : ''}` : ''; }
     if (f && f.type === 'phone') return r.data[c] ? V.phoneInfo(r.data[c]).display : '';
     if (f && f.type === 'iban') return r.data[c] ? V.ibanInfo(r.data[c]).display : '';
+    if (f && ['miles', 'importe'].includes(f.type)) return r.data[c] === '' || r.data[c] == null ? '' : V.fmtNum(r.data[c], f.type);
     if (f && f.type === 'select') return r.data[c] || '';
     if (f && f.type === 'url') return r.data[c] || '';
     if (f && f.type === 'textarea') return r.data[c] || '';
@@ -454,9 +474,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   /** HTML del informe: un bloque por grupo (opcionalmente en hoja nueva), tabla o fichas, columnas en blanco y firma. */
   // ----- informes numéricos -----
   const numFmt = (f, v, dec) => {
-    const d = dec ?? (f && f.type === 'decimal' ? 2 : 0);
+    const d = dec ?? (f && ['decimal', 'importe'].includes(f.type) ? 2 : 0);
     const n = Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: 'always' }); // 1.516,43
-    return f && /€/.test(f.label) ? `${n} €` : n;
+    return f && (/€/.test(f.label) || f.type === 'importe') ? `${n} €` : n;
   };
   const metricLabel = (m) => (m.fn === 'count' ? FNS.count : `${FNS[m.fn]} de ${(fieldsByKey[m.field] || {}).label || m.field}`);
   /** Valor de un cálculo sobre unos registros (los vacíos no cuentan en media, mínimo y máximo). */
@@ -581,7 +601,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const cols = cfg.columns.filter((k) => META_COLS[k] || fieldsByKey[k]);
       const lbl = (k) => (META_COLS[k] ? META_COLS[k].label : fieldsByKey[k].label);
       lines.push(cols.map((k) => q(lbl(k))).join(';'));
-      for (const r of rows) lines.push(cols.map((k) => { const f = fieldsByKey[k]; return q(f && ['number', 'decimal'].includes(f.type) && r.data[k] !== '' && r.data[k] != null ? n(Number(r.data[k])) : cellText(r, k)); }).join(';'));
+      for (const r of rows) lines.push(cols.map((k) => { const f = fieldsByKey[k]; return q(f && ['number', 'decimal', 'miles', 'importe'].includes(f.type) && r.data[k] !== '' && r.data[k] != null ? n(Number(r.data[k])) : cellText(r, k)); }).join(';'));
       if ((cfg.totals || []).length) lines.push(cols.map((k, i) => q((cfg.totals || []).includes(k) ? n(calc(rows, { fn: 'sum', field: k })) : i === 0 ? 'Total' : '')).join(';'));
     }
     return '\ufeff' + lines.join('\r\n');
@@ -1182,6 +1202,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         h('a', { href: 'tel:' + v, onclick: (e) => e.stopPropagation() }, p.display), p.kind === 'fijo' ? h('span.muted.small', p.province) : null); }
       case 'color': return h('span.chip', h('span', { style: { width: '12px', height: '12px', borderRadius: '3px', background: v, display: 'inline-block' } }), v);
       case 'decimal': return Number(v).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+      case 'miles': case 'importe': return h('span.num-cell', V.fmtNum(v, f.type));
       case 'iban': { const b = V.ibanInfo(v); return h('span.v-cell', b.bank ? h('span.v-badge.bank.sm', { style: { '--bk': b.bank.color }, title: b.bank.name }, b.bank.abbr)
         : b.country ? h('img.flag', { src: `/vendor/flags/${b.country.toLowerCase()}.svg`, alt: b.country, width: 18, height: 13 }) : null, h('span.mono', b.display)); }
       case 'ip': return h('span.mono', v);
@@ -1433,17 +1454,17 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   function drawTimeline() {
     const F = meta.fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
     const isNext = (f) => /proxim/.test(f.key);
-    const kmF = F.find((f) => !isNext(f) && f.type === 'number' && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
+    const kmF = F.find((f) => !isNext(f) && ['number', 'miles'].includes(f.type) && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
     const typeF = F.find((f) => f.type === 'select' && f.key !== meta.app.status_field && !isNext(f));
     const statusF = meta.app.status_field && fieldsByKey[meta.app.status_field];
-    const costF = F.find((f) => f.type === 'decimal' && !isNext(f));
+    const costF = F.find((f) => ['decimal', 'importe'].includes(f.type) && !isNext(f));
     const titleF = fieldsByKey[meta.app.title_field];
     const used = new Set([tlDate.key, kmF && kmF.key, typeF && typeF.key, statusF && statusF.key, costF && costF.key, titleF && titleF.key].filter(Boolean));
-    const money = (v) => `${Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${costF && /€/.test(costF.label) ? ' €' : ''}`;
+    const money = (v) => `${Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${costF && (/€/.test(costF.label) || costF.type === 'importe') ? ' €' : ''}`;
     const has = (r, f) => { const v = r.data[f.key]; return !(v === '' || v === null || v === undefined || v === false || (Array.isArray(v) && !v.length)); };
     const chips = (r, f) => h('span.tl-chips', (r.data[f.key] || []).map((x) => h('span.chip', x)));
     const kv = (r, f, label = f.label) => h('span.tl-kv', h('span.muted', `${label}: `), f.type === 'multiselect' ? chips(r, f)
-      : f.type === 'number' ? Number(r.data[f.key]).toLocaleString('es-ES') : cellValue(r, f.key, { reveal: false }));
+      : ['number', 'miles'].includes(f.type) ? Number(r.data[f.key]).toLocaleString('es-ES', { useGrouping: 'always' }) : cellValue(r, f.key, { reveal: false }));
     const total = costF ? st.rows.reduce((a, r) => a + (Number(r.data[costF.key]) || 0), 0) : 0;
     const one = (r) => {
       const d = String(r.data[tlDate.key] || '').slice(0, 10);
@@ -1468,7 +1489,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           rest.filter((f) => f.type === 'textarea').map((f) => h('p.tl-notes', String(r.data[f.key]))),
           next.length ? h('div.tl-next', h('span.tl-next-t', '➡ Próxima'),
             next.filter((f) => f.type !== 'multiselect').sort((a, b) => (['date', 'datetime'].includes(b.type) ? 1 : 0) - (['date', 'datetime'].includes(a.type) ? 1 : 0))
-              .map((f) => kv(r, f, f.type === 'date' || f.type === 'datetime' ? 'Fecha' : f.type === 'number' ? 'Km' : f.label)),
+              .map((f) => kv(r, f, f.type === 'date' || f.type === 'datetime' ? 'Fecha' : ['number', 'miles'].includes(f.type) ? 'Km' : f.label)),
             next.filter((f) => f.type === 'multiselect').map((f) => kv(r, f, 'Toca'))) : null));
       return pressable(el, { label: `${d ? fmtDate(d) : ''}: ${title}${costF && has(r, costF) ? ', ' + money(r.data[costF.key]) : ''}` });
     };
@@ -1512,7 +1533,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
 
   // ----- cambiar un dato en varios registros a la vez -----
-  const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
+  const BULK_TYPES = ['text', 'textarea', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'select', 'multiselect', 'checkbox', 'user', 'group', 'center', 'lookup', 'color', 'url', 'email'];
   const bulkFields = () => meta.fields.filter((f) => BULK_TYPES.includes(f.type) && !f.unique_value && f.key !== meta.app.title_field && !(f.options && f.options.readonly));
   function bulkSet() {
     const ids = [...st.selected];
@@ -1548,6 +1569,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'date': el = h('input', { type: 'date' }); break;
         case 'datetime': el = h('input', { type: 'datetime-local' }); break;
         case 'number': case 'decimal': el = h('input', { type: 'number', step: f.type === 'decimal' ? 'any' : '1' }); break;
+        case 'miles': case 'importe': el = numInput(f, ''); break;
         default: el = h('input', { type: 'text' });
       }
       el.id = 'bk-val';
@@ -2200,13 +2222,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la factura'), h('th.nosort', supplier ? 'Ahora en la ficha' : 'Ahora en el gasto'))),
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
-          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.replace(/^[A-Z]{2}:/, '').toUpperCase() === r.value.toUpperCase());
+          const same = cur !== '' && (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.replace(/^[A-Z]{2}:/, '').toUpperCase() === r.value.toUpperCase());
           const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
           const ed = ['text', 'textarea', 'phone', 'email'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
-            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
-          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? money(cur) : cur.replace(/^[A-Z]{2}:/, '');
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && cur !== '' ? money(cur) : cur.replace(/^[A-Z]{2}:/, '');
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
@@ -2237,7 +2259,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             for (const { cb, ed, r } of editors) {
               if (!cb.checked) continue;
               let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
-              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              if (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
               const inp = inputs[r.f.key]; if (!v || !inp) continue;
               try { inp.value = v; } catch { continue; }
               const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
@@ -2393,12 +2415,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
           const norm = (x) => String(x).replace(/^[A-Z]{2}:/, '').toUpperCase().replace(/[\s-]/g, '');
-          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : norm(cur) === norm(r.value));
+          const same = cur !== '' && (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? Number(cur) === Number(r.value) : norm(cur) === norm(r.value));
           const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
           const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
-            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
-          const hint = ['decimal', 'number'].includes(r.f.type) && r.shown !== r.value ? h('div.muted.small', r.shown) : null;
+          const hint = ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && r.shown !== r.value ? h('div.muted.small', r.shown) : null;
           editors.push({ cb, ed, r });
           const curShown = r.f.type === 'date' ? fmtD(cur) : cur.replace(/^[A-Z]{2}:/, '');
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed, hint),
@@ -2424,7 +2446,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             for (const { cb, ed, r } of editors) {
               if (!cb.checked) continue;
               let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
-              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|kg|kw|cm³/gi, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              if (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|kg|kw|cm³/gi, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
               const inp = inputs[r.f.key]; if (!v || !inp) continue;
               try { inp.value = v; } catch { continue; }
               const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
@@ -2478,14 +2500,14 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la póliza'), h('th.nosort', 'Ahora en la ficha'))),
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
-          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
+          const same = cur !== '' && (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
           // la póliza nueva sustituye a la anterior: también se marca lo que cambia (salvo si es de otro vehículo)
           const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
           const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
-            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
-          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? money(cur) + ' €' : cur;
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && cur !== '' ? money(cur) + ' €' : cur;
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
@@ -2513,7 +2535,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             for (const { cb, ed, r } of editors) {
               if (!cb.checked) continue;
               let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
-              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
+              if (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
               const inp = inputs[r.f.key]; if (!v || !inp) continue;
               try { inp.value = v; } catch { continue; }
               const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
@@ -2562,13 +2584,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído del informe'), h('th.nosort', 'Ahora en la ficha'))),
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
-          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
+          const same = cur !== '' && (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
           const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
           const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
-            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'numeric', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'numeric', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
-          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number'].includes(r.f.type) && cur !== '' ? num(cur) : cur;
+          const curShown = r.f.type === 'date' ? fmtD(cur) : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && cur !== '' ? num(cur) : cur;
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
@@ -2598,7 +2620,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             for (const { cb, ed, r } of editors) {
               if (!cb.checked) continue;
               let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
-              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s.]|km/gi, '');
+              if (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s.]|km/gi, '');
               const inp = inputs[r.f.key]; if (!v || !inp) continue;
               try { inp.value = v; } catch { continue; }
               const el = [...document.querySelectorAll(`[id="f-${r.f.key}"]`)].pop() || (inp.dispatchEvent ? inp : null);
@@ -2655,10 +2677,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const tbl = h('table.data.ocr-review', h('thead', h('tr', h('th.nosort', { style: { width: '36px' } }, h('span.sr-only', 'Usar')), h('th.nosort', 'Campo'), h('th.nosort', 'Leído de la multa'), h('th.nosort', 'Ahora'))),
         h('tbody', rows.map((r) => {
           const cur = String(valueOf(r.f.key) || '');
-          const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.trim().toLowerCase() === r.value.trim().toLowerCase());
+          const same = cur !== '' && (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? Number(cur) === Number(r.value) : cur.trim().toLowerCase() === r.value.trim().toLowerCase());
           const cb = h('input', { type: 'checkbox', checked: !same && !mismatch, disabled: same, 'aria-label': `Usar ${r.f.label}` });
           const ed = ['text', 'textarea'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
-            : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: String(r.value).replace('.', ','), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+            : ['decimal', 'number', 'miles', 'importe'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: String(r.value).replace('.', ','), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
@@ -2709,7 +2731,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             for (const { cb, ed, r } of editors) {
               if (!cb.checked) continue;
               let v = ed.tagName === 'INPUT' ? ed.value.trim() : r.value;
-              if (['decimal', 'number'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s€]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.');
+              if (['decimal', 'number', 'miles', 'importe'].includes(r.f.type) && ed.tagName === 'INPUT') v = v.replace(/[\s€]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.');
               if (v !== '' && setVal(r.f.key, v)) n++;
             }
             try { evalButtons(); } catch { /* sin campos condicionales */ }
@@ -2915,6 +2937,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         case 'textarea': input = h('textarea', { value: v || '', disabled: dis }); break;
         case 'number': input = h('input', { type: 'number', step: '1', value: v ?? '', disabled: dis }); break;
         case 'decimal': input = h('input', { type: 'number', step: 'any', value: v ?? '', disabled: dis }); break;
+        case 'miles': case 'importe': input = numInput(f, v, dis); extra = f.type === 'importe' && !/€/.test(f.label) ? h('span.num-unit', '€') : null; break;
         case 'date': {
           input = h('input', { type: 'date', value: v || '', disabled: dis });
           if (f.options && f.options.show_age) { // edad calculada (no se guarda: siempre al día)

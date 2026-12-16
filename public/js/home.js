@@ -165,7 +165,7 @@ export async function renderHomeDashboard(content, ctx) {
     clear(box, h('div.kpi2-skel', h('span'), h('span'), h('span')));
     const r = await api('/apps/_home/kpi', { method: 'POST', body: w });
     const f = src.fields.find((x) => x.key === w.field);
-    const dec = w.metric === 'count' ? 0 : (f && f.type === 'decimal') || w.metric === 'avg' ? 2 : 0;
+    const dec = w.metric === 'count' ? 0 : (f && ['decimal', 'importe'].includes(f.type)) || w.metric === 'avg' ? 2 : 0;
     const unit = w.unit || '';
     const fmtV = (v) => `${num(v, dec)}${unit ? ' ' + unit : ''}`;
     const title = w.title || (w.metric === 'count' ? src.name : `${METRICS[w.metric]} ${f ? f.label.toLowerCase() : ''}`);
@@ -304,7 +304,7 @@ export async function renderHomeDashboard(content, ctx) {
       const sync = (first) => {
         const a = src.find((x) => x.key === app.value) || src[0]; if (!a) return;
         const opt = (list, cur, none) => [none ? h('option', { value: '' }, none) : null, ...list.map((x) => h('option', { value: x.key, selected: x.key === cur }, x.label))];
-        clear(field, opt(a.fields.filter((x) => ['number', 'decimal'].includes(x.type)), first ? w.field : field.value));
+        clear(field, opt(a.fields.filter((x) => ['number', 'decimal', 'miles', 'importe'].includes(x.type)), first ? w.field : field.value));
         clear(dateF, h('option', { value: '_created_at' }, 'Fecha de alta'), opt(a.fields.filter((x) => ['date', 'datetime'].includes(x.type)), first ? w.date_field : dateF.value));
         const grp = a.fields.filter((x) => ['select', 'lookup', 'user', 'center', 'group', 'checkbox'].includes(x.type));
         const gcur = first ? w.group_by : groupBy.value;
@@ -317,7 +317,7 @@ export async function renderHomeDashboard(content, ctx) {
         if (first && !unit.value && w.unit === undefined) unit.value = '';
       };
       app.onchange = () => sync(false); metric.onchange = () => sync(false);
-      field.onchange = () => { const a = src.find((x) => x.key === app.value); const f = a && a.fields.find((x) => x.key === field.value); if (f && f.type === 'decimal' && !unit.value) unit.value = '€'; };
+      field.onchange = () => { const a = src.find((x) => x.key === app.value); const f = a && a.fields.find((x) => x.key === field.value); if (f && ['decimal', 'importe'].includes(f.type) && !unit.value) unit.value = '€'; };
       extra = [fld('Aplicación', app), fld('Qué calcular', metric), fld('Campo', field),
         h('div.row', { style: { gap: '10px', alignItems: 'flex-end' } }, h('div.grow', fld('Periodo', period)), h('div.grow', fld('Según la fecha', dateF))),
         condsBox, openLbl, fld('Desglose', groupBy, 'Muestra barras con los 10 mayores (30 si el panel es ancho). Ej.: por casa para ver cuántas personas hay en cada una.'),
@@ -345,7 +345,7 @@ export async function renderHomeDashboard(content, ctx) {
         const curCols = first && w.columns && w.columns.length ? w.columns : [m.app.title_field].filter(Boolean);
         colChecks = [['_center', 'Centro'], ...usable.map((f) => [f.key, f.label])].map(([k, l]) => { const cb = h('input', { type: 'checkbox', value: k, checked: curCols.includes(k) }); return [cb, h('label.check.small', cb, l)]; });
         clear(colsBox, colChecks.map((x) => x[1]));
-        const sortable2 = usable.filter((f) => ['date', 'datetime', 'number', 'decimal', 'text', 'select', 'lookup'].includes(f.type));
+        const sortable2 = usable.filter((f) => ['date', 'datetime', 'number', 'decimal', 'miles', 'importe', 'text', 'select', 'lookup'].includes(f.type));
         clear(sort, h('option', { value: 'updated_at', selected: (first ? w.sort : '') === 'updated_at' }, 'Última modificación'), h('option', { value: 'created_at', selected: (first ? w.sort : '') === 'created_at' }, 'Fecha de alta'),
           sortable2.map((f) => h('option', { value: f.key, selected: (first ? w.sort : '') === f.key }, f.label)));
       };

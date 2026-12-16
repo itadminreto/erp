@@ -8,7 +8,7 @@ const PERIODS = ['', 'today', 'tomorrow', 'week', 'next7', 'month', 'prev_month'
 const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center', 'multiselect'];
 const BUCKETS = ['day', 'week', 'month', 'quarter', 'year'];
 const FNS = ['count', 'sum', 'avg', 'min', 'max'];
-const NUMERIC = ['number', 'decimal'];
+const NUMERIC = ['number', 'decimal', 'miles', 'importe'];
 const NO_COLUMN = ['password', 'signature', 'image'];
 
 const err = (msg) => Object.assign(new Error(msg), { status: 400 });

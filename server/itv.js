@@ -105,7 +105,7 @@ function itvFields(fields, cfgMap = {}, { rules = [], layout = null } = {}) {
     proxima: pick(/prox|venc|siguiente|limite|caduc|valid/, ['date'], itv) || pick(/\bitv\b|itv_|_itv/, ['date'], (f) => !/ultima|pasada|realiz/.test(txt(f))),
     fecha: pick(/ultima|pasada|realiz|fecha_itv|inspeccion/, ['date'], (f) => itv(f) && !/prox|venc|siguiente|limite/.test(txt(f))),
     resultado: pick(/resultado/, ['select', 'text'], itv),
-    km: pick(/\bkm\b|^km|kilometr/, ['number', 'decimal']),
+    km: pick(/\bkm\b|^km|kilometr/, ['number', 'decimal', 'miles', 'importe']),
   };
   const rule = rules.find((r) => r.date_field && /\bitv\b|inspeccion/.test(fold(r.name)) && act.some((f) => f.key === r.date_field && ['date', 'datetime'].includes(f.type)));
   if (rule) out.proxima = rule.date_field;

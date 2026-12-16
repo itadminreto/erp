@@ -703,6 +703,13 @@ async function init() {
       SET f.unique_value = 1, f.options = JSON_SET(IF(JSON_VALID(f.options), f.options, '{}'), '$.unique_all', true) WHERE f.\`key\` IN ('matricula', 'bastidor')`);
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_unique_all_v1', '1')");
   }
+  // Separador de miles: los kilómetros pasan a «Número con separador de miles» y los importes en € a «Importe en euros».
+  // Se guardan igual (número), solo cambia cómo se ven y escriben (12.500 km, 1.234,56 €). Una sola vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_miles_importe_v1'")).length) {
+    await pool.query("UPDATE fields SET type = 'miles' WHERE type = 'number' AND (`key` REGEXP '^km(_|$)' OR label REGEXP '(^|[^a-z])(km|kil[oó]metros?)([^a-z]|$)')");
+    await pool.query("UPDATE fields SET type = 'importe' WHERE type = 'decimal' AND label LIKE '%€%'");
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_miles_importe_v1', '1')");
+  }
   // Avisos por fecha (ITV, seguro…): campo fecha y días de antelación; registro de los ya enviados
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS date_field VARCHAR(50) NULL');
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS days_before INT NOT NULL DEFAULT 30');

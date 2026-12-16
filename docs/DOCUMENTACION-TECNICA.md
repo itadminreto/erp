@@ -33,7 +33,7 @@ PDF. Después cada usuario trabaja con ellas según su rol, su empresa, su centr
 
 Funciones principales:
 
-- **Aplicaciones dinámicas**: 27 tipos de campo, subapartados (por ejemplo Revisiones dentro de Vehículos) y campos
+- **Aplicaciones dinámicas**: 30 tipos de campo (con «Número con separador de miles» e «Importe en euros»), subapartados (por ejemplo Revisiones dentro de Vehículos) y campos
   condicionales. Vistas de lista, tablero Kanban, estadísticas y calendario.
 - **Empresas, centros, casas y grupos de trabajo**. Cada empresa puede enviar los correos desde su propia cuenta. Los registros se pueden traspasar entre centros y pasar a otra empresa.
 - **Avisos** por fecha y por evento: campana, correo y escritorio. También avisos en tiempo real (SSE).
@@ -145,7 +145,7 @@ erp/
 | crypto.js | Cifrado AES-256-GCM de los campos «contraseña» y de los secretos de los ajustes |
 | audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
 | errlog.js | Registro de errores del servidor en un archivo propio |
-| fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas/bastidores |
+| fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas/bastidores; números con separador de miles (`parseNum`, `fmtNum`) |
 | catalog.js | Listas maestras (marcas y modelos, aceites, municipios, medicamentos…) |
 | catalog-update.js | Actualizar listas maestras: marcas, modelos y logos de vehículo desde internet (raw.githubusercontent.com) y aceites que falten |
 | search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
@@ -409,7 +409,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **141 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **142 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -418,7 +418,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 141 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad, las matrículas extranjeras, los logos de las listas maestras y el bastidor comprobado).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 142 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad, las matrículas extranjeras, los logos de las listas maestras, el bastidor comprobado y el separador de miles).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -453,6 +453,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Separador de miles: dos tipos de campo nuevos, «Número con separador de miles (12.500)» (`miles`, entero) e «Importe en euros (1.234,56 €)» (`importe`, 2 decimales). Se guardan como número; se escriben a la española o a la inglesa («12.500», «1.234,56», «1,234.56», «12 500 km») con `V.parseNum` y se ven con `V.fmtNum` en formulario (casilla `numInput`: su `.value` da el número limpio), listas, informes, PDF, correo, voz y exportación (CSV con formato; Excel como número con formato `#,##0` / `#,##0.00 "€"`). Cuentan como números en filtros (mín./máx. entienden «12.500»), orden, sumas, estadísticas y acciones en bloque. Migración `migr_miles_importe_v1`: los campos numéricos de kilómetros pasan a `miles` y los decimales con «€» en la etiqueta a `importe`; plantillas de Vehículos, multas, donaciones y datos de ejemplo actualizados. 142 pruebas. |
 | 16/12/2026 | 3221223 | Vehículos sin duplicar entre empresas: opción de campo «Único en todas las empresas» (`options.unique_all`, casilla bajo «Valor único»). Matrícula y bastidor de Vehículos la llevan (migración `migr_vehiculos_unique_all_v1`): no se puede dar de alta en una empresa un vehículo que ya está en otra; el aviso dice en qué empresa está y que se traslade desde allí. Editar el vehículo sigue permitido (un duplicado antiguo no bloquea) |
 | 16/12/2026 | 8877eba | Bastidor comprobado: tipo de campo nuevo «Bastidor / VIN» (`vin`; `V.checkVin` en validators.js, compartido con el navegador): 17 caracteres sin I, O ni Q (propone el cambio O→0, I→1), dígito de control obligatorio en los de Norteamérica, fabricante por los tres primeros; los de menos de 17 se aceptan con aviso solo si no empiezan por un fabricante actual (vehículos anteriores a 1981). En Vehículos el bastidor pasa a `vin` y único por empresa (migración `migr_vehiculos_vin_v1`); bastidor y matrícula se comparan sin espacios, guiones ni país. Un duplicado antiguo ya guardado no impide editar el resto del registro. Centros: no se puede repetir el nombre (sin distinguir mayúsculas ni tildes) ni el código dentro de una empresa |
 | 16/12/2026 | 4c6acec | Listas maestras con logo: columna `catalog.logo` (data URI). *Marcas y modelos*: botón «⬇ Actualizar» que descarga en segundo plano las marcas y modelos que falten (car-list) y el logo de cada marca sin logo (car-logos-dataset, MIT; los logos son de sus marcas); 🖼 para subir o quitar el logo a mano. Nueva lista *Aceites de motor* (`aceite_marca` → `aceite`, lista inicial en `server/templates/aceites.js`, 18 marcas y 103 aceites; «Actualizar» añade los nuevos). El logo sale en la lista maestra, delante del desplegable del formulario y en el listado (`lookup_logos` en los datos de la app). Rutas `GET /api/catalog-logo/:id`, `POST/DELETE /api/admin/catalog/item/:id/logo`, `GET/POST /api/admin/catalog/:list/update` |

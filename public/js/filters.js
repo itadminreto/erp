@@ -14,7 +14,7 @@ export function opsFor(f) {
   if (!f) return [];
   if (f.type === '_region') return ['eq'];
   if (['date', 'datetime'].includes(f.type)) return ['from', 'to', ...(f.type === 'date' ? ['agemin', 'agemax'] : []), 'empty', 'filled'];
-  if (['number', 'decimal'].includes(f.type)) return ['min', 'max', 'eq', 'empty', 'filled'];
+  if (['number', 'decimal', 'miles', 'importe'].includes(f.type)) return ['min', 'max', 'eq', 'empty', 'filled'];
   if (f.type === 'multiselect') return ['has', 'hasnot', 'empty', 'filled'];
   if (f.type === 'checkbox') return ['eq'];
   if (EXACT.includes(f.type)) return ['eq', 'not', 'in', 'empty', 'filled'];
@@ -131,8 +131,9 @@ export function conditionsEditor(targets, initial = [], { title = 'Condiciones',
         el = h('input', { type: 'number', min: 0, max: 120, step: 1, value: c.v || '', 'aria-label': 'Años', placeholder: 'años' });
       } else if (['from', 'to'].includes(op)) {
         el = h('input', { type: 'date', value: c.v || '', 'aria-label': 'Fecha' });
-      } else if (['number', 'decimal'].includes(f.type)) {
-        el = h('input', { type: 'number', step: 'any', value: c.v || '', 'aria-label': 'Valor' });
+      } else if (['number', 'decimal', 'miles', 'importe'].includes(f.type)) {
+        el = ['miles', 'importe'].includes(f.type) ? h('input', { type: 'text', inputmode: 'decimal', value: c.v || '', 'aria-label': 'Valor', placeholder: f.type === 'importe' ? '1.234,56' : '12.500' })
+          : h('input', { type: 'number', step: 'any', value: c.v || '', 'aria-label': 'Valor' });
       } else if (ch && op === 'in') {
         const cur = new Set(String(c.v || '').split('|'));
         el = h('select', { multiple: true, size: Math.min(6, ch.length), 'aria-label': 'Valores (varios con Ctrl)' }, ch.map(([v, l]) => h('option', { value: v, selected: cur.has(v) }, l)));

@@ -19,6 +19,7 @@ function fmtExtra(f, v, usersById = {}) {
     case 'user': return usersById[v] ? usersById[v].name : `#${v}`;
     case 'iban': return String(v).replace(/(.{4})/g, '$1 ').trim();
     case 'decimal': return Number(v).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+    case 'miles': case 'importe': return Number(v).toLocaleString('es-ES', { minimumFractionDigits: f.type === 'importe' ? 2 : 0, maximumFractionDigits: f.type === 'importe' ? 2 : 0, useGrouping: 'always' }) + (f.type === 'importe' ? ' €' : '');
     default: return String(v);
   }
 }
@@ -676,7 +677,7 @@ export async function renderAppsAdmin(root, onChange) {
     if (parent) v.parent_app_id = parent.id;
     try { const r = await api('/admin/apps', { method: 'POST', body: v }); current = r.id; toast('Aplicación creada. Recuerda darle permisos en Roles.', 'ok'); reload(); } catch (e) { toastErr(e); }
   }
-  const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
+  const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
   const voiceList = (a) => { try { return JSON.parse(a.voice_fields || '[]'); } catch { return []; } };
   async function editApp(a) {
     const v = await promptDlg(`Propiedades · ${a.name}`, [
@@ -1402,7 +1403,7 @@ export async function renderAudit(root) {
     if (/^data:image\//.test(t)) return '🖼 Imagen';
     if (/^data:/.test(t)) return '📎 Archivo';
     if (k === '_centro' || k === 'center_id' || (f && f.type === 'center')) return centerName[Number(t)] || t;
-    if (f && ['decimal', 'number', 'money'].includes(f.type) && t !== '' && !isNaN(Number(t))) return Number(t).toLocaleString('es-ES', { maximumFractionDigits: 4 });
+    if (f && ['decimal', 'number', 'miles', 'importe'].includes(f.type) && t !== '' && !isNaN(Number(t))) return Number(t).toLocaleString('es-ES', { maximumFractionDigits: 4 });
     if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return fmtDate(t);
     if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t)) return fmtDateTime(t);
     return t;

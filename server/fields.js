@@ -4,6 +4,7 @@ const { all } = require('./db');
 
 const FIELD_TYPES = {
   text: 'Texto', textarea: 'Texto largo', number: 'Número entero', decimal: 'Número decimal',
+  miles: 'Número con separador de miles (12.500)', importe: 'Importe en euros (1.234,56 €)',
   date: 'Fecha', datetime: 'Fecha y hora', email: 'Email', phone: 'Teléfono', url: 'URL',
   select: 'Lista desplegable', multiselect: 'Selección múltiple', checkbox: 'Sí / No',
   password: 'Contraseña (cifrada)', user: 'Usuario', color: 'Color', iban: 'Cuenta bancaria (IBAN)', ip: 'Dirección IP', signature: 'Firma (en pantalla)', image: 'Imagen / foto', group: 'Grupo de trabajo',
@@ -82,6 +83,12 @@ function normalize(field, raw, ctx = {}) {
       const n = Number(s);
       if (!Number.isFinite(n)) throw new Error(`${L}: número no válido`);
       return n;
+    }
+    case 'miles':
+    case 'importe': {
+      const n = V.parseNum(raw);
+      if (!Number.isFinite(n)) throw new Error(`${L}: número no válido`);
+      return field.type === 'miles' ? Math.round(n) : Math.round(n * 100) / 100;
     }
     case 'checkbox': return typeof raw === 'boolean' ? raw : YES.includes(String(raw).trim().toLowerCase());
     case 'date': { const d = toDateStr(raw); if (!d) throw new Error(`${L}: fecha no válida`); return d; }
@@ -239,6 +246,7 @@ function toText(field, v, usersById = {}, groupsById = {}, centersById = {}, lin
     case 'center': return centersById[v] ? centersById[v].name : String(v);
     case 'file': return Array.isArray(v) && v.length ? v.map((x) => x.name).join(', ') : '';
     case 'iban': return fmtIban(v);
+    case 'miles': case 'importe': return V.fmtNum(v, field.type);
     case 'phone': return V.phoneInfo(v).display;
     case 'docid': { const d = V.docInfo(v); return d.kind === 'pas' ? `Pasaporte ${d.country} ${d.number}` : d.number; }
     case 'plate': { const p = V.plateInfo(v); return p.country && p.country !== 'ES' ? `${p.number} (${p.country})` : p.number; }

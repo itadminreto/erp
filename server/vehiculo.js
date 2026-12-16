@@ -268,11 +268,11 @@ const VEHICLE_FIELDS = [
   { role: 'modelo', find: (x) => ['lookup', 'text', 'select'].includes(x.type) && /modelo|denominaci/i.test(txt(x)) },
   { role: 'tipo', find: (x) => x.type === 'select' && /tipo|clase|categor/i.test(txt(x)) && !/combustible|carburante/i.test(txt(x)) },
   { role: 'fecha_matriculacion', find: (x) => x.type === 'date' && /matricul/i.test(txt(x)) },
-  { role: 'tara', find: (x) => ['number', 'decimal'].includes(x.type) && /tara|masa en/i.test(txt(x)) },
-  { role: 'pma', find: (x) => ['number', 'decimal'].includes(x.type) && /p\.?m\.?a|m\.?m\.?a|masa m[aá]x|peso m[aá]x/i.test(txt(x)) },
+  { role: 'tara', find: (x) => ['number', 'decimal', 'miles', 'importe'].includes(x.type) && /tara|masa en/i.test(txt(x)) },
+  { role: 'pma', find: (x) => ['number', 'decimal', 'miles', 'importe'].includes(x.type) && /p\.?m\.?a|m\.?m\.?a|masa m[aá]x|peso m[aá]x/i.test(txt(x)) },
   { role: 'combustible', find: (x) => ['select', 'text'].includes(x.type) && /combustible|carburante|energ/i.test(txt(x)) && !/tarjeta|pin|gasto|consumo/i.test(txt(x)), add: fd('combustible', 'Combustible', 'select', 'sm', { options: { choices: COMBUSTIBLES } }) },
-  { role: 'potencia', find: (x) => ['number', 'decimal'].includes(x.type) && /potencia/i.test(txt(x)) && !/fiscal/i.test(txt(x)), add: fd('potencia_kw', 'Potencia (kW)', 'number', 'xs') },
-  { role: 'cilindrada', find: (x) => ['number', 'decimal'].includes(x.type) && /cilindrada/i.test(txt(x)), add: fd('cilindrada', 'Cilindrada (cm³)', 'number', 'xs') },
+  { role: 'potencia', find: (x) => ['number', 'decimal', 'miles', 'importe'].includes(x.type) && /potencia/i.test(txt(x)) && !/fiscal/i.test(txt(x)), add: fd('potencia_kw', 'Potencia (kW)', 'number', 'xs') },
+  { role: 'cilindrada', find: (x) => ['number', 'decimal', 'miles', 'importe'].includes(x.type) && /cilindrada/i.test(txt(x)), add: fd('cilindrada', 'Cilindrada (cm³)', 'number', 'xs') },
   { role: 'plazas', find: (x) => ['number'].includes(x.type) && /plazas/i.test(txt(x)), add: fd('plazas', 'Plazas', 'number', 'xs') },
 ];
 

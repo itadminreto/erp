@@ -431,4 +431,32 @@ function ibanInfo(v) {
   return { ...(r && r.ok ? r : { ok: false, country: /^[A-Z]{2}/.test(s) ? s.slice(0, 2) : '' }), display: s.replace(/(.{4})/g, '$1 ').trim() };
 }
 
-module.exports = { checkVin, fixVin, isVin, vinCheck, wmiMaker, WMI, COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, guessPlate, plateText, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };
+// ---------- números con separador de miles (tipos «miles» e «importe») ----------
+/**
+ * Número escrito a la española o a la inglesa: «12.500», «1.234,56», «1234,5», «1,234.56», «12 500 km», «1.234,56 €».
+ * Un punto (o coma) seguido de exactamente 3 cifras y sin otro separador decimal se toma como separador de miles.
+ */
+function parseNum(raw) {
+  if (typeof raw === 'number') return raw;
+  let s = String(raw).replace(/[\s\u00a0\u202f€$]|eur(os)?|km|kg/gi, '');
+  const neg = /^[-−]/.test(s); s = s.replace(/^[-−+]/, '');
+  if (!/^[\d.,']+$/.test(s)) return NaN;
+  s = s.replace(/'/g, '');
+  const lc = s.lastIndexOf(','), ld = s.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) s = lc > ld ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (lc >= 0) s = /^\d{1,3}(,\d{3})+$/.test(s) && (s.match(/,/g).length > 1) ? s.replace(/,/g, '') : s.replace(/,(?=.*,)/g, '').replace(',', '.');
+  else if (ld >= 0 && (/^\d{1,3}(\.\d{3})+$/.test(s))) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return neg ? -n : n;
+}
+
+/** 12500 → «12.500»; importe 1234.5 → «1.234,50 €» (con punto de miles también en números de 4 cifras). */
+function fmtNum(v, type = 'miles') {
+  const n = Number(v);
+  if (v === '' || v == null || !Number.isFinite(n)) return v == null ? '' : String(v);
+  const imp = type === 'importe';
+  return n.toLocaleString('es-ES', { minimumFractionDigits: imp ? 2 : 0, maximumFractionDigits: imp ? 2 : 0, useGrouping: 'always' }) + (imp ? ' €' : '');
+}
+
+
+module.exports = { parseNum, fmtNum, checkVin, fixVin, isVin, vinCheck, wmiMaker, WMI, COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, guessPlate, plateText, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };

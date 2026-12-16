@@ -11,7 +11,7 @@ export const REPORT_PERIODS = [['', 'Sin filtro de fecha'], ['today', 'Hoy'], ['
 // informes numéricos
 export const BUCKETS = { day: 'día', week: 'semana', month: 'mes', quarter: 'trimestre', year: 'año' };
 export const FNS = { count: 'Número de registros', sum: 'Suma', avg: 'Media', min: 'Mínimo', max: 'Máximo' };
-const NUMERIC = ['number', 'decimal'];
+const NUMERIC = ['number', 'decimal', 'miles', 'importe'];
 const SUM_GROUP_TYPES = ['select', 'user', 'group', 'checkbox', 'lookup', 'center', 'multiselect'];
 /** Opciones para agrupar un resumen: total, centro, campos de lista y fechas por día/semana/mes/trimestre/año. */
 export function summaryDims(fields, children = []) {

@@ -50,7 +50,7 @@ function fromDictation(f, text) {
 }
 
 // ---------- asistente ----------
-const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
+const VOICE_TYPES = ['text', 'textarea', 'email', 'phone', 'url', 'number', 'decimal', 'miles', 'importe', 'date', 'datetime', 'select', 'multiselect', 'user', 'checkbox', 'ip', 'iban', 'group'];
 
 export async function renderVoice(root, key) {
   const meta = await api('/apps/' + key);
@@ -162,6 +162,7 @@ export async function renderVoice(root, key) {
       }
       case 'phone': { const v = t.replace(/[^\d+]/g, ''); return v.replace(/\D/g, '').length >= 6 ? { value: v, text: v } : { error: 'El teléfono tiene pocas cifras. Escríbelo de nuevo.' }; }
       case 'email': { const v = fromDictation(f, t.includes('@') ? t.replace(/\s+/g, '') : t).toLowerCase(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? { value: v, text: v } : { error: `El email «${t}» no parece correcto. Debe llevar arroba y un punto.` }; }
+      case 'miles': case 'importe': { const v = Number(t.replace(/\s|€|euros?|km/gi, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(v) ? { value: f.type === 'miles' ? Math.round(v) : Math.round(v * 100) / 100, text: v.toLocaleString('es-ES', { maximumFractionDigits: 2, useGrouping: 'always' }) + (f.type === 'importe' ? ' €' : '') } : { error: `«${t}» no es un número.` }; }
       case 'number': case 'decimal': { const v = Number(t.replace(/\./g, '').replace(',', '.')); return Number.isFinite(v) ? { value: f.type === 'number' ? Math.round(v) : v, text: String(v).replace('.', ',') } : { error: `«${t}» no es un número.` }; }
       default:
         if (f.max_length && t.length > f.max_length) return { error: `Es demasiado largo: máximo ${f.max_length} caracteres.` };
