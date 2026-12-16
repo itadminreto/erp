@@ -447,7 +447,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 16/12/2026 | (pendiente) | Pantalla de acceso nueva (panel de la organización + formulario; en el móvil, tarjeta con el logo). *Ajustes → Pantalla de acceso*: logo (PNG, JPG, WebP, GIF o SVG sin código), nombre, texto de bienvenida y color; el logo también sale en el menú si la empresa no tiene el suyo. `settings.value` pasa a MEDIUMTEXT; rutas `GET /api/login-logo` y `POST/DELETE /api/admin/settings/login-logo` |
+| 16/12/2026 | cbcfefd | Pantalla de acceso nueva (panel de la organización + formulario; en el móvil, tarjeta con el logo). *Ajustes → Pantalla de acceso*: logo (PNG, JPG, WebP, GIF o SVG sin código), nombre, texto de bienvenida y color; el logo también sale en el menú si la empresa no tiene el suyo. `settings.value` pasa a MEDIUMTEXT; rutas `GET /api/login-logo` y `POST/DELETE /api/admin/settings/login-logo` |
 | 16/12/2026 | a9a3db3 | Importar: se ignoran las columnas propias de la exportación («Estado del registro», Creado, Modificado, Empresa) y las repetidas; los valores que no están en la lista se emparejan con una opción antes de importar; se pueden importar fotos y documentos (por el nombre del archivo en la columna o por el DNI/Nº). La exportación llama «Estado del registro» a su última columna
 | 15/12/2026 | 7f1c004 | Ajustes: al cambiar de apartado y volver (Inicio de sesión, Centralita, Correo…) se ve lo guardado, y los puntos de «activado» del menú se actualizan al guardar |
 | 15/12/2026 | 25f8d81 | Auditoría rediseñada: eventos por días, categorías con recuento, filtros ordenados (plegables en el móvil) y cambios en tabla «Antes / Después» con los nombres de los campos y valores legibles |
