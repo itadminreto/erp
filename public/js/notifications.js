@@ -245,6 +245,7 @@ async function renderDue(box, forceView, onDone, onCount) {
 
 /** Comprueba cada minuto si hay avisos nuevos: actualiza el contador del menú y avisa con un mensaje. */
 let pollTimer = null, lastSeen = null, notifTick = null;
+export function stopNotifPolling() { clearInterval(pollTimer); pollTimer = null; }
 export function startNotifPolling(onChange) {
   clearInterval(pollTimer);
   let busy = false, n = 0;
@@ -252,7 +253,7 @@ export function startNotifPolling(onChange) {
     if ((!force && document.hidden) || busy) return;
     busy = true;
     try {
-      const r = await api('/notifications/count');
+      const r = await api('/notifications/count', { bg: true });
       if (lastSeen !== null && r.last > lastSeen) {
         const it = (await api('/notifications?limit=1')).items[0];
         if (it && !it.read_at) {

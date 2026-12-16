@@ -4,7 +4,7 @@ import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
-import { renderAvisos, startNotifPolling, avisosChanged } from './notifications.js';
+import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
 import { openSearch, installSearchShortcut } from './search.js';
@@ -89,7 +89,25 @@ function renderNoNetwork() {
   window.addEventListener('online', () => location.reload(), { once: true });
 }
 
-function renderLogin() {
+/** Mensaje que se muestra en la pantalla de acceso tras cerrarse la sesión sola. */
+const ENDED_MSG = {
+  idle: ['⏱', 'Se ha cerrado la sesión por inactividad', 'Por seguridad, la sesión se cierra cuando no se usa durante un tiempo. Vuelve a entrar para seguir.'],
+  admin: ['🔒', 'Un administrador ha cerrado tu sesión', 'Vuelve a entrar para seguir.'],
+  disabled: ['🔒', 'Tu usuario ya no tiene acceso', 'Si crees que es un error, habla con un administrador.'],
+  expired: ['⏱', 'Tu sesión ha caducado', 'Vuelve a entrar para seguir.'],
+};
+window.addEventListener('erp:session-ended', (e) => {
+  if (!state.me) return; // ya se ha hecho (varias peticiones fallan a la vez)
+  const reason = (e.detail && e.detail.reason) || 'expired';
+  state.me = null;
+  stopLive(); stopNotifPolling(); clearInterval(chatTimer);
+  window.removeEventListener('hashchange', route);
+  document.querySelectorAll('.modal-bg').forEach((m) => m.remove());
+  history.replaceState(null, '', location.pathname + location.search); // al volver a entrar, al inicio
+  renderLogin(ENDED_MSG[reason] || ENDED_MSG.expired);
+});
+
+function renderLogin(notice = null) {
   startA11y(false);
   // la pantalla de acceso es accesible para todos (aún no se sabe quién entra)
   const email = h('input', { id: 'login-email', type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'usuario@empresa.com', required: true });
@@ -141,6 +159,7 @@ function renderLogin() {
     },
   }, h('div.login-mobile', mMark, mTitle),
   h('div', h('h2.login-h', 'Iniciar sesión'), h('p.muted', 'Entra con tu correo o usuario y tu contraseña.')),
+  notice ? h('div.login-ended', { role: 'status' }, h('span.login-ended-ico', { 'aria-hidden': 'true' }, notice[0]), h('div', h('strong', notice[1]), h('div.small', notice[2]))) : null,
   h('div.field', h('label', { for: 'login-email' }, 'Email o usuario'), email), h('div.field', h('label', { for: 'login-pass' }, 'Contraseña'), pass), extBox, err, btn);
   clear(root, wrap);
   wrap.append(side, h('main.login-main', form));
@@ -341,7 +360,7 @@ function startChatPolling() {
     if ((!force && document.hidden) || !state.me || busy) return;
     busy = true;
     try {
-      const r = await api('/chat/unread');
+      const r = await api('/chat/unread', { bg: true });
       const prev = state.chat;
       state.chat = { ...r };
       const onChat = (location.hash || '').startsWith('#/chat');

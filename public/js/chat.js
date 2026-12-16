@@ -87,9 +87,9 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
   const alive = () => document.body.contains(page);
   const stop = () => { clearInterval(timer); clearInterval(listTimer); };
 
-  async function loadList() {
+  async function loadList(bg = false) {
     try {
-      const d = await api('/chat/conversations');
+      const d = await api('/chat/conversations', { bg });
       convs = d.conversations; enabled = d.enabled;
       newBtn.hidden = !enabled;
       drawList();
@@ -202,7 +202,7 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     async function poll(initial) {
       if (!alive() || !current || current.id !== c.id) return clearInterval(timer);
       try {
-        const d = await api(`/chat/conversations/${c.id}/messages${lastId ? `?after=${lastId}` : ''}`);
+        const d = await api(`/chat/conversations/${c.id}/messages${lastId ? `?after=${lastId}` : ''}`, { bg: !initial });
         const stick = initial || atBottom();
         for (const m of d.messages) {
           if (msgs.querySelector(`[data-id="${m.id}"]`)) continue;
@@ -316,7 +316,7 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     try { const d = await api('/chat/conversations', { method: 'POST', body: { user_ids: [Number(query.get('con'))] } }); await loadList(); open(d.id); } catch (e) { toastErr(e); }
   }
   let ln = 0;
-  listTimer = setInterval(() => { ln++; if (!alive()) return stop(); if (!document.hidden && (!state.live || ln % 6 === 0)) loadList(); }, 10000);
+  listTimer = setInterval(() => { ln++; if (!alive()) return stop(); if (!document.hidden && (!state.live || ln % 6 === 0)) loadList(true); }, 10000);
   // al momento: mensaje nuevo, borrado o cambios en una conversación
   const onLive = (e) => {
     if (!alive()) { window.removeEventListener('erp:chat', onLive); return; }

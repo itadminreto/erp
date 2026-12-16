@@ -89,7 +89,7 @@ export async function renderSystemPanel(container, { compact = false } = {}) {
   }
   async function load(manual = false) {
     try {
-      data = await api('/admin/system');
+      data = await api('/admin/system', { bg: !manual });
       draw();
       stamp.textContent = `Actualizado ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
       if (manual) announce('Estado del sistema actualizado');

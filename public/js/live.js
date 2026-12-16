@@ -9,6 +9,12 @@ export function startLive() {
   clearTimeout(retry);
   es = new EventSource('/api/live');
   es.addEventListener('hello', () => { state.live = true; window.dispatchEvent(new CustomEvent('erp:live', { detail: true })); });
+  // el servidor ha cerrado esta sesión (inactividad, administrador…): a la pantalla de acceso al momento
+  es.addEventListener('logout', (e) => {
+    let d = {}; try { d = JSON.parse(e.data || '{}'); } catch { d = {}; }
+    stopLive();
+    window.dispatchEvent(new CustomEvent('erp:session-ended', { detail: { reason: d.reason || 'admin' } }));
+  });
   for (const ev of ['chat', 'notif']) {
     es.addEventListener(ev, (e) => {
       let d = {}; try { d = JSON.parse(e.data || '{}'); } catch { d = {}; }

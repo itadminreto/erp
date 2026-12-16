@@ -1623,3 +1623,7 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
   .app-tile-ico { width: 34px; height: 34px; font-size: 17px; }
   .app-tile-n { font-size: 1.1rem; }
 }
+/* pantalla de acceso tras cerrarse la sesión sola */
+.login-ended { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); color: var(--text); }
+.login-ended-ico { font-size: 1.2rem; line-height: 1.2; }
+.login-ended strong { display: block; margin-bottom: 2px; }

@@ -123,8 +123,9 @@ export async function api(path, opts = {}) {
   const task = busy === false ? null : busyStart(typeof busy === 'string' ? busy : busyLabel(path, method, form), method === 'GET' && !raw ? { pill: 1500, bar: 350 } : {});
   try { return await apiCall(path, opts, task); } finally { task && task.done(); }
 }
-async function apiCall(path, { method = 'GET', body, raw = false, form, company } = {}, task = null) {
+async function apiCall(path, { method = 'GET', body, raw = false, form, company, bg = false } = {}, task = null) {
   const headers = { 'X-Requested-With': 'erp' };
+  if (bg) headers['X-Background'] = '1'; // consulta automática: no cuenta como actividad para el cierre por inactividad
   // registro de otra empresa abierto desde «Todas mis empresas»: sus peticiones van con su empresa
   const co = company || (state.companyFor && path.startsWith(state.companyFor.prefix) ? state.companyFor.id : state.companyId);
   if (co) headers['X-Company-Id'] = co;
@@ -148,12 +149,24 @@ async function apiCall(path, { method = 'GET', body, raw = false, form, company 
     throw Object.assign(new Error(ck ? 'Sin conexión: esto no se ha abierto antes en este dispositivo' : 'Sin conexión con el servidor'), { network: true, cause: netErr });
   }
   if (res.ok && !raw) setCached(null);
-  if (raw) { if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); return res; }
+  if (raw) {
+    if (res.status === 401 && !path.startsWith('/login')) { const d = await res.json().catch(() => ({})); sessionEnded(d.reason); throw Object.assign(new Error(d.error || 'Sesión caducada'), { status: 401 }); }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText); return res;
+  }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/login') { location.hash = '#/login'; throw new Error(data.error || 'Sesión caducada'); }
+  if (res.status === 401 && !path.startsWith('/login')) { sessionEnded(data.reason); throw Object.assign(new Error(data.error || 'Sesión caducada'), { status: 401 }); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
   if (ck && !res.headers.get('X-Erp-Sensitive')) cachePut(ck, data);
   return data;
+}
+
+/**
+ * La sesión ya no vale (cerrada por inactividad, por un administrador o caducada): se avisa a la aplicación, que
+ * vuelve a la pantalla de acceso. Solo una vez aunque fallen a la vez varias peticiones.
+ */
+export function sessionEnded(reason = 'expired') {
+  if (!state.me) return;
+  window.dispatchEvent(new CustomEvent('erp:session-ended', { detail: { reason } }));
 }
 
 /** Crea un elemento: h('div.card.pad', {onclick}, hijos...). El texto siempre se inserta como texto (sin HTML). */

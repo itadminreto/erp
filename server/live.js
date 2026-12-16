@@ -20,7 +20,7 @@ function handler(req, res) {
   if (!set) clients.set(uid, (set = new Set()));
   if (set.size >= MAX_PER_USER) { const old = set.values().next().value; set.delete(old); try { old.end(); } catch { /* nada */ } }
   set.add(res);
-  res.sessionId = req.sessionId || null;
+  res.sessionId = req.user.session_id || req.sessionId || null;
   const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* nada */ } }, 25e3);
   const done = () => {
     clearInterval(ping);
@@ -47,9 +47,26 @@ function disconnect(userId) {
   for (const res of clients.get(Number(userId)) || []) { try { res.end(); } catch { /* nada */ } }
   clients.delete(Number(userId));
 }
+/**
+ * Sesión cerrada (por inactividad, por un administrador, usuario desactivado…): se avisa a sus pestañas para que
+ * vuelvan a la pantalla de acceso al momento, y se cierran sus conexiones.
+ */
+function kick(match, reason) {
+  const msg = `event: logout\ndata: ${JSON.stringify({ reason })}\n\n`;
+  for (const [uid, set] of [...clients.entries()]) {
+    for (const res of [...set]) {
+      if (!match(uid, res)) continue;
+      try { res.write(msg); res.end(); } catch { /* nada */ }
+      set.delete(res);
+    }
+    if (!set.size) clients.delete(uid);
+  }
+}
+const kickSessions = (ids, reason) => { const set = new Set((Array.isArray(ids) ? ids : [ids]).map(Number)); if (set.size) kick((uid, res) => set.has(Number(res.sessionId)), reason); };
+const kickUser = (userId, reason, exceptSessionId = 0) => kick((uid, res) => uid === Number(userId) && Number(res.sessionId) !== Number(exceptSessionId || 0), reason);
 /** Al parar el servidor: cerrar todas (si no, el cierre ordenado espera a que se vayan solas). */
 function closeAll() { for (const uid of [...clients.keys()]) disconnect(uid); }
 
 const stats = () => ({ users: clients.size, connections: [...clients.values()].reduce((n, s) => n + s.size, 0) });
 
-module.exports = { handler, publish, isOnline, disconnect, closeAll, stats };
+module.exports = { handler, publish, isOnline, disconnect, closeAll, stats, kickSessions, kickUser };

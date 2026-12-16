@@ -252,6 +252,24 @@ test('aviso al iniciar sesión: texto legal, aceptación por versión y auditor�
   assert.equal((await anaC.call('GET', '/me')).body.login_notice, null);
 });
 
+test('sesión cerrada por inactividad: las consultas de fondo no cuentan y el 401 dice el motivo', async () => {
+  const anaC = client(); await anaC.login('ana@test.com', 'anapass123');
+  assert.equal((await admin.call('PUT', '/admin/settings', { session_idle_minutes: '5' })).status, 200);
+  const sid = async () => (await db.get("SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'ana@test.com' ORDER BY s.id DESC LIMIT 1")).id;
+  const id = await sid();
+  // hace 3 minutos: una consulta de fondo no la renueva; una normal sí
+  await db.run('UPDATE sessions SET last_seen = UTC_TIMESTAMP() - INTERVAL 3 MINUTE WHERE id = ?', id);
+  const bg = await fetch(`${base}/api/notifications/count`, { headers: { Cookie: anaC.cookie(), 'X-Background': '1' } });
+  assert.equal(bg.status, 200);
+  assert.ok((await db.get('SELECT TIMESTAMPDIFF(SECOND, last_seen, UTC_TIMESTAMP()) s FROM sessions WHERE id = ?', id)).s >= 170, 'la consulta de fondo no cuenta como actividad');
+  // hace 6 minutos: cerrada por inactividad, con el motivo
+  await db.run('UPDATE sessions SET last_seen = UTC_TIMESTAMP() - INTERVAL 6 MINUTE WHERE id = ?', id);
+  const r = await anaC.call('GET', '/me');
+  assert.deepEqual([r.status, r.body.reason], [401, 'idle']);
+  assert.match(r.body.error, /inactividad/);
+  await admin.call('PUT', '/admin/settings', { session_idle_minutes: '0' });
+});
+
 test('filtro por rango de fechas (calendario)', async () => {
   await admin.call('PUT', `/apps/vehiculos/records/${ids.v1}`, { data: { itv_proxima: '2027-03-05' } });
   const inR = await admin.call('GET', '/apps/vehiculos/records?date_field=itv_proxima&from=2027-03-01&to=2027-03-31');

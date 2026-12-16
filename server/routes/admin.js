@@ -388,7 +388,7 @@ async function saveUser(req, before) {
       const now = await all('SELECT role_id, company_id, center_id, house_id FROM user_assignments WHERE user_id = ?', id);
       if (fmt(prev) !== fmt(now)) changes.push({ field: 'asignaciones (empresa/centro/casa/rol)', from: fmt(prev), to: fmt(now) });
     }
-    if (d.active === 0) await run('DELETE FROM sessions WHERE user_id = ?', id);
+    if (d.active === 0) { await run('DELETE FROM sessions WHERE user_id = ?', id); require('../live').kickUser(id, 'disabled'); }
     if (changes.length) await audit(req, { entity: 'users', entityId: id, action: before ? 'update' : 'create', summary: `${before ? 'Modificación' : 'Alta'} usuario ${d.name || before.name}`, changes });
     return id;
   });
@@ -405,6 +405,7 @@ router.delete('/users/:id', wrap(async (req, res) => {
   if (u.id === req.user.id) throw httpError(400, 'No puedes borrarte a ti mismo');
   await run(`UPDATE users SET deleted_at = UTC_TIMESTAMP(), active = 0 WHERE id = ?`, u.id);
   await run('DELETE FROM sessions WHERE user_id = ?', u.id);
+  require('../live').kickUser(u.id, 'disabled');
   await audit(req, { entity: 'users', entityId: u.id, action: 'delete', summary: `Usuario a la papelera: ${u.name}` });
   res.json({ ok: true });
 }));
@@ -1307,8 +1308,10 @@ router.get('/audit-archives/:name', wrap(async (req, res) => {
 /** Cierra las sesiones sin actividad en las últimas N horas (por defecto 24). */
 router.delete('/sessions', wrap(async (req, res) => {
   const hours = Math.min(Math.max(Number(req.query.idle_hours) || 24, 1), 24 * 90);
-  const r = await run(`DELETE FROM sessions WHERE id <> ? AND (COALESCE(last_seen, created_at) IS NULL OR COALESCE(last_seen, created_at) < UTC_TIMESTAMP() - INTERVAL ? HOUR)`,
-    req.user.session_id || 0, hours);
+  const ids = (await all(`SELECT id FROM sessions WHERE id <> ? AND (COALESCE(last_seen, created_at) IS NULL OR COALESCE(last_seen, created_at) < UTC_TIMESTAMP() - INTERVAL ? HOUR)`,
+    req.user.session_id || 0, hours)).map((x) => x.id);
+  const r = ids.length ? await run(`DELETE FROM sessions WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids) : { changes: 0 };
+  require('../live').kickSessions(ids, 'idle');
   await audit(req, { entity: 'users', action: 'logout_forced', summary: `Cerradas ${r.changes} sesiones sin actividad en ${hours} h` });
   res.json({ ok: true, closed: Number(r.changes || 0) });
 }));
@@ -1317,6 +1320,7 @@ router.delete('/sessions/:id', wrap(async (req, res) => {
   const s = await get('SELECT s.id, s.user_id, s.ip, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?', Number(req.params.id));
   if (!s) throw httpError(404, 'La sesión ya no existe');
   await run('DELETE FROM sessions WHERE id = ?', s.id);
+  require('../live').kickSessions(s.id, 'admin');
   await audit(req, { entity: 'users', entityId: s.user_id, action: 'logout_forced', summary: `Sesión de ${s.name} cerrada por el administrador${s.ip ? ` (IP ${s.ip})` : ''}` });
   res.json({ ok: true });
 }));
@@ -1326,6 +1330,7 @@ router.delete('/users/:id/sessions', wrap(async (req, res) => {
   if (!u) throw httpError(404, 'Usuario no encontrado');
   const keep = u.id === req.user.id ? req.user.session_id : 0; // a uno mismo se le deja la sesión actual
   const r = await run('DELETE FROM sessions WHERE user_id = ? AND id <> ?', u.id, keep || 0);
+  require('../live').kickUser(u.id, 'admin', keep);
   await audit(req, { entity: 'users', entityId: u.id, action: 'logout_forced', summary: `Todas las sesiones de ${u.name} cerradas por el administrador` });
   res.json({ ok: true, closed: Number(r.changes ?? r.affectedRows ?? 0) });
 }));

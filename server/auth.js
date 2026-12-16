@@ -71,10 +71,15 @@ async function loadUser(req, _res, next) {
          WHERE s.token = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1 AND u.deleted_at IS NULL`, t);
       if (row) {
         const { idle } = await sessionConfig();
+        // las consultas automáticas de la página (avisos, chat, panel del sistema…) llevan «X-Background» y no
+        // cuentan como actividad: si no, con la pestaña abierta nunca se cerraría por inactividad
+        const background = req.headers['x-background'] === '1' || req.path === '/api/live';
         if (idle && row.session_idle_s > idle * 60) { // cierre por inactividad
           await run('DELETE FROM sessions WHERE token = ?', t);
+          require('./live').kickSessions(row.session_id, 'idle');
+          req.sessionEnded = 'idle';
           row = null;
-        } else if (row.session_idle_s >= 60) { // última actividad (como mucho una escritura por minuto)
+        } else if (!background && row.session_idle_s >= 60) { // última actividad (como mucho una escritura por minuto)
           await run('UPDATE sessions SET last_seen = UTC_TIMESTAMP(), ip = ? WHERE token = ?', req.ip, t);
         }
       }
@@ -92,12 +97,13 @@ async function loadUser(req, _res, next) {
   next();
 }
 
+const ENDED = { idle: 'Tu sesión se ha cerrado por inactividad. Vuelve a entrar.' };
 function requireAuth(req, res, next) {
-  if (!req.user) return res.status(401).json({ error: 'No autenticado' });
+  if (!req.user) return res.status(401).json({ error: ENDED[req.sessionEnded] || 'No autenticado', reason: req.sessionEnded || 'expired' });
   next();
 }
 function requireSuper(req, res, next) {
-  if (!req.user) return res.status(401).json({ error: 'No autenticado' });
+  if (!req.user) return res.status(401).json({ error: ENDED[req.sessionEnded] || 'No autenticado', reason: req.sessionEnded || 'expired' });
   if (!req.user.is_superadmin) return res.status(403).json({ error: 'Solo super administrador' });
   next();
 }
@@ -207,7 +213,27 @@ function sqlFilter(grants, perm, user, alias = 'r') {
 const hash = (p) => bcrypt.hashSync(p, 10);
 const verify = (p, h) => !!h && bcrypt.compareSync(p, h);
 
+/**
+ * Cada minuto: cierra las sesiones sin actividad más allá del límite de Ajustes y avisa a sus pestañas abiertas,
+ * que vuelven a la pantalla de acceso aunque la persona no toque nada.
+ */
+let idleTimer = null;
+function startIdleSweeper() {
+  clearInterval(idleTimer);
+  idleTimer = setInterval(async () => {
+    try {
+      const { idle } = await sessionConfig();
+      if (!idle) return;
+      const old = await all('SELECT id FROM sessions WHERE COALESCE(last_seen, created_at) < UTC_TIMESTAMP() - INTERVAL ? MINUTE', idle);
+      if (!old.length) return;
+      await run(`DELETE FROM sessions WHERE id IN (${old.map(() => '?').join(',')})`, ...old.map((x) => x.id));
+      require('./live').kickSessions(old.map((x) => x.id), 'idle');
+    } catch { /* se reintenta en el siguiente minuto */ }
+  }, 60e3);
+  idleTimer.unref();
+}
+
 module.exports = {
-  PERMS, loadUser, requireAuth, requireSuper, createSession, destroySession, sessionConfig, resetSessionConfig, COOKIE, parseCookies,
+  startIdleSweeper, PERMS, loadUser, requireAuth, requireSuper, createSession, destroySession, sessionConfig, resetSessionConfig, COOKIE, parseCookies,
   grantsFor, can, summary, sqlFilter, permAppId, userCompanies, hash, verify, housesFor,
 };
