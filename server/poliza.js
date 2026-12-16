@@ -140,7 +140,7 @@ function parsePolicy({ lines }) {
   // matrícula asegurada y modalidad
   // primero donde lo dice («Matrícula», «Vehículo asegurado»); fuera de ahí, solo el formato actual (0000 BBB),
   // porque un nº de póliza como «AB-778123» parece una matrícula antigua de provincia
-  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo|placa/i.test(r)) { const p = plateIn(r); if (p) { out.matricula = p; break; } } }
+  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo|placa/i.test(r)) { const p = plateIn(r, { foreign: true }); if (p) { out.matricula = p; break; } } }
   if (!out.matricula) for (const r of rows) { const m = r.toUpperCase().match(/\b\d{4}\s?-?\s?[B-DF-HJ-NP-TV-Z]{3}\b/); const p = m && plateIn(m[0]); if (p) { out.matricula = p; break; } }
   const mod = low.match(/todo\s*riesgo(?:\s*con\s*franquicia(?:\s*de\s*[\d.,]+\s*(?:€|eur(?:os)?))?)?|terceros\s*ampliad[oa]|terceros\s*(?:basico|completo|plus)?|responsabilidad\s*civil\s*obligatoria/);
   if (mod) out.modalidad = mod[0].replace(/\s+/g, ' ').replace(/^./, (c) => c.toUpperCase());

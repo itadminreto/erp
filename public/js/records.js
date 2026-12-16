@@ -2393,7 +2393,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
       const what = ve.kind === 'permiso' ? 'Permiso de circulación' : ve.kind === 'ficha' ? 'Ficha técnica' : 'Documento del vehículo';
-      const copy = await scanCopy(file, { kind: 'vehicle', small: false, name: `${what}-${ve.matricula || ve.bastidor || ''}`, title: `${what}${ve.matricula ? ' ' + ve.matricula : ''}`, docType: ve.kind ? what : 'Otro' });
+      const copy = await scanCopy(file, { kind: 'vehicle', small: false, name: `${what}-${V.plateInfo(ve.matricula).number || ve.bastidor || ''}`, title: `${what}${ve.matricula ? ' ' + V.plateText(ve.matricula) : ''}`, docType: ve.kind ? what : 'Otro' });
       const okTxt = ve.checks.bastidor === 'control' ? 'Matrícula válida y el dígito de control del bastidor cuadra.' : 'Matrícula válida y bastidor con la forma correcta (17 caracteres).';
       const mm = modal({
         title: `🚗 ${what} leído`, size: 'lg',
@@ -2458,7 +2458,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       }
       // la matrícula: se propone si la ficha no tiene; si tiene otra, se avisa (¿es la póliza de otro vehículo?)
       const curPlate = map.matricula ? String(valueOf(map.matricula) || '') : '';
-      const normP = (x) => String(x).toUpperCase().replace(/[\s-]/g, '');
+      const normP = (x) => String(x).toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
       const otherCar = po.matricula && curPlate && normP(curPlate) !== normP(po.matricula);
       if (po.matricula && !curPlate) add('matricula', po.matricula);
       const ex = res.vehicle && (!rec || res.vehicle.id !== rec.id) ? res.vehicle : null;
@@ -2479,7 +2479,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         })));
       const aseg = po.aseguradora || 'Seguro';
       const copy = await scanCopy(file, { kind: 'policy', small: false, name: `poliza-${aseg}-${po.poliza || ''}`, docType: 'Seguro / póliza',
-        title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + po.matricula : ''}`,
+        title: `Póliza ${aseg}${po.poliza ? ' ' + po.poliza : ''}${po.matricula ? ' - ' + V.plateInfo(po.matricula).number : ''}`,
         // el vencimiento va al campo de la ficha (el del aviso del seguro); en el documento, solo si la ficha no lo tiene (sin avisos repetidos)
         extra: { fecha: po.efecto, ...(map.vencimiento && inputs[map.vencimiento] ? {} : { vencimiento: po.vencimiento }) } });
       const mm = modal({
@@ -2488,9 +2488,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           h('div.ocr-checks', po.ok ? h('div.ocr-ok', '✔ Aseguradora, nº de póliza y fechas encontrados.') : h('div.ocr-bad', '⚠ Revisa los datos con la póliza delante.'),
             (po.warnings || []).map((w) => h('div.warn.small', '• ', w)),
             po.modalidad ? h('div.muted.small', `ℹ Modalidad: ${po.modalidad}.`) : null,
-            po.matricula ? h('div.muted.small', `ℹ Vehículo asegurado: ${po.matricula}.`) : null,
+            po.matricula ? h('div.muted.small', `ℹ Vehículo asegurado: ${V.plateText(po.matricula)}.`) : null,
             h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.', ' No se leen los datos del tomador ni del conductor.')),
-          otherCar ? h('div.ocr-prov.new', `⚠ La póliza es del vehículo ${po.matricula} y esta ficha es de ${curPlate}. No se ha marcado nada: revísalo.`) : null,
+          otherCar ? h('div.ocr-prov.new', `⚠ La póliza es del vehículo ${V.plateText(po.matricula)} y esta ficha es de ${V.plateText(curPlate)}. No se ha marcado nada: revísalo.`) : null,
           ex ? h('div.ocr-prov.new', '⚠ Esa matrícula es de otro vehículo: ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
           notes.map((n) => h('div.muted.small', '• ', n)),
           rows.length ? tbl : h('p.muted', 'No hay campos del seguro en este formulario donde poner lo leído.'),
@@ -2526,7 +2526,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const it = res.itv; const map = res.map || {};
       const fmtD = (x) => (x ? x.split('-').reverse().join('/') : '');
       const num = (n) => Number(n).toLocaleString('es-ES');
-      const normP = (x) => String(x).toUpperCase().replace(/[\s-]/g, '');
+      const normP = (x) => String(x).toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
       const rows = []; const notes = [];
       const add = (role, value, shown) => { const k = map[role]; const f = k && fieldsByKey[k]; if (f && inputs[k] && value !== '' && value !== null && value !== undefined && !rows.some((r) => r.f === f)) rows.push({ f, value: String(value), shown: shown ?? String(value) }); };
       add('proxima', it.proxima, fmtD(it.proxima));
@@ -2560,7 +2560,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           return h('tr', { class: same ? 'same' : cur ? 'differs' : '' }, h('td', cb), h('td', r.f.label), h('td', ed),
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', curShown, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
-      const plate = it.matricula || curPlate;
+      const plate = V.plateInfo(it.matricula || curPlate).number;
       const copy = await scanCopy(file, { kind: 'itv', small: false, name: `ITV-${plate || ''}-${it.fecha || ''}`, docType: 'ITV',
         title: `ITV ${it.resultado ? it.resultado.toLowerCase() + ' ' : ''}${plate ? plate + ' ' : ''}${it.fecha ? 'del ' + fmtD(it.fecha) : ''}`.trim(),
         // la próxima ITV va a la ficha (la del aviso); en el documento, solo si la ficha no la tiene (sin avisos repetidos)
@@ -2573,9 +2573,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           h('div.ocr-checks', resBox,
             (it.warnings || []).map((w) => h('div.warn.small', '• ', w)),
             it.estacion ? h('div.muted.small', `ℹ ${it.estacion}.`) : null,
-            it.matricula ? h('div.muted.small', `ℹ Vehículo inspeccionado: ${it.matricula}.`) : null,
+            it.matricula ? h('div.muted.small', `ℹ Vehículo inspeccionado: ${V.plateText(it.matricula)}.`) : null,
             h('div.muted.small', 'ℹ ', res.source === 'pdf' ? 'Datos del texto del PDF.' : 'Datos leídos de la foto.')),
-          otherCar ? h('div.ocr-prov.new', `⚠ El informe es del vehículo ${it.matricula} y esta ficha es de ${curPlate}. No se ha marcado nada: revísalo.`) : null,
+          otherCar ? h('div.ocr-prov.new', `⚠ El informe es del vehículo ${V.plateText(it.matricula)} y esta ficha es de ${V.plateText(curPlate)}. No se ha marcado nada: revísalo.`) : null,
           ex ? h('div.ocr-prov.new', '⚠ Esa matrícula es de otro vehículo: ', h('a', { href: `#/app/${key}/${ex.id}` }, `Nº ${ex.number}`), '.') : null,
           notes.map((n) => h('div.muted.small', '• ', n)),
           rows.length ? tbl : h('p.muted', 'No hay campos de la ITV en este formulario donde poner lo leído.'),
@@ -2653,13 +2653,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('td', same ? h('span.ok', '✔ ya coincide') : cur ? h('span.warn', r.f.type === 'date' ? fmtD(cur) : cur, h('span.muted.small', ' (se cambiaría)')) : h('span.muted', '— vacío —')));
         })));
       // el vehículo y su sede
-      const vLabel = (v) => `${v.matricula} · ${v.center_name || 'sin centro'}${v.company_id !== state.companyId ? ` (${v.company_name})` : ''}`;
+      const vLabel = (v) => `${V.plateText(v.matricula)} · ${v.center_name || 'sin centro'}${v.company_id !== state.companyId ? ` (${v.company_name})` : ''}`;
       let vehBox;
       if (fixed) {
-        vehBox = mismatch ? h('div.ocr-prov.new', `⚠ La multa es del vehículo ${fi.matricula} y este documento es de ${fixed.title}. No se ha marcado nada: revísalo.`)
+        vehBox = mismatch ? h('div.ocr-prov.new', `⚠ La multa es del vehículo ${V.plateText(fi.matricula)} y este documento es de ${fixed.title}. No se ha marcado nada: revísalo.`)
           : h('div.ocr-ok', `✔ Vehículo ${fixed.title}${chosen && chosen.center_name ? ` · ${chosen.center_name}` : ''}: el aviso llega a los usuarios de su centro.`);
       } else if (!vehicles.length) {
-        vehBox = h('div.ocr-prov.new', fi.matricula ? `⚠ La matrícula ${fi.matricula} no está en ${meta.parent_app.name.toLowerCase()}${(state.me.companies || []).length > 1 ? ' de ninguna de tus empresas' : ''}: elige el vehículo a mano.` : '⚠ No se ha leído la matrícula: elige el vehículo a mano.');
+        vehBox = h('div.ocr-prov.new', fi.matricula ? `⚠ La matrícula ${V.plateText(fi.matricula)} no está en ${meta.parent_app.name.toLowerCase()}${(state.me.companies || []).length > 1 ? ' de ninguna de tus empresas' : ''}: elige el vehículo a mano.` : '⚠ No se ha leído la matrícula: elige el vehículo a mano.');
       } else if (vehicles.length === 1) {
         const v = vehicles[0];
         vehBox = v.can_create ? h('div.ocr-ok', `✔ Vehículo ${vLabel(v)}: la multa se guarda en su ficha y avisa a los usuarios de ese centro.`)
@@ -3146,6 +3146,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const info = isDoc ? V.docInfo(v) : V.plateInfo(v);
           let country = info.country || 'ES';
           let kind = isDoc && info.kind === 'pas' ? 'pas' : isDoc && !allowed.some((k) => k !== 'pas') ? 'pas' : 'auto';
+          let chosen = !isDoc && !!v && country !== 'ES'; // matrícula: país elegido a mano (si no, se adivina por el formato)
           let touched = false;
           const sid = 'vs-' + f.key;
           const flag = h('img.flag', { alt: '', width: 24, height: 18, 'aria-hidden': 'true' });
@@ -3154,13 +3155,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             oninput: () => { touched = true; check(); },
             onblur: () => { const r = validate(); if (r && r.ok && touched) { txt.value = String(r.value).replace(/^[A-Z]{2}:/, ''); check(); } } }); // al salir, en su formato
           const ctry = (sel) => Object.entries(V.COUNTRIES).map(([c, n]) => h('option', { value: c, selected: c === sel }, n));
-          const countrySel = h('select.v-country', { disabled: dis, 'aria-label': isDoc ? 'País del pasaporte' : 'País de la matrícula', onchange: () => { country = countrySel.value; touched = true; check(); } }, ctry(country));
+          const countrySel = h('select.v-country', { disabled: dis, 'aria-label': isDoc ? 'País del pasaporte' : 'País de la matrícula', onchange: () => { country = countrySel.value; chosen = true; touched = true; check(); } }, ctry(country));
           const nonPas = allowed.filter((k) => k !== 'pas').map((k) => V.KINDS[k]).join(' / ');
           const kindSel = isDoc && allowed.includes('pas') && nonPas ? h('select.v-kind', { disabled: dis, 'aria-label': 'Tipo de documento', onchange: () => { kind = kindSel.value; touched = true; sync(); check(); } },
             h('option', { value: 'auto', selected: kind === 'auto' }, nonPas), h('option', { value: 'pas', selected: kind === 'pas' }, 'Pasaporte')) : null;
           const status = h('div.vstatus', { id: sid, role: 'status', 'aria-live': 'polite' });
           const sync = () => { countrySel.hidden = isDoc && kind !== 'pas'; };
-          const composed = () => { const raw = txt.value.trim(); if (!raw) return ''; return (isDoc ? kind === 'pas' : country !== 'ES') ? `${country}:${raw}` : raw; };
+          const composed = () => { const raw = txt.value.trim(); if (!raw) return ''; return (isDoc ? kind === 'pas' : chosen) ? `${country}:${raw}` : raw; };
           function setFlag(c) { flag.hidden = !c; if (c) { flag.src = `/vendor/flags/${c.toLowerCase()}.svg`; flag.title = V.COUNTRIES[c] || c; } }
           const validate = () => { const raw = composed(); return raw ? (isDoc ? V.checkDoc(raw, { allowed }) : V.checkPlate(raw)) : null; };
           function check() {
@@ -3169,9 +3170,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (!raw) { clear(status); setFlag(isDoc && kind !== 'pas' ? '' : country); return null; }
             const r = isDoc ? V.checkDoc(raw, { allowed }) : V.checkPlate(raw);
             setFlag(r.country || (isDoc && kind !== 'pas' ? '' : country));
+            if (!isDoc && !chosen) countrySel.value = r.ok ? r.country : 'ES'; // país adivinado a la vista (sin fijarlo)
             if (r.ok) {
               txt.classList.add('valid');
-              clear(status, h('span.ok', '✔ ', isDoc ? `${V.KINDS[r.kind]} válido${r.kind === 'pas' ? ` (${V.COUNTRIES[r.country]})` : ''}` : `Matrícula ${r.country === 'ES' ? 'española' : `de ${V.COUNTRIES[r.country]}`} válida`));
+              const alt = !isDoc && r.guessed && !dis ? (r.alt || []).slice(0, 3).map((c) => h('button.btn.sm.ghost', { type: 'button', onmousedown: (e) => e.preventDefault(),
+                onclick: () => { country = c; countrySel.value = c; chosen = true; touched = true; check(); } }, `Es de ${V.COUNTRIES[c]}`)) : [];
+              clear(status, h('span.ok', '✔ ', isDoc ? `${V.KINDS[r.kind]} válido${r.kind === 'pas' ? ` (${V.COUNTRIES[r.country]})` : ''}` : `Matrícula ${r.country === 'ES' ? 'española' : `de ${V.COUNTRIES[r.country]}`} válida${r.guessed ? ' (país detectado por el formato)' : ''}`), ...alt);
             } else if (!touched && v) {
               clear(status, h('span.warn', '⚠ Valor antiguo sin comprobar: ', r.msg, '. Se comprobará si lo cambias.'));
             } else {
@@ -3181,7 +3185,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             return r;
           }
           input = { tagName: 'VALIDATED', get value() { return touched ? composed() : (v || ''); },
-            set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
+            set value(x) { const i2 = isDoc ? V.docInfo(x) : V.plateInfo(x); txt.value = i2.number || ''; if (i2.country) { country = i2.country; countrySel.value = country; if (!isDoc) chosen = country !== 'ES'; } if (isDoc && i2.kind === 'pas') { kind = 'pas'; if (kindSel) kindSel.value = 'pas'; sync(); } touched = true; check(); } };
           sync(); check();
           inputs[f.key] = input;
           const ocrBtn = isDoc && meta.ocr && !dis && !['clientes', 'proveedores'].includes(meta.app.key) && !(docReader && docReader.map && docReader.map.nif === f.key) ? h('button.btn.sm.ghost.ocr-btn', { type: 'button', title: 'Leer el DNI, NIE o pasaporte con la cámara y rellenar los datos', 'aria-label': `Leer ${f.label} con la cámara`, onclick: () => readDocument(f) }, '📷 Leer') : null;

@@ -1623,7 +1623,8 @@ test('campos DNI/NIE/pasaporte y matrícula: comprobación, país, datos antiguo
   assert.match((await mk({ mat_cliente: '1234 NEW' })).body.error, /no llevan vocales/);
   assert.equal((await mk({ mat_cliente: 'za-8244-f' })).body.data.mat_cliente, 'ZA-8244-F');
   assert.equal((await mk({ mat_cliente: 'FR:ab123cd' })).body.data.mat_cliente, 'FR:AB-123-CD');
-  assert.equal((await mk({ mat_cliente: 'XX-1234-AB' })).status, 400);
+  assert.equal((await mk({ mat_cliente: 'XX-1234-ABCD' })).status, 400);
+  assert.equal((await mk({ mat_cliente: 'ab-123-cd' })).body.data.mat_cliente, 'FR:AB-123-CD', 'extranjera sin elegir país: se detecta');
   // CIF solo si se admite
   const f = (await admin.call('GET', '/admin/apps')).body.find((a) => a.id === rec.id).fields.find((x) => x.key === 'dni_cliente');
   assert.equal((await admin.call('PUT', `/admin/fields/${f.id}`, { allowed: [] })).status, 400);

@@ -122,7 +122,7 @@ function parseFine({ lines }) {
   if (out.importe && out.importe_reducido && Math.abs(out.importe_reducido * 2 - out.importe) > 0.01) out.warnings.push('El importe reducido no es la mitad del importe: revísalos');
 
   // matrícula: en el renglón de «matrícula» o «vehículo»; si no, la primera matrícula válida del documento
-  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo/i.test(r)) { const p = plateIn(r); if (p) { out.matricula = p; break; } } }
+  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo/i.test(r)) { const p = plateIn(r, { foreign: true }); if (p) { out.matricula = p; break; } } }
   if (!out.matricula) for (const r of rows) { const m = r.toUpperCase().match(/\b\d{4}\s?-?\s?[B-DF-HJ-NP-TV-Z]{3}\b/); const p = m && plateIn(m[0]); if (p) { out.matricula = p; break; } }
 
   // sin etiqueta de fecha: la primera fecha que no sea de notificación ni futura

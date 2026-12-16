@@ -122,36 +122,107 @@ const PLATES = {
   BE: [/^(\d)([A-Z]{3})(\d{3})$/, (m) => `${m[1]}-${m[2]}-${m[3]}`, '1-ABC-123'],
   AD: [/^([A-Z])(\d{4})$/, (m) => `${m[1]}${m[2]}`, 'A1234'],
   DE: [/^([A-Z]{1,3})([A-Z]{1,2})(\d{1,4}[EH]?)$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, 'B AB 1234'],
+  MA: [/^(\d{1,5})([A-Z])(\d{1,2})$/, (m) => `${m[1]}-${m[2]}-${m[3]}`, '12345-A-6'],
+  RO: [/^(B)(\d{2,3})([A-Z]{3})$|^(AB|AR|AG|BC|BH|BN|BT|BV|BR|BZ|CS|CL|CJ|CT|CV|DB|DJ|GL|GR|GJ|HR|HD|IL|IS|IF|MM|MH|MS|NT|OT|PH|SM|SJ|SB|SV|TR|TM|TL|VS|VL|VN)(\d{2})([A-Z]{3})$/, (m) => m.slice(1).filter(Boolean).join(' '), 'B 123 ABC / CJ 12 ABC'],
+  BG: [/^([ABCEHKMOPTXY]{1,2})(\d{4})([ABCEHKMOPTXY]{2})$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, 'CA 1234 AB'],
+  UA: [/^([A-Z]{2})(\d{4})([A-Z]{2})$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, 'AA 1234 BB'],
+  NL: [null, null, '12-ABC-3'], // se comprueba aparte (nlPlate)
+  PL: [/^([A-Z]{2,3})([A-Z0-9]{4,5})$/, (m) => `${m[1]} ${m[2]}`, 'WA 12345'],
+  CH: [/^(AG|AI|AR|BE|BL|BS|FR|GE|GL|GR|JU|LU|NE|NW|OW|SG|SH|SO|SZ|TG|TI|UR|VD|VS|ZG|ZH)(\d{1,6})$/, (m) => `${m[1]} ${m[2]}`, 'ZH 123456'],
+  IE: [/^(\d{2,3})([A-Z]{1,2})(\d{1,6})$/, (m) => `${m[1]}-${m[2]}-${m[3]}`, '12-D-12345'],
+  LU: [/^([A-Z]{2})(\d{4})$/, (m) => `${m[1]} ${m[2]}`, 'AB 1234'],
+  AT: [/^([A-Z]{1,2})(\d{1,5}[A-Z]{0,2}|[A-Z]{1,3}\d{1,3})$/, (m) => `${m[1]} ${m[2]}`, 'W 12345A'],
+  CZ: [/^(\d[A-Z][A-Z0-9])(\d{4})$/, (m) => `${m[1]} ${m[2]}`, '1AB 2345'],
+  SK: [/^([A-Z]{2})(\d{3})([A-Z]{2})$/, (m) => `${m[1]}${m[2]}${m[3]}`, 'BA123AB'],
+  HU: [/^([A-Z]{3})(\d{3})$|^([A-Z]{4})(\d{3})$/, (m) => m.slice(1).filter(Boolean).join('-'), 'ABC-123'],
+  GR: [/^([A-Z]{3})(\d{4})$/, (m) => `${m[1]}-${m[2]}`, 'ABC-1234'],
+  LT: [/^([A-Z]{3})(\d{3})$/, (m) => `${m[1]} ${m[2]}`, 'ABC 123'],
+  SE: [/^([A-Z]{3})(\d{2}[A-Z0-9])$/, (m) => `${m[1]} ${m[2]}`, 'ABC 123'],
+  FI: [/^([A-Z]{2,3})(\d{1,3})$/, (m) => `${m[1]}-${m[2]}`, 'ABC-123'],
+  NO: [/^([A-Z]{2})(\d{4,5})$/, (m) => `${m[1]} ${m[2]}`, 'AB 12345'],
+  DK: [/^([A-Z]{2})(\d{2})(\d{3})$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, 'AB 12 345'],
+  HR: [/^([A-Z]{2})(\d{3,4})([A-Z]{1,2})$/, (m) => `${m[1]} ${m[2]}-${m[3]}`, 'ZG 1234-AB'],
+  TR: [/^(\d{2})([A-Z]{1,3})(\d{2,4})$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, '34 ABC 123'],
+  DZ: [/^(\d{5,6})(\d{3})(\d{2})$/, (m) => `${m[1]} ${m[2]} ${m[3]}`, '12345 116 16'],
 };
+/** Orden en que se prueban los países al adivinar (los más frecuentes en España primero). */
+const PLATE_GUESS = ['PT', 'FR', 'MA', 'RO', 'GB', 'IT', 'DE', 'BE', 'NL', 'AD', 'BG', 'UA', 'CH', 'IE', 'PL', 'LU', 'CZ', 'HU', 'GR', 'TR', 'HR', 'AT', 'SK', 'LT', 'SE', 'FI', 'NO', 'DK', 'DZ'];
+/** Países que van con guiones (si se escribe con guiones, se prefieren) y con espacios. */
+const PLATE_DASH = ['FR', 'PT', 'NL', 'BE', 'MA', 'IE', 'HU', 'GR', 'FI', 'HR'];
+/** Neerlandesas: seis caracteres en tres grupos separados por guiones (12-ABC-3, AB-123-C, 1-ABC-23…). */
+function nlPlate(spaced) {
+  const g = spaced.split(/[\s-]+/);
+  if (g.length !== 3 || g.join('').length !== 6) return null;
+  if (!g.every((x) => /^([A-Z]+|\d+)$/.test(x))) return null;
+  if (!g.some((x) => /\d/.test(x)) || !g.some((x) => /[A-Z]/.test(x))) return null;
+  if (/[^BDFGHJKLNPRSTVXZ\d]/.test(g.join(''))) return null; // sin vocales, C, M, Q, W ni Y
+  return g.join('-');
+}
 /**
- * Comprueba una matrícula. Sin país, de España (actual, provincial antigua, ciclomotor, remolque, histórico…).
- * Valor guardado: «1234 BCD» / «M-1234-AB» (España) o «FR:AB-123-CD» (extranjera, con su país).
+ * Adivina de qué país extranjero es una matrícula por su formato. Devuelve los países posibles, el más probable primero
+ * (p. ej. AB-123-CD → Francia; AB 123 CD → Italia o Francia).
+ */
+function guessPlate(raw) {
+  const t = String(raw ?? '').trim().toUpperCase();
+  if (!t || /^[A-Z]{2}:/.test(t)) return [];
+  const dash = /-/.test(t);
+  const spaced = t.replace(/[._/]/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = [];
+  for (const c of PLATE_GUESS) {
+    if (c === 'DE' && !/ /.test(spaced.replace(/-/g, ' '))) continue; // alemana: solo si va con espacios (si no, se confunde con todo)
+    if (['PL', 'AT', 'FI', 'NO', 'LU', 'SE', 'NL', 'DZ'].includes(c) && !/[\s-]/.test(t)) continue; // formatos muy abiertos: solo escritos con separador
+    const r = checkPlate(`${c}:${t}`);
+    if (r.ok) out.push({ country: c, value: r.value });
+  }
+  // el separador escrito decide el primero (AB-123-CD Francia, AB 123 CD Italia); los demás, por frecuencia
+  const pref = dash ? out.findIndex((x) => PLATE_DASH.includes(x.country)) : / /.test(t) ? out.findIndex((x) => !PLATE_DASH.includes(x.country)) : -1;
+  if (pref > 0) out.unshift(...out.splice(pref, 1));
+  // AB12 CDE (Reino Unido) frente a CJ 12 ABC (Rumanía): el espacio tras las dos letras es rumano
+  const gb = out.findIndex((x) => x.country === 'GB');
+  if (gb > 0 && !/^[A-Z]{1,2}[\s-]\d/.test(t)) out.unshift(...out.splice(gb, 1));
+  return out;
+}
+/**
+ * Comprueba una matrícula. Sin país, se prueba como española (actual, provincial antigua, ciclomotor, remolque, histórico…)
+ * y, si no lo es, se busca por su formato de qué país es (con `guessed` y los otros posibles en `alt`).
+ * Con «ES:», solo española. Valor guardado: «1234 BCD» / «M-1234-AB» (España) o «FR:AB-123-CD» (extranjera, con su país).
  */
 function checkPlate(raw, opts = {}) {
   let s = String(raw ?? '').trim().toUpperCase();
   let country = opts.country || '';
   const pre = s.match(/^([A-Z]{2}):\s*(.+)$/);
   if (pre) { country = pre[1]; s = pre[2]; }
+  const rawUp = s;
   const spaced = s.replace(/[.\-_/]/g, ' ').replace(/\s+/g, ' ').trim();
   s = clean(s);
   if (!s) return { ok: false, msg: 'Vacía' };
   if (!country || country === 'ES') {
+    let err = null;
     let m = s.match(/^([CREHPSTV]?)(\d{4})([A-Z]{3})$/); // actual: 1234 BCD (y C 1234 BCD ciclomotor, R remolque, E especial, H histórico…)
     if (m) {
-      if ([...m[3]].some((c) => !CONS.includes(c))) return { ok: false, country: 'ES', msg: 'Las matrículas actuales no llevan vocales, Ñ ni Q (p. ej. 1234 BCD)' };
-      return { ok: true, country: 'ES', value: `${m[1] ? m[1] + ' ' : ''}${m[2]} ${m[3]}` };
+      if ([...m[3]].some((c) => !CONS.includes(c))) err = { ok: false, country: 'ES', msg: 'Las matrículas actuales no llevan vocales, Ñ ni Q (p. ej. 1234 BCD)' };
+      else return { ok: true, country: 'ES', value: `${m[1] ? m[1] + ' ' : ''}${m[2]} ${m[3]}` };
     }
-    m = s.match(/^([A-Z]{1,2})(\d{1,6})([A-Z]{0,2})$/); // provincial antigua: M-1234-AB, ZA-8244-F
-    if (m && PROVINCES.includes(m[1]) && (m[3] || m[2].length <= 6)) return { ok: true, country: 'ES', value: `${m[1]}-${m[2]}${m[3] ? '-' + m[3] : ''}` };
-    if (m && !PROVINCES.includes(m[1]) && m[3]) return { ok: false, country: 'ES', msg: `«${m[1]}» no es una provincia (formato antiguo: M-1234-AB)` };
-    if (!country) return { ok: false, country: 'ES', msg: 'No es una matrícula española válida (1234 BCD o M-1234-AB). Si es extranjera, elige el país.' };
-    return { ok: false, country: 'ES', msg: 'No es una matrícula española válida (1234 BCD o M-1234-AB)' };
+    m = err ? null : s.match(/^([A-Z]{1,2})(\d{1,6})([A-Z]{0,2})$/); // provincial antigua: M-1234-AB, ZA-8244-F
+    // sin letras al final (A-1234) solo si se escribe con guion: «A1234» es de Andorra
+    if (m && PROVINCES.includes(m[1]) && ((m[3] && m[2].length === 4) || (!m[3] && m[2].length <= 6 && (country === 'ES' || /-/.test(rawUp))))) return { ok: true, country: 'ES', value: `${m[1]}-${m[2]}${m[3] ? '-' + m[3] : ''}` };
+    if (!err && m && !PROVINCES.includes(m[1]) && m[3]) err = { ok: false, country: 'ES', msg: `«${m[1]}» no es una provincia (formato antiguo: M-1234-AB)` };
+    if (!country) { // ¿extranjera?
+      const g = guessPlate(rawUp);
+      if (g.length) return { ok: true, country: g[0].country, value: g[0].value, guessed: true, alt: g.slice(1).map((x) => x.country) };
+      return err || { ok: false, country: 'ES', msg: 'No es una matrícula española (1234 BCD o M-1234-AB) ni de un formato extranjero conocido. Si es extranjera, elige el país.' };
+    }
+    return err || { ok: false, country: 'ES', msg: 'No es una matrícula española válida (1234 BCD o M-1234-AB)' };
   }
   if (!COUNTRIES[country]) return { ok: false, msg: 'País no válido' };
   const f = PLATES[country];
   if (country === 'DE') { // en Alemania hace falta el espacio entre distrito y letras
     const m = spaced.match(/^([A-Z]{1,3}) ([A-Z]{1,2}) ?(\d{1,4}[EH]?)$/);
     return m ? { ok: true, country, value: `DE:${m[1]} ${m[2]} ${m[3]}` } : { ok: false, country, msg: 'Matrícula alemana no válida (p. ej. B AB 1234, con espacios)' };
+  }
+  if (country === 'NL') {
+    const v = nlPlate(spaced) || (/^[A-Z0-9]{6}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s) && !/[^BDFGHJKLNPRSTVXZ\d]/.test(s) ? s : null);
+    return v ? { ok: true, country, value: `NL:${v}` } : { ok: false, country, msg: 'Matrícula de Países Bajos no válida (p. ej. 12-ABC-3)' };
   }
   if (f) {
     const m = s.match(f[0]);
@@ -165,6 +236,11 @@ function plateInfo(v) {
   const s = String(v || '');
   const m = s.match(/^([A-Z]{2}):(.+)$/);
   return m ? { country: m[1], number: m[2] } : { country: s ? 'ES' : '', number: s };
+}
+/** Matrícula para leer: «1234 BCD» o «AB-123-CD (Francia)». */
+function plateText(v) {
+  const p = plateInfo(v);
+  return p.country && p.country !== 'ES' ? `${p.number} (${COUNTRIES[p.country] || p.country})` : p.number;
 }
 
 // ---------- teléfonos ----------
@@ -306,4 +382,4 @@ function ibanInfo(v) {
   return { ...(r && r.ok ? r : { ok: false, country: /^[A-Z]{2}/.test(s) ? s.slice(0, 2) : '' }), display: s.replace(/(.{4})/g, '$1 ').trim() };
 }
 
-module.exports = { COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };
+module.exports = { COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, guessPlate, plateText, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };

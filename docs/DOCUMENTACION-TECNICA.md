@@ -405,7 +405,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **137 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **139 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -414,7 +414,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 137 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión y el cierre por inactividad).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 139 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad y las matrículas extranjeras).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -449,6 +449,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Matrículas de otros países: el campo Matrícula detecta el país por el formato sin tener que elegirlo (Portugal, Francia, Italia, Marruecos, Rumanía, Reino Unido, Alemania, Bélgica, Países Bajos, Andorra, Bulgaria, Ucrania, Suiza, Irlanda, Polonia… 29 formatos), con su bandera y botones «Es de…» cuando el formato vale para varios. Los lectores de multas, ITV, pólizas y permiso de circulación leen también matrículas extranjeras (y el país si el documento lo pone). Al buscar el vehículo de una multa, ITV o póliza se compara sin el país. «A1234» sin guion es de Andorra; las antiguas españolas con letras llevan 4 cifras. `validators.js`: `guessPlate`, `plateText` |
 | 16/12/2026 | 0c59825 | Sesión cerrada sola (inactividad, administrador, usuario desactivado o caducada): la página vuelve a la pantalla de acceso con un aviso del motivo. El servidor avisa al momento por la conexión en tiempo real (evento `logout`) y revisa cada minuto las sesiones inactivas. Las consultas automáticas llevan `X-Background: 1` y no cuentan como actividad (antes, con la pestaña abierta, nunca se cerraba por inactividad). El 401 incluye `reason` |
 | 16/12/2026 | e42cc52 | Logo del menú: el de la empresa seleccionada (cambia al cambiar de empresa); si no tiene, el de la organización (*Ajustes → Pantalla de acceso*); si tampoco, la «G». Se ve en grande, como el de la organización |
 | 16/12/2026 | 85f17f1 | Inicio rediseñado: cabecera con saludo y fecha, paneles agrupados por programa con su título («Fichas», «Pre-ingresos»… y «Abrir →»), tarjetas de la misma fila a la misma altura, listas con tabla clara, accesos a las aplicaciones en fichas compactas (dos por fila en el móvil) y el estado del sistema resumido en una tarjeta (salud y seis cifras) con «Ver panel completo». El logo de la organización sale arriba en el menú (antes que el de la empresa) |

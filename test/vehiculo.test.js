@@ -77,3 +77,44 @@ test('bastidor, categoría, combustible y fechas', () => {
   assert.equal(fuelIn('G'), 'Gasolina');
   assert.equal(parseDate('7.11.98'), '1998-11-07'); assert.equal(parseDate('31/02/2020'), '');
 });
+
+test('matrículas de otros países: se detecta el país por el formato', () => {
+  const V = require('../server/validators');
+  const c = (x) => { const r = V.checkPlate(x); return r.ok ? r.value : `✖ ${r.msg}`; };
+  assert.equal(c('1234 BCD'), '1234 BCD');
+  assert.equal(c('M-1234-AB'), 'M-1234-AB');
+  assert.equal(c('AB-123-CD'), 'FR:AB-123-CD');
+  assert.equal(c('AB 123 CD'), 'IT:AB 123 CD');
+  assert.equal(c('AA-00-AA'), 'PT:AA-00-AA');
+  assert.equal(c('AB12 CDE'), 'GB:AB12 CDE');
+  assert.equal(c('CJ 12 ABC'), 'RO:CJ 12 ABC');
+  assert.equal(c('B 123 ABC'), 'RO:B 123 ABC');
+  assert.equal(c('12345-A-6'), 'MA:12345-A-6');
+  assert.equal(c('1-ABC-123'), 'BE:1-ABC-123');
+  assert.equal(c('B AB 1234'), 'DE:B AB 1234');
+  assert.equal(c('A1234'), 'AD:A1234');
+  assert.equal(c('12-BDF-3'), 'NL:12-BDF-3');
+  assert.equal(c('ZH 123456'), 'CH:ZH 123456');
+  assert.ok(c('1234 BCA').startsWith('✖'), 'una española con vocal sigue siendo un error');
+  assert.ok(c('NUEVA1').startsWith('✖'));
+  assert.ok(c('ES:AB-123-CD').startsWith('✖'), 'con ES: solo española');
+  assert.equal(c('ES:A1234'), 'A-1234', 'con ES:, A1234 es de Alicante');
+  const g = V.checkPlate('AB 123 CD');
+  assert.ok(g.guessed && g.alt.includes('FR'), 'dice qué otros países podrían ser');
+  assert.equal(V.plateText('FR:AB-123-CD'), 'AB-123-CD (Francia)');
+  assert.equal(V.plateText('1234 BCD'), '1234 BCD');
+});
+
+test('lectores: matrícula extranjera en el renglón de la matrícula', () => {
+  const { plateIn } = require('../server/vehiculo');
+  const f = (r) => plateIn(r, { foreign: true });
+  assert.equal(f('Matrícula: 1234 BCD'), '1234 BCD');
+  assert.equal(f('Matrícula: AB-123-CD'), 'FR:AB-123-CD');
+  assert.equal(f('MATRÍCULA AB 123 CD País: Italia'), 'IT:AB 123 CD');
+  assert.equal(f('Matrícula: 12-AB-34 (P)'), 'PT:12-AB-34');
+  assert.equal(f('Matrícula del vehículo: B 123 ABC Marca: Dacia'), 'RO:B 123 ABC');
+  assert.equal(f('Vehículo: RENAULT CLIO 1.5 dCi'), '', 'sin la palabra matrícula no inventa');
+  assert.equal(plateIn('Matrícula: AB-123-CD'), '', 'sin foreign, solo españolas');
+  const { parseFine } = require('../server/multa');
+  assert.equal(parseFine({ lines: ['MULTA DE TRÁFICO', 'Matrícula: 12-AB-34 (P)', 'Importe: 200,00 €'] }).matricula, 'PT:12-AB-34');
+});

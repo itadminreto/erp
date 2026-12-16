@@ -80,7 +80,7 @@ function parseItv({ lines }) {
     const m = fold(r).match(RE.estacion);
     if (m && /\d|[a-z]{4}/.test(r.slice(m.index + m[0].length))) { out.estacion = r.slice(m.index).replace(/\s+/g, ' ').trim().slice(0, 80); break; }
   }
-  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo/i.test(r)) { const p = plateIn(r); if (p) { out.matricula = p; break; } } }
+  for (const r of rows) { if (/matr[ií]cula|veh[ií]culo/i.test(r)) { const p = plateIn(r, { foreign: true }); if (p) { out.matricula = p; break; } } }
   if (!out.matricula) for (const r of rows) { const m = r.toUpperCase().match(/\b\d{4}\s?-?\s?[B-DF-HJ-NP-TV-Z]{3}\b/); const p = m && plateIn(m[0]); if (p) { out.matricula = p; break; } }
 
   out.found = /\bitv\b|inspeccion\s*tecnica|inspeccion\s*periodica|estacion\s*de\s*inspeccion/.test(low) && !!(out.proxima || out.fecha || out.resultado);

@@ -83,13 +83,41 @@ function fuelIn(s) {
 // ---------- matrícula ----------
 const PLATE_RE = /(?<![A-Z0-9])([CREHPSTV]\s?)?(\d{4})\s?-?\s?([BCDFGHJKLMNPRSTVWXYZ]{3})(?![A-Z0-9])/;
 const OLD_PLATE_RE = /(?<![A-Z0-9])([A-Z]{1,2})\s?-\s?(\d{4,6})\s?-?\s?([A-Z]{1,2})?(?![A-Z0-9])/;
-function plateIn(s) {
+/** Nombre o código de país en el renglón («Francia», «(F)», «PT»…), para no tener que adivinarlo. */
+const PLATE_HINT = { F: 'FR', P: 'PT', I: 'IT', D: 'DE', B: 'BE', NL: 'NL', AND: 'AD', MA: 'MA', RO: 'RO', BG: 'BG', UA: 'UA', CH: 'CH', IRL: 'IE', PL: 'PL', L: 'LU', A: 'AT', CZ: 'CZ', SK: 'SK', H: 'HU', GR: 'GR', LT: 'LT', S: 'SE', FIN: 'FI', N: 'NO', DK: 'DK', HR: 'HR', TR: 'TR', DZ: 'DZ', GB: 'GB', UK: 'GB' };
+function countryHint(t) {
+  const p = plain(t);
+  for (const [c, n] of Object.entries(V.COUNTRIES)) if (c !== 'ES' && new RegExp(`\\b${plain(n)}\\b`).test(p)) return c;
+  const m = t.match(/\((F|P|I|D|B|NL|AND|MA|RO|BG|UA|CH|IRL|PL|L|A|CZ|SK|H|GR|LT|S|FIN|N|DK|HR|TR|DZ|GB|UK)\)|PA[IÍ]S\s*:?\s*([A-Z]{1,3})\b/);
+  return m ? PLATE_HINT[m[1] || m[2]] || (V.COUNTRIES[m[2]] ? m[2] : '') : '';
+}
+/**
+ * Matrícula en un texto. Primero las españolas; con `foreign` (renglones que dicen «matrícula» o el código A del permiso),
+ * también las de otros países: el país sale del propio renglón si lo pone, o de su formato. Devuelve «1234 BCD» o «FR:AB-123-CD».
+ */
+function plateIn(s, { foreign = false } = {}) {
   const t = String(s || '').toUpperCase();
   for (const re of [PLATE_RE, OLD_PLATE_RE]) {
     const m = t.match(re);
     if (!m) continue;
     const c = V.checkPlate(m[0].replace(/\s/g, ''));
-    if (c.ok) return c.value;
+    if (c.ok && c.country === 'ES') return c.value;
+  }
+  if (!foreign) return '';
+  const after = t.replace(/^.*?\b(MATR[IÍ]CULA|PLACA|KENNZEICHEN|IMMATRICULATION|TARGA|REGISTRATION|REG\.?\s*NO|MATR\.)\b/, '');
+  const hint = countryHint(t);
+  let toks = after.split(/[\s:;,()[\]]+/).filter((x) => x && !/^(N[ºO°]?|NUM(ERO)?|DEL?|VEH[IÍ]CULO|PA[IÍ]S)$/.test(x));
+  if (after === t && toks.length > 3) return ''; // sin la palabra «matrícula» solo vale un valor suelto (el código A del permiso)
+  toks = toks.slice(0, 6);
+  const odd = toks.findIndex((x) => !/^[A-Z0-9-]+$/.test(x));
+  if (odd >= 0) toks = toks.slice(0, odd); // hasta la primera palabra rara («1.5», «12/03»)
+  for (let i = 0; i < toks.length; i++) {
+    for (let n = Math.min(3, toks.length - i); n >= 1; n--) {
+      const cand = toks.slice(i, i + n).join(' ');
+      if (!/\d/.test(cand) || !/[A-Z]/.test(cand) || cand.replace(/[^A-Z0-9]/g, '').length < 4) continue;
+      const c = hint ? V.checkPlate(`${hint}:${cand}`) : V.checkPlate(cand);
+      if (c.ok) return c.value;
+    }
   }
   return '';
 }
@@ -97,7 +125,7 @@ function plateIn(s) {
 // ---------- códigos armonizados ----------
 /** Qué admite cada código: si el valor no encaja, no es ese código (una «A» o una «E» sueltas pueden ser texto). */
 const CODES = {
-  A: (v) => plateIn(v) || null,
+  A: (v) => plateIn(v, { foreign: true }) || null,
   B: (v) => parseDate(v) || null,
   I: (v) => parseDate(v) || null,
   'D.1': (v) => (/[A-Z]{2}/i.test(v) ? v : null),
@@ -199,7 +227,7 @@ function parseVehicleDoc({ lines = [] } = {}, today = new Date()) {
     const c = rows.map((r) => r.trim().toUpperCase()).find((r) => /^(M[1-3]G?|N[1-3]G?|L[1-7]E|O[1-4])$/.test(r));
     if (c) got.J = c;
   }
-  if (got.A === undefined) for (const row of rows) { const p = plateIn(row); if (p) { got.A = p; break; } }
+  if (got.A === undefined) for (const row of rows) { const p = plateIn(row, { foreign: /matr[ií]cula|placa/i.test(row) }); if (p) { got.A = p; break; } }
   if (got['P.3'] === undefined) { const f = fuelIn(all.split(/\n/).find((r) => /gasoil|gas[oó]leo|di[eé]sel|gasolina|el[eé]ctrico|h[ií]brido/i.test(r)) || ''); if (f) got['P.3'] = f; }
 
   const kind = /permiso\s+de\s+circulaci/.test(t) ? 'permiso' : /ficha\s+t[eé]cnica|tarjeta\s+(?:de\s+)?inspecci|inspecci[oó]n\s+t[eé]cnica/.test(t) ? 'ficha' : '';

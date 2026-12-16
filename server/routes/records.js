@@ -39,6 +39,8 @@ const myGroupIds = async (userId) => (await all('SELECT group_id FROM work_group
  * Condición SQL de «míos»: el campo responsable soy yo o el trabajo está asignado a uno de mis grupos.
  * Devuelve null si la app no tiene ni responsable ni campos de grupo.
  */
+/** Matrícula para comparar: sin país, espacios ni guiones (FR:AB-123-CD = AB123CD). */
+const plateKeyOf = (p) => String(p || '').toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
 async function mineCondition(appDef, fields, user) {
   const parts = [], params = [];
   if (appDef.owner_field && fields.some((f) => f.key === appDef.owner_field)) { parts.push(`${jv(appDef.owner_field)} = ?`); params.push(String(user.id)); }
@@ -432,7 +434,7 @@ router.post('/:appKey/ocr/itv', upload.single('imagen'), wrap(async (req, res) =
   let vehicle = null;
   if (itv.matricula && map.matricula) {
     const r = await get(`SELECT id, number FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
-      AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.${map.matricula}'), ' ', ''), '-', '')) = ? LIMIT 1`, req.appDef.id, req.companyId, itv.matricula.toUpperCase().replace(/[\s-]/g, ''));
+      AND REGEXP_REPLACE(UPPER(JSON_VALUE(data, '$.${map.matricula}')), '^[A-Z]{2}:|[^A-Z0-9]', '') = ? LIMIT 1`, req.appDef.id, req.companyId, plateKeyOf(itv.matricula));
     if (r) vehicle = { id: r.id, number: r.number };
   }
   await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id, summary: `Lectura del informe de la ITV con la cámara${out.source === 'pdf' ? ' (PDF)' : ''}${itv.ok ? '' : ' (con avisos)'}` });
@@ -460,8 +462,8 @@ router.post('/:appKey/ocr/multa', upload.single('imagen'), wrap(async (req, res)
     const rows = comps.length ? await all(`SELECT r.id, r.number, r.company_id, r.center_id, r.created_by, r.data, ce.name center_name FROM records r
       LEFT JOIN centers ce ON ce.id = r.center_id
       WHERE r.app_id = ? AND r.company_id IN (${comps.map(() => '?').join(',')}) AND r.deleted_at IS NULL
-      AND UPPER(REPLACE(REPLACE(JSON_VALUE(r.data, '$.${plateKey}'), ' ', ''), '-', '')) = ? ORDER BY r.company_id = ? DESC, r.id DESC LIMIT 10`,
-    req.parentApp.id, ...comps.map((c) => c.id), fine.matricula.toUpperCase().replace(/[\s-]/g, ''), req.companyId) : [];
+      AND REGEXP_REPLACE(UPPER(JSON_VALUE(r.data, '$.${plateKey}')), '^[A-Z]{2}:|[^A-Z0-9]', '') = ? ORDER BY r.company_id = ? DESC, r.id DESC LIMIT 10`,
+    req.parentApp.id, ...comps.map((c) => c.id), plateKeyOf(fine.matricula), req.companyId) : [];
     for (const r of rows) {
       const g = r.company_id === req.companyId ? req.grants : await grantsFor(req.user, r.company_id, permAppId(req.appDef));
       if (!can(g, 'view', req.user, { center_id: r.center_id })) continue;
@@ -500,7 +502,7 @@ router.post('/:appKey/ocr/poliza', upload.single('imagen'), wrap(async (req, res
   let vehicle = null;
   if (pol.matricula && map.matricula) {
     const r = await get(`SELECT id, number FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
-      AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.${map.matricula}'), ' ', ''), '-', '')) = ? LIMIT 1`, req.appDef.id, req.companyId, pol.matricula.toUpperCase().replace(/[\s-]/g, ''));
+      AND REGEXP_REPLACE(UPPER(JSON_VALUE(data, '$.${map.matricula}')), '^[A-Z]{2}:|[^A-Z0-9]', '') = ? LIMIT 1`, req.appDef.id, req.companyId, plateKeyOf(pol.matricula));
     if (r) vehicle = { id: r.id, number: r.number };
   }
   await audit(req, { entity: 'record', action: 'ocr', appId: req.appDef.id, summary: `Lectura de póliza de seguro con la cámara${out.source === 'pdf' ? ' (PDF)' : ''}${pol.ok ? '' : ' (con avisos)'}` });
