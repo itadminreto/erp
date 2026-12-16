@@ -288,14 +288,18 @@ async function checkUnique(req, data, exceptId = 0, before = null) {
     // bastidor y matrícula: se comparan sin espacios, guiones ni país (VF1 RFB… = VF1RFB…)
     const loose = ['vin', 'plate'].includes(f.type);
     const norm = (x) => String(x).toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
+    // «único en todas las empresas» (p. ej. matrícula y bastidor): un vehículo no puede estar en dos empresas
+    const all = !!(f.options && f.options.unique_all);
     const dup = await get(
-      `SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND id <> ?
-       AND ${loose ? `REGEXP_REPLACE(UPPER(${jv(f.key, '')}), '^[A-Z]{2}:|[^A-Z0-9]', '') = ?` : `LOWER(${jv(f.key, '')}) = LOWER(?)`} LIMIT 1`,
-      req.appDef.id, req.companyId, exceptId, loose ? norm(v) : String(v));
+      `SELECT r.id, r.number, r.data, r.company_id, c.name company_name FROM records r LEFT JOIN companies c ON c.id = r.company_id
+       WHERE r.app_id = ? AND ${all ? '? = ?' : 'r.company_id = ?'} AND r.deleted_at IS NULL AND r.id <> ?
+       AND ${loose ? `REGEXP_REPLACE(UPPER(${jv(f.key)}), '^[A-Z]{2}:|[^A-Z0-9]', '') = ?` : `LOWER(${jv(f.key)}) = LOWER(?)`} LIMIT 1`,
+      req.appDef.id, ...(all ? [1, 1] : [req.companyId]), exceptId, loose ? norm(v) : String(v));
     if (dup) {
       let t = ''; try { t = String(JSON.parse(dup.data || '{}')[req.appDef.title_field] || ''); } catch { t = ''; }
       const shown = String(v).replace(/^[A-Z]{2}:/, '');
-      throw httpError(409, `${f.label}: «${shown}» ya existe${t && t !== shown ? ` en «${t}»` : ''} (Nº ${dup.number}). No se puede repetir`);
+      const elsewhere = dup.company_id !== req.companyId;
+      throw httpError(409, `${f.label}: «${shown}» ya existe${t && t !== shown ? ` en «${t}»` : ''} (Nº ${dup.number}${elsewhere ? `, empresa ${dup.company_name || dup.company_id}` : ''}). No se puede repetir${elsewhere ? ': si ha cambiado de empresa, trasládalo desde allí' : ''}`);
     }
   }
 }

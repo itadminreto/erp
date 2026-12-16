@@ -697,6 +697,12 @@ async function init() {
     await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'vehiculos' SET f.type = 'vin', f.unique_value = 1 WHERE f.`key` = 'bastidor' AND f.type IN ('text', 'vin')");
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_vin_v1', '1')");
   }
+  // Vehículos: la matrícula y el bastidor no se repiten en ninguna empresa (un vehículo no puede estar en dos). Una sola vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_unique_all_v1'")).length) {
+    await pool.query(`UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.\`key\` = 'vehiculos'
+      SET f.unique_value = 1, f.options = JSON_SET(IF(JSON_VALID(f.options), f.options, '{}'), '$.unique_all', true) WHERE f.\`key\` IN ('matricula', 'bastidor')`);
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_unique_all_v1', '1')");
+  }
   // Avisos por fecha (ITV, seguro…): campo fecha y días de antelación; registro de los ya enviados
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS date_field VARCHAR(50) NULL');
   await pool.query('ALTER TABLE notify_rules ADD COLUMN IF NOT EXISTS days_before INT NOT NULL DEFAULT 30');

@@ -21,11 +21,11 @@ const due = { options: { due_alert: true } };
 
 const fields = [
   // Identificación
-  f('matricula', 'Matrícula', 'text', 'sm', { required: 1, show_in_list: 1, unique_value: 1 }),
+  f('matricula', 'Matrícula', 'text', 'sm', { required: 1, show_in_list: 1, unique_value: 1, options: { unique_all: true } }),
   f('marca', 'Marca', 'lookup', 'sm', { ...list, options: { list: 'vehiculo_marca' } }),
   f('modelo', 'Modelo', 'lookup', 'sm', { ...list, options: { list: 'vehiculo_modelo', depends_on: 'marca' } }),
   f('tipo', 'Tipo de vehículo', 'select', 'sm', { ...list, ...sel(TIPOS) }),
-  f('bastidor', 'Nº bastidor', 'vin', 'md', { unique_value: 1 }),
+  f('bastidor', 'Nº bastidor', 'vin', 'md', { unique_value: 1, options: { unique_all: true } }),
   f('titular', 'Titular', 'select', 'sm', { ...list, ...sel(['Asociación', 'Cooperativa', 'Particular']) }),
   f('fecha_matriculacion', 'Fecha matriculación', 'date', 'sm'),
   f('tara', 'Tara (kg)', 'number', 'xs'), f('pma', 'PMA (kg)', 'number', 'xs'),

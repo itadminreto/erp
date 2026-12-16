@@ -2056,10 +2056,18 @@ test('pasar un registro a otra empresa: con sus apartados, Nº nuevo, centro, ú
   assert.equal(docs.total, 1);
   const hist = (await admin.call('GET', `/apps/vehiculos/records/${v.id}/history`, undefined, { company: other.id })).body;
   assert.ok(hist.some((x) => /Recibido de la empresa/.test(x.summary))); assert.ok(hist.some((x) => /Pasado a la empresa Otra Empresa/.test(x.summary)));
-  // únicos: si en la empresa de destino ya existe esa matrícula, no se pasa
-  const dup = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } }, { company: ids.company })).body;
-  const d2 = await admin.call('POST', `/apps/vehiculos/records/${dup.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
-  assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: «3434 MVC» ya existe \(Nº/);
+  // únicos: la matrícula es única en todas las empresas: ya no se puede dar de alta otra vez en la de origen
+  const d1 = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } }, { company: ids.company });
+  assert.equal(d1.status, 409); assert.match(d1.body.error, /Matrícula: «3434 MVC» ya existe \(Nº \d+, empresa Otra Empresa\)/);
+  // y si es un campo único solo en su empresa, al pasar se comprueba en la de destino
+  const vf = (await admin.call('GET', '/admin/apps')).body.find((x) => x.key === 'vehiculos').fields.find((x) => x.key === 'matricula');
+  await db.run("UPDATE fields SET options = JSON_REMOVE(options, '$.unique_all') WHERE id = ?", vf.id);
+  try {
+    const dup = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '3434 MVC', estado: 'Activo' } }, { company: ids.company })).body;
+    const d2 = await admin.call('POST', `/apps/vehiculos/records/${dup.id}/move-company`, { company_id: other.id, center_id: ctr.id }, { company: ids.company });
+    assert.equal(d2.status, 409); assert.match(d2.body.error, /Matrícula: «3434 MVC» ya existe \(Nº/);
+    await admin.call('DELETE', `/apps/vehiculos/records/${dup.id}`, undefined, { company: ids.company });
+  } finally { await db.run("UPDATE fields SET options = JSON_SET(options, '$.unique_all', true) WHERE id = ?", vf.id); }
 });
 
 test('clientes: el solicitante es el cliente; solo se guarda si no existe (DNI, teléfono o nombre) y el DNI no se repite', async () => {
@@ -3599,5 +3607,17 @@ test('bastidor comprobado y sin repetir; centros sin nombre repetido en la empre
   assert.equal((await admin.call('PUT', `/admin/centers/${c3.id}`, { name: 'CENTRO REPETIDO' })).status, 409);
   assert.equal((await admin.call('PUT', `/admin/centers/${c3.id}`, { name: 'Distinto', notes: 'ok' })).status, 200);
   const other = (await admin.call('POST', '/admin/companies', { name: 'Otra empresa centros' })).body.id;
-  assert.equal((await admin.call('POST', '/admin/centers', { company_id: other, code: 'DUP1', name: 'Centro Repetido', kind: 'trabajo' })).status, 201);
+  const otherSede = (await admin.call('POST', '/admin/centers', { company_id: other, code: 'DUP1', name: 'Centro Repetido', kind: 'ambos' })).body.id;
+  assert.ok(otherSede);
+  // vehículos: la matrícula y el bastidor no se repiten en ninguna empresa; se puede seguir editando
+  const vf = (await admin.call('GET', '/admin/apps')).body.find((x) => x.key === 'vehiculos').fields;
+  assert.ok(vf.find((x) => x.key === 'matricula').options.unique_all && vf.find((x) => x.key === 'bastidor').options.unique_all);
+  const inOther = await admin.call('POST', '/apps/vehiculos/records', { center_id: otherSede, data: { matricula: '5501 BTD' } }, { company: other });
+  assert.equal(inOther.status, 409); assert.match(inOther.body.error, /ya existe.*empresa .*trasládalo/);
+  const vinOther = await admin.call('POST', '/apps/vehiculos/records', { center_id: otherSede, data: { matricula: '5509 BTD', bastidor: 'VF1RFB00X56123456' } }, { company: other });
+  assert.equal(vinOther.status, 409);
+  const fine = await admin.call('POST', '/apps/vehiculos/records', { center_id: otherSede, data: { matricula: '5510 BTD' } }, { company: other });
+  assert.equal(fine.status, 201);
+  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${fine.body.id}`, { data: { matricula: '5510 BTD', km: 50 } }, { company: other })).status, 200);
+  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${fine.body.id}`, { data: { matricula: '5501 BTD' } }, { company: other })).status, 409, 'cambiarla a una de otra empresa, no');
 });

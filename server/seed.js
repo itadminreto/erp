@@ -72,11 +72,11 @@ const APPS = [
     key: 'vehiculos', name: 'Vehículos', icon: '🚐', color: '#ef4444', title: 'matricula',
     description: 'Flota de vehículos, ITV, seguros y tarjetas',
     fields: [
-      ['matricula', 'Matrícula', 'text', { required: 1, unique_value: 1 }],
+      ['matricula', 'Matrícula', 'text', { required: 1, unique_value: 1, unique_all: true }],
       ['marca', 'Marca', 'text'],
       ['modelo', 'Modelo', 'text'],
       ['tipo', 'Tipo', 'select', { choices: ['Turismo', 'Furgoneta', 'Camión', 'Moto', 'Otro'] }],
-      ['bastidor', 'Nº bastidor', 'vin', { show_in_list: 0, unique_value: 1 }],
+      ['bastidor', 'Nº bastidor', 'vin', { show_in_list: 0, unique_value: 1, unique_all: true }],
       ['fecha_matriculacion', 'Fecha matriculación', 'date', { show_in_list: 0 }],
       ['itv_proxima', 'Próxima ITV', 'date', { due_alert: true }],
       ['seguro_compania', 'Aseguradora', 'text', { show_in_list: 0 }],
@@ -128,10 +128,10 @@ async function seed() {
       const appId = Number((await run('INSERT INTO apps (`key`, name, icon, color, description, sort, title_field, calendar, status_field, closed_values, owner_field, voice_fields) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         a.key, a.name, a.icon, a.color, a.description, i, a.title, a.calendar || 0, a.status || null, a.closed ? JSON.stringify(a.closed) : null, a.owner || null, a.voice ? JSON.stringify(a.voice) : null)).lastInsertRowid);
       for (const [j, [key, label, type, o = {}]] of a.fields.entries()) {
-        const { choices, due_alert, ...rest } = o;
+        const { choices, due_alert, unique_all, ...rest } = o;
         await run(`INSERT INTO fields (app_id, \`key\`, label, type, options, required, unique_value, show_in_list, width, sort)
              VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          appId, key, label, type, choices || due_alert ? JSON.stringify({ ...(choices ? { choices } : {}), ...(due_alert ? { due_alert: true } : {}) }) : null,
+          appId, key, label, type, choices || due_alert || unique_all ? JSON.stringify({ ...(choices ? { choices } : {}), ...(due_alert ? { due_alert: true } : {}), ...(unique_all ? { unique_all: true } : {}) }) : null,
           rest.required || 0, rest.unique_value || 0, rest.show_in_list ?? 1,
           rest.width || (type === 'textarea' ? 'full' : 'md'), j);
       }

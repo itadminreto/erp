@@ -1096,7 +1096,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from', 'show_age', 'default'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from', 'show_age', 'default', 'unique_all'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -1104,6 +1104,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     if ('due_alert' in b) o.due_alert = bool(b.due_alert) === 1;
     if ('list' in b) { if (b.list && !require('../catalog').LISTS[b.list]) throw httpError(400, 'Lista maestra no válida'); o.list = b.list || undefined; }
     if ('depends_on' in b) o.depends_on = KEY_RE.test(String(b.depends_on || '')) || b.depends_on === '_center' ? b.depends_on : undefined; // «_center»: el centro del registro
+    if ('unique_all' in b) o.unique_all = bool(b.unique_all) === 1 || undefined; // único en todas las empresas (no solo en la suya)
     if ('show_age' in b) o.show_age = bool(b.show_age) === 1 || undefined; // fecha de nacimiento: muestra la edad
     if ('default' in b) o.default = String(b.default ?? '').trim().slice(0, 100) || undefined; // valor de los nuevos ({hoy}, {ahora}, {usuario}…)
     if ('kind' in b) o.kind = ['trabajo', 'coste'].includes(b.kind) ? b.kind : undefined;

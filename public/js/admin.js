@@ -395,7 +395,7 @@ export async function renderAppsAdmin(root, onChange) {
   const fieldRow = (f, onEdit, extra = null) => h('div.sort-item.fld-row', { class: f.active ? '' : 'inactive', dataset: { id: f.id } },
     h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'),
     h('div.fld-name', h('strong', f.label), f.required ? h('span.fld-req', { title: 'Obligatorio' }, '*') : null,
-      h('span.fld-tags', extra, f.show_in_list ? h('span.tag', 'En la lista') : null, f.unique_value ? h('span.tag', 'Único') : null,
+      h('span.fld-tags', extra, f.show_in_list ? h('span.tag', 'En la lista') : null, f.unique_value ? h('span.tag', f.options && f.options.unique_all ? 'Único en todas las empresas' : 'Único') : null,
         f.options && f.options.readonly ? h('span.tag', 'Automático') : null, f.active ? null : h('span.tag.off', 'Desactivado'))),
     h('span.fld-type', types[f.type] || f.type),
     h('code.fld-key', f.key),
@@ -738,6 +738,7 @@ export async function renderAppsAdmin(root, onChange) {
     const maxLenField = h('div.field', h('label', 'Máximo de caracteres (opcional)'), maxLen, h('div.help', 'Por ejemplo 4 para un PIN o 9 para un CIF. No deja escribir más.'));
     const help = h('input', { value: f ? f.help || '' : '' });
     const cb = (v) => h('input', { type: 'checkbox', checked: !!v });
+    const uniqueAll = cb(f && f.options && f.options.unique_all);
     const required = cb(f && f.required), unique = cb(f && f.unique_value), inList = cb(f ? f.show_in_list : true), active = cb(f ? f.active : true);
     const multiple = cb(f && f.options && f.options.multiple);
     const dueAlert = cb(f && f.options && f.options.due_alert);
@@ -827,9 +828,9 @@ export async function renderAppsAdmin(root, onChange) {
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
         h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, ifBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help), h('div.field', h('label', 'Valor por defecto (registros nuevos)'), defInput, h('div.help', '{hoy}: la fecha de hoy · {ahora}: fecha y hora · {usuario}: quien lo crea · o un valor fijo')),
-        h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, ageLbl, f ? h('label.check', active, 'Activo') : null)),
+        h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), (() => { const l = h('label.check', { style: { marginLeft: '24px' } }, uniqueAll, 'Único en todas las empresas (no solo en la suya)'); const sync = () => { l.hidden = !unique.checked; }; unique.addEventListener('change', sync); sync(); return l; })(), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, ageLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-        const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked, show_age: showAge.checked } : {}), default: defInput.value,
+        const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, unique_all: unique.checked && uniqueAll.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked, show_age: showAge.checked } : {}), default: defInput.value,
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
           ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value), suggest_from: [...sugBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
