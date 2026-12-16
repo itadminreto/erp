@@ -28,29 +28,8 @@ function intIn(s) {
   return Number(m[1].replace(/[.\s]/g, '')) + (m[2] && m[2].length <= 2 ? Number(`0.${m[2]}`) : 0);
 }
 
-// ---------- bastidor (VIN, ISO 3779) ----------
-const VIN_W = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
-const VIN_V = Object.fromEntries([...'0123456789'].map((c, i) => [c, i]).concat(
-  [...'ABCDEFGH'].map((c, i) => [c, i + 1]), [...'JKLMN'].map((c, i) => [c, i + 1]), [['P', 7], ['R', 9]], [...'STUVWXYZ'].map((c, i) => [c, i + 2])));
-/** Bastidor con las confusiones típicas del OCR corregidas (en un VIN no hay I, O ni Q). */
-const fixVin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O|Q/g, '0').replace(/I/g, '1');
-const isVin = (s) => /^[A-HJ-NPR-Z0-9]{17}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s.slice(0, 3)) && (s.match(/\d/g) || []).length >= 4;
-/** Dígito de control (posición 9). Solo es obligatorio en vehículos para Norteamérica: si cuadra, la lectura es segura. */
-function vinCheck(v) {
-  if (!isVin(v)) return false;
-  const sum = [...v].reduce((a, c, i) => a + VIN_V[c] * VIN_W[i], 0) % 11;
-  return v[8] === (sum === 10 ? 'X' : String(sum));
-}
-/** Fabricante por los tres primeros caracteres del bastidor (los más habituales en España). */
-const WMI = {
-  VF1: 'Renault', VF6: 'Renault Trucks', VF3: 'Peugeot', VR3: 'Peugeot', VF7: 'Citroën', VR7: 'Citroën', VSS: 'Seat', VSK: 'Nissan', SJN: 'Nissan', VNK: 'Toyota', SB1: 'Toyota',
-  WVW: 'Volkswagen', WV1: 'Volkswagen', WV2: 'Volkswagen', WV3: 'Volkswagen', WAU: 'Audi', WBA: 'BMW', WBS: 'BMW', WMW: 'Mini', TMB: 'Škoda', UU1: 'Dacia',
-  WDB: 'Mercedes-Benz', WDD: 'Mercedes-Benz', WDF: 'Mercedes-Benz', WD3: 'Mercedes-Benz', WD4: 'Mercedes-Benz', W1K: 'Mercedes-Benz', W1N: 'Mercedes-Benz', W1V: 'Mercedes-Benz', W1T: 'Mercedes-Benz',
-  WF0: 'Ford', WF1: 'Ford', W0L: 'Opel', W0V: 'Opel', VXK: 'Opel', ZFA: 'Fiat', ZFT: 'Fiat', ZCF: 'Iveco', WMA: 'MAN', YV1: 'Volvo', YV2: 'Volvo', YS2: 'Scania', XLR: 'DAF',
-  KNA: 'Kia', KNE: 'Kia', U5Y: 'Kia', KMH: 'Hyundai', TMA: 'Hyundai', NLH: 'Hyundai', JMZ: 'Mazda', JHM: 'Honda', SHH: 'Honda', JMB: 'Mitsubishi', JSA: 'Suzuki', TSM: 'Suzuki',
-  JTD: 'Toyota', JTE: 'Toyota', SAL: 'Land Rover', SAJ: 'Jaguar', ZAR: 'Alfa Romeo', ZAP: 'Piaggio', ZDM: 'Ducati', LGX: 'BYD', LRW: 'Tesla', '5YJ': 'Tesla', VSE: 'Suzuki',
-};
-const wmiMaker = (vin) => (vin ? WMI[vin.slice(0, 3)] || null : null);
+// ---------- bastidor (VIN, ISO 3779): en validators.js (también lo usa el navegador) ----------
+const { fixVin, isVin, vinCheck, wmiMaker } = V;
 
 // ---------- categoría y combustible ----------
 /** Categoría J (M1, N1, L3e…) → tipo de vehículo de la app (se propone solo si la app tiene ese valor). */
@@ -284,7 +263,7 @@ const txt = (x) => `${x.key} ${x.label}`;
 /** Qué campo recibe cada dato. Los cuatro técnicos se añaden si faltan; los demás se usan si la app los tiene. */
 const VEHICLE_FIELDS = [
   { role: 'matricula', find: (x) => x.type === 'plate' || (x.type === 'text' && /matr[ií]cula/i.test(txt(x))) },
-  { role: 'bastidor', find: (x) => x.type === 'text' && /bastidor|\bvin\b|identificaci/i.test(txt(x)) },
+  { role: 'bastidor', find: (x) => x.type === 'vin' || (x.type === 'text' && /bastidor|\bvin\b|identificaci/i.test(txt(x))) },
   { role: 'marca', find: (x) => ['lookup', 'text', 'select'].includes(x.type) && /marca/i.test(txt(x)) },
   { role: 'modelo', find: (x) => ['lookup', 'text', 'select'].includes(x.type) && /modelo|denominaci/i.test(txt(x)) },
   { role: 'tipo', find: (x) => x.type === 'select' && /tipo|clase|categor/i.test(txt(x)) && !/combustible|carburante/i.test(txt(x)) },

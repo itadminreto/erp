@@ -9,7 +9,7 @@ const FIELD_TYPES = {
   password: 'Contraseña (cifrada)', user: 'Usuario', color: 'Color', iban: 'Cuenta bancaria (IBAN)', ip: 'Dirección IP', signature: 'Firma (en pantalla)', image: 'Imagen / foto', group: 'Grupo de trabajo',
   file: 'Documentos (PDF, Office…)', center: 'Centro (de trabajo o de coste)', lookup: 'Lista maestra (marcas, modelos…)',
   link: 'Registro de otra aplicación (sin duplicar datos)',
-  docid: 'DNI / NIE / pasaporte (comprobado)', plate: 'Matrícula (comprobada, con país)',
+  docid: 'DNI / NIE / pasaporte (comprobado)', plate: 'Matrícula (comprobada, con país)', vin: 'Bastidor / VIN (comprobado)',
   qr: 'Código QR (se genera solo; el cliente lo escanea)',
 };
 const V = require('./validators');
@@ -166,6 +166,11 @@ function normalize(field, raw, ctx = {}) {
     }
     case 'plate': { // matrícula española o extranjera (con su país)
       const r = V.checkPlate(raw);
+      if (!r.ok) throw new Error(`${L}: ${r.msg}`);
+      return r.value;
+    }
+    case 'vin': { // bastidor: 17 caracteres sin I, O ni Q (los anteriores a 1981, más cortos)
+      const r = V.checkVin(raw);
       if (!r.ok) throw new Error(`${L}: ${r.msg}`);
       return r.value;
     }

@@ -20,7 +20,7 @@ function searchText(fields, data) {
     else {
       out.push(String(v));
       // DNI / NIE / matrícula: también sin puntos, guiones ni espacios, para encontrarlo se escriba como se escriba
-      if (f.type === 'docid' || f.type === 'plate') { const c = String(v).replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); if (c && c !== String(v)) out.push(c); }
+      if (f.type === 'docid' || f.type === 'plate' || f.type === 'vin') { const c = String(v).replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); if (c && c !== String(v)) out.push(c); }
     }
   }
   return out.join(' • ').slice(0, MAX);

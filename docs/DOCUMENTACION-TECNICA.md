@@ -145,7 +145,7 @@ erp/
 | crypto.js | Cifrado AES-256-GCM de los campos «contraseña» y de los secretos de los ajustes |
 | audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
 | errlog.js | Registro de errores del servidor en un archivo propio |
-| fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas |
+| fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas/bastidores |
 | catalog.js | Listas maestras (marcas y modelos, aceites, municipios, medicamentos…) |
 | catalog-update.js | Actualizar listas maestras: marcas, modelos y logos de vehículo desde internet (raw.githubusercontent.com) y aceites que falten |
 | search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
@@ -409,7 +409,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **140 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **141 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -418,7 +418,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 140 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad, las matrículas extranjeras y los logos de las listas maestras).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 141 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad, las matrículas extranjeras, los logos de las listas maestras y el bastidor comprobado).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -453,6 +453,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Bastidor comprobado: tipo de campo nuevo «Bastidor / VIN» (`vin`; `V.checkVin` en validators.js, compartido con el navegador): 17 caracteres sin I, O ni Q (propone el cambio O→0, I→1), dígito de control obligatorio en los de Norteamérica, fabricante por los tres primeros; los de menos de 17 se aceptan con aviso solo si no empiezan por un fabricante actual (vehículos anteriores a 1981). En Vehículos el bastidor pasa a `vin` y único por empresa (migración `migr_vehiculos_vin_v1`); bastidor y matrícula se comparan sin espacios, guiones ni país. Un duplicado antiguo ya guardado no impide editar el resto del registro. Centros: no se puede repetir el nombre (sin distinguir mayúsculas ni tildes) ni el código dentro de una empresa |
 | 16/12/2026 | 4c6acec | Listas maestras con logo: columna `catalog.logo` (data URI). *Marcas y modelos*: botón «⬇ Actualizar» que descarga en segundo plano las marcas y modelos que falten (car-list) y el logo de cada marca sin logo (car-logos-dataset, MIT; los logos son de sus marcas); 🖼 para subir o quitar el logo a mano. Nueva lista *Aceites de motor* (`aceite_marca` → `aceite`, lista inicial en `server/templates/aceites.js`, 18 marcas y 103 aceites; «Actualizar» añade los nuevos). El logo sale en la lista maestra, delante del desplegable del formulario y en el listado (`lookup_logos` en los datos de la app). Rutas `GET /api/catalog-logo/:id`, `POST/DELETE /api/admin/catalog/item/:id/logo`, `GET/POST /api/admin/catalog/:list/update` |
 | 16/12/2026 | 47f8aa1 | Matrículas de otros países: el campo Matrícula detecta el país por el formato sin tener que elegirlo (Portugal, Francia, Italia, Marruecos, Rumanía, Reino Unido, Alemania, Bélgica, Países Bajos, Andorra, Bulgaria, Ucrania, Suiza, Irlanda, Polonia… 29 formatos), con su bandera y botones «Es de…» cuando el formato vale para varios. Los lectores de multas, ITV, pólizas y permiso de circulación leen también matrículas extranjeras (y el país si el documento lo pone). Al buscar el vehículo de una multa, ITV o póliza se compara sin el país. «A1234» sin guion es de Andorra; las antiguas españolas con letras llevan 4 cifras. `validators.js`: `guessPlate`, `plateText` |
 | 16/12/2026 | 0c59825 | Sesión cerrada sola (inactividad, administrador, usuario desactivado o caducada): la página vuelve a la pantalla de acceso con un aviso del motivo. El servidor avisa al momento por la conexión en tiempo real (evento `logout`) y revisa cada minuto las sesiones inactivas. Las consultas automáticas llevan `X-Background: 1` y no cuentan como actividad (antes, con la pestaña abierta, nunca se cerraba por inactividad). El 401 incluye `reason` |

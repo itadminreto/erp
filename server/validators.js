@@ -243,6 +243,55 @@ function plateText(v) {
   return p.country && p.country !== 'ES' ? `${p.number} (${COUNTRIES[p.country] || p.country})` : p.number;
 }
 
+// ---------- bastidor (VIN, ISO 3779) ----------
+const VIN_W = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+const VIN_V = Object.fromEntries([...'0123456789'].map((c, i) => [c, i]).concat(
+  [...'ABCDEFGH'].map((c, i) => [c, i + 1]), [...'JKLMN'].map((c, i) => [c, i + 1]), [['P', 7], ['R', 9]], [...'STUVWXYZ'].map((c, i) => [c, i + 2])));
+/** Bastidor con las confusiones típicas del OCR corregidas (en un VIN no hay I, O ni Q). */
+const fixVin = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O|Q/g, '0').replace(/I/g, '1');
+const isVin = (s) => /^[A-HJ-NPR-Z0-9]{17}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s.slice(0, 3)) && (s.match(/\d/g) || []).length >= 4;
+/** Dígito de control (posición 9). Solo es obligatorio en vehículos para Norteamérica: si cuadra, la lectura es segura. */
+function vinCheck(v) {
+  if (!isVin(v)) return false;
+  const sum = [...v].reduce((a, c, i) => a + VIN_V[c] * VIN_W[i], 0) % 11;
+  return v[8] === (sum === 10 ? 'X' : String(sum));
+}
+/** Fabricante por los tres primeros caracteres del bastidor (los más habituales en España). */
+const WMI = {
+  VF1: 'Renault', VF6: 'Renault Trucks', VF3: 'Peugeot', VR3: 'Peugeot', VF7: 'Citroën', VR7: 'Citroën', VSS: 'Seat', VSK: 'Nissan', SJN: 'Nissan', VNK: 'Toyota', SB1: 'Toyota',
+  WVW: 'Volkswagen', WV1: 'Volkswagen', WV2: 'Volkswagen', WV3: 'Volkswagen', WAU: 'Audi', WBA: 'BMW', WBS: 'BMW', WMW: 'Mini', TMB: 'Škoda', UU1: 'Dacia',
+  WDB: 'Mercedes-Benz', WDD: 'Mercedes-Benz', WDF: 'Mercedes-Benz', WD3: 'Mercedes-Benz', WD4: 'Mercedes-Benz', W1K: 'Mercedes-Benz', W1N: 'Mercedes-Benz', W1V: 'Mercedes-Benz', W1T: 'Mercedes-Benz',
+  WF0: 'Ford', WF1: 'Ford', W0L: 'Opel', W0V: 'Opel', VXK: 'Opel', ZFA: 'Fiat', ZFT: 'Fiat', ZCF: 'Iveco', WMA: 'MAN', YV1: 'Volvo', YV2: 'Volvo', YS2: 'Scania', XLR: 'DAF',
+  KNA: 'Kia', KNE: 'Kia', U5Y: 'Kia', KMH: 'Hyundai', TMA: 'Hyundai', NLH: 'Hyundai', JMZ: 'Mazda', JHM: 'Honda', SHH: 'Honda', JMB: 'Mitsubishi', JSA: 'Suzuki', TSM: 'Suzuki',
+  JTD: 'Toyota', JTE: 'Toyota', SAL: 'Land Rover', SAJ: 'Jaguar', ZAR: 'Alfa Romeo', ZAP: 'Piaggio', ZDM: 'Ducati', LGX: 'BYD', LRW: 'Tesla', '5YJ': 'Tesla', VSE: 'Suzuki',
+};
+const wmiMaker = (vin) => (vin ? WMI[vin.slice(0, 3)] || null : null);
+
+/**
+ * Comprueba un bastidor. 17 caracteres sin I, O ni Q; el dígito de control (posición 9) es obligatorio en los de
+ * Norteamérica (empiezan por 1-5) y en el resto se comprueba si cuadra. Los de vehículos anteriores a 1981 pueden ser más
+ * cortos: se aceptan con aviso (`old`). Valor guardado: en mayúsculas, sin espacios ni guiones.
+ */
+function checkVin(raw) {
+  const s = String(raw ?? '').toUpperCase().replace(/[\s.\-_/]/g, '');
+  if (!s) return { ok: false, msg: 'Vacío' };
+  if (/[^A-Z0-9]/.test(s)) return { ok: false, msg: 'Solo letras y números' };
+  if (/[IOQ]/.test(s)) {
+    const hint = s.replace(/[OQ]/g, '0').replace(/I/g, '1');
+    return { ok: false, msg: 'Los bastidores no llevan I, O ni Q (se confunden con 1 y 0)', hint: hint !== s ? hint : undefined };
+  }
+  if (s.length > 17) return { ok: false, msg: `Sobran caracteres: tiene ${s.length} y los bastidores tienen 17` };
+  if (s.length < 17) {
+    // con un fabricante actual delante (VF1…, WVW…) es uno moderno al que le faltan caracteres
+    if (s.length >= 6 && /\d/.test(s) && !wmiMaker(s)) return { ok: true, value: s, old: true, msg: `Tiene ${s.length} caracteres: los actuales tienen 17 (solo vale en vehículos anteriores a 1981)` };
+    return { ok: false, msg: `Faltan caracteres: tiene ${s.length} y los bastidores tienen 17` };
+  }
+  const maker = wmiMaker(s);
+  const check = vinCheck(s);
+  if (!check && /^[1-5]/.test(s)) return { ok: false, maker, msg: 'El dígito de control (posición 9) no cuadra: revisa el bastidor' };
+  return { ok: true, value: s, maker, checked: check };
+}
+
 // ---------- teléfonos ----------
 /** Prefijo internacional → país (los más habituales; el resto se acepta con su prefijo). */
 const DIAL = { 34: 'ES', 351: 'PT', 33: 'FR', 376: 'AD', 49: 'DE', 39: 'IT', 44: 'GB', 353: 'IE', 31: 'NL', 32: 'BE', 352: 'LU', 41: 'CH', 43: 'AT', 48: 'PL',
@@ -382,4 +431,4 @@ function ibanInfo(v) {
   return { ...(r && r.ok ? r : { ok: false, country: /^[A-Z]{2}/.test(s) ? s.slice(0, 2) : '' }), display: s.replace(/(.{4})/g, '$1 ').trim() };
 }
 
-module.exports = { COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, guessPlate, plateText, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };
+module.exports = { checkVin, fixVin, isVin, vinCheck, wmiMaker, WMI, COUNTRIES, KINDS, checkDoc, docInfo, checkPlate, plateInfo, guessPlate, plateText, dniLetter, PASSPORT, PLATES, checkPhone, phoneInfo, checkIban, ibanInfo, BANKS, AREAS };

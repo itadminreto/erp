@@ -1192,6 +1192,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'center': return companyCenterName(v);
       case 'link': { const l = r.links && r.links[c]; return l ? l.title : `#${v}`; }
       case 'docid': { const d = V.docInfo(v); return h('span.v-cell', d.country ? h('img.flag', { src: `/vendor/flags/${d.country.toLowerCase()}.svg`, alt: d.country, title: V.COUNTRIES[d.country] || d.country, width: 18, height: 13 }) : null, d.number, d.label ? h('span.muted.small', ` ${d.label}`) : null); }
+      case 'vin': return h('span.mono', String(v));
       case 'lookup': { const ref = ((meta.lookup_logos || {})[f.options.list] || {})[String(v).toLowerCase()]; return ref ? h('span.v-cell', h('img.cat-logo', { src: `/api/catalog-logo/${ref}`, alt: '', width: 18, height: 18, loading: 'lazy' }), String(v)) : String(v); }
       case 'plate': { const p = V.plateInfo(v); return h('span.v-cell', p.country ? h('img.flag', { src: `/vendor/flags/${p.country.toLowerCase()}.svg`, alt: p.country, title: V.COUNTRIES[p.country] || p.country, width: 18, height: 13 }) : null, h('span.plate', p.number)); }
       default: return String(v);
@@ -2394,7 +2395,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const norm = (x) => String(x).replace(/^[A-Z]{2}:/, '').toUpperCase().replace(/[\s-]/g, '');
           const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : norm(cur) === norm(r.value));
           const cb = h('input', { type: 'checkbox', checked: !cur && !same, disabled: same, 'aria-label': `Usar ${r.f.label}` });
-          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+          const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
             : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           const hint = ['decimal', 'number'].includes(r.f.type) && r.shown !== r.value ? h('div.muted.small', r.shown) : null;
@@ -2480,7 +2481,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
           // la póliza nueva sustituye a la anterior: también se marca lo que cambia (salvo si es de otro vehículo)
           const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
-          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+          const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
             : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'decimal', value: money(r.value), 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
@@ -2563,7 +2564,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const cur = String(valueOf(r.f.key) || '');
           const same = cur !== '' && (['decimal', 'number'].includes(r.f.type) ? Number(cur) === Number(r.value) : normP(cur) === normP(r.value));
           const cb = h('input', { type: 'checkbox', checked: !same && !otherCar, disabled: same, 'aria-label': `Usar ${r.f.label}` });
-          const ed = ['text', 'plate'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
+          const ed = ['text', 'plate', 'vin'].includes(r.f.type) ? h('input.ocr-edit', { type: 'text', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
             : ['decimal', 'number'].includes(r.f.type) ? h('input.ocr-edit.num', { type: 'text', inputmode: 'numeric', value: r.value, 'aria-label': r.f.label, oninput: () => { cb.checked = true; } })
               : h('span', r.shown);
           editors.push({ cb, ed, r });
@@ -3151,6 +3152,35 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null),
             h('div.v-field', badge, txt, callBtn), status, f.help ? h('div.help', f.help) : null);
         }
+        case 'vin': { // bastidor: comprobado al escribir (17 caracteres sin I, O ni Q; fabricante por sus tres primeros)
+          let touched = false;
+          const sid = 'vs-' + f.key;
+          const status = h('div.vstatus', { id: sid, role: 'status', 'aria-live': 'polite' });
+          const txt = h('input.mono', { id: 'f-' + f.key, type: 'text', value: v || '', disabled: dis, autocomplete: 'off', spellcheck: 'false', maxlength: 24, 'aria-describedby': sid,
+            placeholder: 'VF1RFB00X56123456', style: { textTransform: 'uppercase' },
+            oninput: () => { touched = true; check(); },
+            onblur: () => { const r = V.checkVin(txt.value); if (r.ok && touched) { txt.value = r.value; check(); } } });
+          function check() {
+            const raw = txt.value.trim();
+            txt.classList.remove('invalid', 'valid');
+            if (!raw) { clear(status); return; }
+            const r = V.checkVin(raw);
+            if (r.ok && !r.old) {
+              txt.classList.add('valid');
+              clear(status, h('span.ok', '✔ Bastidor válido', r.maker ? ` · ${r.maker}` : '', r.checked ? ' · dígito de control correcto' : ''));
+            } else if (r.ok) clear(status, h('span.warn', '⚠ ', r.msg));
+            else if (!touched && v) clear(status, h('span.warn', '⚠ Valor antiguo sin comprobar: ', r.msg, '. Se comprobará si lo cambias.'));
+            else {
+              txt.classList.add('invalid');
+              clear(status, h('span.bad', '✖ ', r.msg), r.hint && !dis ? h('button.btn.sm.ghost', { type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => { txt.value = r.hint; touched = true; check(); txt.focus(); } }, `Usar ${r.hint}`) : null);
+            }
+          }
+          input = { tagName: 'VALIDATED', get value() { return touched ? txt.value.trim() : (v || ''); }, set value(x) { txt.value = x || ''; touched = true; check(); } };
+          check();
+          inputs[f.key] = input;
+          return h('div.field', { class: 'w-' + ({ half: 'md', third: 'sm' }[f.width] || f.width || 'md'), dataset: { key: f.key } },
+            h('label', { for: 'f-' + f.key }, f.label, f.required ? h('span.req', '*') : null), txt, status, f.help ? h('div.help', f.help) : null);
+        }
         case 'docid': case 'plate': { // DNI / NIE / pasaporte o matrícula: comprobados al escribir, con la bandera del país
           const isDoc = f.type === 'docid';
           const allowed = (f.options.allowed && f.options.allowed.length) ? f.options.allowed : ['dni', 'nie', 'pas'];
@@ -3294,7 +3324,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
               for (const k of from) {
                 let q = String(valueOf(k) || '').trim();
                 // documento: se busca por su parte numérica, así coincide aunque se guardara con guiones, puntos o en minúsculas
-                if (['docid', 'plate'].includes(fieldsByKey[k].type)) { q = q.replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); const m = q.match(/\d{5,}/); if (m) q = m[0]; }
+                if (['docid', 'plate', 'vin'].includes(fieldsByKey[k].type)) { q = q.replace(/^[A-Z]{2}:/, '').replace(/[^0-9A-Za-z]/g, ''); const m = q.match(/\d{5,}/); if (m) q = m[0]; }
                 if (q.length < 4) continue;
                 try { for (const x of (await api(`/apps/${la.key}/records?q=${encodeURIComponent(q)}&size=5`)).rows) seen.set(x.id, x); } catch { /* nada */ }
               }

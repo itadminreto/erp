@@ -249,12 +249,26 @@ crud('centers', 'centers', ['company_id', 'code', 'name', 'kind', 'address', 'no
   orderBy: 'company_name, centers.code, centers.name',
   listSql: 'SELECT centers.*, companies.name company_name FROM centers JOIN companies ON companies.id = centers.company_id',
   labelOf: (r) => `${r.code ? r.code + ' · ' : ''}${r.name}`,
-  validate: (d, before) => {
+  validate: async (d, before) => {
     if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio');
     if (!before && !d.company_id) throw httpError(400, 'La empresa es obligatoria');
     if ('kind' in d && !['trabajo', 'coste', 'ambos'].includes(d.kind)) throw httpError(400, 'Tipo de centro no válido');
     if ('active' in d) d.active = bool(d.active);
     if ('company_id' in d) d.company_id = Number(d.company_id);
+    if ('name' in d) d.name = String(d.name).trim().replace(/\s+/g, ' ');
+    if ('code' in d) d.code = String(d.code || '').trim();
+    // en una empresa no puede haber dos centros con el mismo nombre (ni con el mismo código); sin distinguir mayúsculas ni tildes
+    const co = 'company_id' in d ? d.company_id : before.company_id;
+    const name = 'name' in d ? d.name : before.name; const code = 'code' in d ? d.code : before.code;
+    const other = before ? before.id : 0;
+    const moved = !before || co !== before.company_id; // al cambiar de empresa se comprueba todo
+    const dupN = (moved || name !== before.name) // un duplicado antiguo no impide cambiar otros datos
+      ? await get('SELECT code, name FROM centers WHERE company_id = ? AND name = ? AND deleted_at IS NULL AND id <> ? LIMIT 1', co, name, other) : null;
+    if (dupN) throw httpError(409, `Ya hay un centro «${dupN.name}»${dupN.code ? ` (${dupN.code})` : ''} en esta empresa: usa otro nombre`);
+    if (code && (moved || code !== before.code)) {
+      const dupC = await get('SELECT code, name FROM centers WHERE company_id = ? AND code = ? AND deleted_at IS NULL AND id <> ? LIMIT 1', co, code, other);
+      if (dupC) throw httpError(409, `El código ${dupC.code} ya es del centro «${dupC.name}» en esta empresa`);
+    }
   },
 });
 
@@ -1172,7 +1186,7 @@ router.put('/fields/:id', wrap(async (req, res) => {
   if ('type' in d && d.type !== before.type || 'active' in d) await require('../search').invalidateApp(before.app_id);
   // al pasar a DNI / matrícula se revisan los datos que ya hay: los correctos se ponen en su formato; los erróneos se avisan (no se tocan)
   const nowType = d.type || before.type;
-  if (['docid', 'plate', 'phone', 'iban'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
+  if (['docid', 'plate', 'vin', 'phone', 'iban'].includes(nowType) && (d.type && d.type !== before.type || 'allowed' in (req.body || {}))) {
     res.json({ ok: true, review: await reviewValues(before.app_id, before.key, parseField({ ...before, ...d })) });
     return;
   }
@@ -1182,7 +1196,7 @@ router.put('/fields/:id', wrap(async (req, res) => {
 router.post('/fields/:id/review', wrap(async (req, res) => {
   const f = await get('SELECT * FROM fields WHERE id = ?', Number(req.params.id));
   if (!f) throw httpError(404, 'Campo no encontrado');
-  if (!['docid', 'plate', 'phone', 'iban'].includes(f.type)) throw httpError(400, 'Este tipo de campo no se comprueba');
+  if (!['docid', 'plate', 'vin', 'phone', 'iban'].includes(f.type)) throw httpError(400, 'Este tipo de campo no se comprueba');
   const review = await reviewValues(f.app_id, f.key, parseField(f));
   await audit(req, { entity: 'fields', entityId: f.id, appId: f.app_id, action: 'update', summary: `Revisión de «${f.label}»: ${review.converted} formateados, ${review.invalid_count} no válidos` });
   res.json({ review });
@@ -1193,7 +1207,7 @@ async function reviewValues(appId, key, field) {
   const rows = await all(`SELECT id, number, JSON_VALUE(data, '$.${key}') v FROM records WHERE app_id = ? AND deleted_at IS NULL AND JSON_VALUE(data, '$.${key}') <> ''`, appId);
   let converted = 0; const invalid = [];
   for (const r of rows) {
-    const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : field.type === 'plate' ? V.checkPlate(r.v)
+    const c = field.type === 'docid' ? V.checkDoc(r.v, { allowed: field.options.allowed }) : field.type === 'plate' ? V.checkPlate(r.v) : field.type === 'vin' ? V.checkVin(r.v)
       : field.type === 'phone' ? V.checkPhone(r.v) : V.checkIban(r.v);
     if (!c.ok) { invalid.push({ number: r.number, value: r.v, msg: c.msg }); continue; }
     if (c.value !== r.v) { await run(`UPDATE records SET search_text = NULL, data = JSON_SET(data, '$.${key}', ?) WHERE id = ?`, c.value, r.id); converted++; }

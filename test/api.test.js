@@ -3567,3 +3567,37 @@ test('listas maestras: logo de cada marca y aceites de motor', async () => {
   assert.equal((await admin.call('DELETE', `/admin/catalog/item/${ford.id}/logo`)).status, 200);
   assert.equal((await admin.call('GET', `/catalog-logo/${ford.id}`)).status, 404);
 });
+
+test('bastidor comprobado y sin repetir; centros sin nombre repetido en la empresa', async () => {
+  const V = require('../server/validators');
+  assert.equal(V.checkVin('vf1 rfb00x 56123456').value, 'VF1RFB00X56123456');
+  assert.equal(V.checkVin('VF1RFB00X56123456').maker, 'Renault');
+  assert.ok(!V.checkVin('1HGCM82633A004353').ok, 'Norteamérica: el dígito de control tiene que cuadrar');
+  assert.ok(V.checkVin('1HGCM82633A004352').checked);
+  assert.equal(V.checkVin('VF1RFB0OX56123456').hint, 'VF1RFB00X56123456', 'O → 0');
+  assert.ok(V.checkVin('SEAT600-12345').old, 'los antiguos (antes de 1981) se aceptan con aviso');
+  assert.ok(!V.checkVin('VF1RFB00X5612345678').ok);
+  const sede = (await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'BTD', name: 'Sede bastidores', kind: 'ambos' })).body.id;
+  const veh = (await admin.call('GET', '/admin/apps')).body.find((a) => a.key === 'vehiculos').fields.find((f) => f.key === 'bastidor');
+  assert.equal(veh.type, 'vin'); assert.ok(veh.unique_value);
+  const a = await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '5501 BTD', bastidor: 'vf1rfb00x56123456' } }, { company: ids.company });
+  assert.equal(a.status, 201, JSON.stringify(a.body)); assert.equal(a.body.data.bastidor, 'VF1RFB00X56123456');
+  assert.match((await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '5502 BTD', bastidor: 'VF1RFB0OX56123456' } }, { company: ids.company })).body.error, /no llevan I, O ni Q/);
+  const dup = await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '5503 BTD', bastidor: 'VF1-RFB00-X56123456' } }, { company: ids.company });
+  assert.equal(dup.status, 409); assert.match(dup.body.error, /Nº bastidor: «VF1RFB00X56123456» ya existe/);
+  // un duplicado antiguo no impide cambiar otros datos del registro
+  const b = (await admin.call('POST', '/apps/vehiculos/records', { center_id: sede, data: { matricula: '5504 BTD' } }, { company: ids.company })).body;
+  await db.run("UPDATE records SET data = JSON_SET(data, '$.bastidor', 'VF1RFB00X56123456') WHERE id = ?", b.id);
+  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${b.id}`, { data: { bastidor: 'VF1RFB00X56123456', km: 10 } }, { company: ids.company })).status, 200);
+  // centros: el mismo nombre (sin distinguir mayúsculas) o el mismo código en la misma empresa, no; en otra empresa, sí
+  const c1 = await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'DUP1', name: 'Centro Repetido', kind: 'trabajo' });
+  assert.equal(c1.status, 201);
+  const c2 = await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'DUP2', name: '  centro  repetido ', kind: 'trabajo' });
+  assert.equal(c2.status, 409); assert.match(c2.body.error, /Ya hay un centro «Centro Repetido»/);
+  assert.equal((await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'DUP1', name: 'Otro', kind: 'trabajo' })).status, 409);
+  const c3 = (await admin.call('POST', '/admin/centers', { company_id: ids.company, code: 'DUP3', name: 'Distinto', kind: 'trabajo' })).body;
+  assert.equal((await admin.call('PUT', `/admin/centers/${c3.id}`, { name: 'CENTRO REPETIDO' })).status, 409);
+  assert.equal((await admin.call('PUT', `/admin/centers/${c3.id}`, { name: 'Distinto', notes: 'ok' })).status, 200);
+  const other = (await admin.call('POST', '/admin/companies', { name: 'Otra empresa centros' })).body.id;
+  assert.equal((await admin.call('POST', '/admin/centers', { company_id: other, code: 'DUP1', name: 'Centro Repetido', kind: 'trabajo' })).status, 201);
+});

@@ -76,7 +76,7 @@ const APPS = [
       ['marca', 'Marca', 'text'],
       ['modelo', 'Modelo', 'text'],
       ['tipo', 'Tipo', 'select', { choices: ['Turismo', 'Furgoneta', 'Camión', 'Moto', 'Otro'] }],
-      ['bastidor', 'Nº bastidor', 'text', { show_in_list: 0 }],
+      ['bastidor', 'Nº bastidor', 'vin', { show_in_list: 0, unique_value: 1 }],
       ['fecha_matriculacion', 'Fecha matriculación', 'date', { show_in_list: 0 }],
       ['itv_proxima', 'Próxima ITV', 'date', { due_alert: true }],
       ['seguro_compania', 'Aseguradora', 'text', { show_in_list: 0 }],

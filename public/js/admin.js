@@ -813,7 +813,7 @@ export async function renderAppsAdmin(root, onChange) {
     const plateHelp = h('div.help', 'Se comprueba el formato: 1234 BCD, antiguas (M-1234-AB), ciclomotores (C 1234 BCD) o extranjeras: el país se detecta por el formato (Portugal, Francia, Marruecos, Rumanía, Reino Unido, Italia, Alemania…) y se puede cambiar. Se ve con su bandera.');
     const sync = () => {
       docBox.hidden = type.value !== 'docid'; plateHelp.hidden = type.value !== 'plate'; qrBox.hidden = type.value !== 'qr';
-      reviewBox.hidden = !(f && f.type === type.value && ['docid', 'plate', 'phone', 'iban'].includes(type.value));
+      reviewBox.hidden = !(f && f.type === type.value && ['docid', 'plate', 'vin', 'phone', 'iban'].includes(type.value));
       linkBox.hidden = type.value !== 'link';
       lookupBox.hidden = type.value !== 'lookup';
       kindBox.hidden = type.value !== 'center';

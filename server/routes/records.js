@@ -254,7 +254,7 @@ function buildData(req, input, existing, ctx) {
       continue;
     }
     // DNI / matrícula: si no cambia, se respeta el valor que ya tenía (datos antiguos sin comprobar)
-    if (['docid', 'plate', 'phone', 'iban'].includes(f.type) && existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v ?? '')) continue;
+    if (['docid', 'plate', 'vin', 'phone', 'iban'].includes(f.type) && existing && existing[f.key] !== undefined && String(existing[f.key]) === String(v ?? '')) continue;
     try { data[f.key] = normalize(f, v, ctx); } catch (e) { errors.push(e.message); }
   }
   // códigos QR: cada registro tiene el suyo (y su código de 6 cifras si el campo está protegido)
@@ -280,14 +280,18 @@ function buildData(req, input, existing, ctx) {
   return data;
 }
 
-async function checkUnique(req, data, exceptId = 0) {
+async function checkUnique(req, data, exceptId = 0, before = null) {
   for (const f of req.fields.filter((x) => x.unique_value && x.type !== 'password')) {
     const v = data[f.key];
     if (v === '' || v === undefined || v === null) continue;
+    if (before && String(before[f.key] ?? '') === String(v)) continue; // no ha cambiado: un duplicado antiguo no impide guardar lo demás
+    // bastidor y matrícula: se comparan sin espacios, guiones ni país (VF1 RFB… = VF1RFB…)
+    const loose = ['vin', 'plate'].includes(f.type);
+    const norm = (x) => String(x).toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
     const dup = await get(
       `SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND id <> ?
-       AND LOWER(${jv(f.key, '')}) = LOWER(?) LIMIT 1`,
-      req.appDef.id, req.companyId, exceptId, String(v));
+       AND ${loose ? `REGEXP_REPLACE(UPPER(${jv(f.key, '')}), '^[A-Z]{2}:|[^A-Z0-9]', '') = ?` : `LOWER(${jv(f.key, '')}) = LOWER(?)`} LIMIT 1`,
+      req.appDef.id, req.companyId, exceptId, loose ? norm(v) : String(v));
     if (dup) {
       let t = ''; try { t = String(JSON.parse(dup.data || '{}')[req.appDef.title_field] || ''); } catch { t = ''; }
       const shown = String(v).replace(/^[A-Z]{2}:/, '');
@@ -1802,7 +1806,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   checkGroups(req, data, centerId, groups);
   checkHouse(req, 'edit', centerId, data);
   await tx(async () => {
-    await checkUnique(req, data, rec.id);
+    await checkUnique(req, data, rec.id, JSON.parse(rec.data));
     await updateRecord(req, rec, centerId, data);
     if (centerId !== rec.center_id) await run('UPDATE records SET center_id = ? WHERE parent_id = ?', centerId, rec.id); // sus subapartados le siguen
   });

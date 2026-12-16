@@ -25,7 +25,7 @@ const fields = [
   f('marca', 'Marca', 'lookup', 'sm', { ...list, options: { list: 'vehiculo_marca' } }),
   f('modelo', 'Modelo', 'lookup', 'sm', { ...list, options: { list: 'vehiculo_modelo', depends_on: 'marca' } }),
   f('tipo', 'Tipo de vehículo', 'select', 'sm', { ...list, ...sel(TIPOS) }),
-  f('bastidor', 'Nº bastidor', 'text', 'md'),
+  f('bastidor', 'Nº bastidor', 'vin', 'md', { unique_value: 1 }),
   f('titular', 'Titular', 'select', 'sm', { ...list, ...sel(['Asociación', 'Cooperativa', 'Particular']) }),
   f('fecha_matriculacion', 'Fecha matriculación', 'date', 'sm'),
   f('tara', 'Tara (kg)', 'number', 'xs'), f('pma', 'PMA (kg)', 'number', 'xs'),
