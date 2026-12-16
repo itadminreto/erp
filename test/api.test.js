@@ -3536,3 +3536,34 @@ test('tarjeta sanitaria: nº de tarjeta, código SNS y Seguridad Social; permiso
     assert.ok(!/CNTB|12345678|GARC/.test(JSON.stringify(rows)), 'la auditoría no guarda datos de la tarjeta');
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
+
+test('listas maestras: logo de cada marca y aceites de motor', async () => {
+  // aceites: lista inicial de marcas → aceites
+  const marcas = (await admin.call('GET', '/admin/catalog/aceite_marca')).body;
+  assert.ok(marcas.some((x) => x.value === 'Castrol'));
+  assert.ok((await admin.call('GET', '/admin/catalog/aceite')).body.some((x) => x.parent === 'Castrol' && /5W-30/.test(x.value)));
+  const upd = await admin.call('POST', '/admin/catalog/aceite_marca/update', {});
+  assert.equal(upd.status, 202);
+  let j; for (let i = 0; i < 50; i++) { j = (await admin.call('GET', '/admin/catalog/aceite_marca/update')).body; if (!j.running) break; await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal(j.oils, 0, 'ya estaban todos: no repite');
+  assert.equal((await admin.call('POST', '/admin/catalog/municipio/update', {})).status, 404);
+  // logo de una marca de vehículo: subir, verlo en la lista y en el formulario, ver la imagen, quitarlo
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const ford = (await admin.call('GET', '/admin/catalog/vehiculo_marca')).body.find((x) => x.value === 'Ford');
+  const fd = new FormData(); fd.append('file', new Blob([png], { type: 'image/png' }), 'ford.png');
+  assert.equal((await admin.call('POST', `/admin/catalog/item/${ford.id}/logo`, undefined, { form: fd })).status, 200);
+  const bad = new FormData(); bad.append('file', new Blob(['<svg/>'], { type: 'image/svg+xml' }), 'x.svg');
+  assert.equal((await admin.call('POST', `/admin/catalog/item/${ford.id}/logo`, undefined, { form: bad })).status, 400);
+  const withLogo = (await admin.call('GET', '/admin/catalog/vehiculo_marca')).body.find((x) => x.value === 'Ford');
+  assert.ok(withLogo.logo, 'la lista dice que tiene logo (con su versión)');
+  const meta = (await admin.call('GET', '/apps/vehiculos')).body;
+  const ref = meta.lookup_logos.vehiculo_marca.ford;
+  assert.match(ref, new RegExp(`^${ford.id}\\?v=`));
+  const img = await admin.call('GET', `/catalog-logo/${ref}`);
+  assert.equal(img.status, 200); assert.deepEqual(img.body, png);
+  // una lista sin logos (modelos) no los admite
+  const kangoo = (await admin.call('GET', '/admin/catalog/vehiculo_modelo')).body.find((x) => x.value === 'Kangoo');
+  assert.equal((await admin.call('POST', `/admin/catalog/item/${kangoo.id}/logo`, undefined, { form: fd })).status, 404);
+  assert.equal((await admin.call('DELETE', `/admin/catalog/item/${ford.id}/logo`)).status, 200);
+  assert.equal((await admin.call('GET', `/catalog-logo/${ford.id}`)).status, 404);
+});

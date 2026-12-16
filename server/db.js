@@ -403,6 +403,7 @@ async function init() {
     active TINYINT(1) NOT NULL DEFAULT 1,
     UNIQUE KEY uq_catalog (list_key, parent, value)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await pool.query('ALTER TABLE catalog ADD COLUMN IF NOT EXISTS logo MEDIUMTEXT NULL'); // logo de una marca (data URI)
   // Filtro «Abiertos / Cerrados / Todos» en la lista (se puede ocultar por app, p. ej. Vehículos)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS state_filter TINYINT(1) NOT NULL DEFAULT 1');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS timeline TINYINT(1) NOT NULL DEFAULT 0'); // vista historial (tarjetas por fecha)
@@ -673,6 +674,11 @@ async function init() {
       for (const m of modelos) await pool.query('INSERT IGNORE INTO catalog (list_key, value, parent) VALUES (?,?,?)', ['vehiculo_modelo', m, marca]);
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_catalog_marcas_v2', '1')");
+  }
+  // aceites de motor (lista maestra): marcas y aceites habituales. Una sola vez (luego, «Actualizar» añade los nuevos).
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_catalog_aceites_v1'")).length) {
+    await require('./catalog-update').seedOils((sql, ...p) => pool.query(sql, p));
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_catalog_aceites_v1', '1')");
   }
   const vhDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_v4'");
   if (!vhDone.length) {

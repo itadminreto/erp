@@ -5,13 +5,16 @@ const { all, get, run } = require('./db');
 
 /** Listas conocidas. Una lista hija (modelos) cuelga de una lista padre (marcas). */
 const LISTS = {
-  vehiculo_marca: { label: 'Marcas de vehículo', singular: 'marca' },
+  vehiculo_marca: { label: 'Marcas de vehículo', singular: 'marca', logos: true },
   vehiculo_modelo: { label: 'Modelos de vehículo', singular: 'modelo', parent: 'vehiculo_marca' },
   // casas de acogida: cada una pertenece a un centro (parent = id del centro)
   casa: { label: 'Casas', singular: 'casa', parent_kind: 'center' },
   // listas largas: en el formulario se buscan al escribir (no se cargan enteras)
   municipio: { label: 'Municipios', singular: 'municipio', parent_kind: 'provincia', large: true },
   medicamento: { label: 'Medicamentos (vademécum)', singular: 'medicamento', large: true },
+  // aceites de motor: marca (con su logo) → aceite con su viscosidad (Edge 5W-30)
+  aceite_marca: { label: 'Marcas de aceite', singular: 'marca', logos: true },
+  aceite: { label: 'Aceites de motor', singular: 'aceite', parent: 'aceite_marca' },
 };
 /** ¿La lista cuelga de otra cosa (lista padre, centro o provincia)? */
 const hasParent = (list) => !!(LISTS[list] && (LISTS[list].parent || LISTS[list].parent_kind));
@@ -28,7 +31,7 @@ async function fieldsUsing(list) {
 
 /** Valores de la lista con cuántos registros los usan. */
 async function listValues(list) {
-  const items = await all('SELECT id, value, parent, active FROM catalog WHERE list_key = ? ORDER BY parent, value', list);
+  const items = await all('SELECT id, value, parent, active, CRC32(logo) logo FROM catalog WHERE list_key = ? ORDER BY parent, value', list);
   const uses = {};
   for (const f of await fieldsUsing(list)) {
     const rows = await all(`SELECT JSON_VALUE(data, '$.${f.key}') v, ${f.depends_on ? parentExpr(f.depends_on) : "''"} p, COUNT(*) n

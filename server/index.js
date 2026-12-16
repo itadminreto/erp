@@ -473,6 +473,15 @@ app.get('/api/companies/:id/logo', requireAuth, wrap(async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-cache');
   res.send(Buffer.from(m[2], 'base64'));
 }));
+// logo de una marca de una lista maestra (vehículos, aceites): lo ve cualquiera que haya entrado
+app.get('/api/catalog-logo/:id', requireAuth, wrap(async (req, res) => {
+  const l = await require('./catalog-update').logoOf(req.params.id);
+  if (!l) throw httpError(404, 'Sin logo');
+  res.setHeader('Content-Type', l.mime);
+  res.setHeader('Cache-Control', 'private, max-age=86400'); // la URL lleva la versión (?v=)
+  res.setHeader('Content-Security-Policy', "default-src 'none'");
+  res.send(l.data);
+}));
 // ---------- código QR (público): lo que ve el cliente al escanear el QR de su parte ----------
 async function qrHit(req) {
   const ip = security.ipOf(req);

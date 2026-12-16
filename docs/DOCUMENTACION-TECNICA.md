@@ -47,6 +47,9 @@ Funciones principales:
   escaneados, a los que se les puede quitar el fondo blanco).
 - **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
   envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
+- **Listas maestras con logo**: marcas y modelos de vehículo (botón «Actualizar» que descarga de internet las marcas,
+  modelos y logos que falten, como el vademécum) y aceites de motor (marca → aceite con su viscosidad). El logo de la
+  marca sale en la lista maestra, en el formulario y en el listado.
 - **Pantalla de acceso** con el logo, el nombre, el texto y el color de la organización, y aviso legal al iniciar sesión
   con aceptación registrada (*Ajustes → Pantalla de acceso*).
 - **Importación y exportación** CSV/Excel (al importar se emparejan los valores que no están en la lista y se suben fotos y
@@ -143,7 +146,8 @@ erp/
 | audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
 | errlog.js | Registro de errores del servidor en un archivo propio |
 | fields.js, validators.js | Tipos de campo, validación y conversión; DNI/NIE/CIF/IBAN/matrículas |
-| catalog.js | Listas maestras (marcas y modelos, municipios, medicamentos…) |
+| catalog.js | Listas maestras (marcas y modelos, aceites, municipios, medicamentos…) |
+| catalog-update.js | Actualizar listas maestras: marcas, modelos y logos de vehículo desde internet (raw.githubusercontent.com) y aceites que falten |
 | search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
 | notify.js, datestatus.js | Avisos por fecha y por evento, y estados que cambian solos con la fecha |
 | live.js | Tiempo real (Server-Sent Events) para el chat y los avisos |
@@ -224,7 +228,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 |---|---|
 | Organización | `companies` (empresas), `centers` (centros), `houses` (casas), `work_groups`, `work_group_members` |
 | Usuarios y acceso | `users`, `sessions`, `roles`, `role_permissions` (14 permisos por app y rol, y «solo los suyos»), `user_assignments` (usuario → empresa › centro › casa › rol), `security_blocks`, `api_keys` |
-| Aplicaciones | `apps`, `fields`, `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras) |
+| Aplicaciones | `apps`, `fields`, `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras; `logo` de las marcas en data URI) |
 | Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
@@ -405,7 +409,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **139 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **140 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -414,7 +418,7 @@ npm test
 
 Revisión hecha el 13/12/2026:
 
-- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 139 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad y las matrículas extranjeras).
+- ✔ Las 129 pruebas automáticas pasaban el 13/12/2026 (134 el 15/12/2026, con las multas, el certificado de donación y el correo por empresa; 135 a 140 el 16/12/2026, con la pantalla de acceso, el aviso al iniciar sesión, el cierre por inactividad, las matrículas extranjeras y los logos de las listas maestras).
 - ✔ Instalación sobre una base de datos vacía: se crean todas las tablas y los datos iniciales sin errores.
 - ✔ Recorrido automático de 45 pantallas en una instalación limpia y de 88 con datos (todas las empresas, listas, tablero,
   estadísticas, calendario, formularios nuevos, fichas y subapartados). Sin errores de JavaScript ni del servidor.
@@ -438,7 +442,7 @@ Revisión hecha el 13/12/2026:
    como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
 4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
 5. Activar el doble factor al menos para los super admin.
-6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). MariaDB (3306) y el lector (8765) solo escuchan en local.
+6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo). MariaDB (3306) y el lector (8765) solo escuchan en local.
 7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
 8. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
    iniciar sesión y el texto del aviso de la extensión (VPN).
@@ -449,6 +453,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 16/12/2026 | (pendiente) | Listas maestras con logo: columna `catalog.logo` (data URI). *Marcas y modelos*: botón «⬇ Actualizar» que descarga en segundo plano las marcas y modelos que falten (car-list) y el logo de cada marca sin logo (car-logos-dataset, MIT; los logos son de sus marcas); 🖼 para subir o quitar el logo a mano. Nueva lista *Aceites de motor* (`aceite_marca` → `aceite`, lista inicial en `server/templates/aceites.js`, 18 marcas y 103 aceites; «Actualizar» añade los nuevos). El logo sale en la lista maestra, delante del desplegable del formulario y en el listado (`lookup_logos` en los datos de la app). Rutas `GET /api/catalog-logo/:id`, `POST/DELETE /api/admin/catalog/item/:id/logo`, `GET/POST /api/admin/catalog/:list/update` |
 | 16/12/2026 | 47f8aa1 | Matrículas de otros países: el campo Matrícula detecta el país por el formato sin tener que elegirlo (Portugal, Francia, Italia, Marruecos, Rumanía, Reino Unido, Alemania, Bélgica, Países Bajos, Andorra, Bulgaria, Ucrania, Suiza, Irlanda, Polonia… 29 formatos), con su bandera y botones «Es de…» cuando el formato vale para varios. Los lectores de multas, ITV, pólizas y permiso de circulación leen también matrículas extranjeras (y el país si el documento lo pone). Al buscar el vehículo de una multa, ITV o póliza se compara sin el país. «A1234» sin guion es de Andorra; las antiguas españolas con letras llevan 4 cifras. `validators.js`: `guessPlate`, `plateText` |
 | 16/12/2026 | 0c59825 | Sesión cerrada sola (inactividad, administrador, usuario desactivado o caducada): la página vuelve a la pantalla de acceso con un aviso del motivo. El servidor avisa al momento por la conexión en tiempo real (evento `logout`) y revisa cada minuto las sesiones inactivas. Las consultas automáticas llevan `X-Background: 1` y no cuentan como actividad (antes, con la pestaña abierta, nunca se cerraba por inactividad). El 401 incluye `reason` |
 | 16/12/2026 | e42cc52 | Logo del menú: el de la empresa seleccionada (cambia al cambiar de empresa); si no tiene, el de la organización (*Ajustes → Pantalla de acceso*); si tampoco, la «G». Se ve en grande, como el de la organización |

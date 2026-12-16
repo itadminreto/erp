@@ -1878,7 +1878,8 @@ export async function renderFormDesigner(root, appId) {
 // ---------- listas maestras (marcas y modelos de vehículo…) ----------
 export async function renderCatalog(root) {
   const lists = await api('/admin/catalog');
-  const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']].filter(([k]) => k === 'vehiculos' || lists.some((l) => l.key === k));
+  const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['aceites', '🛢 Aceites'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']]
+    .filter(([k]) => k === 'vehiculos' || (k === 'aceites' ? lists.some((l) => l.key === 'aceite_marca') : lists.some((l) => l.key === k)));
   let tab = 'vehiculos';
   try { tab = sessionStorage.getItem('catalogTab') || 'vehiculos'; } catch { /* sin almacenamiento */ }
   if (!TABS.some(([k]) => k === tab)) tab = 'vehiculos';
@@ -1888,7 +1889,11 @@ export async function renderCatalog(root) {
     clear(bar, TABS.map(([k, l]) => h('button', { type: 'button', role: 'tab', class: k === tab ? 'active' : '', 'aria-selected': String(k === tab),
       onclick: () => { tab = k; try { sessionStorage.setItem('catalogTab', k); } catch { /* nada */ } draw(); } }, l)));
     clear(body);
-    if (tab === 'vehiculos') renderPairCatalog(body, lists);
+    if (tab === 'vehiculos') renderPairCatalog(body, lists.filter((l) => ['vehiculo_marca', 'vehiculo_modelo'].includes(l.key)), {
+      update: 'Descarga de internet las marcas y modelos que falten y el logo de cada marca que no lo tenga (tarda un minuto)', title: '🚐 Marcas y modelos de vehículo' });
+    else if (tab === 'aceites') renderPairCatalog(body, lists.filter((l) => ['aceite_marca', 'aceite'].includes(l.key)), {
+      update: 'Añade los aceites de la lista incluida en la aplicación que falten (se amplía con cada actualización)', title: '🛢 Aceites de motor',
+      info: 'Marcas de aceite y sus aceites con la viscosidad (Edge 5W-30): se eligen en los campos «Lista maestra» (p. ej. en Revisiones). El logo de cada marca se sube con 🖼.' });
     else renderSimpleCatalog(body, lists.find((l) => l.key === tab));
   };
   clear(root, bar, body);
@@ -1973,16 +1978,40 @@ async function renderSimpleCatalog(root, list) {
   load();
 }
 
-async function renderPairCatalog(root, lists) {
+/** Logo pequeño de una marca de una lista maestra (o nada si no tiene). */
+export function catalogLogo(ref, size = 22) {
+  return ref ? h('img.cat-logo', { src: `/api/catalog-logo/${ref}`, alt: '', width: size, height: size, loading: 'lazy', onerror: (e) => { e.target.hidden = true; } }) : null;
+}
+
+async function renderPairCatalog(root, lists, opts = {}) {
   const parentList = lists.find((l) => !l.parent) || lists[0];
   const childList = lists.find((l) => l.parent === parentList.key);
   let parents = [], children = [], unknownP = [], unknownC = [], current = null, filter = '';
   const leftBox = h('div'), rightBox = h('div'), unkBox = h('div');
   const search = h('input', { type: 'search', placeholder: `Buscar ${parentList.singular}…`, 'aria-label': `Buscar ${parentList.singular}`, oninput: debounce(() => { filter = search.value.toLowerCase(); drawLeft(); }, 150) });
-  clear(root, head('📚 Listas maestras', `${parentList.label}${childList ? ' y ' + childList.label.toLowerCase() : ''}: lo que se puede elegir en los formularios. Renombrar o unificar actualiza también los registros.`,
-    h('button.btn', { onclick: importCsv }, '⬆ Importar CSV'),
+  const updStatus = h('div.muted.small', { role: 'status', 'aria-live': 'polite' });
+  const updBtn = opts.update ? h('button.btn', { title: opts.update }, '⬇ Actualizar') : null;
+  if (updBtn) {
+    const pollUpd = async (after) => {
+      try {
+        const j = await api(`/admin/catalog/${parentList.key}/update`);
+        updBtn.disabled = !!j.running;
+        if (j.running) { updStatus.textContent = `Actualizando… ${j.step || ''} ${j.total ? `${j.done} de ${j.total}` : ''}`; setTimeout(() => pollUpd(true), 2000); return; }
+        if (j.error) updStatus.textContent = j.error;
+        else if (j.done_at) {
+          updStatus.textContent = parentList.key === 'aceite_marca' ? `Actualizado ${fmtDateTime(j.done_at)}: ${j.brands} marcas y ${j.oils} aceites nuevos`
+            : `Actualizado ${fmtDateTime(j.done_at)}: ${j.brands} marcas, ${j.models} modelos y ${j.logos} logos nuevos${j.missing.length ? ` · sin logo en internet: ${j.missing.join(', ')} (súbelo con 🖼)` : ''}`;
+          if (after) load();
+        }
+      } catch { /* nada */ }
+    };
+    updBtn.onclick = async () => { try { await api(`/admin/catalog/${parentList.key}/update`, { method: 'POST', body: {} }); pollUpd(true); } catch (e) { toastErr(e); } };
+    pollUpd(false);
+  }
+  clear(root, head(opts.title || '📚 Listas maestras', opts.info || `${parentList.label}${childList ? ' y ' + childList.label.toLowerCase() : ''}: lo que se puede elegir en los formularios. Renombrar o unificar actualiza también los registros.`,
+    updBtn, h('button.btn', { onclick: importCsv }, '⬆ Importar CSV'),
     h('button.btn', { title: 'Pone en los registros la escritura de la lista (RENAULT → Renault)', onclick: fixCase }, 'Aa Corregir mayúsculas')),
-  unkBox,
+  updStatus, unkBox,
   h('div.catalog-grid', h('section.card.card-pad', h('div.row', h('h2', { style: { flex: 1 } }, parentList.label), h('button.btn.primary.sm', { onclick: () => addValue(parentList.key, '') }, `＋ Nueva ${parentList.singular}`)), h('div.search', { style: { margin: '8px 0' } }, search), leftBox),
     h('section.card.card-pad', rightBox)));
 
@@ -2016,6 +2045,7 @@ async function renderPairCatalog(root, lists) {
     const list = parents.filter((p) => !filter || p.value.toLowerCase().includes(filter));
     const nChildren = (v) => children.filter((c) => c.parent === v).length;
     clear(leftBox, list.length ? h('div.catalog-list', list.map((p) => h('div.catalog-row', { class: p.value === current ? 'on' : '' },
+      parentList.logos ? h('span.cat-logo-box', catalogLogo(p.logo ? `${p.id}?v=${p.logo}` : '')) : null,
       h('button.catalog-pick', { type: 'button', onclick: () => { current = p.value; drawLeft(); drawRight(); } }, h('strong', p.value),
         h('span.muted.small', ` ${childList ? nChildren(p.value) + ' ' + childList.singular + 's · ' : ''}${p.uses} en uso`)),
       itemActions(parentList.key, p, parents.filter((x) => x.id !== p.id).map((x) => x.value), '')))) : h('p.muted', 'Sin resultados'));
@@ -2035,13 +2065,28 @@ async function renderPairCatalog(root, lists) {
             h('button.btn.sm', { onclick: () => addValue(childList.key, current, u.value) }, '＋ Añadir')))))] : null);
   }
   function itemActions(listKey, it, others, parent) {
-    return h('div.btn-group', { style: { flexWrap: 'nowrap' } },
+    const logoBtn = (lists.find((l) => l.key === listKey) || {}).logos ? h('button.btn.sm.ghost', { title: it.logo ? 'Cambiar o quitar el logo' : 'Subir el logo (PNG, JPG, WebP o GIF)', 'aria-label': `Logo de ${it.value}`,
+      onclick: () => logoDlg(it) }, '🖼') : null;
+    return h('div.btn-group', { style: { flexWrap: 'nowrap' } }, logoBtn,
       h('button.btn.sm.ghost', { title: 'Renombrar', 'aria-label': `Renombrar ${it.value}`, onclick: () => rename(it) }, '✎'),
       others.length ? mergeSel(others, (to) => merge(listKey, it.value, to, parent), `Unificar ${it.value} con`) : null,
       h('button.btn.sm.ghost', { title: 'Eliminar', 'aria-label': `Eliminar ${it.value}`, onclick: async () => {
         if (!(await confirmDlg(`¿Eliminar «${it.value}» de la lista?`, { danger: true }))) return;
         try { await api(`/admin/catalog/item/${it.id}`, { method: 'DELETE' }); toast('Eliminado', 'ok'); load(); } catch (e) { toastErr(e); }
       } }, '🗑️'));
+  }
+  function logoDlg(it) {
+    const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onchange: async () => {
+      const f = file.files[0]; if (!f) return;
+      const fd = new FormData(); fd.append('file', f);
+      try { await api(`/admin/catalog/item/${it.id}/logo`, { method: 'POST', form: fd }); toast(`Logo de «${it.value}» guardado`, 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
+    } });
+    const m = modal({ title: `Logo de ${it.value}`, size: 'sm',
+      content: h('div.stack', { style: { alignItems: 'center' } }, it.logo ? h('img.cat-logo', { src: `/api/catalog-logo/${it.id}?v=${it.logo}`, alt: `Logo de ${it.value}`, width: 96, height: 96 }) : h('p.muted', 'Todavía no tiene logo.'),
+        h('p.muted.small', 'PNG con fondo transparente, mejor cuadrado. Máx. 512 KB. Sale junto a la marca en las listas y los formularios.'), file),
+      footer: [it.logo ? h('button.btn.ghost', { onclick: async () => {
+        try { await api(`/admin/catalog/item/${it.id}/logo`, { method: 'DELETE' }); toast('Logo quitado', 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
+      } }, 'Quitar logo') : null, h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cerrar'), h('button.btn.primary', { onclick: () => file.click() }, it.logo ? '🖼 Cambiar…' : '🖼 Subir…')] });
   }
   async function addValue(listKey, parent, value = '') {
     let v = value;

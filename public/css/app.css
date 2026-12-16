@@ -1627,3 +1627,9 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .login-ended { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); color: var(--text); }
 .login-ended-ico { font-size: 1.2rem; line-height: 1.2; }
 .login-ended strong { display: block; margin-bottom: 2px; }
+/* logos de las marcas en las listas maestras (vehículos, aceites) */
+.cat-logo { object-fit: contain; vertical-align: middle; flex: none; }
+.cat-logo-box { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.lookup-logo { display: flex; align-items: center; gap: 8px; }
+.lookup-logo > select { flex: 1; min-width: 0; }
+.v-cell .cat-logo { margin-right: 6px; }

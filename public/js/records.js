@@ -1192,6 +1192,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       case 'center': return companyCenterName(v);
       case 'link': { const l = r.links && r.links[c]; return l ? l.title : `#${v}`; }
       case 'docid': { const d = V.docInfo(v); return h('span.v-cell', d.country ? h('img.flag', { src: `/vendor/flags/${d.country.toLowerCase()}.svg`, alt: d.country, title: V.COUNTRIES[d.country] || d.country, width: 18, height: 13 }) : null, d.number, d.label ? h('span.muted.small', ` ${d.label}`) : null); }
+      case 'lookup': { const ref = ((meta.lookup_logos || {})[f.options.list] || {})[String(v).toLowerCase()]; return ref ? h('span.v-cell', h('img.cat-logo', { src: `/api/catalog-logo/${ref}`, alt: '', width: 18, height: 18, loading: 'lazy' }), String(v)) : String(v); }
       case 'plate': { const p = V.plateInfo(v); return h('span.v-cell', p.country ? h('img.flag', { src: `/vendor/flags/${p.country.toLowerCase()}.svg`, alt: p.country, title: V.COUNTRIES[p.country] || p.country, width: 18, height: 13 }) : null, h('span.plate', p.number)); }
       default: return String(v);
     }
@@ -1841,11 +1842,21 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         all.map((x) => h('option', { value: x.value, selected: hit && hit.value === x.value }, x.value)));
       input.dataset.current = '';
     };
-    lookupSelects.forEach(fillLookup);
+    // marcas con logo (vehículos, aceites): el logo de la elegida, delante de la lista
+    for (const ls of lookupSelects) {
+      const logos = (meta.lookup_logos || {})[ls.f.options.list];
+      if (!logos || ls.large || !ls.input.parentNode) continue;
+      const img = h('img.cat-logo', { alt: '', width: 28, height: 28, hidden: true, onerror: () => { img.hidden = true; } });
+      const wrapEl = h('div.lookup-logo');
+      ls.input.parentNode.insertBefore(wrapEl, ls.input); wrapEl.append(img, ls.input);
+      ls.logo = () => { const ref = logos[String(ls.input.value || '').toLowerCase()]; img.hidden = !ref; if (ref) { img.src = `/api/catalog-logo/${ref}`; img.alt = `Logo de ${ls.input.value}`; } };
+      ls.input.addEventListener('change', ls.logo);
+    }
+    lookupSelects.forEach((ls) => { fillLookup(ls); if (ls.logo) ls.logo(); });
     for (const ls of lookupSelects) {
       const dep = ls.f.options.depends_on;
       const src = dep === '_center' ? centerSelect : inputs[dep];
-      if (dep && src && src.addEventListener) src.addEventListener('change', () => { ls.input.value = ''; fillLookup(ls); });
+      if (dep && src && src.addEventListener) src.addEventListener('change', () => { ls.input.value = ''; fillLookup(ls); if (ls.logo) ls.logo(); });
     }
     // al elegir un grupo sin sede, se pone la sede del grupo
     for (const sel of groupSelects) sel.addEventListener('change', () => {

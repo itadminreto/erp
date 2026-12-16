@@ -678,6 +678,48 @@ router.delete('/catalog/item/:id', wrap(async (req, res) => {
   await audit(req, { entity: 'catalog', action: 'delete', summary: `${catalog.LISTS[it.list_key].label}: eliminado «${it.value}»` });
   res.json({ ok: true });
 }));
+// Logo de una marca de la lista maestra (vehículos, aceites): PNG, JPG, WebP o GIF
+router.post('/catalog/item/:id/logo', uploadLogo.single('file'), wrap(async (req, res) => {
+  const it = await get('SELECT id, list_key, value FROM catalog WHERE id = ?', Number(req.params.id));
+  if (!it || !(catalog.LISTS[it.list_key] || {}).logos) throw httpError(404, 'No encontrado');
+  if (!req.file) throw httpError(400, 'Adjunta una imagen');
+  if (!LOGO_TYPES.includes(req.file.mimetype)) throw httpError(400, 'Formato no admitido: usa PNG, JPG, WebP o GIF');
+  if (req.file.size > 512 * 1024) throw httpError(400, 'El logo no puede pasar de 512 KB');
+  await run('UPDATE catalog SET logo = ? WHERE id = ?', `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`, it.id);
+  await audit(req, { entity: 'catalog', action: 'update', summary: `${catalog.LISTS[it.list_key].label}: logo de «${it.value}»` });
+  res.json({ ok: true });
+}));
+router.delete('/catalog/item/:id/logo', wrap(async (req, res) => {
+  const it = await get('SELECT id, list_key, value FROM catalog WHERE id = ?', Number(req.params.id));
+  if (!it) throw httpError(404, 'No encontrado');
+  await run('UPDATE catalog SET logo = NULL WHERE id = ?', it.id);
+  await audit(req, { entity: 'catalog', action: 'update', summary: `${(catalog.LISTS[it.list_key] || {}).label || it.list_key}: quitado el logo de «${it.value}»` });
+  res.json({ ok: true });
+}));
+/** Actualizar desde internet: marcas, modelos y logos de vehículos; aceites que falten. En segundo plano. */
+const updJobs = {};
+const UPD = ['vehiculo_marca', 'aceite_marca'];
+router.get('/catalog/:list/update', wrap(async (req, res) => {
+  if (!UPD.includes(req.params.list)) throw httpError(404, 'Esta lista no se actualiza');
+  res.json(updJobs[req.params.list] || { running: false });
+}));
+router.post('/catalog/:list/update', wrap(async (req, res) => {
+  const L = req.params.list;
+  if (!UPD.includes(L)) throw httpError(404, 'Esta lista no se actualiza');
+  if (updJobs[L] && updJobs[L].running) return res.status(202).json(updJobs[L]);
+  const job = updJobs[L] = { running: true, step: '', brands: 0, models: 0, oils: 0, logos: 0, done: 0, total: 0, missing: [], warnings: [], error: '', done_at: null };
+  const up = require('../catalog-update');
+  (async () => {
+    try {
+      if (L === 'aceite_marca') { const r = await up.seedOils(); job.brands = r.brands; job.oils = r.oils; }
+      else await up.updateVehicles(job, { force: !!(req.body || {}).force });
+      await audit(req, { entity: 'catalog', action: 'import', summary: L === 'aceite_marca' ? `Aceites actualizados: ${job.brands} marcas y ${job.oils} aceites nuevos`
+        : `Marcas y modelos actualizados desde internet: ${job.brands} marcas, ${job.models} modelos y ${job.logos} logos nuevos` });
+    } catch (e) { job.error = `No se pudo actualizar: ${e.message}`; }
+    job.running = false; job.done_at = new Date().toISOString();
+  })();
+  res.status(202).json(job);
+}));
 /** Vademécum: descarga los medicamentos comercializados del CIMA (AEMPS) en segundo plano. */
 const cimaJob = { running: false, added: 0, page: 0, pages: 0, error: '', done_at: null };
 router.get('/catalog/medicamento/cima', wrap(async (req, res) => res.json(cimaJob)));

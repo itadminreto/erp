@@ -963,6 +963,13 @@ router.get('/:appKey', wrap(async (req, res) => {
       return Object.fromEntries(lists.map((l) => [l, rows.filter((x) => x.list_key === l && ((LISTS[l] || {}).parent_kind !== 'center' || cIds.has(String(x.parent))))
         .map((x) => ({ value: x.value, parent: x.parent }))]));
     })(),
+    // logos de las listas maestras con logo (marcas de vehículo, de aceite): valor en minúsculas → id?v=versión
+    lookup_logos: await (async () => {
+      const { LISTS } = require('../catalog');
+      const lists = [...new Set(req.fields.filter((f) => f.type === 'lookup' && (LISTS[f.options.list] || {}).logos).map((f) => f.options.list))];
+      const { logoMap } = require('../catalog-update');
+      return Object.fromEntries(await Promise.all(lists.map(async (l) => [l, await logoMap(l)])));
+    })(),
     // «Registro de otra aplicación»: app enlazada de cada campo (y si el usuario puede ver registros suyos)
     link_apps: await (async () => {
       const out = {};
