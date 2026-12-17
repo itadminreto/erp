@@ -118,7 +118,7 @@ SERVER_NAME=192.168.0.201 ADMIN_EMAIL=admin@miasociacion.org bash /opt/erp/deplo
 ```
 
 - `SERVER_NAME`: la IP o el nombre con el que se abrirá el ERP. Varios, separados por espacios:
-  `SERVER_NAME="192.168.0.201 erp.miasociacion.org"`.
+  `SERVER_NAME="erp.miasociacion.org 192.168.0.201"`. Si vas a poner HTTPS (apartado 11), pon primero el nombre.
 - `ADMIN_EMAIL`: el usuario del super administrador.
 
 Tarda entre 5 y 15 minutos según la conexión. Cada paso empieza con `==>`:
@@ -401,6 +401,41 @@ sudo /opt/erp-certbot/bin/certbot renew --dry-run
 
 > Arsys funciona con un complemento de terceros para certbot (`certbot-dns-arsys`), que se instala aparte en
 > `/opt/erp-certbot` y renueva con su propio temporizador (`erp-certbot-renovar.timer`).
+
+### 11.3 Entrar por el nombre, por la IP y, más adelante, desde Internet
+
+Con HTTPS, el ERP tiene **una sola dirección**: `https://erp.miasociacion.org`. Todo lo demás lleva a ella.
+
+| Cómo se entra | Qué pasa |
+|---|---|
+| `https://erp.miasociacion.org` | Entra, sin avisos. Dentro de la red, el **DNS interno** (registro A → `192.168.0.201`) lo lleva a la IP privada. |
+| `http://erp.miasociacion.org` | Pasa solo a `https://erp.miasociacion.org`. |
+| `http://192.168.0.201` (o la IP que sea) | Pasa solo a `https://erp.miasociacion.org`, **sin aviso de certificado**. |
+| `https://192.168.0.201` | El navegador **avisa del certificado** antes de nada; si se acepta, pasa al nombre. |
+| Enlaces de los correos y avisos | Usan la URL pública (`https://erp.miasociacion.org`), y valen dentro y fuera. |
+
+**¿Por qué `https://IP` avisa?** Ninguna autoridad pública (Let's Encrypt incluida) firma certificados para IP
+privadas como `192.168.x.x`: no hay forma de evitar ese aviso sin instalar una autoridad propia en cada equipo. Por
+eso hay que **entrar siempre por el nombre**: pon `https://erp.miasociacion.org` en los accesos directos,
+favoritos y la app instalada, y en la VPN usa el mismo DNS interno. Quien escriba solo la IP (`192.168.0.201`)
+entra por `http` y pasa al nombre sin aviso.
+
+Usar siempre el mismo nombre importa también porque la sesión, la app instalada y los datos guardados para
+trabajar sin conexión van ligados a la dirección: si unos entran por IP y otros por nombre, son «dos sitios» distintos.
+
+**Abrirlo a Internet más adelante** no obliga a cambiar nada del ERP ni del certificado (se valida por DNS, no
+por el puerto 80):
+
+1. En el router, redirige el puerto **443** (y, si quieres, el 80) de la IP pública a `192.168.0.201`.
+2. En el DNS **público** (Arsys), crea el registro **A** `erp` → la **IP pública**.
+3. **Mantén el registro del DNS interno** apuntando a `192.168.0.201`: así, dentro de la red se sigue entrando
+   directamente y no depende de que el router permita «volver a entrar» por la IP pública.
+4. Antes de abrirlo, activa la **verificación en dos pasos** al menos para los administradores (mejor para todos;
+   se puede obligar por usuario) y revisa que no queden usuarios de prueba ni contraseñas iniciales.
+
+Si alguien entra por la IP pública directamente, pasa también al nombre. Para que entren a la vez con
+`erp.miasociacion.org` y con otros nombres (por ejemplo, `erp.otrodominio.org`), cada nombre necesitaría su
+propio certificado; por ahora el script trabaja con uno.
 
 ---
 

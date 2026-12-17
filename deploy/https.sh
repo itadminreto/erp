@@ -260,12 +260,20 @@ NAMES="$(grep -hE '^\s*(server_name|ServerName|ServerAlias)\s' "$VHOST.antes-htt
 NAMES="$(echo "$DOMINIO $NAMES" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
 log "Virtual host con HTTPS ($WEB) para $DOMINIO"
 if [[ $WEB == nginx ]]; then
+  # Por http, cualquier nombre o IP (también la IP pública, si algún día se abre) lleva a https://dominio.
+  # El sitio «default» de nginx (la página de bienvenida) se quita; si otro sitio ya es el predeterminado, se respeta.
+  DEF=""
+  if ! grep -lsE 'listen[^;]*:?80[^;]*default_server' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null \
+       | grep -vE "/(default|$SERVICE)\$" | grep -q .; then
+    DEF=" default_server"
+    [[ -L /etc/nginx/sites-enabled/default ]] && rm -f /etc/nginx/sites-enabled/default && log "Quitado el sitio de bienvenida de nginx"
+  fi
   L6_80=""; L6_443=""
-  [[ -s /proc/net/if_inet6 ]] && { L6_80="listen [::]:80;"; L6_443="listen [::]:443 ssl;"; }
+  [[ -s /proc/net/if_inet6 ]] && { L6_80="listen [::]:80$DEF;"; L6_443="listen [::]:443 ssl;"; }
   cat > "$VHOST" <<EOF
 # HTTPS del ERP (deploy/https.sh). Copia de antes: $VHOST.antes-https
 server {
-    listen 80;
+    listen 80$DEF;
     $L6_80
     server_name $NAMES;
     # 308: se conserva el método (POST de la réplica de alta disponibilidad, subidas…)
@@ -283,6 +291,10 @@ server {
     ssl_prefer_server_ciphers off;
     ssl_session_cache shared:ERP_SSL:10m;
     ssl_session_timeout 1d;
+
+    # Quien entra por https://IP (aviso de certificado: ninguna autoridad pública firma IP privadas) pasa al nombre,
+    # para que todos usen la misma dirección (sesión, app instalada y datos sin conexión van por dirección).
+    if (\$host != "$DOMINIO") { return 308 https://$DOMINIO\$request_uri; }
 
     client_max_body_size 25m;          # importación de ficheros Excel/CSV
     access_log /var/log/nginx/$SERVICE-access.log;
@@ -321,6 +333,10 @@ $ALIASES
     SSLCertificateFile    $CERT
     SSLCertificateKeyFile $CLAVE
     SSLProtocol -all +TLSv1.2 +TLSv1.3
+    # Quien entra por https://IP u otro nombre pasa a https://dominio
+    RewriteEngine On
+    RewriteCond %{HTTP_HOST} !^$DOMINIO(:443)?\$ [NC]
+    RewriteRule ^/(.*)\$ https://$DOMINIO/\$1 [R=308,L]
     ProxyPreserveHost On
     ProxyTimeout 300
     RequestHeader set X-Forwarded-Proto "https"

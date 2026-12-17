@@ -284,7 +284,9 @@ SERVER_NAME="erp.tuempresa.com" ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/de
 `deploy/https.sh` lo deja todo hecho:
 - pide un certificado real a Let's Encrypt validando el dominio **por DNS**, así que el servidor **no tiene que estar
   abierto a Internet**;
-- pone Nginx o Apache en el puerto 443 y hace que http lleve a https;
+- pone Nginx o Apache en el puerto 443 y hace que http lleve a https; con una sola dirección: entrar por `http://IP`
+  (la privada o, en el futuro, la pública) lleva a `https://dominio` sin aviso. `https://IP` siempre avisa, porque
+  nadie firma certificados para IP privadas: hay que entrar por el nombre (ver el apartado 11.3 del manual de instalación);
 - ajusta el ERP (`PUBLIC_URL`, `COOKIE_SECURE=1`, la URL pública de Ajustes);
 - deja la **renovación automática** (certbot.timer, o erp-certbot-renovar.timer con Arsys; recarga el servidor web al renovar).
 
