@@ -26,13 +26,16 @@ ERP_NOMBRES=""; ERP_ADMIN_EMAIL="admin@erp.local"
 say "Instalando el ERP (primer arranque). Puede tardar 10-20 minutos; el detalle queda en $LOG"
 aviso "ERP: instalándose (primer arranque). Progreso: sudo tail -f $LOG"
 
-# red: hasta 5 minutos para tener IP y salida a Internet
-IP=""
-for _ in $(seq 1 60); do
+# red: la IP del servidor y, si la hay, salida a Internet (hasta 5 minutos; con el paquete sin Internet de la ISO,
+# /opt/erp-offline, basta 1 minuto: si no hay Internet, se instala con él)
+IP=""; ESPERA=60; [[ -f /opt/erp-offline/apt/Packages ]] && ESPERA=12
+for _ in $(seq 1 "$ESPERA"); do
   IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}' | head -1)"
   [[ -n "$IP" ]] && getent hosts archive.ubuntu.com >/dev/null 2>&1 && break
   sleep 5
 done
+# red aislada (sin puerta de enlace): la primera IP de la red local
+[[ -n "$IP" ]] || IP="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
 if [[ -z "$IP" ]]; then
   say "Sin red: no se puede instalar."
   aviso "ERP: NO instalado (sin red). Revisa la red (sudo nano /etc/netplan/*.yaml; sudo netplan apply) y ejecuta: sudo systemctl start erp-primer-arranque"

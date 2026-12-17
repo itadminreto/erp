@@ -3,8 +3,10 @@
 #
 # Al arrancar el servidor con ella, el instalador de Ubuntu solo pregunta la RED (pon la IP fija), el DISCO y el
 # USUARIO; el idioma, el teclado (español), la zona horaria y el servidor SSH van ya puestos. En el primer arranque
-# se instala el ERP solo (instalar.sh; necesita Internet) y la pantalla de inicio de sesión dice dónde está la
+# se instala el ERP solo (instalar.sh) y la pantalla de inicio de sesión dice dónde está la
 # contraseña inicial del administrador (/root/ERP-INSTALACION.txt).
+# Funciona SIN Internet: la ISO lleva el paquete sin Internet (deploy/crear-offline.sh: paquetes de Ubuntu, Node.js,
+# dependencias de npm y del OCR). Si el servidor tiene Internet, se instala igual que siempre.
 #
 # Uso (en un Linux con xorriso; Ubuntu/Debian: sudo apt install xorriso):
 #   bash deploy/crear-iso.sh --nombre erp.miasociacion.org --admin admin@miasociacion.org
@@ -16,6 +18,8 @@
 #   --nombre "N…"    nombre(s) con los que se entrará (p. ej. erp.miasociacion.org); la IP se añade sola.
 #   --admin CORREO   correo del primer administrador (por defecto admin@erp.local).
 #   --salida DIR     carpeta donde dejar la ISO (por defecto, la actual).
+#   --offline DIR    usar un paquete sin Internet ya creado (carpeta erp-offline o erp-offline-….tar.gz).
+#   --sin-offline    no meter el paquete sin Internet (ISO unos 300 MB más pequeña; el servidor necesitará Internet).
 #
 # La ISO NO lleva contraseñas ni claves (se generan en cada servidor al instalar), pero sí el código del ERP:
 # guárdala como algo interno. Borra el disco que se elija en el instalador.
@@ -27,15 +31,17 @@ APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { printf '\033[1;31m[error] %s\033[0m\n' "$*" >&2; exit 1; }
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
-UBU=""; PAQ=""; NOMBRES=""; ADMIN="admin@erp.local"; SALIDA="$PWD"
+UBU=""; PAQ=""; OFF=""; SIN_OFF=0; NOMBRES=""; ADMIN="admin@erp.local"; SALIDA="$PWD"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ubuntu) UBU="${2:-}"; shift 2 ;;
     --paquete) PAQ="${2:-}"; shift 2 ;;
+    --offline) OFF="${2:-}"; shift 2 ;;
+    --sin-offline) SIN_OFF=1; shift ;;
     --nombre) NOMBRES="${2:-}"; shift 2 ;;
     --admin) ADMIN="${2:-}"; shift 2 ;;
     --salida) SALIDA="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) die "Opción desconocida: $1 (ver --help)" ;;
   esac
 done
@@ -81,6 +87,23 @@ fi
 tar -tzf "$PAQ" erp/deploy/iso/primer-arranque.sh >/dev/null 2>&1 || die "El paquete $PAQ es antiguo (no trae deploy/iso/primer-arranque.sh): crea uno nuevo"
 VERSION="$(basename "$PAQ" .tar.gz | sed 's/^erp-instalacion-//')"
 
+# ---------- paquete sin Internet ----------
+mkdir -p "$WORK/offline"
+if (( ! SIN_OFF )); then
+  if [[ -z "$OFF" ]]; then
+    log "Creando el paquete sin Internet (paquetes de Ubuntu, Node.js, npm y OCR; unos 300 MB)"
+    bash "$APP_DIR/deploy/crear-offline.sh" --carpeta "$WORK/offline/erp-offline" \
+      || die "No se ha podido crear el paquete sin Internet (hace falta Internet aquí). Sin él: --sin-offline"
+  elif [[ -d "$OFF" ]]; then
+    [[ -f "$OFF/apt/Packages" ]] || die "$OFF no es un paquete sin Internet (falta apt/Packages)"
+    cp -a "$OFF" "$WORK/offline/erp-offline"
+  else
+    tar -xzf "$OFF" -C "$WORK/offline" || die "No puedo descomprimir $OFF"
+    [[ -f "$WORK/offline/erp-offline/apt/Packages" ]] || die "$OFF no es un paquete sin Internet"
+  fi
+  chmod -R a+rX "$WORK/offline/erp-offline"
+fi
+
 # ---------- contenido añadido a la ISO ----------
 log "Preparando la instalación automática"
 mkdir -p "$WORK/erp"
@@ -118,6 +141,9 @@ autoinstall:
     install-server: true
     allow-pw: true
   updates: security
+  apt:
+    # sin Internet (o sin llegar al mirror) se instala solo con lo que trae la ISO, en vez de pararse
+    fallback: offline-install
   shutdown: reboot
   late-commands:
     # el disco guiado con LVM de Ubuntu deja libre la mitad del espacio: el sistema (y los datos del ERP) usan todo
@@ -125,6 +151,7 @@ autoinstall:
     - mkdir -p /target/opt && tar -xzf /cdrom/erp/erp.tar.gz -C /target/opt
     - install -m 0644 /cdrom/erp/erp-primer-arranque.service /target/etc/systemd/system/erp-primer-arranque.service
     - install -m 0600 /cdrom/erp/erp-iso.env /target/etc/erp-iso.env
+    - "if [ -d /cdrom/erp-offline ]; then cp -r /cdrom/erp-offline /target/opt/ && chmod -R u+w /target/opt/erp-offline; fi"
     - curtin in-target --target=/target -- systemctl enable erp-primer-arranque.service
 EOF
 
@@ -145,9 +172,11 @@ grep -q "^$G  ./boot/grub/grub.cfg\$" "$WORK/md5sum.txt" || die "No he podido ac
 OUT="$SALIDA/erp-ubuntu-24.04-$VERSION.iso"
 log "Creando $OUT"
 rm -f "$OUT"
+MAP_OFF=(); (( SIN_OFF )) || MAP_OFF=(-map "$WORK/offline/erp-offline" /erp-offline)
 xorriso -indev "$UBU" -outdev "$OUT" \
   -map "$WORK/autoinstall.yaml" /autoinstall.yaml \
   -map "$WORK/erp" /erp \
+  "${MAP_OFF[@]}" \
   -map "$WORK/grub.cfg" /boot/grub/grub.cfg \
   -map "$WORK/md5sum.txt" /md5sum.txt \
   -boot_image any replay >/dev/null 2>"$WORK/xorriso.log" || { cat "$WORK/xorriso.log" >&2; die "xorriso no ha podido crear la ISO"; }
@@ -157,5 +186,7 @@ printf '\n\033[1;32m✔ ISO creada\033[0m\n'
 echo "  $OUT  ($(du -h "$OUT" | cut -f1))"
 echo "  SHA256: $(cut -d' ' -f1 "$OUT.sha256")"
 echo "  Ubuntu: $(cat "$WORK/info" 2>/dev/null) · ERP: $VERSION · nombre: ${NOMBRES:-solo la IP} · administrador: $ADMIN"
+(( SIN_OFF )) && echo "  Sin el paquete sin Internet: el servidor necesitará Internet en el primer arranque." \
+              || echo "  Con el paquete sin Internet ($(sed -n 's/^CREADO=//p' "$WORK/offline/erp-offline/VERSION")): instala con o sin Internet."
 echo "  Para un USB: Rufus o balenaEtcher (Windows), o: sudo dd if=$(basename "$OUT") of=/dev/sdX bs=4M status=progress"
 echo "  Pasos: docs/MANUAL-INSTALACION.md, apartado «Instalar con la ISO»."

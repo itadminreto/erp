@@ -106,7 +106,7 @@ Al terminar, el instalador:
 
 `deploy/crear-iso.sh` hace una ISO que instala Ubuntu y el ERP: el instalador de Ubuntu solo pregunta la red, el
 disco y el usuario (idioma, teclado, zona horaria y SSH ya puestos) y el ERP se instala solo en el primer arranque
-(`erp-primer-arranque.service`, necesita Internet). El usuario y la contraseña inicial quedan en
+(`erp-primer-arranque.service`; no necesita Internet porque la ISO lleva el paquete sin conexión). El usuario y la contraseña inicial quedan en
 `/root/ERP-INSTALACION.txt`; el detalle, en `/var/log/erp-instalacion.log`.
 
 ```bash
@@ -118,7 +118,16 @@ bash /opt/erp/deploy/crear-iso.sh --nombre erp.midominio.org --admin admin@midom
 
 Sin `--ubuntu ruta.iso`, descarga la última Ubuntu Server 24.04 de releases.ubuntu.com y comprueba su SHA256. Pasos
 con pantallas: apartado 16 de [docs/MANUAL-INSTALACION.md](../docs/MANUAL-INSTALACION.md). Si el primer arranque
-falla (p. ej. sin red): `sudo systemctl start erp-primer-arranque`.
+falla: `sudo systemctl start erp-primer-arranque`. `--sin-offline` hace una ISO más pequeña que sí necesita
+Internet; `--offline erp-offline-FECHA.tar.gz` usa un paquete sin conexión ya hecho.
+
+### Sin Internet en el servidor
+
+En un equipo con Internet: `bash deploy/crear-offline.sh` → `erp-offline-FECHA.tar.gz` (~420 MB: repositorio apt
+local con los paquetes de Ubuntu 24.04 y sus dependencias, más la última versión de lo que trae Ubuntu Server, Node.js 22, caché de npm y ruedas de pip para Python
+3.12). En el servidor: `sudo tar xzf erp-offline-*.tar.gz -C /opt` y `instalar.sh` como siempre: si no llega al
+espejo de Ubuntu (o con `OFFLINE=1`) instala desde `/opt/erp-offline` (`OFFLINE=0` lo desactiva); si apt tuviera que desinstalar algo del servidor, se para antes y lo dice. GitHub, HTTPS con
+Let's Encrypt y las actualizaciones quedan para cuando haya Internet.
 
 ### Copias para llevar a otro servidor
 

@@ -56,6 +56,48 @@ export NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 UCF_FORCE_CONFOLD=1
 # apt con tiempos máximos (con la red mal, nunca se queda colgado sin decir nada)
 apt_q() { timeout --foreground 1800 apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y -q "$@" </dev/null; }
 
+# ---------- sin Internet: lo necesario viene en /opt/erp-offline (deploy/crear-offline.sh; la ISO lo trae) ----------
+# Se usa si existe y el servidor no llega a Internet (OFFLINE=1 lo fuerza; OFFLINE=0 no lo usa nunca).
+OFFLINE_DIR="${OFFLINE_DIR:-/opt/erp-offline}"
+if [[ -f "$OFFLINE_DIR/apt/Packages" && "${OFFLINE:-auto}" != "0" ]]; then
+  if [[ "${OFFLINE:-auto}" == "1" ]]; then USE_OFFLINE=1
+  else
+    MIRROR="$(sed -n 's/^URIs: *\([^ ]*\).*/\1/p' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null | head -1)"
+    curl -fsS -o /dev/null --connect-timeout 8 --max-time 20 "${MIRROR:-http://archive.ubuntu.com/ubuntu/}" 2>/dev/null && USE_OFFLINE=0 || USE_OFFLINE=1
+  fi
+  if (( USE_OFFLINE )); then
+    OFF_UBUNTU="$(sed -n 's/^UBUNTU=//p' "$OFFLINE_DIR/VERSION" 2>/dev/null)"
+    [[ -z "$OFF_UBUNTU" || "$OFF_UBUNTU" == "${VERSION_CODENAME:-}" ]] \
+      || die "El paquete sin Internet es para Ubuntu $OFF_UBUNTU y este servidor es ${VERSION_CODENAME:-otro}"
+    log "Sin Internet: se usan los paquetes de $OFFLINE_DIR ($(sed -n 's/^CREADO=//p' "$OFFLINE_DIR/VERSION" 2>/dev/null))"
+    install -d -m 0755 /var/lib/erp-offline/lists/partial
+    printf 'deb [trusted=yes] file:%s/apt ./\n' "$OFFLINE_DIR" > /var/lib/erp-offline/sources.list
+    cat > /var/lib/erp-offline/apt.conf <<EOF
+Dir::Etc::SourceList "/var/lib/erp-offline/sources.list";
+Dir::Etc::SourceParts "/var/lib/erp-offline/ninguna";
+Dir::State::Lists "/var/lib/erp-offline/lists";
+EOF
+    # apt (también el de los scripts que se llaman desde aquí) solo mira el repositorio local; npm y pip, sus cachés
+    export APT_CONFIG=/var/lib/erp-offline/apt.conf
+    NODE_TARBALL="$(ls -1 "$OFFLINE_DIR"/node-v*-linux-x64.tar.* 2>/dev/null | head -1)"; export NODE_TARBALL
+    export npm_config_cache="$OFFLINE_DIR/npm-cache" npm_config_offline=true npm_config_update_notifier=false
+    export PIP_NO_INDEX=1 PIP_FIND_LINKS="$OFFLINE_DIR/pip"
+    GITHUB=0   # la clave de GitHub se prepara cuando haya Internet: sudo bash deploy/github-clave.sh
+    # Antes de tocar nada: si para instalar con lo que hay en el paquete apt tuviera que DESINSTALAR algo del servidor
+    # (p. ej. openssh-server porque el paquete trae un openssh-client más nuevo sin su pareja), se para aquí.
+    OFF_PKGS="$(sed -n 's/^PAQUETES=//p' "$OFFLINE_DIR/VERSION" 2>/dev/null)"
+    OFF_PKGS="${OFF_PKGS:-ca-certificates curl gnupg git rsync openssh-client xz-utils mariadb-server mariadb-client nginx python3 python3-venv cifs-utils nfs-common}"
+    apt-get -q update >/dev/null 2>&1 || die "No puedo leer el repositorio de $OFFLINE_DIR/apt"
+    # shellcheck disable=SC2086
+    QUITA="$(apt-get -s -q install $OFF_PKGS 2>&1 | sed -n 's/^Remv \([^ ]*\).*/\1/p' | tr '\n' ' ')"
+    if [[ -n "$QUITA" && "${OFFLINE_QUITAR:-0}" != "1" ]]; then
+      die "Con el paquete sin Internet habría que desinstalar: $QUITA
+    El paquete es más antiguo o distinto de lo que tiene este servidor. Haz uno nuevo con deploy/crear-offline.sh
+    (o, si de verdad no importa quitar eso, repite con OFFLINE_QUITAR=1)."
+    fi
+  fi
+fi
+
 # ---------- paquetes del sistema ----------
 log "Instalando paquetes base y MariaDB"
 if ! apt_q update; then
@@ -149,7 +191,7 @@ log "Instalando dependencias de la aplicación"
 cd "$APP_DIR"
 npm ci --omit=dev --no-audit --no-fund || {
   warn "npm ci ha fallado; se reintenta limpiando la caché"
-  npm cache clean --force >/dev/null 2>&1 || true
+  [[ "${npm_config_offline:-}" == true ]] || npm cache clean --force >/dev/null 2>&1 || true   # la de /opt/erp-offline no se borra
   rm -rf "$APP_DIR/node_modules"
   npm ci --omit=dev --no-audit --no-fund || die "No se han podido instalar las dependencias (¿sin acceso a registry.npmjs.org?). Copia el error de arriba."
 }

@@ -25,6 +25,7 @@ hasta el primer usuario, las copias de seguridad, HTTPS y la réplica. Está pen
 14. [Problemas frecuentes](#14-problemas-frecuentes)
 15. [Lista final de comprobación](#15-lista-final-de-comprobación)
 16. [Otra forma: instalar con la ISO](#16-otra-forma-instalar-con-la-iso)
+17. [Instalar sin Internet](#17-instalar-sin-internet)
 
 ---
 
@@ -145,8 +146,8 @@ Y muestra el resumen:
 El instalador **se puede repetir** sin problema: no regenera las claves ni borra datos. Si un paso falla, dice la
 línea y la orden que ha fallado; arregla la causa (casi siempre la conexión a Internet) y vuelve a lanzarlo.
 
-> **Servidor sin Internet**: si se para en «Node.js», descarga en otro equipo `node-v22.x.x-linux-x64.tar.gz` de
-> `https://nodejs.org/dist/latest-v22.x/`, cópialo a `/root` del servidor y repite el instalador.
+> **Servidor sin Internet**: prepara antes el paquete «sin conexión» en otro equipo y cópialo al servidor
+> (apartado 17). Con él, el instalador no descarga nada.
 
 ---
 
@@ -479,7 +480,7 @@ la orden exacta para volver a la versión anterior. Lo configurado a mano en *Ap
 |---|---|
 | No abre la página desde otro equipo | `systemctl status erp` y el cortafuegos (`ufw status`: puerto 80, y 443 con HTTPS) |
 | Error **502** en el navegador | El servicio está parado: `journalctl -u erp -n 50` |
-| El instalador se para en «Node.js» | Sin salida a Internet: ver el final del paso 4 |
+| El instalador se para en «Node.js» o en los paquetes | Sin salida a Internet: apartado 17 |
 | `Permission denied (publickey)` al actualizar | La clave de GitHub no está dada de alta: `sudo bash /opt/erp/deploy/github-clave.sh` |
 | No llegan los correos | *Ajustes → Correo por defecto → Enviar correo de prueba* y el error que dé |
 | Se ha perdido la contraseña de un usuario | Un super admin le pone una nueva en *Usuarios* (con «Debe cambiar la contraseña») |
@@ -534,8 +535,8 @@ VMware, Hyper-V…) o para un servidor físico con un USB.
 
 - El instalador de Ubuntu **solo pregunta la red, el disco y el usuario**. El idioma (español), el teclado
   (español), la zona horaria (Madrid) y el servidor SSH van ya puestos.
-- En el **primer arranque** se instala el ERP solo. Necesita **salida a Internet** (paquetes de Ubuntu, Node.js y
-  dependencias).
+- En el **primer arranque** se instala el ERP solo. **No necesita Internet**: la ISO lleva todo lo necesario
+  (paquetes de Ubuntu, Node.js y dependencias). Si hay Internet, los paquetes de Ubuntu se bajan al día.
 - La ISO **no lleva contraseñas ni claves**: se generan en cada servidor al instalar. Sí lleva el código del ERP, así
   que guárdala como algo interno.
 
@@ -557,6 +558,9 @@ bash /opt/erp/deploy/crear-iso.sh --nombre erp.miasociacion.org --admin admin@mi
 - Si no le das la ISO de Ubuntu (`--ubuntu ruta.iso`), descarga la última 24.04 de `releases.ubuntu.com`
   (unos 3 GB) y comprueba su firma SHA256.
 - Usa la versión del ERP de esa carpeta (o un paquete con `--paquete erp-instalacion-….tar.gz`).
+- Para instalar sin Internet mete dentro el paquete «sin conexión» (apartado 17); lo prepara ella sola y la ISO
+  queda en algo más de 4 GB. Si sabes que el servidor tendrá Internet, puedes añadir `--sin-offline` (unos 3 GB).
+  Si ya lo tienes hecho, pásaselo con `--offline erp-offline-FECHA.tar.gz`.
 
 Al terminar dice dónde ha dejado `erp-ubuntu-24.04-FECHA-VERSIÓN.iso` (y su `.sha256`). Cópiala a tu PC con `scp`,
 como en el paso 3.
@@ -622,7 +626,7 @@ Desde aquí, sigue el manual en el **paso 5** (acceso a GitHub: `sudo bash /opt/
 **paso 6** (comprobar que funciona) y siguientes. Cuando hayas entrado en el ERP y cambiado la contraseña, borra
 ese archivo: `sudo rm /root/ERP-INSTALACION.txt`.
 
-**Si algo falla** (por ejemplo, sin Internet), la pantalla de inicio de sesión lo dice. Arregla la red y reinténtalo:
+**Si algo falla**, la pantalla de inicio de sesión lo dice. Arregla la red y reinténtalo:
 
 ```bash
 sudo systemctl start erp-primer-arranque
@@ -630,4 +634,48 @@ sudo systemctl start erp-primer-arranque
 
 El detalle queda en `/var/log/erp-instalacion.log` (`sudo tail -50 /var/log/erp-instalacion.log`). También se
 reintenta solo en cada arranque hasta que salga bien.
+
+**Sin Internet**, el ERP se instala igual (con lo que lleva la ISO). Lo que sí necesita Internet, y se hace más
+adelante, cuando lo haya: el acceso a GitHub y las actualizaciones (paso 5), HTTPS con Let's Encrypt (apartado 11)
+y las actualizaciones de seguridad de Ubuntu.
+
+---
+
+## 17. Instalar sin Internet
+
+Si el servidor no tiene salida a Internet durante la instalación, prepara en **otro equipo con Internet** el paquete
+«sin conexión»: lleva los paquetes de Ubuntu 24.04 que hacen falta (MariaDB, Nginx, Python…), Node.js 22 y las
+dependencias del ERP y del lector de documentos, y la última versión de lo que trae Ubuntu Server de serie (para
+que al instalar no haga falta quitar nada del servidor). Ocupa unos 420 MB.
+
+En ese equipo (un Linux, o WSL en Windows), con el paquete del ERP descomprimido:
+
+```bash
+bash deploy/crear-offline.sh
+```
+
+Si ese equipo no es Ubuntu (por ejemplo, Debian), antes: `sudo apt install ubuntu-keyring`.
+
+Deja `erp-offline-FECHA.tar.gz` en la carpeta actual. Cópialo al servidor junto al paquete del ERP (como en el
+paso 3) y descomprímelo en `/opt`:
+
+```bash
+sudo tar xzf erp-offline-*.tar.gz -C /opt
+```
+
+Luego ejecuta el instalador como siempre (paso 4). Él solo ve que no hay Internet y usa lo de `/opt/erp-offline`:
+
+```
+==> Sin Internet: se usan los paquetes de /opt/erp-offline
+```
+
+- Para obligarlo a usarlo aunque haya Internet: `sudo OFFLINE=1 bash instalar.sh`. Para no usarlo nunca:
+  `OFFLINE=0`.
+- El paquete sin conexión es para **Ubuntu 24.04** y para la versión del ERP con la que se hizo: hazlo de nuevo si
+  cambias de versión.
+- Si con ese paquete apt tuviera que **desinstalar** algo del servidor (por ejemplo, porque el servidor está más
+  actualizado que el paquete), el instalador se para antes de tocar nada y dice qué. Haz un paquete nuevo.
+- Al terminar se puede borrar: `sudo rm -rf /opt/erp-offline`.
+- Lo que necesita Internet se deja para más adelante: el acceso a GitHub y las actualizaciones (paso 5), HTTPS con
+  Let's Encrypt (apartado 11) y las actualizaciones de Ubuntu.
 
