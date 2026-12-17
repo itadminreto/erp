@@ -249,11 +249,19 @@ EOF
 else
   log "Instalando Nginx y creando virtual host"
   apt_q install nginx
+  # El ERP es el sitio predeterminado: se abre por cualquier nombre o IP del servidor (no la página de bienvenida de
+  # nginx). Si otro sitio ya es el predeterminado, se respeta.
+  DEF=""
+  if ! grep -lsE 'listen[^;]*:?80[^;]*default_server' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null \
+       | grep -vE "/(default|$SERVICE)\$" | grep -q .; then
+    DEF=" default_server"
+    rm -f /etc/nginx/sites-enabled/default
+  fi
   LISTEN6=""
-  [[ -s /proc/net/if_inet6 ]] && LISTEN6="listen [::]:80;"   # solo si el servidor tiene IPv6
+  [[ -s /proc/net/if_inet6 ]] && LISTEN6="listen [::]:80$DEF;"   # solo si el servidor tiene IPv6
   cat > /etc/nginx/sites-available/$SERVICE <<EOF
 server {
-    listen 80;
+    listen 80$DEF;
     $LISTEN6
     server_name $SERVER_NAME;
 

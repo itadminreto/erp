@@ -24,6 +24,7 @@ hasta el primer usuario, las copias de seguridad, HTTPS y la réplica. Está pen
 13. [Actualizar](#13-actualizar)
 14. [Problemas frecuentes](#14-problemas-frecuentes)
 15. [Lista final de comprobación](#15-lista-final-de-comprobación)
+16. [Otra forma: instalar con la ISO](#16-otra-forma-instalar-con-la-iso)
 
 ---
 
@@ -60,6 +61,9 @@ Y un ordenador de la red con un navegador actual (Chrome, Edge o Firefox) para e
 ---
 
 ## 2. Preparar el servidor
+
+> **¿Tienes la ISO del ERP?** Con ella, Ubuntu y el ERP se instalan de una vez desde un USB o en una máquina virtual,
+> y te saltas los pasos 2 a 4. Ver el [apartado 16](#16-otra-forma-instalar-con-la-iso).
 
 Entra en el servidor (por SSH o en su consola), hazte root y pon el sistema al día:
 
@@ -519,3 +523,111 @@ tail -n 50 /var/lib/erp/logs/errores.log
 - [ ] (Opcional) Réplica conectada y sincronizando.
 
 Más detalle técnico: `deploy/LEEME.md` y `docs/DOCUMENTACION-TECNICA.md`.
+
+---
+
+## 16. Otra forma: instalar con la ISO
+
+En lugar de instalar Ubuntu y luego copiar y ejecutar el paquete (pasos 2 a 4), se puede preparar **una ISO que lo
+hace todo**: es la ISO oficial de Ubuntu Server 24.04 con el ERP dentro. Sirve para una máquina virtual (Proxmox,
+VMware, Hyper-V…) o para un servidor físico con un USB.
+
+- El instalador de Ubuntu **solo pregunta la red, el disco y el usuario**. El idioma (español), el teclado
+  (español), la zona horaria (Madrid) y el servidor SSH van ya puestos.
+- En el **primer arranque** se instala el ERP solo. Necesita **salida a Internet** (paquetes de Ubuntu, Node.js y
+  dependencias).
+- La ISO **no lleva contraseñas ni claves**: se generan en cada servidor al instalar. Sí lleva el código del ERP, así
+  que guárdala como algo interno.
+
+### 16.1 Crear la ISO
+
+En un Linux con `xorriso`: el servidor del ERP que ya tengas, una máquina virtual con Ubuntu o, en Windows, **WSL** (Ubuntu). Necesita unos 8 GB libres:
+
+```bash
+sudo apt install xorriso
+```
+
+```bash
+bash /opt/erp/deploy/crear-iso.sh --nombre erp.miasociacion.org --admin admin@miasociacion.org --salida /root/isos
+```
+
+- `--nombre`: el nombre con el que se entrará (el del DNS interno; ver el apartado 11.3). La IP se añade sola.
+  Si aún no tienes nombre, quita esta opción.
+- `--admin`: el correo del primer super administrador.
+- Si no le das la ISO de Ubuntu (`--ubuntu ruta.iso`), descarga la última 24.04 de `releases.ubuntu.com`
+  (unos 3 GB) y comprueba su firma SHA256.
+- Usa la versión del ERP de esa carpeta (o un paquete con `--paquete erp-instalacion-….tar.gz`).
+
+Al terminar dice dónde ha dejado `erp-ubuntu-24.04-FECHA-VERSIÓN.iso` (y su `.sha256`). Cópiala a tu PC con `scp`,
+como en el paso 3.
+
+Para un **servidor físico**, grábala en un USB con **Rufus** o **balenaEtcher** (en Windows). Para una **máquina
+virtual**, súbela al almacén de ISO y crea la máquina con al menos 2 CPU, 4 GB de RAM y 40 GB de disco.
+
+### 16.2 Instalar
+
+Arranca desde la ISO. El menú tiene la opción **«Instalar Ubuntu Server + ERP (borra el disco que elijas)»**, que se
+elige sola a los 30 segundos (o pulsa Intro). Las pantallas del instalador de Ubuntu salen en inglés.
+
+**1. Red (Network configuration).** Elige la tarjeta → **Edit IPv4** → **Manual** y escribe la IP fija:
+
+| Campo | Ejemplo |
+|---|---|
+| Subnet | `192.168.0.0/24` |
+| Address | `192.168.0.201` |
+| Gateway | `192.168.0.1` |
+| Name servers | la IP de tu DNS interno, p. ej. `192.168.0.10` |
+| Search domains | (vacío, o vuestro dominio interno) |
+
+Pulsa **Save** y luego **Done**.
+
+![Red en el instalador](img/manual/i01-red.png)
+
+Pon como DNS **el servidor DNS interno** que resuelve `erp.miasociacion.org`.
+
+**2. Disco (Guided storage configuration).** Deja **Use an entire disk** con el disco correcto y **Set up this
+disk as an LVM group** marcado. Pulsa **Done**: se ve el resumen; vuelve a pulsar **Done** y confirma con
+**Continue**. **Se borra todo lo que hubiera en ese disco.**
+
+![Disco](img/manual/i02-disco.png)
+
+En el resumen el sistema solo ocupa una parte del disco (`ubuntu-lv`). No hace falta cambiarlo: al terminar, la
+instalación lo amplía a todo el espacio libre.
+
+![Confirmar el borrado del disco](img/manual/i04-confirmar.png)
+
+**3. Usuario (Profile configuration).** Tu nombre, el **nombre del servidor** (p. ej. `erp`), el **usuario** con el
+que entrarás por SSH y su contraseña. **`admin` no se puede usar** (Ubuntu lo reserva): usa, por ejemplo,
+`soporte`. Apunta la contraseña en un sitio seguro.
+
+![Usuario del servidor](img/manual/i05-usuario.png)
+
+A partir de aquí la instalación sigue sola: copia Ubuntu, instala el servidor SSH, prepara el ERP y **reinicia**.
+Cuando lo pida, **quita el USB** (o desconecta la ISO de la máquina virtual) y pulsa Intro.
+
+### 16.3 Primer arranque
+
+Al arrancar por primera vez, el servidor **instala el ERP solo** (entre 10 y 20 minutos; se ve el avance en la
+pantalla). Cuando termina, la pantalla de inicio de sesión lo dice:
+
+![Primer arranque terminado](img/manual/i06-primer-arranque.png)
+
+Entra (en la consola o por SSH con tu usuario) y mira el usuario y la contraseña inicial del ERP:
+
+```bash
+sudo cat /root/ERP-INSTALACION.txt
+```
+
+Desde aquí, sigue el manual en el **paso 5** (acceso a GitHub: `sudo bash /opt/erp/deploy/github-clave.sh`), el
+**paso 6** (comprobar que funciona) y siguientes. Cuando hayas entrado en el ERP y cambiado la contraseña, borra
+ese archivo: `sudo rm /root/ERP-INSTALACION.txt`.
+
+**Si algo falla** (por ejemplo, sin Internet), la pantalla de inicio de sesión lo dice. Arregla la red y reinténtalo:
+
+```bash
+sudo systemctl start erp-primer-arranque
+```
+
+El detalle queda en `/var/log/erp-instalacion.log` (`sudo tail -50 /var/log/erp-instalacion.log`). También se
+reintenta solo en cada arranque hasta que salga bien.
+

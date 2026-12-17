@@ -1,0 +1,16 @@
+# ERP: instalación en el primer arranque (servidor instalado con la ISO de deploy/crear-iso.sh)
+[Unit]
+Description=ERP: instalación en el primer arranque
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/erp-iso/instalado
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/erp/deploy/iso/primer-arranque.sh
+TimeoutStartSec=0
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

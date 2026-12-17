@@ -102,6 +102,24 @@ Al terminar, el instalador:
    (*itadminreto/erp → Settings → Deploy keys*), espera a que la añadas y comprueba que funciona. Si lo dejas para luego:
    `sudo bash /opt/erp/deploy/github-clave.sh`.
 
+### Con una ISO (Ubuntu Server 24.04 + ERP de una vez)
+
+`deploy/crear-iso.sh` hace una ISO que instala Ubuntu y el ERP: el instalador de Ubuntu solo pregunta la red, el
+disco y el usuario (idioma, teclado, zona horaria y SSH ya puestos) y el ERP se instala solo en el primer arranque
+(`erp-primer-arranque.service`, necesita Internet). El usuario y la contraseña inicial quedan en
+`/root/ERP-INSTALACION.txt`; el detalle, en `/var/log/erp-instalacion.log`.
+
+```bash
+sudo apt install xorriso
+```
+```bash
+bash /opt/erp/deploy/crear-iso.sh --nombre erp.midominio.org --admin admin@midominio.org --salida /root/isos
+```
+
+Sin `--ubuntu ruta.iso`, descarga la última Ubuntu Server 24.04 de releases.ubuntu.com y comprueba su SHA256. Pasos
+con pantallas: apartado 16 de [docs/MANUAL-INSTALACION.md](../docs/MANUAL-INSTALACION.md). Si el primer arranque
+falla (p. ej. sin red): `sudo systemctl start erp-primer-arranque`.
+
 ### Copias para llevar a otro servidor
 
 | Copia | Cómo se hace | Qué lleva |
