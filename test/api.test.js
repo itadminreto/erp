@@ -3639,3 +3639,34 @@ test('separador de miles: km e importes se escriben «12.500» / «1.234,56» y 
   const c = (await admin.call('GET', '/apps/vehiculos/export?format=csv', undefined, { company: ids.company })).body.toString('utf8');
   assert.match(c, /125\.300/); assert.match(c, /18\.450,50 €/);
 });
+
+test('lo configurado a mano no lo pisan las actualizaciones y viaja en la copia de seguridad', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const fichas = apps.find((a) => a.key === 'fichas');
+  const nombre = fichas.fields.find((f) => f.key === 'nombre'); const ap2 = fichas.fields.find((f) => f.key === 'apellido2');
+  assert.equal((await admin.call('PUT', `/admin/fields/${nombre.id}`, { label: 'Nombre de pila', width: 'sm', required: false })).status, 200);
+  // otro campo cambiado «por detrás» (sin la marca): la actualización sí lo pone como en la plantilla
+  await db.run("UPDATE fields SET label = 'Ap2 viejo' WHERE id = ?", ap2.id);
+  // diseño del formulario hecho a mano
+  const items = ['apellido1', 'nombre', ...fichas.fields.filter((f) => f.active && !['apellido1', 'nombre'].includes(f.key)).map((f) => f.key)];
+  assert.equal((await admin.call('PUT', `/admin/apps/${fichas.id}/design`, { items, widths: {}, tabs: false })).status, 200);
+  const layout = (await db.get('SELECT form_layout FROM apps WHERE id = ?', fichas.id)).form_layout;
+  await require('../server/templates/fichas_install').installFichas({ update: true });
+  const after = await db.get('SELECT label, width, required, user_edited FROM fields WHERE id = ?', nombre.id);
+  assert.deepEqual({ ...after }, { label: 'Nombre de pila', width: 'sm', required: 0, user_edited: 1 });
+  assert.equal((await db.get('SELECT label FROM fields WHERE id = ?', ap2.id)).label, 'Segundo apellido');
+  const a2 = await db.get('SELECT form_layout, layout_edited FROM apps WHERE id = ?', fichas.id);
+  assert.equal(a2.layout_edited, 1); assert.equal(a2.form_layout, layout, 'el diseño hecho a mano se queda');
+  // «Mantenerlo así» desmarcado: vuelve a quedar en manos de las actualizaciones
+  await admin.call('PUT', `/admin/fields/${nombre.id}`, { label: 'Nombre de pila', keep_mine: false });
+  await require('../server/templates/fichas_install').installFichas({ update: true });
+  assert.equal((await db.get('SELECT label FROM fields WHERE id = ?', nombre.id)).label, 'Nombre');
+  // la marca va en la copia de seguridad (y por tanto en la réplica de alta disponibilidad, que usa el mismo volcado)
+  await admin.call('PUT', `/admin/fields/${nombre.id}`, { label: 'Nombre (a mano)' });
+  const b = await admin.call('POST', '/admin/backups');
+  const zlib = require('zlib');
+  const rows = zlib.gunzipSync((await admin.call('GET', `/admin/backups/${b.body.name}`)).body).toString('utf8').trim().split('\n').slice(1).map((l) => JSON.parse(l));
+  const fr = rows.find((x) => x.t === 'fields' && x.r.id === nombre.id);
+  assert.equal(fr.r.user_edited, 1); assert.equal(fr.r.label, 'Nombre (a mano)');
+  assert.equal(rows.find((x) => x.t === 'apps' && x.r.id === fichas.id).r.layout_edited, 1);
+});

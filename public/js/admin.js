@@ -397,7 +397,8 @@ export async function renderAppsAdmin(root, onChange) {
     h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'),
     h('div.fld-name', h('strong', f.label), f.required ? h('span.fld-req', { title: 'Obligatorio' }, '*') : null,
       h('span.fld-tags', extra, f.show_in_list ? h('span.tag', 'En la lista') : null, f.unique_value ? h('span.tag', f.options && f.options.unique_all ? 'Único en todas las empresas' : 'Único') : null,
-        f.options && f.options.readonly ? h('span.tag', 'Automático') : null, f.active ? null : h('span.tag.off', 'Desactivado'))),
+        f.options && f.options.readonly ? h('span.tag', 'Automático') : null, f.active ? null : h('span.tag.off', 'Desactivado'),
+        f.user_edited ? h('span.tag', { title: 'Lo has configurado tú: las actualizaciones del programa no lo cambian' }, '✋ A tu manera') : null)),
     h('span.fld-type', types[f.type] || f.type),
     h('code.fld-key', f.key),
     h('button.btn.sm', { onclick: onEdit }, 'Editar'));
@@ -825,18 +826,22 @@ export async function renderAppsAdmin(root, onChange) {
       maxLenField.hidden = !['text', 'textarea', 'email', 'phone', 'url', 'password'].includes(type.value);
     };
     type.onchange = sync; sync();
+    // lo que se guarda aquí queda «a tu manera»: las actualizaciones del programa no lo vuelven a poner como venía
+    const keepMine = h('input', { type: 'checkbox', checked: true });
+    const keepMineBox = f ? h('label.check', { title: 'Si lo desmarcas, las próximas actualizaciones del programa pueden ponerlo como en la plantilla' },
+      keepMine, 'Mantenerlo así en las actualizaciones (no lo cambian las plantillas)') : null;
     const m = modal({
       title: f ? `Campo · ${f.label}` : `Nuevo campo en ${target.name}`, size: 'sm',
       content: h('div.stack', h('div.field', h('label', 'Etiqueta *'), label), h('div.field', h('label', 'Clave interna'), key),
         h('div.field', h('label', 'Tipo'), type), choicesField, lookupBox, kindBox, linkBox, docBox, plateHelp, qrBox, reviewBox, ifBox, h('div.field', h('label', 'Ancho en el formulario'), width, h('div.help', 'Proporción de la fila en pantallas anchas; en el móvil se ajusta solo.')), maxLenField, h('div.field', h('label', 'Texto de ayuda'), help), h('div.field', h('label', 'Valor por defecto (registros nuevos)'), defInput, h('div.help', '{hoy}: la fecha de hoy · {ahora}: fecha y hora · {usuario}: quien lo crea · o un valor fijo')),
-        h('div.stack', { style: { gap: '8px' } }, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), (() => { const l = h('label.check', { style: { marginLeft: '24px' } }, uniqueAll, 'Único en todas las empresas (no solo en la suya)'); const sync = () => { l.hidden = !unique.checked; }; unique.addEventListener('change', sync); sync(); return l; })(), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, ageLbl, f ? h('label.check', active, 'Activo') : null)),
+        h('div.stack', { style: { gap: '8px' } }, keepMineBox, h('label.check', required, 'Obligatorio'), h('label.check', unique, 'Valor único (no se permiten duplicados)'), (() => { const l = h('label.check', { style: { marginLeft: '24px' } }, uniqueAll, 'Único en todas las empresas (no solo en la suya)'); const sync = () => { l.hidden = !unique.checked; }; unique.addEventListener('change', sync); sync(); return l; })(), h('label.check', inList, 'Mostrar en el listado por defecto'), multipleLbl, dueLbl, ageLbl, f ? h('label.check', active, 'Activo') : null)),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { label: label.value, type: type.value, width: widthVal, max_length: maxLenField.hidden ? '' : maxLen.value, help: help.value, required: required.checked, unique_value: unique.checked, unique_all: unique.checked && uniqueAll.checked, show_in_list: inList.checked, choices: choices.value, ...(type.value === 'image' ? { multiple: multiple.checked } : {}), ...(type.value === 'date' ? { due_alert: dueAlert.checked, show_age: showAge.checked } : {}), default: defInput.value,
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
           ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value), suggest_from: [...sugBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
-          show_if: ifSel.value ? { field: ifSel.value, values: [...ifVals.querySelectorAll('input:checked')].map((x) => x.value) } : null };
+          show_if: ifSel.value ? { field: ifSel.value, values: [...ifVals.querySelectorAll('input:checked')].map((x) => x.value) } : null, keep_mine: keepMine.checked };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
         if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');
         if (f) body.active = active.checked; else if (key.value) body.key = key.value;

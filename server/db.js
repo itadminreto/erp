@@ -404,6 +404,13 @@ async function init() {
     UNIQUE KEY uq_catalog (list_key, parent, value)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   await pool.query('ALTER TABLE catalog ADD COLUMN IF NOT EXISTS logo MEDIUMTEXT NULL'); // logo de una marca (data URI)
+  // Marcar lo que el administrador ya había cambiado a mano (según el registro de actividad) para que ninguna
+  // actualización lo vuelva a poner como en la plantilla. Antes de las migraciones que tocan campos. Una vez
+  // (y otra vez si se recupera una copia de antes de este cambio, porque no trae la marca).
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_user_edited_v1'")).length) {
+    await markUserEdits(pool);
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_user_edited_v1', '1')");
+  }
   // Filtro «Abiertos / Cerrados / Todos» en la lista (se puede ocultar por app, p. ej. Vehículos)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS state_filter TINYINT(1) NOT NULL DEFAULT 1');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS timeline TINYINT(1) NOT NULL DEFAULT 0'); // vista historial (tarjetas por fecha)
@@ -643,7 +650,7 @@ async function init() {
     const [f] = await pool.query(`SELECT f.id, f.app_id, f.label FROM fields f JOIN apps a ON a.id = f.app_id
       WHERE a.\`key\` = 'recados' AND f.\`key\` = 'fecha_realizado' AND f.type = 'date'`);
     if (f) {
-      await pool.query(`UPDATE fields SET type = 'datetime'${f.label === 'Fecha realizado' ? ", label = 'Cita con el cliente'" : ''} WHERE id = ?`, [f.id]);
+      await pool.query(`UPDATE fields SET type = 'datetime'${f.label === 'Fecha realizado' ? ", label = 'Cita con el cliente'" : ''} WHERE id = ? AND user_edited = 0`, [f.id]);
       await pool.query(`UPDATE records SET data = JSON_SET(data, '$.fecha_realizado', CONCAT(JSON_VALUE(data, '$.fecha_realizado'), 'T00:00'))
         WHERE app_id = ? AND JSON_VALUE(data, '$.fecha_realizado') REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`, [f.app_id]);
     }
@@ -657,8 +664,8 @@ async function init() {
       const fields = await pool.query('SELECT id, `key`, label, type FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', [rec.id]);
       const plan = recadosLayout(fields, rec.form_layout);
       if (plan) {
-        await pool.query('UPDATE apps SET form_layout = ? WHERE id = ?', [JSON.stringify(plan.layout), rec.id]);
-        for (const [k, w, h] of plan.widths) await pool.query('UPDATE fields SET width = ?, height = ? WHERE app_id = ? AND `key` = ?', [w, h, rec.id, k]);
+        await pool.query('UPDATE apps SET form_layout = ? WHERE id = ? AND layout_edited = 0', [JSON.stringify(plan.layout), rec.id]);
+        for (const [k, w, h] of plan.widths) await pool.query('UPDATE fields SET width = ?, height = ? WHERE app_id = ? AND `key` = ? AND user_edited = 0', [w, h, rec.id, k]);
       }
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_recados_layout_v1', '1')");
@@ -694,7 +701,7 @@ async function init() {
   }
   // Vehículos: el bastidor se comprueba (tipo «vin») y no se puede repetir, como la matrícula. Una sola vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_vin_v1'")).length) {
-    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'vehiculos' SET f.type = 'vin', f.unique_value = 1 WHERE f.`key` = 'bastidor' AND f.type IN ('text', 'vin')");
+    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'vehiculos' SET f.type = 'vin', f.unique_value = 1 WHERE f.`key` = 'bastidor' AND f.type IN ('text', 'vin') AND f.user_edited = 0");
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_vehiculos_vin_v1', '1')");
   }
   // Vehículos: la matrícula y el bastidor no se repiten en ninguna empresa (un vehículo no puede estar en dos). Una sola vez.
@@ -706,8 +713,8 @@ async function init() {
   // Separador de miles: los kilómetros pasan a «Número con separador de miles» y los importes en € a «Importe en euros».
   // Se guardan igual (número), solo cambia cómo se ven y escriben (12.500 km, 1.234,56 €). Una sola vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_miles_importe_v1'")).length) {
-    await pool.query("UPDATE fields SET type = 'miles' WHERE type = 'number' AND (`key` REGEXP '^km(_|$)' OR label REGEXP '(^|[^a-z])(km|kil[oó]metros?)([^a-z]|$)')");
-    await pool.query("UPDATE fields SET type = 'importe' WHERE type = 'decimal' AND label LIKE '%€%'");
+    await pool.query("UPDATE fields SET type = 'miles' WHERE type = 'number' AND user_edited = 0 AND (`key` REGEXP '^km(_|$)' OR label REGEXP '(^|[^a-z])(km|kil[oó]metros?)([^a-z]|$)')");
+    await pool.query("UPDATE fields SET type = 'importe' WHERE type = 'decimal' AND user_edited = 0 AND label LIKE '%€%'");
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_miles_importe_v1', '1')");
   }
   // Avisos por fecha (ITV, seguro…): campo fecha y días de antelación; registro de los ya enviados
@@ -770,11 +777,11 @@ async function init() {
       // el diseño nuevo de Revisiones se aplica (los campos propios añadidos se conservan al final)
       await importStructure({ format: VEHICULOS.format, version: 1, app: { key: 'vehiculos', name: 'Vehículos', children: [pick('vehiculos_revisiones')] } }, { forceLayout: false });
       const [rv] = await pool.query("SELECT id, form_layout FROM apps WHERE `key` = 'vehiculos_revisiones'");
-      await pool.query('UPDATE apps SET form_layout = ?, timeline = 1 WHERE id = ?', [JSON.stringify(pick('vehiculos_revisiones').form_layout), rv.id]);
+      await pool.query('UPDATE apps SET form_layout = ?, timeline = 1 WHERE id = ? AND layout_edited = 0', [JSON.stringify(pick('vehiculos_revisiones').form_layout), rv.id]);
       await pool.query("UPDATE apps SET timeline = 1 WHERE `key` = 'vehiculos_siniestros'");
       // etiquetas más claras en los campos que ya existían
-      await pool.query("UPDATE fields SET label = 'Taller / realizado por' WHERE app_id = ? AND `key` = 'realizado_por' AND label = 'Realizado por'", [rv.id]);
-      await pool.query("UPDATE fields SET label = 'Qué se hizo' WHERE app_id = ? AND `key` = 'descripcion' AND label = 'Trabajo realizado'", [rv.id]);
+      await pool.query("UPDATE fields SET label = 'Taller / realizado por' WHERE app_id = ? AND `key` = 'realizado_por' AND label = 'Realizado por' AND user_edited = 0", [rv.id]);
+      await pool.query("UPDATE fields SET label = 'Qué se hizo' WHERE app_id = ? AND `key` = 'descripcion' AND label = 'Trabajo realizado' AND user_edited = 0", [rv.id]);
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_revisiones_v6', '1')");
   }
@@ -812,7 +819,7 @@ async function init() {
         let lay = null; try { lay = JSON.parse(a.form_layout || 'null'); } catch { lay = null; }
         if (lay && Array.isArray(lay.items)) { lay.items = lay.items.filter((x) => x !== cfg.link); await pool.query('UPDATE apps SET form_layout = ? WHERE id = ?', [JSON.stringify(lay), a.id]); }
       }
-      if (cfg.map && cfg.map.nombre) await pool.query("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante'", [a.id, cfg.map.nombre]);
+      if (cfg.map && cfg.map.nombre) await pool.query("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante' AND user_edited = 0", [a.id, cfg.map.nombre]);
     }
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v2', '1')");
   }
@@ -832,7 +839,7 @@ async function init() {
       cfg.link = null;
       await pool.query('UPDATE apps SET client_sync = ? WHERE id = ?', [JSON.stringify(cfg), a.id]);
     }
-    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'clientes' SET f.unique_value = 1 WHERE f.`key` = 'dni'");
+    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id AND a.`key` = 'clientes' SET f.unique_value = 1 WHERE f.`key` = 'dni' AND f.user_edited = 0");
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_clientes_v3', '1')");
   }
   // Inicio configurable de cada usuario (paneles con totales, vencimientos…)
@@ -990,7 +997,7 @@ async function init() {
   // «IP fija» de Fibras pasa al nuevo tipo «Dirección IP» (una sola vez)
   const ipDone = await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_ip_type_v1'");
   if (!ipDone.length) {
-    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id SET f.type = 'ip' WHERE a.`key` = 'fibras' AND f.`key` = 'ip_fija' AND f.type = 'text'");
+    await pool.query("UPDATE fields f JOIN apps a ON a.id = f.app_id SET f.type = 'ip' WHERE a.`key` = 'fibras' AND f.`key` = 'ip_fija' AND f.type = 'text' AND f.user_edited = 0");
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_ip_type_v1', '1')");
   }
   // Campos dinámicos de centros: la cuenta corriente pasa a ser un campo dinámico (una sola vez).
@@ -1046,6 +1053,21 @@ function recadosLayout(fields, current) {
   return { layout: { ...lay, tabs: false, items: out }, widths };
 }
 
+/** Marca como «cambiado a mano» lo que el registro de actividad dice que tocó una persona (campos, apps, plantillas PDF). */
+async function markUserEdits(p) {
+  await p.query(`UPDATE fields f JOIN audit_log l ON l.entity = 'fields' AND l.entity_id = f.id AND l.user_id IS NOT NULL
+    AND l.action IN ('create', 'update') AND l.summary NOT LIKE 'Revisión de %' SET f.user_edited = 1`);
+  await p.query(`UPDATE apps a JOIN audit_log l ON l.entity = 'apps' AND l.entity_id = a.id AND l.user_id IS NOT NULL
+    AND (l.summary LIKE 'Diseño del formulario%' OR l.summary LIKE 'Reordenación de campos%') SET a.layout_edited = 1`);
+  await p.query(`UPDATE apps a JOIN audit_log l ON l.entity = 'apps' AND l.entity_id = a.id AND l.user_id IS NOT NULL
+    AND l.action IN ('create', 'update') AND l.summary = CONCAT('Aplicación ', a.name) SET a.user_edited = 1`);
+  await p.query(`UPDATE apps a JOIN audit_log l ON l.entity = 'apps' AND l.entity_id = a.id AND l.user_id IS NOT NULL
+    AND l.action = 'create' AND l.summary LIKE 'Nueva aplicación:%' SET a.user_edited = 1, a.layout_edited = 1`);
+  await p.query('UPDATE app_templates SET user_edited = 1 WHERE created_by IS NOT NULL');
+  await p.query(`UPDATE app_templates t JOIN audit_log l ON l.entity = 'apps' AND l.entity_id = t.app_id AND l.user_id IS NOT NULL
+    AND l.summary LIKE CONCAT('Plantilla de impresión «', t.name, '» modificada%') SET t.user_edited = 1`);
+}
+
 // Cambios de estructura posteriores a la primera versión (idempotentes).
 const MIGRATIONS = [
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS logo MEDIUMTEXT NULL',
@@ -1056,6 +1078,12 @@ const MIGRATIONS = [
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS smtp TEXT NULL', // correo de envío propio de la empresa (JSON; la contraseña cifrada)
   'ALTER TABLE settings MODIFY value MEDIUMTEXT', // cabe el logo de la pantalla de acceso (data URI)
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS notice_ack VARCHAR(20) NULL', // versión del aviso al iniciar sesión que ha aceptado
+  // Lo que ha configurado el administrador no lo pisan las actualizaciones (plantillas, migraciones). Va en las propias
+  // tablas, así que se conserva en las copias de seguridad, los traslados y la alta disponibilidad.
+  'ALTER TABLE fields ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // campo creado o cambiado a mano
+  'ALTER TABLE apps ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // ajustes de la app cambiados a mano
+  'ALTER TABLE apps ADD COLUMN IF NOT EXISTS layout_edited TINYINT(1) NOT NULL DEFAULT 0', // diseño del formulario / orden cambiados a mano
+  'ALTER TABLE app_templates ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // plantilla PDF creada o cambiada a mano
 ];
 
 /**

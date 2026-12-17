@@ -29,14 +29,17 @@ async function loadCatalogs() {
   return out;
 }
 
-/** Pone los campos de las apps de fichas como en la plantilla (etiqueta, tipo, opciones…). Solo para actualizar instalaciones. */
+/**
+ * Pone los campos de las apps de fichas como en la plantilla (etiqueta, tipo, opciones…). Solo para actualizar instalaciones.
+ * Los campos que el administrador ha cambiado a mano (user_edited) no se tocan; si cambió el diseño, tampoco los anchos.
+ */
 async function syncFields(t, parentId = null) {
-  const app = await get('SELECT id FROM apps WHERE `key` = ?', t.key);
+  const app = await get('SELECT id, layout_edited FROM apps WHERE `key` = ?', t.key);
   if (!app) return;
   for (const f of t.fields || []) {
-    await run(`UPDATE fields SET label = ?, type = ?, options = ?, help = ?, required = ?, unique_value = ?, width = ?, height = ?, active = 1 WHERE app_id = ? AND \`key\` = ?`,
-      f.label, f.type, Object.keys(f.options || {}).length ? JSON.stringify(f.options) : null, f.help || null, f.required ? 1 : 0, f.unique_value ? 1 : 0,
-      f.width || 'md', f.height || 1, app.id, f.key);
+    await run(`UPDATE fields SET label = ?, type = ?, options = ?, help = ?, required = ?, unique_value = ?, active = 1 WHERE app_id = ? AND \`key\` = ? AND user_edited = 0`,
+      f.label, f.type, Object.keys(f.options || {}).length ? JSON.stringify(f.options) : null, f.help || null, f.required ? 1 : 0, f.unique_value ? 1 : 0, app.id, f.key);
+    if (!app.layout_edited) await run('UPDATE fields SET width = ?, height = ? WHERE app_id = ? AND `key` = ? AND user_edited = 0', f.width || 'md', f.height || 1, app.id, f.key);
   }
   for (const c of t.children || []) await syncFields(c, app.id);
 }
@@ -61,10 +64,10 @@ async function installFichas({ update = false } = {}) {
   summary.structure.push(await importStructure(FICHAS, { forceLayout: update })); // primero Fichas: el pre-ingreso enlaza con ella
   summary.structure.push(await importStructure(PREINGRESOS, { forceLayout: update }));
   if (update) {
-    for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%'", c.description, c.key);
+    for (const c of [FICHAS.app, ...(FICHAS.app.children || [])]) if (c.description) await run("UPDATE apps SET description = ? WHERE `key` = ? AND description LIKE '%estancias%' AND user_edited = 0", c.description, c.key);
     const est = FICHAS.app.children.find((c) => c.key === 'fichas_estancias');
-    await run("UPDATE apps SET active = 1, description = ? WHERE `key` = 'fichas_estancias'", est.description);
-    await run("UPDATE apps SET name = ? WHERE `key` = 'fichas_estancias' AND name = 'Estancias'", est.name); // nombre más claro: es el historial del expediente
+    await run("UPDATE apps SET active = 1, description = ? WHERE `key` = 'fichas_estancias' AND user_edited = 0", est.description);
+    await run("UPDATE apps SET name = ? WHERE `key` = 'fichas_estancias' AND name = 'Estancias' AND user_edited = 0", est.name); // nombre más claro: es el historial del expediente
     await syncFields(FICHAS.app); await syncFields(PREINGRESOS.app);
     // lo que se apuntó en la ficha mientras no hubo estancias pasa a su estancia actual (o abre una); luego esos campos salen de la ficha
     summary.stays = await require('../routes/records').fichaToStays('fichas', OLD_FICHA_KEYS);
@@ -77,8 +80,8 @@ async function installFichas({ update = false } = {}) {
   for (const t of TEMPLATES) {
     const app = await get('SELECT id FROM apps WHERE `key` = ?', t.app);
     if (!app) continue;
-    const ex = await get('SELECT id FROM app_templates WHERE app_id = ? AND name = ? AND deleted_at IS NULL', app.id, t.name);
-    if (ex && !(update && t.refresh)) continue;
+    const ex = await get('SELECT id, user_edited FROM app_templates WHERE app_id = ? AND name = ? AND deleted_at IS NULL', app.id, t.name);
+    if (ex && !(update && t.refresh && !ex.user_edited)) continue; // la plantilla PDF cambiada a mano no se vuelve a poner como venía
     const children = [];
     for (const c of await all('SELECT id, `key` FROM apps WHERE parent_app_id = ?', app.id)) children.push({ key: c.key, fields: await fieldsOf(c.id) });
     const cfg = JSON.stringify(cleanTemplate(t.config, await fieldsOf(app.id), children));

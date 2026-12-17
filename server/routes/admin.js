@@ -519,9 +519,9 @@ router.post('/apps', wrap(async (req, res) => {
   }
   const id = await tx(async () => {
     const sort = ((await get('SELECT MAX(sort) m FROM apps')).m || 0) + 1;
-    const appId = Number((await run('INSERT INTO apps (`key`, name, icon, color, description, sort, title_field, parent_app_id) VALUES (?,?,?,?,?,?,?,?)',
+    const appId = Number((await run('INSERT INTO apps (`key`, name, icon, color, description, sort, title_field, parent_app_id, user_edited, layout_edited) VALUES (?,?,?,?,?,?,?,?,1,1)',
       key, b.name, b.icon || '📁', b.color || '#64748b', b.description || '', sort, 'nombre', parentId)).lastInsertRowid);
-    await run("INSERT INTO fields (app_id, `key`, label, type, required, sort) VALUES (?, 'nombre', 'Nombre', 'text', 1, 0)", appId);
+    await run("INSERT INTO fields (app_id, `key`, label, type, required, sort, user_edited) VALUES (?, 'nombre', 'Nombre', 'text', 1, 0, 1)", appId);
     return appId;
   });
   await audit(req, { entity: 'apps', entityId: id, action: 'create', summary: `Nueva aplicación: ${b.name}` });
@@ -582,7 +582,7 @@ router.put('/apps/:id', wrap(async (req, res) => {
   if ('active' in d) d.active = bool(d.active);
   if ('calendar' in d) d.calendar = bool(d.calendar);
   const keys = Object.keys(d);
-  if (keys.length) await run(`UPDATE apps SET ${keys.map((k) => q(k) + ' = ?').join(',')} WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
+  if (keys.length) await run(`UPDATE apps SET ${keys.map((k) => q(k) + ' = ?').join(',')}, user_edited = 1 WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
   const changes = diff(pick(before, keys), d);
   if (changes.length) await audit(req, { entity: 'apps', entityId: before.id, action: 'update', summary: `Aplicación ${before.name}`, changes });
   res.json({ ok: true });
@@ -600,7 +600,7 @@ router.post('/structure', wrap(async (req, res) => {
   structure.validate(tpl);
   const exists = await get('SELECT id, name FROM apps WHERE `key` = ?', tpl.app.key);
   if (dry_run) return res.json({ ok: true, exists: !!exists, name: tpl.app.name, fields: (tpl.app.fields || []).length, children: (tpl.app.children || []).map((c) => c.name), reports: (tpl.app.reports || []).length });
-  const summary = await tx(() => structure.importStructure(tpl, { force_layout, forceLayout: !!force_layout }));
+  const summary = await tx(() => structure.importStructure(tpl, { forceLayout: !!force_layout, userAsked: true }));
   await audit(req, { entity: 'apps', action: 'import', summary: `Estructura importada: ${tpl.app.name} (${summary.apps_created.length} apps creadas, ${summary.fields_added} campos añadidos)` });
   res.json({ ok: true, ...summary });
 }));
@@ -905,7 +905,7 @@ async function templateInput(req, appId) {
 const clearDefault = (appId, keep) => run('UPDATE app_templates SET is_default = 0 WHERE app_id = ? AND id <> ?', appId, keep);
 router.post('/apps/:id/templates', wrap(async (req, res) => {
   const { app, name, config, isDefault } = await templateInput(req, Number(req.params.id));
-  const id = Number((await run('INSERT INTO app_templates (app_id, name, config, is_default, created_by) VALUES (?,?,?,?,?)', app.id, name, JSON.stringify(config), isDefault ? 1 : 0, req.user.id)).lastInsertRowid);
+  const id = Number((await run('INSERT INTO app_templates (app_id, name, config, is_default, created_by, user_edited) VALUES (?,?,?,?,?,1)', app.id, name, JSON.stringify(config), isDefault ? 1 : 0, req.user.id)).lastInsertRowid);
   if (isDefault) await clearDefault(app.id, id);
   await audit(req, { entity: 'apps', entityId: app.id, action: 'create', appId: app.id, summary: `Nueva plantilla de impresión «${name}» en ${app.name}` });
   res.status(201).json(tplRow(await get('SELECT * FROM app_templates WHERE id = ?', id)));
@@ -914,7 +914,7 @@ router.put('/templates/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM app_templates WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
   if (!before) throw httpError(404, 'Plantilla no encontrada');
   const { app, name, config, isDefault } = await templateInput(req, before.app_id);
-  await run('UPDATE app_templates SET name = ?, config = ?, is_default = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', name, JSON.stringify(config), isDefault ? 1 : 0, before.id);
+  await run('UPDATE app_templates SET name = ?, config = ?, is_default = ?, user_edited = 1, updated_at = UTC_TIMESTAMP() WHERE id = ?', name, JSON.stringify(config), isDefault ? 1 : 0, before.id);
   if (isDefault) await clearDefault(app.id, before.id);
   await audit(req, { entity: 'apps', entityId: app.id, action: 'update', appId: app.id, summary: `Plantilla de impresión «${name}» modificada en ${app.name}` });
   res.json(tplRow(await get('SELECT * FROM app_templates WHERE id = ?', before.id)));
@@ -998,7 +998,7 @@ router.put('/apps/:id/design', wrap(async (req, res) => {
       await run(`UPDATE fields SET sort = ?${WIDTHS.includes(w) ? ', width = ?' : ''}${hv ? ', height = ?' : ''} WHERE id = ?`,
         i, ...(WIDTHS.includes(w) ? [w] : []), ...(hv ? [hv] : []), byKey[k].id);
     }
-    await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify({ tabs: bool(tabs) === 1, items: clean, label_size: px(label_size, 10, 22), input_size: px(input_size, 11, 24) }), app.id);
+    await run('UPDATE apps SET form_layout = ?, layout_edited = 1 WHERE id = ?', JSON.stringify({ tabs: bool(tabs) === 1, items: clean, label_size: px(label_size, 10, 22), input_size: px(input_size, 11, 24) }), app.id);
   });
   await audit(req, { entity: 'apps', entityId: app.id, appId: app.id, action: 'update',
     summary: `Diseño del formulario de ${app.name}: ${sections} sección/es, ${buttons} botón/es${bool(tabs) ? ', en pestañas' : ''}` });
@@ -1149,7 +1149,7 @@ router.post('/apps/:id/fields', wrap(async (req, res) => {
   d.sort = ((await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', app.id)).m ?? -1) + 1;
   if (!d.width) d.width = d.type === 'textarea' ? 'full' : 'md';
   const keys = Object.keys(d);
-  const id = Number((await run(`INSERT INTO fields (app_id, \`key\`, ${keys.map(q).join(',')}) VALUES (?, ?, ${keys.map(() => '?').join(',')})`, app.id, key, ...keys.map((k) => d[k]))).lastInsertRowid);
+  const id = Number((await run(`INSERT INTO fields (app_id, \`key\`, user_edited, ${keys.map(q).join(',')}) VALUES (?, ?, 1, ${keys.map(() => '?').join(',')})`, app.id, key, ...keys.map((k) => d[k]))).lastInsertRowid);
   await audit(req, { entity: 'fields', entityId: id, appId: app.id, action: 'create', summary: `Nuevo campo "${d.label}" (${d.type}) en ${app.name}` });
   res.status(201).json({ id, key });
 }));
@@ -1181,7 +1181,9 @@ router.put('/fields/:id', wrap(async (req, res) => {
     throw httpError(400, 'No se puede convertir un campo a/desde contraseña (crea un campo nuevo)');
   }
   const keys = Object.keys(d);
-  if (keys.length) await run(`UPDATE fields SET ${keys.map((k) => q(k) + ' = ?').join(',')} WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
+  // lo que cambia el administrador queda «a su manera»: las actualizaciones ya no lo tocan (salvo que desmarque «Mantenerlo así»)
+  const mine = !(req.body && req.body.keep_mine === false) ? 1 : 0;
+  await run(`UPDATE fields SET ${keys.map((k) => q(k) + ' = ?, ').join('')}user_edited = ? WHERE id = ?`, ...keys.map((k) => d[k]), mine, before.id);
   const changes = diff(pick(before, keys), d);
   if (changes.length) await audit(req, { entity: 'fields', entityId: before.id, appId: before.app_id, action: 'update', summary: `Campo "${before.label}"`, changes });
   if ('type' in d && d.type !== before.type || 'active' in d) await require('../search').invalidateApp(before.app_id);
@@ -1217,6 +1219,7 @@ async function reviewValues(appId, key, field) {
 }
 router.put('/apps/:id/fields-order', wrap(async (req, res) => {
   await tx(async () => { for (const [i, id] of (Array.isArray(req.body.ids) ? req.body.ids : []).entries()) await run('UPDATE fields SET sort = ? WHERE id = ? AND app_id = ?', i, Number(id), Number(req.params.id)); });
+  await run('UPDATE apps SET layout_edited = 1 WHERE id = ?', Number(req.params.id));
   await audit(req, { entity: 'apps', entityId: Number(req.params.id), appId: Number(req.params.id), action: 'update', summary: 'Reordenación de campos por defecto' });
   res.json({ ok: true });
 }));

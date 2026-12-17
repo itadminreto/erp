@@ -43,7 +43,7 @@ async function ensureClientes() {
   };
   Object.keys(map).forEach((k) => { if (!map[k]) delete map[k]; });
   // el solicitante es el cliente
-  if (map.nombre) await run("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante'", rec.id, map.nombre);
+  if (map.nombre) await run("UPDATE fields SET label = 'Cliente' WHERE app_id = ? AND `key` = ? AND label = 'Solicitante' AND user_edited = 0", rec.id, map.nombre);
   await run('UPDATE apps SET client_sync = ? WHERE id = ?', JSON.stringify({ app: 'clientes', link: null, map }), rec.id);
   return true;
 }

@@ -2,6 +2,8 @@
 // Estructura de una aplicación (app + campos + diseño + informes + subapartados) en un fichero JSON:
 // se exporta desde una instalación y se importa en otra (o se usa para instalar plantillas como Vehículos).
 // Al importar sobre una app existente NUNCA se borra nada: se añaden campos, opciones, subapartados e informes.
+// Lo que el administrador cambió a mano (campos con user_edited, ajustes de la app con user_edited, diseño con
+// layout_edited) no se toca: las actualizaciones solo añaden lo que falta.
 const { all, get, run } = require('./db');
 const { FIELD_TYPES } = require('./fields');
 
@@ -49,11 +51,12 @@ function validate(tpl) {
 
 /**
  * Crea o completa una app según la estructura. Devuelve un resumen de lo hecho.
- * `forceLayout`: aplica el diseño del fichero aunque la app ya tenga uno con secciones.
+ * `forceLayout`: aplica el diseño del fichero aunque la app ya tenga uno con secciones (si el diseño se cambió a mano,
+ * solo cuando lo pide el administrador al importar: `userAsked`).
  */
-async function importStructure(tpl, { forceLayout = false } = {}) {
+async function importStructure(tpl, { forceLayout = false, userAsked = false } = {}) {
   validate(tpl);
-  const summary = { apps_created: [], apps_updated: [], fields_added: 0, fields_changed: 0, reports_added: 0 };
+  const summary = { apps_created: [], apps_updated: [], fields_added: 0, fields_changed: 0, fields_kept: 0, reports_added: 0 };
   const one = async (t, parentId = null) => {
     let app = await get('SELECT * FROM apps WHERE `key` = ?', t.key);
     if (!app) {
@@ -79,6 +82,7 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
         summary.fields_added++;
         continue;
       }
+      if (ex.user_edited) { summary.fields_kept++; continue; } // cambiado a mano: se queda como lo dejó el administrador
       const exOpts = parse(ex.options, {});
       let type = ex.type; let changed = false;
       if (ex.type === 'text' && ['select', 'multiselect'].includes(f.type)) {
@@ -102,18 +106,21 @@ async function importStructure(tpl, { forceLayout = false } = {}) {
     for (const k of APP_PROPS) {
       if (t[k] === undefined || t[k] === null) continue;
       if (k === 'home_widgets' && app.home_widgets) continue; // los paneles por defecto que haya guardado el super admin no se pisan
+      if (app.user_edited && !userAsked && app[k] !== null && app[k] !== undefined && app[k] !== '') continue; // ajustes cambiados a mano
       props[k] = ['closed_values', 'voice_fields', 'calendar_fields', 'home_widgets', 'episodes'].includes(k) ? (t[k] == null ? null : JSON.stringify(t[k])) : ['calendar', 'transfers', 'state_filter', 'timeline', 'own_perms', 'audit_reads', 'single_open', 'no_company_move'].includes(k) ? (t[k] ? 1 : 0) : t[k];
     }
     // el diseño (secciones) se aplica si la app no tiene uno propio con secciones, o si se pide
     const lay = parse(app.form_layout, {});
     const hasSections = Array.isArray(lay.items) && lay.items.some((it) => it && typeof it === 'object' && 'section' in it);
-    if (t.form_layout && (forceLayout || !hasSections)) props.form_layout = JSON.stringify(t.form_layout);
-    if (forceLayout || !hasSections) { // con el diseño, también los anchos y altos de los campos
+    const layoutOk = app.layout_edited ? forceLayout && userAsked : forceLayout || !hasSections; // diseño hecho a mano: no se pisa
+    if (t.form_layout && layoutOk) props.form_layout = JSON.stringify(t.form_layout);
+    if (layoutOk) { // con el diseño, también los anchos y altos de los campos (menos los cambiados a mano)
       let order = 0;
       for (const f of t.fields || []) {
         await run('UPDATE fields SET sort = ? WHERE app_id = ? AND `key` = ?', order++, app.id, f.key); // orden de los campos (y de las columnas)
-        if (f.width) await run('UPDATE fields SET width = ?, height = ? WHERE app_id = ? AND `key` = ?', f.width, f.height || 1, app.id, f.key);
-        if (f.show_in_list !== undefined) await run('UPDATE fields SET show_in_list = ? WHERE app_id = ? AND `key` = ?', f.show_in_list ? 1 : 0, app.id, f.key); // columnas por defecto
+        const keep = userAsked ? '' : ' AND user_edited = 0';
+        if (f.width) await run(`UPDATE fields SET width = ?, height = ? WHERE app_id = ? AND \`key\` = ?${keep}`, f.width, f.height || 1, app.id, f.key);
+        if (f.show_in_list !== undefined) await run(`UPDATE fields SET show_in_list = ? WHERE app_id = ? AND \`key\` = ?${keep}`, f.show_in_list ? 1 : 0, app.id, f.key); // columnas por defecto
       }
     }
     const keys = Object.keys(props);
