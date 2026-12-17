@@ -16,7 +16,7 @@
 5. [Base de datos](#5-base-de-datos)
 6. [Permisos y seguridad](#6-permisos-y-seguridad)
 7. [Lector de documentos (OCR)](#7-lector-de-documentos-ocr)
-8. [Instalación](#8-instalación)
+8. [Instalación](#8-instalación): [paquete](#81-con-el-paquete-servidor-con-internet), [ISO](#82-con-la-iso) y [sin Internet](#83-sin-internet)
 9. [Actualización, copias y recuperación](#9-actualización-copias-y-recuperación)
 10. [Configuración (variables de entorno)](#10-configuración-variables-de-entorno)
 11. [Pruebas](#11-pruebas)
@@ -324,11 +324,21 @@ Qué comprueba el servidor en cada cambio de datos:
 
 ## 8. Instalación
 
-La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**; para quien instala, el **[manual de instalación con pantallas](MANUAL-INSTALACION.md)** (capturas en `docs/img/manual/`, hechas con Playwright sobre una instalación vacía). Resumen para un servidor **Ubuntu 24.04** nuevo:
+La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**; para quien instala, el **[manual de instalación con pantallas](MANUAL-INSTALACION.md)** (capturas en `docs/img/manual/`, hechas con Playwright sobre una instalación vacía). El ERP se instala en **Ubuntu Server 24.04** (x86_64) de tres formas; las tres terminan ejecutando el mismo `deploy/instalar.sh` y dejan el servidor igual:
 
-**Con una ISO**: `deploy/crear-iso.sh` toma la ISO oficial de Ubuntu Server 24.04 (o la descarga y comprueba su SHA256) y le añade, con `xorriso` sin tocar el arranque (`-boot_image any replay`): `/autoinstall.yaml` (autoinstall de Ubuntu con `interactive-sections` red, disco y usuario; español, Europe/Madrid, SSH; `late-commands` que amplían `ubuntu-lv` a todo el disco, copian el paquete a `/opt/erp` y activan `erp-primer-arranque.service`), `/erp/` (paquete, servicio y `erp-iso.env` con el nombre y el correo del administrador), el menú de GRUB retitulado y `md5sum.txt` corregido. En el primer arranque, `deploy/iso/primer-arranque.sh` espera la red, ejecuta `instalar.sh` con `SERVER_NAME="nombre IP"` y `GITHUB=0`, deja el resumen en `/root/ERP-INSTALACION.txt` (0600) y avisa en la consola (`/etc/issue.d/erp.issue`) y en `/etc/motd`. Si falla, se reintenta en cada arranque o con `systemctl start erp-primer-arranque`. Manual: apartado 16 de `MANUAL-INSTALACION.md`.
+| | 8.1 Paquete (con Internet) | 8.2 ISO | 8.3 Sin Internet |
+|---|---|---|---|
+| Se parte de | Ubuntu Server 24.04 ya instalado | Servidor o máquina virtual vacíos | Ubuntu Server 24.04 ya instalado |
+| Qué se lleva al servidor | `erp-instalacion-FECHA-COMMIT.tar.gz` (~55 MB) | `erp-ubuntu-24.04-FECHA-COMMIT.iso` (~4,3 GB; USB o almacén de ISO) | El paquete + `erp-offline-FECHA.tar.gz` (~420 MB) |
+| Cómo se crea | `deploy/crear-paquete.sh` | `deploy/crear-iso.sh` (xorriso) | `deploy/crear-paquete.sh` + `deploy/crear-offline.sh` (en un equipo con Internet) |
+| Qué se pregunta | Lo que pide `instalar.sh` | Solo red, disco y usuario de Ubuntu | Lo que pide `instalar.sh` |
+| Internet al instalar | Sí (Ubuntu, Node.js, npm, PyPI) | No hace falta (lleva el paquete sin Internet; si hay, se usa) | No |
+| Cuándo usarla | Lo normal | Servidor nuevo desde cero, varias instalaciones iguales | Red aislada o sin salida |
+| Manual de instalación | Pasos 2 a 4 | Apartado 16 | Apartado 17 |
 
-**Sin Internet**: `deploy/crear-offline.sh` (en un equipo con Internet) prepara `erp-offline-FECHA.tar.gz` (~420 MB) con: `apt/` (repositorio plano con los `.deb` de noble, noble-updates y noble-security que hacen falta para los paquetes del ERP y para `ubuntu-server`, `ubuntu-server-minimal`, `ubuntu-minimal`, `ubuntu-standard`, `openssh-server` y `libpython3.12t64` en su última versión, resueltos desde un estado de dpkg vacío con un `APT_CONFIG` propio y el llavero de Ubuntu; índice `Packages` hecho con `dpkg-deb`), `node/` (Node.js 22 de nodejs.org, comprobado con SHASUMS256), `npm-cache/` (caché de `npm ci --omit=dev`) y `pip/` (ruedas manylinux x86_64 para CPython 3.12) y `VERSION`. En el servidor va en `/opt/erp-offline`; `instalar.sh` lo usa si no llega al espejo de Ubuntu o con `OFFLINE=1` (`OFFLINE=0` lo desactiva): exporta `APT_CONFIG` (solo `deb [trusted=yes] file:/opt/erp-offline/apt ./`), `NODE_TARBALL`, `npm_config_cache`/`npm_config_offline`, `PIP_NO_INDEX`/`PIP_FIND_LINKS` y `GITHUB=0`. Antes de instalar simula con `apt-get -s` los paquetes de `PAQUETES=` (en `VERSION`) y se para si apt tuviera que desinstalar algo (`OFFLINE_QUITAR=1` lo permite): sin los metapaquetes base, subir `openssh-client` o `python3.12` desde el paquete desinstalaba `openssh-server`, `vim`, `ubuntu-server` y `linux-tools` porque sus parejas de la misma versión no estaban. `crear-iso.sh` lo mete por defecto en `/erp-offline` de la ISO (`--sin-offline` no; `--offline DIR|TGZ` usa uno hecho); el autoinstall lleva `apt: fallback: offline-install` y un `late-command` lo copia a `/target/opt/erp-offline`. `primer-arranque.sh` espera menos a la red si lo hay y, sin ruta por defecto, toma la primera IP global.
+En las tres, lo que necesita Internet se hace después, cuando lo haya: la clave de GitHub para actualizar (`deploy/github-clave.sh`), HTTPS con Let's Encrypt (`deploy/https.sh`) y las actualizaciones de Ubuntu.
+
+### 8.1 Con el paquete (servidor con Internet)
 
 1. Copia el paquete `erp-instalacion-AAAAMMDD-<commit>.tar.gz` al servidor y descomprímelo en `/opt`:
 
@@ -354,7 +364,46 @@ sudo -i SERVER_NAME=erp.tuempresa.com ADMIN_EMAIL=admin@tuempresa.com bash /opt/
 ![Pasos de la instalación](img/instalacion.png)
 
 3. Entra con el navegador, cambia la contraseña y crea la empresa, los centros, los usuarios y los roles.
-4. **HTTPS** (recomendado aunque solo se entre por la red local o por VPN). Sin HTTPS el navegador no deja usar la
+
+### 8.2 Con la ISO
+
+`deploy/crear-iso.sh` toma la ISO oficial de Ubuntu Server 24.04 (o la descarga y comprueba su SHA256) y le añade, con `xorriso` sin tocar el arranque (`-boot_image any replay`): `/autoinstall.yaml` (autoinstall de Ubuntu con `interactive-sections` red, disco y usuario; español, Europe/Madrid, SSH; `late-commands` que amplían `ubuntu-lv` a todo el disco, copian el paquete a `/opt/erp` y activan `erp-primer-arranque.service`), `/erp/` (paquete, servicio y `erp-iso.env` con el nombre y el correo del administrador), el menú de GRUB retitulado y `md5sum.txt` corregido. En el primer arranque, `deploy/iso/primer-arranque.sh` espera la red, ejecuta `instalar.sh` con `SERVER_NAME="nombre IP"` y `GITHUB=0`, deja el resumen en `/root/ERP-INSTALACION.txt` (0600) y avisa en la consola (`/etc/issue.d/erp.issue`) y en `/etc/motd`. Si falla, se reintenta en cada arranque o con `systemctl start erp-primer-arranque`. Manual: apartado 16 de `MANUAL-INSTALACION.md`.
+
+Pasos:
+
+```bash
+sudo apt install xorriso
+```
+
+```bash
+bash /opt/erp/deploy/crear-iso.sh --nombre erp.midominio.org --admin admin@midominio.org --salida /root/isos
+```
+
+Se arranca el servidor con la ISO (USB con Rufus/balenaEtcher o almacén de ISO de la máquina virtual), se eligen red, disco y usuario (no vale `admin`, lo reserva Ubuntu) y, tras reiniciar, el primer arranque instala el ERP (10-20 min). Resumen y contraseña inicial: `sudo cat /root/ERP-INSTALACION.txt`; detalle: `/var/log/erp-instalacion.log`. Probada en QEMU (UEFI) con y sin red, y con CPU sin AVX (como el tipo por defecto de Proxmox).
+
+### 8.3 Sin Internet
+
+`deploy/crear-offline.sh` (en un equipo con Internet) prepara `erp-offline-FECHA.tar.gz` (~420 MB) con: `apt/` (repositorio plano con los `.deb` de noble, noble-updates y noble-security que hacen falta para los paquetes del ERP y para `ubuntu-server`, `ubuntu-server-minimal`, `ubuntu-minimal`, `ubuntu-standard`, `openssh-server` y `libpython3.12t64` en su última versión, resueltos desde un estado de dpkg vacío con un `APT_CONFIG` propio y el llavero de Ubuntu; índice `Packages` hecho con `dpkg-deb`), `node/` (Node.js 22 de nodejs.org, comprobado con SHASUMS256), `npm-cache/` (caché de `npm ci --omit=dev`) y `pip/` (ruedas manylinux x86_64 para CPython 3.12) y `VERSION`. En el servidor va en `/opt/erp-offline`; `instalar.sh` lo usa si no llega al espejo de Ubuntu o con `OFFLINE=1` (`OFFLINE=0` lo desactiva): exporta `APT_CONFIG` (solo `deb [trusted=yes] file:/opt/erp-offline/apt ./`), `NODE_TARBALL`, `npm_config_cache`/`npm_config_offline`, `PIP_NO_INDEX`/`PIP_FIND_LINKS` y `GITHUB=0`. Antes de instalar simula con `apt-get -s` los paquetes de `PAQUETES=` (en `VERSION`) y se para si apt tuviera que desinstalar algo (`OFFLINE_QUITAR=1` lo permite): sin los metapaquetes base, subir `openssh-client` o `python3.12` desde el paquete desinstalaba `openssh-server`, `vim`, `ubuntu-server` y `linux-tools` porque sus parejas de la misma versión no estaban. `crear-iso.sh` lo mete por defecto en `/erp-offline` de la ISO (`--sin-offline` no; `--offline DIR|TGZ` usa uno hecho); el autoinstall lleva `apt: fallback: offline-install` y un `late-command` lo copia a `/target/opt/erp-offline`. `primer-arranque.sh` espera menos a la red si lo hay y, sin ruta por defecto, toma la primera IP global.
+
+Pasos:
+
+1. En un equipo con Internet (Ubuntu o Debian x86_64 con `python3-venv`; en Debian, `ubuntu-keyring`), con la misma versión del ERP:
+
+```bash
+bash deploy/crear-offline.sh
+```
+
+2. Copiar al servidor el paquete del ERP y `erp-offline-FECHA.tar.gz`, y descomprimir los dos en `/opt`:
+
+```bash
+sudo tar xzf erp-instalacion-*.tar.gz -C /opt && sudo tar xzf erp-offline-*.tar.gz -C /opt
+```
+
+3. Instalar como en 8.1 (`instalar.sh`): dice «Sin Internet: se usan los paquetes de /opt/erp-offline». Al terminar se puede borrar `/opt/erp-offline`.
+
+### 8.4 Común a las tres: HTTPS y dónde queda cada cosa
+
+**HTTPS** (recomendado aunque solo se entre por la red local o por VPN). Sin HTTPS el navegador no deja usar la
    cámara en directo, el dictado, trabajar sin conexión recargando, la app instalable ni las notificaciones, y los
    datos viajan sin cifrar por la red. Ver «HTTPS» en `deploy/LEEME.md`:
 
@@ -489,6 +538,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | Documentación técnica: el apartado 8 se ordena en las tres formas de instalar (8.1 paquete con Internet, 8.2 ISO, 8.3 sin Internet) con una tabla comparativa, y 8.4 con lo común (HTTPS y rutas). |
 | 17/12/2026 | c86ee25 | Arreglo: tras restaurar en un servidor nuevo una copia hecha desde la aplicación (`.json.gz`, sin `APP_SECRET`), **nadie podía entrar** («Error interno del servidor») si el servidor antiguo tenía guardado el secreto de RADIUS: cada inicio de sesión lo descifraba y fallaba. Nuevos `decryptSafe` y `decryptOrFail` en `server/crypto.js`, usados en RADIUS, correo, alta disponibilidad y contraseñas de registros. Manual de instalación: nueva fila en «Problemas frecuentes». 144 pruebas. |
 | 17/12/2026 | e1b4164 | Instalación sin Internet: nuevo `deploy/crear-offline.sh` (paquete `erp-offline-FECHA.tar.gz` con repositorio apt local de Ubuntu 24.04 y lo de serie de Ubuntu Server al día, Node.js 22, caché de npm y ruedas de pip); antes de instalar comprueba que apt no tenga que desinstalar nada del servidor; `instalar.sh` lo usa desde `/opt/erp-offline` si no hay Internet (`OFFLINE=1/0`). La ISO lo lleva dentro por defecto (`--sin-offline`, `--offline`) y el autoinstall no necesita espejo. Manual de instalación: apartado 17 y apartado 16 actualizado. Probado en QEMU con la red aislada y CPU sin AVX (Nehalem): instalación, primer arranque sin Internet (ERP, MariaDB, Nginx y lector de documentos activos, nada desinstalado) y entrada en el ERP. |
 | 17/12/2026 | 4316ac8 | Nuevo `deploy/crear-iso.sh`: ISO de instalación Ubuntu Server 24.04 + ERP. El instalador solo pregunta red, disco y usuario; el ERP se instala solo en el primer arranque (`deploy/iso/primer-arranque.sh`, `erp-primer-arranque.service`) y deja el resumen en `/root/ERP-INSTALACION.txt`. `instalar.sh`: con Nginx, el ERP es el sitio predeterminado del puerto 80 y responde a cualquier nombre o IP, no la página de bienvenida (se respeta si otro sitio ya lo es). Manual de instalación, nuevo apartado 16. Probado en QEMU (UEFI): construcción, esquema de autoinstall, arranque, pantallas, instalación y primer arranque. |
