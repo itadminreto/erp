@@ -275,13 +275,45 @@ En el servidor de producción repite los pasos 1, 2 y 3 con su IP o dominio:
 SERVER_NAME="erp.tuempresa.com" ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/deploy/instalar.sh
 ```
 
-Si el servidor de producción es accesible desde Internet, activa HTTPS (gratis con Let's Encrypt; el dominio debe apuntar al servidor):
+### HTTPS (también solo en la red local o por VPN, sin aviso de certificado)
+
+`deploy/https.sh` lo deja todo hecho:
+- pide un certificado real a Let's Encrypt validando el dominio **por DNS**, así que el servidor **no tiene que estar
+  abierto a Internet**;
+- pone Nginx o Apache en el puerto 443 y hace que http lleve a https;
+- ajusta el ERP (`PUBLIC_URL`, `COOKIE_SECURE=1`, la URL pública de Ajustes);
+- deja la **renovación automática** (certbot.timer, que recarga el servidor web al renovar).
+
+Antes:
+1. Elige un nombre dentro de vuestro dominio, p. ej. `erp.midominio.org`.
+2. Crea un registro **A** que apunte a la IP del servidor. Vale la IP interna (192.168.x.x o la de la VPN), en el DNS
+   público o solo en el DNS interno de la red y de la VPN.
+3. Saca en el panel de vuestro proveedor DNS una **clave de API** que pueda editar esa zona (en Cloudflare: un token
+   con permiso *Zone → DNS → Edit*). El script la pide al ejecutarlo (no se ve al escribirla) y la guarda solo para root.
 
 ```bash
-apt-get install -y certbot python3-certbot-nginx && certbot --nginx -d erp.tuempresa.com
+sudo bash /opt/erp/deploy/https.sh --dominio erp.midominio.org --dns cloudflare --email informatica@midominio.org --prueba
 ```
 
-Después, en `/etc/erp/erp.env`, pon `COOKIE_SECURE=1` y `PUBLIC_URL=https://erp.tuempresa.com`, y reinicia con `systemctl restart erp`.
+Con `--prueba` usa el certificado de pruebas de Let's Encrypt (el navegador avisará). Si todo va bien, repite sin
+`--prueba` para el definitivo.
+
+```bash
+sudo bash /opt/erp/deploy/https.sh --dominio erp.midominio.org --dns cloudflare --email informatica@midominio.org
+```
+
+- **Proveedores DNS**: `cloudflare`, `ovh`, `route53`, `digitalocean`, `rfc2136` (servidor DNS propio, p. ej. BIND)
+  y `manual`. En `manual` creas tú el registro TXT que indica certbot, y hay que repetirlo antes de 90 días.
+  Si vuestro proveedor no está (IONOS, Arsys, Dinahosting…), lo más sencillo es llevar la gestión del DNS del dominio
+  a Cloudflare (gratis), o usar `manual`.
+- **Certificado de una autoridad propia** (p. ej. la del dominio de Windows): `--cert cert.pem --clave clave.pem`.
+  Los equipos tienen que tener instalada esa autoridad.
+- **Comprobar la renovación**: `sudo certbot renew --dry-run`.
+- **Volver a http**: `sudo bash /opt/erp/deploy/https.sh --quitar`. Los navegadores que ya entraron por HTTPS lo
+  recuerdan hasta 180 días (HSTS).
+- **Reinstalar** con `instalar.sh` mantiene HTTPS.
+- **Alta disponibilidad**: en la réplica, el mismo script con su propio nombre (p. ej. `erp2.midominio.org`). En
+  *Ajustes → Alta disponibilidad* pon las direcciones con `https://`.
 
 ### ¿Llevar los datos del servidor interno a producción?
 

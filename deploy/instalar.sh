@@ -277,6 +277,12 @@ EOF
   systemctl reload nginx
 fi
 
+# ---------- HTTPS (si ya estaba puesto con deploy/https.sh, se mantiene) ----------
+if [[ -f /etc/erp/https.env ]]; then
+  log "HTTPS ya configurado: se mantiene"
+  bash "$APP_DIR/deploy/https.sh" --servidor-web || warn "No se ha podido volver a poner HTTPS: ejecuta sudo bash $APP_DIR/deploy/https.sh --servidor-web"
+fi
+
 # ---------- cortafuegos (solo si ya está activo) ----------
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp >/dev/null && log "Cortafuegos: puerto 80 abierto"

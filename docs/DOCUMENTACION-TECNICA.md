@@ -344,11 +344,27 @@ sudo -i SERVER_NAME=erp.tuempresa.com ADMIN_EMAIL=admin@tuempresa.com bash /opt/
 ![Pasos de la instalación](img/instalacion.png)
 
 3. Entra con el navegador, cambia la contraseña y crea la empresa, los centros, los usuarios y los roles.
+4. **HTTPS** (recomendado aunque solo se entre por la red local o por VPN). Sin HTTPS el navegador no deja usar la
+   cámara en directo, el dictado, trabajar sin conexión recargando, la app instalable ni las notificaciones, y los
+   datos viajan sin cifrar por la red. Ver «HTTPS» en `deploy/LEEME.md`:
+
+```bash
+sudo bash /opt/erp/deploy/https.sh --dominio erp.midominio.org --dns cloudflare --email informatica@midominio.org
+```
+
+   `https.sh` pide a Let's Encrypt un certificado validando el dominio **por DNS**, así que no hace falta abrir el
+   servidor a Internet: basta con que el nombre apunte a la IP interna. Proveedores: cloudflare, ovh, route53,
+   digitalocean, rfc2136 y manual; también vale un certificado de una autoridad propia (`--cert`/`--clave`).
+   - Escribe el virtual host (443, http → https con 308) y la renovación automática (recarga del servidor web).
+   - Ajusta `PUBLIC_URL`, `COOKIE_SECURE=1` y la URL pública de Ajustes.
+   - Guarda la configuración en `/etc/erp/https.env`, con la que `instalar.sh` lo mantiene al reinstalar.
+   - `--quitar` vuelve a http.
 
 | Qué | Dónde |
 |---|---|
 | Código | `/opt/erp` |
 | Configuración y claves | `/etc/erp/erp.env` (solo root) — **hacer copia** |
+| HTTPS | `/etc/erp/https.env` (dominio y certificado); certificados de Let's Encrypt en `/etc/letsencrypt` (claves de la API DNS en `erp-dns-*.ini`, solo root) |
 | Datos de la aplicación, registros de errores y auditoría archivada | `/var/lib/erp` |
 | Archivos (almacén de serie) | `/var/lib/erp/archivos` — **hacer copia** |
 | Copias diarias del sistema | `/var/backups/erp` (03:15, 14 días) |
@@ -442,8 +458,9 @@ Revisión hecha el 13/12/2026:
 
 **En el servidor de producción:**
 
-1. Que el dominio apunte al servidor, activar **HTTPS** (`certbot --nginx -d …`), y en `/etc/erp/erp.env` poner
-   `COOKIE_SECURE=1` y `PUBLIC_URL=https://…`. Después `systemctl restart erp`.
+1. Activar **HTTPS** con `sudo bash deploy/https.sh --dominio erp.midominio.org --dns <proveedor> --email …`.
+   Certificado de Let's Encrypt validado por DNS, también para acceso solo local o por VPN, sin aviso y con renovación
+   automática. Deja `COOKIE_SECURE=1` y `PUBLIC_URL=https://…`. Detalles en `deploy/LEEME.md`.
 2. **Guardar fuera del servidor** una copia de `/etc/erp/erp.env` (lleva `APP_SECRET`).
 3. Configurar el correo de envío de cada empresa (*Empresas* → «Correo de envío») y probarlo. El de *Ajustes* queda
    como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
@@ -460,6 +477,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | HTTPS sin aviso de certificado también con acceso solo local o por VPN: nuevo `deploy/https.sh`. Pide un certificado de Let's Encrypt validado por DNS (Cloudflare, OVH, Route53, DigitalOcean, RFC2136 o manual), sin abrir el servidor a Internet, o usa uno de una autoridad propia. Configura Nginx o Apache en el 443 con redirección 308, renovación automática con recarga del servidor web, `PUBLIC_URL`, `COOKIE_SECURE=1` y la URL pública de Ajustes. `--quitar` vuelve a http. `instalar.sh` mantiene HTTPS al reinstalar (`/etc/erp/https.env`). Probado con Nginx y un certificado de autoridad propia; la parte de Let's Encrypt, sin probar aquí. |
 | 17/12/2026 | 4fcd0b6 | Las actualizaciones ya no cambian lo configurado a mano. Antes, cada actualización del Programa de fichas volvía a poner sus campos como en la plantilla (etiqueta, tipo, opciones, obligatorio, ancho, columnas, diseño y plantillas PDF) y reactivaba los desactivados. Ahora hay marcas `fields.user_edited`, `apps.user_edited`, `apps.layout_edited` y `app_templates.user_edited`, que se ponen al editar en Administración. `importStructure`, `syncFields`, el refresco de plantillas PDF y las migraciones que tocan campos respetan esas marcas. La migración `migr_user_edited_v1` marca lo ya cambiado según el registro de actividad. En *Apps y campos*: etiqueta «✋ A tu manera» y casilla «Mantenerlo así en las actualizaciones». Las marcas viajan en las copias, los traslados y la alta disponibilidad. 143 pruebas. |
 | 16/12/2026 | 90a144b | Separador de miles: dos tipos de campo nuevos, «Número con separador de miles (12.500)» (`miles`, entero) e «Importe en euros (1.234,56 €)» (`importe`, 2 decimales). Se guardan como número; se escriben a la española o a la inglesa («12.500», «1.234,56», «1,234.56», «12 500 km») con `V.parseNum` y se ven con `V.fmtNum` en formulario (casilla `numInput`: su `.value` da el número limpio), listas, informes, PDF, correo, voz y exportación (CSV con formato; Excel como número con formato `#,##0` / `#,##0.00 "€"`). Cuentan como números en filtros (mín./máx. entienden «12.500»), orden, sumas, estadísticas y acciones en bloque. Migración `migr_miles_importe_v1`: los campos numéricos de kilómetros pasan a `miles` y los decimales con «€» en la etiqueta a `importe`; plantillas de Vehículos, multas, donaciones y datos de ejemplo actualizados. 142 pruebas. |
 | 16/12/2026 | 3221223 | Vehículos sin duplicar entre empresas: opción de campo «Único en todas las empresas» (`options.unique_all`, casilla bajo «Valor único»). Matrícula y bastidor de Vehículos la llevan (migración `migr_vehiculos_unique_all_v1`): no se puede dar de alta en una empresa un vehículo que ya está en otra; el aviso dice en qué empresa está y que se traslade desde allí. Editar el vehículo sigue permitido (un duplicado antiguo no bloquea) |

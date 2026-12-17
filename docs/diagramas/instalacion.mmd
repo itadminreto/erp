@@ -17,6 +17,6 @@ flowchart TB
     L -- No --> N["Instalación vacía"]
     M --> O["Contraseña temporal<br/>+ clave de GitHub"]
     N --> O
-    O --> P["🔒 HTTPS certbot<br/>COOKIE_SECURE=1"] --> Q["✅ En marcha"]
+    O --> P["🔒 deploy/https.sh<br/>Let's Encrypt por DNS<br/>(también solo local/VPN)"] --> Q["✅ En marcha"]
   end
   F1 --> F2 --> F3 --> F4
