@@ -318,7 +318,7 @@ Qué comprueba el servidor en cada cambio de datos:
 
 ## 8. Instalación
 
-La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**. Resumen para un servidor **Ubuntu 24.04** nuevo:
+La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**; para quien instala, el **[manual de instalación con pantallas](MANUAL-INSTALACION.md)** (capturas en `docs/img/manual/`, hechas con Playwright sobre una instalación vacía). Resumen para un servidor **Ubuntu 24.04** nuevo:
 
 1. Copia el paquete `erp-instalacion-AAAAMMDD-<commit>.tar.gz` al servidor y descomprímelo en `/opt`:
 
@@ -478,6 +478,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | Nuevo `docs/MANUAL-INSTALACION.md`: manual de instalación paso a paso con pantallas (terminal y navegador), del servidor vacío al primer usuario, copias, HTTPS con Arsys, réplica y actualización. Inicio: en una instalación recién hecha ya no salen paneles con «Aplicación no encontrada» y el saludo muestra la empresa recién creada. |
 | 17/12/2026 | 77c9170 | `deploy/https.sh --dns arsys`: certificado de Let's Encrypt con el DNS de Arsys mediante el plugin de terceros `certbot-dns-arsys` 1.0.0 (código revisado: solo llama a la API SOAP de Arsys en `api.servidoresdns.net:54321`). Se instala en un entorno Python aparte (`/opt/erp-certbot`) con su temporizador de renovación `erp-certbot-renovar.timer`. Pide la clave de la API sin mostrarla y avisa si no llega a la API. Sin probar contra Arsys. |
 | 17/12/2026 | 77aeaa1 | HTTPS sin aviso de certificado también con acceso solo local o por VPN: nuevo `deploy/https.sh`. Pide un certificado de Let's Encrypt validado por DNS (Cloudflare, OVH, Route53, DigitalOcean, RFC2136 o manual), sin abrir el servidor a Internet, o usa uno de una autoridad propia. Configura Nginx o Apache en el 443 con redirección 308, renovación automática con recarga del servidor web, `PUBLIC_URL`, `COOKIE_SECURE=1` y la URL pública de Ajustes. `--quitar` vuelve a http. `instalar.sh` mantiene HTTPS al reinstalar (`/etc/erp/https.env`). Probado con Nginx y un certificado de autoridad propia; la parte de Let's Encrypt, sin probar aquí. |
 | 17/12/2026 | 4fcd0b6 | Las actualizaciones ya no cambian lo configurado a mano. Antes, cada actualización del Programa de fichas volvía a poner sus campos como en la plantilla (etiqueta, tipo, opciones, obligatorio, ancho, columnas, diseño y plantillas PDF) y reactivaba los desactivados. Ahora hay marcas `fields.user_edited`, `apps.user_edited`, `apps.layout_edited` y `app_templates.user_edited`, que se ponen al editar en Administración. `importStructure`, `syncFields`, el refresco de plantillas PDF y las migraciones que tocan campos respetan esas marcas. La migración `migr_user_edited_v1` marca lo ya cambiado según el registro de actividad. En *Apps y campos*: etiqueta «✋ A tu manera» y casilla «Mantenerlo así en las actualizaciones». Las marcas viajan en las copias, los traslados y la alta disponibilidad. 143 pruebas. |

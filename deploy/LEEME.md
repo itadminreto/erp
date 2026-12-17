@@ -1,5 +1,7 @@
 # Instalación en servidor Ubuntu 24.04
 
+> Manual paso a paso con pantallas: [docs/MANUAL-INSTALACION.md](../docs/MANUAL-INSTALACION.md).
+
 Guía para el servidor interno (`192.168.0.201`) y, después, para el de producción. Los dos funcionan igual:
 el código se descarga con **git** y se actualiza con **git pull**.
 

@@ -37,7 +37,7 @@ const sources = async () => (sourcesCache = sourcesCache || await api('/apps/_ho
  * Pinta el inicio. ctx: { appCards(), voiceButtons(), refresh() }.
  */
 export async function renderHomeDashboard(content, ctx) {
-  const company = state.me.companies.find((c) => c.id === state.companyId);
+  const company = state.me.companies.find((c) => c.id === state.companyId) || (state.me.companies.length === 1 ? state.me.companies[0] : null);
   let cfg = { widgets: null };
   try { cfg = await api('/apps/_home'); } catch { /* sin empresa */ }
   sourcesCache = null;
@@ -133,7 +133,11 @@ export async function renderHomeDashboard(content, ctx) {
         h('button.btn.sm.ghost', { title: 'Quitar', 'aria-label': `Quitar ${w.title || TYPES[w.type][1]}`, onclick: () => { widgets = widgets.filter((x) => x !== w); save(); draw(); } }, '✕')));
     }
     el.append(body);
-    fill(w, body).catch((e) => clear(body, h('p.muted.small', e.message || 'No disponible')));
+    fill(w, body).catch((e) => {
+      // sin empresa o sin esa aplicación (instalación recién hecha, programa sin instalar): fuera de la edición no se enseña
+      if (!editing && (!state.companyId || e.status === 404 || e.status === 403)) { el.remove(); return; }
+      clear(body, h('p.muted.small', e.message || 'No disponible'));
+    });
     return el;
   }
 

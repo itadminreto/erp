@@ -1,0 +1,486 @@
+# Manual de instalación del ERP
+
+Guía paso a paso para instalar el ERP en un servidor nuevo y dejarlo listo: desde el servidor recién instalado
+hasta el primer usuario, las copias de seguridad, HTTPS y la réplica. Está pensada para seguirla de principio a fin.
+
+> **Sobre las pantallas.** Las del navegador son capturas reales de una instalación recién hecha (datos de ejemplo:
+> «Asociación Ejemplo», `192.168.0.201`). Las del terminal reproducen los mensajes que muestran los scripts; entre
+> mensaje y mensaje puede salir más texto (marcado con «…»), y los números de versión pueden cambiar.
+
+**Índice**
+
+1. [Antes de empezar](#1-antes-de-empezar)
+2. [Preparar el servidor](#2-preparar-el-servidor)
+3. [Copiar el paquete al servidor](#3-copiar-el-paquete-al-servidor)
+4. [Ejecutar el instalador](#4-ejecutar-el-instalador)
+5. [Acceso a GitHub para las actualizaciones](#5-acceso-a-github-para-las-actualizaciones)
+6. [Comprobar que funciona](#6-comprobar-que-funciona)
+7. [Primer acceso](#7-primer-acceso)
+8. [Ajustes básicos](#8-ajustes-básicos)
+9. [Empresa, centros y usuarios](#9-empresa-centros-y-usuarios)
+10. [Copias de seguridad](#10-copias-de-seguridad)
+11. [HTTPS](#11-https)
+12. [Alta disponibilidad (opcional)](#12-alta-disponibilidad-opcional)
+13. [Actualizar](#13-actualizar)
+14. [Problemas frecuentes](#14-problemas-frecuentes)
+15. [Lista final de comprobación](#15-lista-final-de-comprobación)
+
+---
+
+## 1. Antes de empezar
+
+### Lo que hace falta
+
+| Qué | Recomendado |
+|---|---|
+| Sistema | **Ubuntu Server 24.04 LTS**, recién instalado (físico o máquina virtual) |
+| Procesador y memoria | 2 núcleos y 4 GB de RAM (funciona con 2 GB; con más, MariaDB usa más memoria y va más rápido) |
+| Disco | 40 GB para el sistema y la base de datos, más el espacio de los escaneos, PDF y fotos (o un NAS) |
+| Red | **IP fija** en la red local (en los ejemplos, `192.168.0.201`) |
+| Acceso | Un usuario con `sudo` y acceso por SSH (o la consola del servidor) |
+| Internet (salida) | Durante la instalación y las actualizaciones: repositorios de Ubuntu, `nodejs.org` / `deb.nodesource.com`, `registry.npmjs.org` y `github.com` (puerto 22) |
+| Paquete | `erp-instalacion-AAAAMMDD-xxxxxxx.tar.gz` (el que te pasa informática) |
+
+Y un ordenador de la red con un navegador actual (Chrome, Edge o Firefox) para el primer acceso.
+
+### Qué se instala
+
+- **Node.js 22**, **MariaDB** y la aplicación como servicio `erp` (arranca sola al encender el servidor).
+- **Nginx** como servidor web en el puerto 80 (o **Apache**, si ya estaba funcionando en el servidor).
+- El lector de documentos (OCR local, para leer DNI, NIE y pasaportes con la cámara).
+- Una **copia de seguridad diaria** a las 03:15 en `/var/backups/erp`.
+
+### Datos que conviene tener a mano
+
+- La IP del servidor (o el nombre, si ya tenéis uno: `erp.miasociacion.org`).
+- El **correo del administrador** (será el usuario del super administrador).
+- Los datos del **correo saliente** (servidor SMTP, puerto, usuario y contraseña), para enviar avisos y contraseñas.
+- Si vais a usar HTTPS: acceso al panel del proveedor del dominio (p. ej. Arsys).
+
+---
+
+## 2. Preparar el servidor
+
+Entra en el servidor (por SSH o en su consola), hazte root y pon el sistema al día:
+
+![Preparar el servidor](img/manual/t01-preparar.png)
+
+```bash
+sudo -i
+```
+
+```bash
+apt update && apt -y upgrade
+```
+
+```bash
+timedatectl set-timezone Europe/Madrid
+```
+
+- `lsb_release -ds` debe decir **Ubuntu 24.04**.
+- `hostname -I` muestra la IP del servidor: debe ser la **fija** que habéis reservado.
+- La zona horaria importa: con ella se hacen la copia de las 03:15 y las fechas de la auditoría.
+
+---
+
+## 3. Copiar el paquete al servidor
+
+Desde el ordenador donde tienes el paquete. En **Windows**, abre *PowerShell* en la carpeta del paquete
+(en el Explorador: clic derecho en un hueco de la carpeta → «Abrir en Terminal»):
+
+![Copiar el paquete desde Windows](img/manual/t02-copiar-windows.png)
+
+```bash
+scp .\erp-instalacion-*.tar.gz admin@192.168.0.201:/tmp/
+```
+
+(Cambia `admin` por tu usuario del servidor. También vale WinSCP o FileZilla en modo SFTP.)
+
+Después, **en el servidor**, descomprímelo en `/opt` (tiene que quedar en `/opt/erp`: el servicio no puede leer `/root` ni `/home`):
+
+![Descomprimir en /opt](img/manual/t03-descomprimir.png)
+
+```bash
+tar xzf /tmp/erp-instalacion-*.tar.gz -C /opt && chown -R root:root /opt/erp
+```
+
+> **¿Vienes de otro servidor?** Copia también la **copia completa** (`erp-copia-completa_….tar`) a `/root`:
+> el instalador te preguntará por ella al final (ver el paso 4).
+
+---
+
+## 4. Ejecutar el instalador
+
+Cambia la IP y el correo del administrador por los vuestros:
+
+```bash
+SERVER_NAME=192.168.0.201 ADMIN_EMAIL=admin@miasociacion.org bash /opt/erp/deploy/instalar.sh
+```
+
+- `SERVER_NAME`: la IP o el nombre con el que se abrirá el ERP. Varios, separados por espacios:
+  `SERVER_NAME="192.168.0.201 erp.miasociacion.org"`.
+- `ADMIN_EMAIL`: el usuario del super administrador.
+
+Tarda entre 5 y 15 minutos según la conexión. Cada paso empieza con `==>`:
+
+![El instalador trabajando](img/manual/t04-instalar.png)
+
+Al final pregunta si quieres **recuperar una copia**:
+
+- **Instalación nueva**: pulsa **Intro**.
+- **Servidor que sustituye a otro**: escribe la ruta de la copia (p. ej. `/root/erp-copia-completa_2026-12-17_0912.tar`).
+  Se recuperan los datos, los usuarios con sus contraseñas, las claves y los archivos.
+
+Y muestra el resumen:
+
+![Instalación completada](img/manual/t05-instalado.png)
+
+> ⚠️ **Apunta la contraseña temporal**: solo se muestra esta vez. Al entrar por primera vez obliga a cambiarla.
+> (Si la instalación se cortó antes de este resumen, al repetir el instalador sale la misma contraseña.)
+
+El instalador **se puede repetir** sin problema: no regenera las claves ni borra datos. Si un paso falla, dice la
+línea y la orden que ha fallado; arregla la causa (casi siempre la conexión a Internet) y vuelve a lanzarlo.
+
+> **Servidor sin Internet**: si se para en «Node.js», descarga en otro equipo `node-v22.x.x-linux-x64.tar.gz` de
+> `https://nodejs.org/dist/latest-v22.x/`, cópialo a `/root` del servidor y repite el instalador.
+
+---
+
+## 5. Acceso a GitHub para las actualizaciones
+
+Justo después del resumen, el instalador prepara una **clave de despliegue** (solo lectura) para que el servidor
+pueda descargar las versiones nuevas:
+
+![Clave de GitHub](img/manual/t06-github.png)
+
+1. Abre el enlace que muestra (`https://github.com/itadminreto/erp/settings/keys/new`) con la cuenta de GitHub de informática.
+2. En **Title** escribe el nombre que indica (`erp-<nombre del servidor>`).
+3. En **Key** pega la línea completa que empieza por `ssh-ed25519`.
+4. **No** marques *Allow write access* y pulsa **Add key**.
+5. Vuelve al servidor y pulsa **Intro**: comprueba el acceso y dice **✔ Acceso correcto**.
+
+Si no tienes ahora la cuenta de GitHub, escribe `luego`. Más adelante:
+
+```bash
+sudo bash /opt/erp/deploy/github-clave.sh
+```
+
+---
+
+## 6. Comprobar que funciona
+
+![Comprobaciones](img/manual/t07-comprobar.png)
+
+```bash
+systemctl is-active erp mariadb nginx
+```
+
+```bash
+curl -s http://127.0.0.1:3000/api/health
+```
+
+- Los tres servicios deben decir `active` (con Apache, pon `apache2` en lugar de `nginx`).
+- La comprobación de salud debe responder `{"ok":true}`.
+- Si el cortafuegos (`ufw`) está activo, el instalador abre el **puerto 80**. Si usáis otro cortafuegos, ábrelo para la red local.
+
+---
+
+## 7. Primer acceso
+
+Desde cualquier ordenador de la red, abre `http://192.168.0.201` (la dirección del resumen).
+Entra con el **correo del administrador** y la **contraseña temporal**:
+
+![Pantalla de acceso](img/manual/w01-acceso.png)
+
+Lo primero que pide es **cambiar la contraseña**. Escribe la temporal y dos veces la nueva (mínimo 8 caracteres;
+mejor una frase larga). Guárdala en el gestor de contraseñas de informática:
+
+![Cambio de contraseña obligatorio](img/manual/w02-cambiar-clave.png)
+
+Llegas al **Inicio** del super administrador:
+
+![Inicio recién instalado](img/manual/w03-inicio.png)
+
+- Arriba a la izquierda sale **«Sin empresa asignada»**: es normal, aún no hay ninguna (se crea en el paso 9).
+- **Estado del sistema** avisa de que **no hay ninguna copia de seguridad**: la primera automática se hace esa
+  noche a las 03:15, o puedes hacerla ya (paso 10).
+- En el menú de la izquierda, bajo **SUPER ADMIN**, están todas las pantallas de administración.
+
+---
+
+## 8. Ajustes básicos
+
+Menú **⚙️ Ajustes**. A la izquierda están los apartados; cada uno tiene su botón **Guardar cambios**.
+
+### 8.1 General
+
+![Ajustes generales](img/manual/w04-ajustes-general.png)
+
+- **Nombre de la plataforma**: sale en el menú, en los correos y en los PDF.
+- **URL pública**: la dirección con la que se abre el ERP (`http://192.168.0.201` o, con HTTPS,
+  `https://erp.miasociacion.org`). Se usa en los enlaces de los correos y en los códigos QR.
+- **Permitir trabajar sin conexión**: déjalo marcado.
+
+### 8.2 Pantalla de acceso
+
+Logo, nombre y texto de bienvenida de la pantalla de entrada, y un aviso legal opcional al iniciar sesión:
+
+![Pantalla de acceso](img/manual/w05-pantalla-acceso.png)
+
+- **Logo**: PNG con fondo transparente o SVG, mejor horizontal (máx. 2 MB).
+- **Aviso al iniciar sesión**: para el texto de confidencialidad o protección de datos; puede pedir que lo acepten
+  (queda registrado en *Auditoría → Accesos*).
+
+Así queda la pantalla de entrada:
+
+![Pantalla de acceso personalizada](img/manual/w17-acceso-final.png)
+
+### 8.3 Correo por defecto
+
+Para enviar contraseñas, avisos y documentos por correo:
+
+![Correo saliente](img/manual/w06-correo.png)
+
+| Campo | Ejemplo |
+|---|---|
+| Servidor | `smtp.miasociacion.org` (el de vuestro proveedor de correo) |
+| Puerto | `465` con **SSL/TLS directo** marcado, o `587` sin marcarlo |
+| Usuario y contraseña | Los de la cuenta que envía |
+| Remitente | `ERP Asociación Ejemplo <erp@miasociacion.org>` |
+
+Pulsa **Guardar cambios** y después **✉️ Enviar correo de prueba**. Cada empresa puede tener además su propio
+correo de envío (en *Empresas*); este se usa para las que no lo tengan.
+
+---
+
+## 9. Empresa, centros y usuarios
+
+El orden importa: **empresa → centros → usuarios**.
+
+### 9.1 Empresa
+
+Menú **🏢 Empresas → ＋ Nueva empresa**:
+
+![Empresas sin ninguna todavía](img/manual/w07-empresas-vacio.png)
+
+![Nueva empresa](img/manual/w08-nueva-empresa.png)
+
+Rellena al menos el **nombre** y el **CIF** (salen en los PDF y los certificados) y **Guardar**. En la lista se puede
+subir su **logo** y configurar su **correo de envío**:
+
+![Lista de empresas](img/manual/w09-empresas.png)
+
+Al crear la primera empresa aparecen en el menú las **aplicaciones** (Fichas, Vehículos, Recados…).
+
+### 9.2 Centros
+
+Menú **📍 Centros → ＋ Nuevo centro**. Los registros se asignan a un centro, y los permisos pueden limitarse por centro:
+
+![Nuevo centro](img/manual/w10-nuevo-centro.png)
+
+- **Empresa**: la del paso anterior.
+- **Código** y **Nombre**: p. ej. `CC01` · `Sede central`.
+- **Tipo**: centro de trabajo, de coste o los dos.
+
+Si trabajáis con casas (programa de fichas), se crean después en **🏠 Casas**, dentro de cada centro.
+
+### 9.3 Usuarios
+
+Menú **👥 Usuarios → ＋ Nuevo usuario**:
+
+![Nuevo usuario](img/manual/w11-nuevo-usuario.png)
+
+1. **Nombre** y **Email** (es el usuario con el que entra).
+2. **Contraseña inicial** y **Debe cambiar la contraseña** marcado: la cambiará al entrar.
+3. **Accesos**: pulsa **＋ Añadir acceso** y elige **empresa › centro › casa › rol**. «Todos los centros» da acceso a
+   toda la empresa. Un usuario puede tener varios accesos.
+4. Opcional: **Verificación en dos pasos obligatoria** (recomendada para los administradores).
+
+![Lista de usuarios](img/manual/w12-usuarios.png)
+
+Pásale la contraseña inicial por un canal seguro; al entrar tendrá que cambiarla.
+
+> **Crea un segundo super administrador** (marcando «Super administrador»), para informática: si un día se pierde la
+> contraseña del primero, el otro puede cambiarla desde *Usuarios*.
+
+### 9.4 Roles
+
+Menú **🛡️ Roles y políticas**. Vienen hechos los roles habituales (Admin centro, Editor, Consulta) y los del programa
+de fichas (Acogida, Sanitario, Jurídico, Consulta, Medicación). Cada tarjeta dice qué puede hacer; se pueden cambiar
+o crear otros con **＋ Nuevo rol**:
+
+![Roles](img/manual/w13-roles.png)
+
+Con todo esto, el Inicio ya muestra la empresa y los paneles de sus aplicaciones:
+
+![Inicio con la empresa creada](img/manual/w16-inicio-empresa.png)
+
+---
+
+## 10. Copias de seguridad
+
+Hay tres copias, y conviene tenerlas todas:
+
+| Copia | Cuándo | Dónde | Qué lleva |
+|---|---|---|---|
+| **Diaria del sistema** | Sola, cada noche a las 03:15 (14 días) | `/var/backups/erp` | Base de datos y claves (`erp.env`) |
+| **De la aplicación** | Sola cada día, o a mano | *Ajustes → Copias de seguridad* | Base de datos (sin claves ni archivos) |
+| **Completa** | A mano, para llevar a otro servidor | Donde digas | Base de datos, claves y archivos |
+
+### 10.1 Desde la aplicación
+
+**⚙️ Ajustes → 💾 Copias de seguridad**:
+
+![Copias de seguridad](img/manual/w14-copias.png)
+
+- **Copia automática diaria** y los **días que se conservan**.
+- **Guardar las copias también en**: un NAS, SFTP, FTP o S3 dado de alta en *Almacén de archivos*. **Muy recomendable**:
+  si el servidor se estropea, las copias que solo están en él se pierden con él.
+- **💾 Crear copia ahora y descargar**: hace una copia y la descarga en tu ordenador.
+- **↩ Restaurar**: vuelve a una copia (antes hace una de lo que hay).
+
+### 10.2 Copia completa (para otro servidor)
+
+![Copia completa](img/manual/t10-copia-completa.png)
+
+```bash
+sudo bash /opt/erp/deploy/copia-completa.sh /root
+```
+
+> ⚠️ La copia completa y la diaria llevan las **claves** del servidor (`APP_SECRET`, con la que se cifran las contraseñas
+> guardadas). Guárdalas en un sitio seguro y con acceso restringido.
+
+Para recuperarla en un servidor nuevo: en el paso 4, escribe su ruta cuando pregunte, o en uno ya instalado:
+
+```bash
+sudo bash /opt/erp/deploy/restaurar.sh /root/erp-copia-completa_2026-12-17_0912.tar
+```
+
+---
+
+## 11. HTTPS
+
+Con HTTPS el navegador no muestra el aviso de «No seguro», los datos viajan cifrados y funcionan la **cámara en
+directo**, el **dictado por voz**, la **app instalable**, los **avisos en el escritorio** y abrir el ERP **sin conexión**.
+Sirve también si el ERP solo se usa en la red local o por VPN: el certificado se valida por DNS y **no hace falta
+abrir el servidor a Internet**.
+
+### 11.1 Antes
+
+1. Elige un nombre dentro de vuestro dominio, p. ej. `erp.miasociacion.org`.
+2. En el DNS crea un registro **A** con la IP del servidor (vale la interna, `192.168.0.201`).
+3. Saca la **clave de la API** del proveedor del DNS. En **Arsys**: panel → el dominio → **DNS** → activar el
+   **acceso por API** y copiar la clave. El servidor tiene que poder salir a `api.servidoresdns.net` por el **puerto 54321**.
+
+### 11.2 Pedir el certificado
+
+Primero con el certificado **de prueba** (`--prueba`; el navegador avisará, es normal):
+
+```bash
+sudo bash /opt/erp/deploy/https.sh --dominio erp.miasociacion.org --dns arsys --email informatica@miasociacion.org --prueba
+```
+
+![HTTPS con Arsys](img/manual/t08-https-arsys.png)
+
+La clave de la API se escribe cuando la pide y **no se ve** al escribirla (se guarda solo para root, para las
+renovaciones). **No la pegues nunca en un chat ni en un correo.**
+
+Si todo va bien, repite **sin `--prueba`** para el certificado definitivo y comprueba la renovación automática:
+
+```bash
+sudo bash /opt/erp/deploy/https.sh --dominio erp.miasociacion.org --dns arsys --email informatica@miasociacion.org
+```
+
+```bash
+sudo /opt/erp-certbot/bin/certbot renew --dry-run
+```
+
+- El script cambia solo la **URL pública** (paso 8.1) a `https://…` y redirige `http` a `https`.
+- Otros proveedores: `--dns cloudflare`, `ovh`, `route53`, `digitalocean`, `rfc2136` o `manual` (ver `deploy/LEEME.md`).
+- Para volver a http: `sudo bash /opt/erp/deploy/https.sh --quitar`.
+
+> Arsys funciona con un complemento de terceros para certbot (`certbot-dns-arsys`), que se instala aparte en
+> `/opt/erp-certbot` y renueva con su propio temporizador (`erp-certbot-renovar.timer`).
+
+---
+
+## 12. Alta disponibilidad (opcional)
+
+Un segundo servidor con una copia al día de todo, listo para tomar el relevo si el principal falla.
+
+![Alta disponibilidad](img/manual/w15-replica.png)
+
+1. Instala el segundo servidor con este mismo manual (pasos 2 a 6), con la **misma versión**.
+2. En el **principal**: *Ajustes → 🔁 Alta disponibilidad → 🔑 Crear clave de sincronización* (se puede limitar a la IP de la réplica).
+3. En la **réplica**: misma pantalla, «Este servidor como réplica»: dirección del principal, la clave y cada cuánto
+   sincroniza → **Conectar como réplica**.
+4. **Si el principal cae**: en la réplica, **⭐ Pasar a principal** y que todos entren en ella.
+
+- Actualiza siempre **primero la réplica** y después el principal.
+- Con HTTPS, pon las direcciones con `https://`.
+
+---
+
+## 13. Actualizar
+
+```bash
+sudo bash /opt/erp/deploy/actualizar.sh
+```
+
+![Actualizar](img/manual/t09-actualizar.png)
+
+Hace una copia de seguridad, descarga la versión nueva, la instala y comprueba que responde. Si algo falla, dice
+la orden exacta para volver a la versión anterior. Lo configurado a mano en *Apps y campos* se respeta.
+
+---
+
+## 14. Problemas frecuentes
+
+| Síntoma | Qué mirar |
+|---|---|
+| No abre la página desde otro equipo | `systemctl status erp` y el cortafuegos (`ufw status`: puerto 80, y 443 con HTTPS) |
+| Error **502** en el navegador | El servicio está parado: `journalctl -u erp -n 50` |
+| El instalador se para en «Node.js» | Sin salida a Internet: ver el final del paso 4 |
+| `Permission denied (publickey)` al actualizar | La clave de GitHub no está dada de alta: `sudo bash /opt/erp/deploy/github-clave.sh` |
+| No llegan los correos | *Ajustes → Correo por defecto → Enviar correo de prueba* y el error que dé |
+| Se ha perdido la contraseña de un usuario | Un super admin le pone una nueva en *Usuarios* (con «Debe cambiar la contraseña») |
+| HTTPS: «no llego a api.servidoresdns.net:54321» | Abre esa salida en el cortafuegos de la red |
+
+Registros útiles:
+
+```bash
+journalctl -u erp -f
+```
+
+```bash
+tail -n 50 /var/lib/erp/logs/errores.log
+```
+
+### Dónde está cada cosa
+
+| Qué | Dónde |
+|---|---|
+| Aplicación | `/opt/erp` |
+| Configuración y claves | `/etc/erp/erp.env` (solo root) — **haz copia** |
+| Escaneos, PDF y fotos | `/var/lib/erp/archivos` — **haz copia** |
+| Copias diarias del sistema | `/var/backups/erp` |
+| Copias de la aplicación | `/var/lib/erp/backups` |
+| Servidor web | `/etc/nginx/sites-available/erp` (o `/etc/apache2/sites-available/erp.conf`) |
+| HTTPS | `/etc/erp/https.env` y `/etc/letsencrypt` |
+
+---
+
+## 15. Lista final de comprobación
+
+- [ ] El ERP abre desde otro equipo de la red.
+- [ ] La contraseña del super admin está cambiada y guardada en un sitio seguro, y hay un segundo super admin.
+- [ ] La clave de GitHub está dada de alta (**✔ Acceso correcto**).
+- [ ] Nombre, URL pública y logo puestos en *Ajustes*.
+- [ ] El correo de prueba llega.
+- [ ] Empresa, centros, usuarios y sus accesos creados.
+- [ ] Hay al menos una copia de seguridad y se guardan también **fuera del servidor**.
+- [ ] Hay una **copia de `/etc/erp/erp.env`** fuera del servidor.
+- [ ] (Recomendado) HTTPS con certificado definitivo y `renew --dry-run` correcto.
+- [ ] (Opcional) Réplica conectada y sincronizando.
+
+Más detalle técnico: `deploy/LEEME.md` y `docs/DOCUMENTACION-TECNICA.md`.

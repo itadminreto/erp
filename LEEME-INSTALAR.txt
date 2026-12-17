@@ -38,4 +38,5 @@ COPIAS
   Otra forma (servidores en la misma red): Ajustes → 🚚 Llevar a otro servidor → traslado directo con código.
 
 ACTUALIZAR después:   sudo bash /opt/erp/deploy/actualizar.sh
+Manual con pantallas: /opt/erp/docs/MANUAL-INSTALACION.md
 Más detalle:          /opt/erp/deploy/LEEME.md
