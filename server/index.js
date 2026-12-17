@@ -7,7 +7,7 @@ require('./errlog').install(db.DATA_DIR); // errores y avisos también en <datos
 const { loadUser, requireAuth, requireSuper, createSession, destroySession, verify, hash, userCompanies } = require('./auth');
 const { seed } = require('./seed');
 const { audit } = require('./audit');
-const { decrypt } = require('./crypto');
+const { decryptOrFail } = require('./crypto');
 const { getSetting } = require('./mailer');
 const radius = require('./radius');
 const { router: recordsRouter, wrap, httpError, fail } = require('./routes/records');
@@ -386,7 +386,7 @@ app.post('/api/share/:code', wrap(async (req, res) => {
     const data = JSON.parse(rec.data);
     await run('UPDATE share_links SET views = views + 1 WHERE code = ?', s.code);
     await audit(req, { entity: 'record', entityId: rec.id, appId: rec.app_id, companyId: rec.company_id, action: 'share_open', summary: `Enlace de contraseña abierto (${s.code}) desde ${req.ip}` });
-    return { app: rec.app_name, title: data[rec.title_field] || '', label: f ? f.label : s.field_key, value: decrypt(data[s.field_key]), remaining: s.max_views - s.views - 1 };
+    return { app: rec.app_name, title: data[rec.title_field] || '', label: f ? f.label : s.field_key, value: decryptOrFail(data[s.field_key]), remaining: s.max_views - s.views - 1 };
   });
   res.json(out);
 }));

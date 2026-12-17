@@ -51,6 +51,16 @@ test('login super admin', async () => {
   ids.c1 = centers.body[0].id; ids.c2 = centers.body[1].id;
 });
 
+test('copia restaurada con otra APP_SECRET: los secretos ilegibles no impiden entrar', async () => {
+  // así queda radius_secret al restaurar en otro servidor una copia hecha desde la aplicación (no lleva APP_SECRET)
+  const c = require('crypto'); const k = c.createHash('sha256').update('clave-del-servidor-antiguo').digest();
+  const iv = c.randomBytes(12); const x = c.createCipheriv('aes-256-gcm', k, iv); const e = Buffer.concat([x.update('secreto'), x.final()]);
+  await db.run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', 'radius_secret', 'enc:v1:' + Buffer.concat([iv, x.getAuthTag(), e]).toString('base64'));
+  try {
+    assert.equal((await client().login('admin@erp.local', 'superadmin123')).status, 200);
+  } finally { await db.run("DELETE FROM settings WHERE `key` = 'radius_secret'"); }
+});
+
 test('CSRF: sin cabecera X-Requested-With se rechaza', async () => {
   const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(r.status, 403);

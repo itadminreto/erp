@@ -37,4 +37,20 @@ function shortCode(len = 8) {
   return s;
 }
 
-module.exports = { encrypt, decrypt, isEncrypted, token, shortCode };
+// Un dato cifrado con otra clave (p. ej. tras restaurar en otro servidor una copia hecha desde la aplicación, que no
+// lleva APP_SECRET) no se puede leer: decrypt lanza un error. Estas dos variantes no dejan que eso tumbe el resto.
+const avisados = new Set();
+/** Descifra; si no se puede (otra APP_SECRET), devuelve '' y lo deja una vez en el registro. */
+function decryptSafe(value, what = 'un dato') {
+  try { return decrypt(value); } catch {
+    if (!avisados.has(what)) { avisados.add(what); console.warn(`No se puede leer ${what}: se guardó con otra clave (APP_SECRET). Vuelve a escribirlo en el ERP o pon la APP_SECRET del servidor antiguo en /etc/erp/erp.env.`); }
+    return '';
+  }
+}
+/** Descifra o responde con un error claro (409) que el usuario puede entender. */
+function decryptOrFail(value, what = 'Esta contraseña') {
+  try { return decrypt(value); } catch {
+    throw Object.assign(new Error(`${what} se guardó con la clave de otro servidor (APP_SECRET) y no se puede leer: vuelve a escribirla.`), { status: 409 });
+  }
+}
+module.exports = { encrypt, decrypt, decryptSafe, decryptOrFail, isEncrypted, token, shortCode };

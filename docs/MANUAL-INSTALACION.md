@@ -485,6 +485,7 @@ la orden exacta para volver a la versión anterior. Lo configurado a mano en *Ap
 | No llegan los correos | *Ajustes → Correo por defecto → Enviar correo de prueba* y el error que dé |
 | Se ha perdido la contraseña de un usuario | Un super admin le pone una nueva en *Usuarios* (con «Debe cambiar la contraseña») |
 | HTTPS: «no llego a api.servidoresdns.net:54321» | Abre esa salida en el cortafuegos de la red |
+| Tras restaurar una copia de otro servidor, el correo, RADIUS o las contraseñas guardadas no funcionan | La copia hecha desde la aplicación no lleva la clave `APP_SECRET`. Pon en `/etc/erp/erp.env` la `APP_SECRET` del servidor antiguo y `sudo systemctl restart erp`, o vuelve a escribir esas contraseñas en el ERP. Para mudar un servidor, mejor `copia-completa.sh` (lleva la clave) |
 
 Registros útiles:
 

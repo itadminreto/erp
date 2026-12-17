@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { all, get, run, DATA_DIR } = require('./db');
-const { encrypt, decrypt, token } = require('./crypto');
+const { encrypt, decryptSafe, decryptOrFail, token } = require('./crypto');
 const dump = require('./dump');
 
 const httpError = (status, msg, extra = {}) => Object.assign(new Error(msg), { status, ...extra });
@@ -254,7 +254,7 @@ function lastFullAt(c) { const st = require('./syncdelta').readState(); return (
 async function configureReplica({ url, key, interval, enabled = true }) {
   const prev = await replicaCfg();
   const base = normUrl(url || (prev && prev.url));
-  const k = key ? String(key).trim() : (prev ? decrypt(prev.key) : '');
+  const k = key ? String(key).trim() : (prev ? decryptSafe(prev.key, 'la clave de sincronización') : '');
   if (!/^erpsync_[A-Za-z0-9_-]{20,}$/.test(k)) throw httpError(400, 'Pega la clave de sincronización que da el servidor principal (empieza por erpsync_)');
   const iv = Number(interval || (prev && prev.interval) || 15);
   if (!INTERVALS.includes(iv)) throw httpError(400, 'Intervalo no válido');
@@ -306,7 +306,7 @@ function syncNow({ full = false } = {}) {
     };
     try {
       if (!c) throw httpError(400, 'Este servidor no es réplica');
-      const key = decrypt(c.key);
+      const key = decryptOrFail(c.key, 'La clave de sincronización');
       const sd = require('./syncdelta');
       const why = sd.needsFull(c.url, full);
       const st = sd.readState();

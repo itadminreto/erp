@@ -138,12 +138,12 @@ module.exports = { authenticate, buildRequest, verifyResponse, hidePassword, COD
 /** Lee la configuración de RADIUS de los ajustes. */
 async function radiusConfig() {
   const { all } = require('./db');
-  const { decrypt } = require('./crypto');
+  const { decryptSafe } = require('./crypto');
   const s = Object.fromEntries((await all("SELECT `key`, value FROM settings WHERE `key` LIKE 'radius\\_%'")).map((r) => [r.key, r.value || '']));
   return {
     enabled: s.radius_enabled === '1',
     servers: [{ host: s.radius_host, port: Number(s.radius_port) || 1812 }, { host: s.radius_host2, port: Number(s.radius_port2) || Number(s.radius_port) || 1812 }].filter((x) => x.host),
-    secret: s.radius_secret ? decrypt(s.radius_secret) : '',
+    secret: s.radius_secret ? decryptSafe(s.radius_secret, 'el secreto de RADIUS') : '', // ilegible: RADIUS no valida, pero el resto entra
     nasIp: s.radius_nas_ip || '',
     sendCallingStation: s.radius_calling_station === '1',
     domain: s.radius_domain || '',

@@ -264,7 +264,10 @@ Qué comprueba el servidor en cada cambio de datos:
   permiso sobre el registro (`getRecord` → `can`). Un subapartado usa los permisos de su aplicación padre, salvo que tenga
   permisos propios (por ejemplo el curso clínico).
 - **Contraseñas de los usuarios**: bcrypt. **Contraseñas guardadas en campos** y secretos de los ajustes: AES-256-GCM con
-  `APP_SECRET`. Si se pierde esa clave, no se pueden descifrar.
+  `APP_SECRET`. Si se pierde esa clave, no se pueden descifrar. Un dato cifrado con otra clave (p. ej. tras restaurar en
+  otro servidor una copia `.json.gz` hecha desde la aplicación, que no lleva `APP_SECRET`) no tumba nada: `decryptSafe`
+  lo trata como vacío y lo avisa una vez en el registro (secreto de RADIUS, contraseña SMTP, exportaciones) y
+  `decryptOrFail` responde 409 con un mensaje claro (ver o enviar una contraseña de un registro, clave de sincronización).
 - **Cabeceras**: CSP estricta (sin scripts en línea ni de fuera), `X-Frame-Options DENY`, `nosniff`, HSTS con HTTPS y
   `Permissions-Policy`.
 - **Acceso**: bloqueo por intentos fallidos (usuario e IP), doble factor opcional u obligatorio, RADIUS opcional, y
@@ -441,7 +444,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **143 pruebas** a fecha 16/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **144 pruebas** a fecha 17/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -486,6 +489,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | Arreglo: tras restaurar en un servidor nuevo una copia hecha desde la aplicación (`.json.gz`, sin `APP_SECRET`), **nadie podía entrar** («Error interno del servidor») si el servidor antiguo tenía guardado el secreto de RADIUS: cada inicio de sesión lo descifraba y fallaba. Nuevos `decryptSafe` y `decryptOrFail` en `server/crypto.js`, usados en RADIUS, correo, alta disponibilidad y contraseñas de registros. Manual de instalación: nueva fila en «Problemas frecuentes». 144 pruebas. |
 | 17/12/2026 | e1b4164 | Instalación sin Internet: nuevo `deploy/crear-offline.sh` (paquete `erp-offline-FECHA.tar.gz` con repositorio apt local de Ubuntu 24.04 y lo de serie de Ubuntu Server al día, Node.js 22, caché de npm y ruedas de pip); antes de instalar comprueba que apt no tenga que desinstalar nada del servidor; `instalar.sh` lo usa desde `/opt/erp-offline` si no hay Internet (`OFFLINE=1/0`). La ISO lo lleva dentro por defecto (`--sin-offline`, `--offline`) y el autoinstall no necesita espejo. Manual de instalación: apartado 17 y apartado 16 actualizado. Probado en QEMU con la red aislada y CPU sin AVX (Nehalem): instalación, primer arranque sin Internet (ERP, MariaDB, Nginx y lector de documentos activos, nada desinstalado) y entrada en el ERP. |
 | 17/12/2026 | 4316ac8 | Nuevo `deploy/crear-iso.sh`: ISO de instalación Ubuntu Server 24.04 + ERP. El instalador solo pregunta red, disco y usuario; el ERP se instala solo en el primer arranque (`deploy/iso/primer-arranque.sh`, `erp-primer-arranque.service`) y deja el resumen en `/root/ERP-INSTALACION.txt`. `instalar.sh`: con Nginx, el ERP es el sitio predeterminado del puerto 80 y responde a cualquier nombre o IP, no la página de bienvenida (se respeta si otro sitio ya lo es). Manual de instalación, nuevo apartado 16. Probado en QEMU (UEFI): construcción, esquema de autoinstall, arranque, pantallas, instalación y primer arranque. |
 | 17/12/2026 | 61b0799 | `deploy/https.sh`: el ERP tiene una sola dirección con HTTPS. Por http, cualquier nombre o IP, también una IP pública futura, lleva a `https://dominio` sin aviso (Nginx: `default_server` y fuera la página de bienvenida). Por https, la IP u otro nombre pasa al dominio (Nginx y Apache). Manual de instalación, nuevo 11.3: DNS interno, entrar por IP, abrir a Internet más adelante (puerto 443, registro A público, mantener el DNS interno, doble factor). Probado con Nginx y un certificado de prueba. |

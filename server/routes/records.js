@@ -7,7 +7,7 @@ const { todayLocal } = require('../datestatus');
 const { grantsFor, can, summary, sqlFilter, permAppId, housesFor } = require('../auth');
 const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
-const { encrypt, decrypt, shortCode } = require('../crypto');
+const { encrypt, decryptSafe, decryptOrFail, shortCode } = require('../crypto');
 const { audit, diff } = require('../audit');
 const { parseCSV, toCSV } = require('../csv');
 const { sendMail, publicUrl } = require('../mailer');
@@ -2437,7 +2437,7 @@ router.get('/:appKey/records/:id/password/:field', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   const f = passwordField(req, req.params.field);
   if (!can(req.grants, 'view_passwords', req.user, rec)) throw httpError(403, 'Sin permiso para ver contraseñas');
-  const value = decrypt(JSON.parse(rec.data)[f.key]);
+  const value = decryptOrFail(JSON.parse(rec.data)[f.key]);
   await audit(req, { entity: 'record', entityId: rec.id, action: 'reveal', appId: req.appDef.id, companyId: req.companyId, summary: `Contraseña consultada: ${f.label}` });
   res.json({ value });
 }));
@@ -2449,7 +2449,7 @@ router.post('/:appKey/records/:id/share', wrap(async (req, res) => {
   if (!can(req.grants, 'share_passwords', req.user, rec)) throw httpError(403, 'Sin permiso para enviar contraseñas');
   const { channel, to = '', hours = 24, include_plain = false, max_views = 1 } = req.body;
   const data = JSON.parse(rec.data);
-  const secret = decrypt(data[f.key]);
+  const secret = decryptOrFail(data[f.key]);
   if (!secret) throw httpError(400, 'La contraseña está vacía');
   const title = data[req.appDef.title_field] || `Nº ${rec.number}`;
   const code = shortCode(10);
@@ -2521,7 +2521,7 @@ router.get('/:appKey/export', wrap(async (req, res) => {
     const d = JSON.parse(r.data);
     const rowCanPw = withPw && can(gOf(r), 'view_passwords', req.user, r);
     return [r.number, ...(multi ? [r.company_name || ''] : []), ...(req.parentApp ? [parentTitle(req, r) || (r.parent_number ? `Nº ${r.parent_number}` : '')] : []), r.center_code || r.center_name || '',
-      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decrypt(d[f.key]) : '')
+      ...fields.map((f) => (f.type === 'password' ? (rowCanPw ? decryptSafe(d[f.key], 'alguna contraseña de la exportación') : '')
         : ['miles', 'importe'].includes(f.type) && req.query.format !== 'csv' && d[f.key] !== '' && d[f.key] != null && Number.isFinite(Number(d[f.key])) ? Number(d[f.key]) // en Excel, número con formato
           : toText(f, d[f.key], users, groups, centersById, links))),
       r.created_at, r.updated_at, r.deleted_at ? 'BORRADO' : 'Activo'];

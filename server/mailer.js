@@ -3,7 +3,7 @@
 // tiene, se usa el correo por defecto de Ajustes (o las variables SMTP_* del servidor).
 const nodemailer = require('nodemailer');
 const { get, all } = require('./db');
-const { decrypt } = require('./crypto');
+const { decryptSafe } = require('./crypto');
 
 async function getSetting(key, def = '') {
   const r = await get('SELECT value FROM settings WHERE `key` = ?', key);
@@ -66,7 +66,7 @@ async function sendMail({ to, cc, replyTo, subject, text, html, attachments, com
     host: S.host,
     port: Number(S.port || 587),
     secure: S.secure === true || S.secure === '1',
-    auth: S.user ? { user: S.user, pass: decrypt(S.pass) || S.envPass || '' } : undefined,
+    auth: S.user ? { user: S.user, pass: decryptSafe(S.pass, 'la contraseña del correo (SMTP)') || S.envPass || '' } : undefined,
   });
   // remitente: el indicado; si no, el usuario con el nombre de la empresa
   const from = S.from || (S.user && S.company ? `"${String(S.company).replace(/["\\\r\n]/g, '')}" <${S.user}>` : S.user);
