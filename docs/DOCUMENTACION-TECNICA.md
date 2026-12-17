@@ -2,7 +2,7 @@
 
 > **Documento vivo.** Se actualiza con cada cambio que se sube al repositorio. La sección
 > [Registro de cambios](#13-registro-de-cambios) dice qué se ha hecho y cuándo.
-> Última revisión: **13/12/2026** (preparación para producción).
+> Última revisión: **17/12/2026** (base de datos, archivos y diccionario).
 >
 > Los diagramas son imágenes de `docs/img/`. Se generan desde su texto en `docs/diagramas/*.mmd` (formato Mermaid)
 > con `bash docs/diagramas/generar.sh`. Para cambiar un diagrama se edita el `.mmd` y se vuelve a generar.
@@ -13,7 +13,7 @@
 2. [Tecnologías y lenguajes](#2-tecnologías-y-lenguajes)
 3. [Arquitectura](#3-arquitectura)
 4. [Estructura del código](#4-estructura-del-código)
-5. [Base de datos](#5-base-de-datos)
+5. [Base de datos](#5-base-de-datos): [tipos de campo](#54-cómo-se-guarda-cada-tipo-de-campo), [archivos escaneados](#55-archivos-y-documentos-escaneados-dónde-y-cómo-se-guardan) y [codificación](#56-codificación-fechas-y-cifrado)
 6. [Permisos y seguridad](#6-permisos-y-seguridad)
 7. [Lector de documentos (OCR)](#7-lector-de-documentos-ocr)
 8. [Instalación](#8-instalación): [paquete](#81-con-el-paquete-servidor-con-internet), [ISO](#82-con-la-iso) y [sin Internet](#83-sin-internet)
@@ -22,6 +22,8 @@
 11. [Pruebas](#11-pruebas)
 12. [Lista para pasar a producción](#12-lista-para-pasar-a-producción)
 13. [Registro de cambios](#13-registro-de-cambios)
+
+Anexo A. [Diccionario de la base de datos](#anexo-a-diccionario-de-la-base-de-datos)
 
 ---
 
@@ -196,7 +198,7 @@ erp/
 MariaDB con `utf8mb4`. **Las tablas se crean y actualizan solas al arrancar** (`server/db.js`): cada migración tiene un
 nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanzar ningún SQL a mano al actualizar.
 
-### Modelo de datos de las aplicaciones
+### 5.1 Modelo de datos de las aplicaciones
 
 - La definición está en `apps` (la aplicación) y `fields` (sus campos, con su tipo y opciones en JSON).
 - Todos los registros de todas las aplicaciones están en **una sola tabla `records`**, con estas columnas:
@@ -211,7 +213,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 - Los archivos **no van dentro de la base de datos**. Se guardan en el almacén y la tabla `blobs` lleva la huella SHA-256
   y en qué almacén están. `record_files`, `chat_files` y `app_files` apuntan a esa huella.
 
-### Diagramas de la base de datos
+### 5.2 Diagramas de la base de datos
 
 **Organización, usuarios y acceso**
 
@@ -225,7 +227,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 
 ![Base de datos: avisos, chat y auditoría](img/bd-3-avisos-chat.png)
 
-### Tablas
+### 5.3 Tablas
 
 | Grupo | Tablas |
 |---|---|
@@ -248,6 +250,158 @@ mariadb erp -e "SHOW TABLES"
 ```bash
 mariadb erp -e "SHOW CREATE TABLE records\G"
 ```
+
+### 5.4 Cómo se guarda cada tipo de campo
+
+Cada registro guarda sus valores en la columna `records.data`, un objeto JSON cuya clave es la clave del campo
+(`fields.key`). Por ejemplo, un vehículo:
+
+```json
+{"matricula": "1111AAA", "marca": "Ford", "tipo": "Furgoneta", "itv_proxima": "2027-03-15",
+ "km": 125000, "centro_trabajo": 1, "fotos": [{"id": 10, "name": "frontal.jpg", "mime": "image/jpeg", "w": 1600, "h": 1200, "at": "2026-11-02T09:14:00.000Z"}]}
+```
+
+El servidor (`server/fields.js`) **limpia y normaliza** cada valor antes de guardarlo, así que en la base de datos
+siempre tiene el mismo formato aunque el usuario lo escriba de otra forma:
+
+| Tipo | Cómo queda en el JSON | Ejemplo |
+|---|---|---|
+| `text`, `textarea` | Texto | `"Calle Mayor 3"` |
+| `number` | Número entero | `42` |
+| `decimal` | Número con decimales | `3.75` |
+| `miles` | Entero (se redondea) | `125000` |
+| `importe` | Número con 2 decimales | `149.9` |
+| `date` | Texto `AAAA-MM-DD` | `"2027-03-15"` |
+| `datetime` | Texto `AAAA-MM-DDTHH:MM` (hora local del usuario) | `"2026-12-17T10:30"` |
+| `email` | Texto en minúsculas | `"ana@ejemplo.es"` |
+| `phone` | Solo cifras; los internacionales con `+` y prefijo | `"612345678"`, `"+33612345678"` |
+| `url` | Texto; se añade `https://` si falta | `"https://ejemplo.es"` |
+| `select` | La opción elegida, tal como está en la lista | `"Web"` |
+| `multiselect` | Lista de opciones | `["Filtro de aceite", "Filtro de aire"]` |
+| `checkbox` | `true` o `false` | `true` |
+| `password` | Cifrado (ver 5.6) | `"enc:v1:3q2+7w…"` |
+| `user`, `group`, `center` | Número de identificador (`users.id`, `work_groups.id`, `centers.id`) | `7` |
+| `color` | Texto `#rrggbb` | `"#1e88e5"` |
+| `iban` | Mayúsculas y sin espacios; se comprueba el dígito de control | `"ES9121000418450200051332"` |
+| `ip` | Dirección normalizada | `"192.168.1.10"` |
+| `signature` | Objeto con la firma en PNG (data URI) y la fecha | `{"img": "data:image/png;base64,…", "at": "2026-12-17T09:00:00.000Z"}` |
+| `image` | Lista de fotos; `id` es `record_files.id` | `[{"id": 10, "name": "…", "mime": "image/jpeg", "w": 1600, "h": 1200, "at": "…"}]` |
+| `file` | Lista de archivos; `id` es `record_files.id` | `[{"id": 11, "name": "factura.pdf", "mime": "application/pdf", "size": 84211, "at": "…"}]` |
+| `lookup` | Texto elegido de una lista maestra (`catalog`) | `"Ford"` |
+| `link` | Número de registro enlazado (`records.id`) | `2` |
+| `docid` | DNI/NIE/CIF sin espacios ni guiones; pasaporte con país delante | `"12345678Z"`, `"FR:12AB34567"` |
+| `plate` | Matrícula sin espacios ni guiones; las antiguas y extranjeras conservan su formato | `"1111AAA"`, `"M-1234-AB"`, `"DE:B AB 1234"` |
+| `vin` | Bastidor en mayúsculas | `"WF0XXXTTGXKA12345"` |
+| `qr` | Objeto con el código de la etiqueta y el PIN | `{"token": "…", "pin": "…"}` |
+
+Un campo vacío puede no aparecer o guardarse como `""`; los dos se tratan igual. Los **nombres de los archivos y las fotos no se guardan dentro del
+JSON**: solo su `id`, que apunta a la tabla `record_files` (ver 5.5).
+
+**Opciones de cada campo** (`fields.options`, JSON). Las más usadas:
+
+| Opción | Para qué | Ejemplo |
+|---|---|---|
+| `choices` | Lista de opciones de `select` y `multiselect` | `{"choices": ["Web", "Banca", "Otro"]}` |
+| `list` | Lista maestra de un `lookup` (`catalog.list`) | `{"list": "vehiculo_marca"}` |
+| `app`, `show` | Aplicación enlazada de un `link` y qué campos suyos se ven | `{"app": "vehiculos", "show": ["marca", "modelo"]}` |
+| `show_if` | Mostrar el campo solo si otro tiene ciertos valores | `{"show_if": {"field": "tipo", "values": ["Multa"]}}` |
+| `default` | Valor inicial: `{hoy}`, `{ahora}`, `{usuario}` o un texto fijo | `{"default": "{usuario}"}` |
+| `allowed` | Documentos admitidos en `docid` | `{"allowed": ["dni", "nie", "cif", "pas"]}` |
+| `unique_all` | Único en todas las empresas, no solo en la propia | `{"unique_all": true}` |
+| `multiple` | Varias fotos o archivos | `{"multiple": true}` |
+| `kind` | Tipo de centro que se ofrece en `center` | `{"kind": "trabajo"}` |
+| `readonly`, `hidden` | Solo lectura u oculto en el formulario | `{"readonly": true}` |
+| `protect` | En `qr`: pedir el PIN para ver la ficha | `{"protect": true}` |
+| `due_alert` | La fecha genera aviso de vencimiento | `{"due_alert": true}` |
+
+Además, `fields` tiene columnas propias: `required` (obligatorio), `unique_value` (sin repetir), `show_in_list`
+(columna del listado), `max_length`, `width`, `height`, `help`, `sort` (orden) y `active`.
+
+### 5.5 Archivos y documentos escaneados: dónde y cómo se guardan
+
+**Qué se guarda al escanear.** Cuando se escanea un documento (DNI, pasaporte, factura, multa, ficha técnica…):
+
+- la foto se toma en el navegador y se guarda en **JPEG** (calidad 90 %), recortada al marco;
+- con esa foto se hace un **PDF de una página A4** con la imagen dentro, sin volver a comprimirla
+  (`documentPdf` en `public/js/scan.js`); si lo que se sube ya es un PDF, se guarda **tal cual**;
+- las fotos de los campos de tipo imagen se reducen a 1600 px por el lado mayor y se guardan en JPEG al 82 %
+  (las PNG pequeñas con transparencia se dejan en PNG).
+
+**Dónde.** Los archivos **no van dentro de la base de datos**. Van a un **almacén**, por defecto la carpeta
+`/var/lib/erp/archivos` del servidor (en desarrollo, `data/archivos`). Se puede añadir un almacén de red
+(Ajustes › Almacenamiento): SMB/Windows, NFS, SFTP, FTP o S3.
+
+**Cómo se llaman.** Cada archivo se guarda **con su huella SHA-256 como nombre**, en dos niveles de subcarpetas
+con los 2 primeros y los 2 siguientes caracteres de la huella:
+
+```text
+/var/lib/erp/archivos/
+└── 27/
+    └── 60/
+        └── 276014490eec06ea916a62957381873ff6d30536b2e6994b12aeb690deed5742
+```
+
+- La huella es el SHA-256 del contenido, en hexadecimal (64 caracteres en minúsculas).
+- **Sin extensión**: el tipo (`image/jpeg`, `application/pdf`…) y el nombre original están en la base de datos.
+- **Sin cifrar y sin comprimir**: son los bytes exactos del archivo. Si se copia y se le pone `.pdf` o `.jpg`, se abre.
+- **Un archivo repetido se guarda una sola vez**: si dos registros suben el mismo PDF, la huella es la misma y
+  comparten el archivo.
+- La huella sirve también para comprobar que el archivo no se ha estropeado: `sha256sum` del archivo tiene que dar
+  su propio nombre.
+- Se escribe primero en un `.tmp` y luego se renombra, para que nunca quede un archivo a medias. Permisos `0640`,
+  dueño `erp`.
+- Las dos subcarpetas sirven para que ninguna carpeta tenga demasiados archivos (como mucho 256 × 256 carpetas).
+- En un almacén **S3**, la clave del objeto es `prefijo/27/60/2760144…`.
+- En un almacén de red, la raíz tiene un archivo `.erp-almacen` que lo identifica. Las carpetas de red se montan en
+  `/mnt/erp/almacen-<id>`. Las copias de seguridad del servidor (alta disponibilidad) van en la carpeta `copias/`
+  del almacén.
+
+**Cómo se enlazan con los registros.**
+
+| Tabla | Qué guarda |
+|---|---|
+| `record_files` | Un adjunto de un registro: `record_id`, `field_key` (en qué campo está), `name` (nombre original), `mime`, `size`, `width`/`height` (fotos) y `blob_hash` (la huella). La columna `data` es el formato antiguo (base64 dentro de la base de datos); queda vacía cuando el archivo pasa al almacén. |
+| `chat_files`, `app_files` | Lo mismo para los adjuntos del chat y los archivos de las aplicaciones (plantillas, logotipos). |
+| `blobs` | Una fila por contenido: `hash`, `size`, `store_id` (en qué almacén está) y `orphan_since`. |
+| `blob_copies` | Copias del mismo contenido en otros almacenes (réplica). |
+| `stores` | Los almacenes: `type` (`local`, `smb`, `nfs`, `sftp`, `ftp`, `s3`) y `config` (JSON con la ruta o el servidor; las contraseñas y claves van cifradas, ver 5.6). |
+
+Para encontrar en el disco los archivos de un registro:
+
+```sql
+SELECT f.name, f.mime, f.size, s.type, s.config,
+       CONCAT(LEFT(b.hash,2), '/', SUBSTRING(b.hash,3,2), '/', b.hash) AS ruta_en_almacen
+FROM record_files f
+JOIN blobs b  ON b.hash = f.blob_hash
+JOIN stores s ON s.id = b.store_id
+WHERE f.record_id = 2;
+```
+
+La ruta completa es la `path` del `config` del almacén más `ruta_en_almacen`.
+
+**Borrado.** Al borrar un adjunto, el archivo no se borra en el momento: si ningún registro lo usa, `blobs.orphan_since`
+toma la fecha y la limpieza diaria lo borra a los **35 días**. Así una restauración de la papelera o de una copia
+reciente sigue encontrando sus archivos.
+
+**Copias.** La copia que se hace desde la aplicación (`.json.gz`) lleva dentro los archivos; la copia completa del
+servidor (`copia-completa.sh`, `.tar`) copia la carpeta del almacén tal cual.
+
+### 5.6 Codificación, fechas y cifrado
+
+| Qué | Cómo |
+|---|---|
+| Juego de caracteres | Todas las tablas en `utf8mb4` con orden `utf8mb4_unicode_ci` (tildes, «ñ» y emojis; las búsquedas no distinguen mayúsculas ni acentos). |
+| Fechas y horas | Columnas `DATETIME` en **hora UTC** (`UTC_TIMESTAMP()`); el navegador las pasa a la hora local. Los campos `date`/`datetime` de los registros van en el JSON como texto (ver 5.4). |
+| JSON | `records.data` tiene la comprobación `CHECK (JSON_VALID(data))`. Otras columnas JSON (`fields.options`, `stores.config`, `apps.form_layout`…) son texto con JSON. |
+| Borrado | Borrado suave: `deleted_at` y `deleted_by`. `deleted_with` agrupa lo borrado a la vez (registro y sus subapartados) para restaurarlo junto. |
+| Contraseñas de los usuarios | `bcrypt` (coste 10). No se pueden descifrar. |
+| Claves de la API, códigos de recuperación del doble factor | Solo su huella SHA-256. |
+| Secretos guardados (campos `password`, contraseñas de almacenes, correo, RADIUS, alta disponibilidad) | **AES-256-GCM**. El texto guardado es `enc:v1:` + base64 de: vector inicial (12 bytes) + etiqueta de autenticación (16 bytes) + datos cifrados. La clave es el SHA-256 de `APP_SECRET` (`/etc/erp/erp.env`); sin `APP_SECRET`, la de `data/secret.key`. **Si se pierde `APP_SECRET`, estos secretos no se pueden recuperar** (el resto de los datos sí). |
+| Archivos del almacén | Sin cifrar (ver 5.5). Para cifrarlos, cifrar el disco o el almacén de red. |
+| Copia para pasar a otro servidor | Cifrada con una contraseña (`scrypt` + AES-256-GCM). |
+
+El diccionario completo de la base de datos, tabla por tabla y columna por columna, está en el
+[Anexo A](#anexo-a-diccionario-de-la-base-de-datos).
 
 ## 6. Permisos y seguridad
 
@@ -538,6 +692,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | Documentación de la base de datos: cómo se guarda cada tipo de campo en `records.data` y sus opciones (5.4); dónde y cómo se guardan los archivos escaneados, con el nombre por huella SHA-256 en `ab/cd/<huella>` (5.5); juego de caracteres, fechas en UTC y cifrado (5.6); Anexo A con el diccionario de las 41 tablas, generado con `docs/diccionario-bd.sh`. |
 | 17/12/2026 | ea84c75 | Documentación técnica: el apartado 8 se ordena en las tres formas de instalar (8.1 paquete con Internet, 8.2 ISO, 8.3 sin Internet) con una tabla comparativa, y 8.4 con lo común (HTTPS y rutas). |
 | 17/12/2026 | c86ee25 | Arreglo: tras restaurar en un servidor nuevo una copia hecha desde la aplicación (`.json.gz`, sin `APP_SECRET`), **nadie podía entrar** («Error interno del servidor») si el servidor antiguo tenía guardado el secreto de RADIUS: cada inicio de sesión lo descifraba y fallaba. Nuevos `decryptSafe` y `decryptOrFail` en `server/crypto.js`, usados en RADIUS, correo, alta disponibilidad y contraseñas de registros. Manual de instalación: nueva fila en «Problemas frecuentes». 144 pruebas. |
 | 17/12/2026 | e1b4164 | Instalación sin Internet: nuevo `deploy/crear-offline.sh` (paquete `erp-offline-FECHA.tar.gz` con repositorio apt local de Ubuntu 24.04 y lo de serie de Ubuntu Server al día, Node.js 22, caché de npm y ruedas de pip); antes de instalar comprueba que apt no tenga que desinstalar nada del servidor; `instalar.sh` lo usa desde `/opt/erp-offline` si no hay Internet (`OFFLINE=1/0`). La ISO lo lleva dentro por defecto (`--sin-offline`, `--offline`) y el autoinstall no necesita espejo. Manual de instalación: apartado 17 y apartado 16 actualizado. Probado en QEMU con la red aislada y CPU sin AVX (Nehalem): instalación, primer arranque sin Internet (ERP, MariaDB, Nginx y lector de documentos activos, nada desinstalado) y entrada en el ERP. |
@@ -584,3 +739,702 @@ Para la historia completa:
 ```bash
 git log --oneline
 ```
+
+## Anexo A. Diccionario de la base de datos
+
+Todas las tablas con sus columnas, sacado de una base de datos real. Se vuelve a generar con:
+
+```bash
+bash docs/diccionario-bd.sh
+```
+
+<!-- diccionario:inicio -->
+
+Generado con `bash docs/diccionario-bd.sh` el 17/12/2026 sobre MariaDB 10.11.14.
+Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
+
+#### Tabla `api_keys`
+
+Claves de la API (solo se guarda su huella).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `key_id` | char(8) | no | UNI |  |
+| `name` | varchar(100) | no |  |  |
+| `user_id` | int(11) | no |  |  |
+| `hash` | char(64) | no |  |  |
+| `allow_ips` | varchar(1000) | sí |  |  |
+| `expires_at` | datetime | sí |  |  |
+| `created_by` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `last_used_at` | datetime | sí |  |  |
+| `last_ip` | varchar(64) | sí |  |  |
+| `uses` | bigint(20) | no |  | 0 |
+| `revoked_at` | datetime | sí |  |  |
+
+#### Tabla `apps`
+
+Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formulario (`form_layout`), subapartado (`parent_app_id`)…
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `key` | varchar(50) | no | UNI |  |
+| `name` | varchar(100) | no |  |  |
+| `icon` | varchar(20) | sí |  |  |
+| `color` | varchar(20) | sí |  |  |
+| `description` | varchar(500) | sí |  |  |
+| `sort` | int(11) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `title_field` | varchar(50) | sí |  |  |
+| `calendar` | tinyint(1) | no |  | 0 |
+| `form_layout` | longtext | sí |  |  |
+| `number_start` | int(11) | no |  | 1000 |
+| `status_field` | varchar(50) | sí |  |  |
+| `closed_values` | text | sí |  |  |
+| `owner_field` | varchar(50) | sí |  |  |
+| `voice_fields` | text | sí |  |  |
+| `parent_app_id` | int(11) | sí |  |  |
+| `transfers` | tinyint(1) | no |  | 0 |
+| `center_kind` | varchar(10) | no |  | '' |
+| `state_filter` | tinyint(1) | no |  | 1 |
+| `timeline` | tinyint(1) | no |  | 0 |
+| `client_sync` | text | sí |  |  |
+| `calendar_fields` | text | sí |  |  |
+| `open_label` | varchar(40) | sí |  |  |
+| `closed_label` | varchar(40) | sí |  |  |
+| `own_perms` | tinyint(1) | no |  | 0 |
+| `audit_reads` | tinyint(1) | no |  | 0 |
+| `single_open` | tinyint(1) | no |  | 0 |
+| `no_company_move` | tinyint(1) | no |  | 0 |
+| `home_widgets` | longtext | sí |  |  |
+| `episodes` | text | sí |  |  |
+| `doc_reader` | text | sí |  |  |
+| `user_edited` | tinyint(1) | no |  | 0 |
+| `layout_edited` | tinyint(1) | no |  | 0 |
+
+#### Tabla `app_files`
+
+Archivos de una aplicación (fondos de plantillas…). El contenido va al almacén (`blob_hash`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `name` | varchar(200) | no |  |  |
+| `mime` | varchar(100) | no |  |  |
+| `size` | int(11) | no |  |  |
+| `data` | longblob | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+| `blob_hash` | char(64) | sí | MUL |  |
+
+#### Tabla `app_reports`
+
+Informes guardados de cada aplicación.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `name` | varchar(150) | no |  |  |
+| `config` | longtext | no |  |  |
+| `sort` | int(11) | no |  | 0 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `app_templates`
+
+Plantillas PDF de cada aplicación (diseñador).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `name` | varchar(150) | no |  |  |
+| `config` | longtext | no |  |  |
+| `is_default` | tinyint(1) | no |  | 0 |
+| `created_by` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `updated_at` | datetime | sí |  |  |
+| `deleted_at` | datetime | sí |  |  |
+| `user_edited` | tinyint(1) | no |  | 0 |
+
+#### Tabla `audit_log`
+
+Registro de actividad (quién, cuándo, qué cambió; `changes` en JSON).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | bigint(20) | no | PRI | autonumérico |
+| `ts` | datetime | no | MUL | current_timestamp() |
+| `user_id` | int(11) | sí | MUL |  |
+| `user_name` | varchar(200) | sí |  |  |
+| `company_id` | int(11) | sí |  |  |
+| `app_id` | int(11) | sí | MUL |  |
+| `entity` | varchar(30) | no | MUL |  |
+| `entity_id` | int(11) | sí |  |  |
+| `action` | varchar(30) | no |  |  |
+| `summary` | varchar(1000) | sí |  |  |
+| `changes` | longtext | sí |  |  |
+| `ip` | varchar(64) | sí |  |  |
+
+#### Tabla `blobs`
+
+Un archivo por contenido: huella SHA-256, tamaño y en qué almacén está.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `hash` | char(64) | no | PRI |  |
+| `size` | bigint(20) | no |  |  |
+| `store_id` | int(11) | no | MUL |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `orphan_since` | datetime | sí | MUL |  |
+
+#### Tabla `blob_copies`
+
+Copias de cada archivo en otros almacenes (alta disponibilidad).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `hash` | char(64) | no | PRI |  |
+| `store_id` | int(11) | no | PRI |  |
+| `copied_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `catalog`
+
+Listas maestras (marcas, modelos, aceites, vademécum…), con valor padre y logo.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `list_key` | varchar(40) | no | MUL |  |
+| `value` | varchar(150) | no |  |  |
+| `parent` | varchar(150) | no |  | '' |
+| `active` | tinyint(1) | no |  | 1 |
+| `logo` | mediumtext | sí |  |  |
+
+#### Tabla `centers`
+
+Centros de cada empresa: de trabajo, de coste o ambos (`kind`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `company_id` | int(11) | no | MUL |  |
+| `code` | varchar(50) | sí |  |  |
+| `name` | varchar(200) | no |  |  |
+| `kind` | varchar(20) | no |  | 'trabajo' |
+| `address` | varchar(300) | sí |  |  |
+| `notes` | text | sí |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+| `extra` | longtext | sí |  |  |
+| `region` | varchar(80) | sí |  |  |
+
+#### Tabla `chat_conversations`
+
+Conversaciones del chat interno.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `kind` | varchar(10) | no |  | 'direct' |
+| `title` | varchar(200) | sí |  |  |
+| `direct_key` | varchar(40) | sí | UNI |  |
+| `created_by` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `last_message_at` | datetime | sí |  |  |
+
+#### Tabla `chat_files`
+
+Adjuntos del chat (contenido en el almacén, `blob_hash`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `message_id` | bigint(20) | no | MUL |  |
+| `conversation_id` | int(11) | no |  |  |
+| `name` | varchar(255) | no |  |  |
+| `mime` | varchar(120) | no |  |  |
+| `size` | int(11) | no |  |  |
+| `blob_hash` | char(64) | no | MUL |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `chat_members`
+
+Quién está en cada conversación y hasta dónde ha leído.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `conversation_id` | int(11) | no | PRI |  |
+| `user_id` | int(11) | no | PRI |  |
+| `last_read_id` | bigint(20) | no |  | 0 |
+| `joined_at` | datetime | no |  | current_timestamp() |
+| `left_at` | datetime | sí |  |  |
+| `emailed_id` | bigint(20) | no |  | 0 |
+
+#### Tabla `chat_messages`
+
+Mensajes del chat.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | bigint(20) | no | PRI | autonumérico |
+| `conversation_id` | int(11) | no | MUL |  |
+| `user_id` | int(11) | sí |  |  |
+| `body` | text | no |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `client_ops`
+
+Altas hechas sin conexión ya aplicadas (para no duplicarlas si se reenvían).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `op_key` | varchar(64) | no | PRI |  |
+| `user_id` | int(11) | no |  |  |
+| `record_id` | int(11) | no |  |  |
+| `created_at` | datetime | no | MUL | current_timestamp() |
+
+#### Tabla `companies`
+
+Empresas (organizaciones). Logo en data URI, correo propio (SMTP) en JSON.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `name` | varchar(200) | no |  |  |
+| `cif` | varchar(30) | sí |  |  |
+| `address` | varchar(300) | sí |  |  |
+| `email` | varchar(200) | sí |  |  |
+| `phone` | varchar(50) | sí |  |  |
+| `notes` | text | sí |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+| `logo` | mediumtext | sí |  |  |
+| `extra` | longtext | sí |  |  |
+| `smtp` | text | sí |  |  |
+
+#### Tabla `due_done`
+
+Vencimientos marcados como hechos.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `rule_id` | int(11) | no | PRI |  |
+| `record_id` | int(11) | no | PRI |  |
+| `due` | varchar(10) | no | PRI |  |
+| `done_by` | int(11) | sí |  |  |
+| `done_at` | datetime | no |  | current_timestamp() |
+| `note` | varchar(300) | sí |  |  |
+
+#### Tabla `entity_fields`
+
+Campos extra de empresas, centros y casas.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `entity` | varchar(20) | no | MUL |  |
+| `key` | varchar(50) | no |  |  |
+| `label` | varchar(150) | no |  |  |
+| `type` | varchar(20) | no |  | 'text' |
+| `options` | text | sí |  |  |
+| `required` | tinyint(1) | no |  | 0 |
+| `unique_value` | tinyint(1) | no |  | 0 |
+| `show_in_list` | tinyint(1) | no |  | 1 |
+| `width` | varchar(10) | no |  | 'md' |
+| `help` | varchar(500) | sí |  |  |
+| `sort` | int(11) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `max_length` | int(11) | sí |  |  |
+| `height` | tinyint(4) | no |  | 1 |
+
+#### Tabla `fields`
+
+Campos de cada aplicación: clave, etiqueta, tipo y opciones (JSON).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `key` | varchar(50) | no |  |  |
+| `label` | varchar(150) | no |  |  |
+| `type` | varchar(20) | no |  | 'text' |
+| `options` | text | sí |  |  |
+| `required` | tinyint(1) | no |  | 0 |
+| `unique_value` | tinyint(1) | no |  | 0 |
+| `show_in_list` | tinyint(1) | no |  | 1 |
+| `width` | varchar(10) | no |  | 'md' |
+| `help` | varchar(500) | sí |  |  |
+| `sort` | int(11) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `max_length` | int(11) | sí |  |  |
+| `height` | tinyint(4) | no |  | 1 |
+| `user_edited` | tinyint(1) | no |  | 0 |
+
+#### Tabla `houses`
+
+Casas (pisos, viviendas) de un centro. `extra`: campos propios en JSON.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `center_id` | int(11) | no | MUL |  |
+| `code` | varchar(50) | sí |  |  |
+| `name` | varchar(150) | no |  |  |
+| `region` | varchar(80) | sí |  |  |
+| `address` | varchar(300) | sí |  |  |
+| `notes` | text | sí |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `extra` | longtext | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `notifications`
+
+Avisos de cada usuario (campana).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | bigint(20) | no | PRI | autonumérico |
+| `user_id` | int(11) | no | MUL |  |
+| `company_id` | int(11) | sí |  |  |
+| `app_id` | int(11) | sí |  |  |
+| `record_id` | int(11) | sí |  |  |
+| `kind` | varchar(20) | no |  | 'rule' |
+| `title` | varchar(300) | no |  |  |
+| `body` | varchar(1000) | sí |  |  |
+| `link_app` | varchar(60) | sí |  |  |
+| `link_record` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `read_at` | datetime | sí |  |  |
+| `rule_id` | int(11) | sí |  |  |
+| `due` | varchar(10) | sí |  |  |
+
+#### Tabla `notify_rules`
+
+Reglas de aviso (por evento o por fecha).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `name` | varchar(150) | no |  |  |
+| `event` | varchar(10) | no |  | 'create' |
+| `cond_field` | varchar(50) | sí |  |  |
+| `cond_value` | varchar(200) | sí |  |  |
+| `to_center` | tinyint(1) | no |  | 1 |
+| `roles` | text | sí |  |  |
+| `users` | text | sí |  |  |
+| `email` | tinyint(1) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `date_field` | varchar(50) | sí |  |  |
+| `days_before` | int(11) | no |  | 30 |
+| `latest_only` | tinyint(1) | no |  | 0 |
+
+#### Tabla `notify_sent`
+
+Avisos por fecha ya enviados (para no repetirlos).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `rule_id` | int(11) | no | PRI |  |
+| `record_id` | int(11) | no | PRI |  |
+| `due` | varchar(10) | no | PRI |  |
+| `stage` | varchar(5) | no | PRI |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `qr_tokens`
+
+Códigos QR de los registros.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `token` | varchar(64) | no | PRI |  |
+| `record_id` | int(11) | no | MUL |  |
+| `field_key` | varchar(64) | no |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `records`
+
+TODOS los registros de todas las aplicaciones. Los valores van en `data` (JSON, ver 5.4).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no | MUL |  |
+| `company_id` | int(11) | no | MUL |  |
+| `number` | int(11) | sí |  |  |
+| `center_id` | int(11) | sí | MUL |  |
+| `data` | longtext | no |  |  |
+| `created_by` | int(11) | sí |  |  |
+| `updated_by` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `updated_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+| `deleted_by` | int(11) | sí |  |  |
+| `parent_id` | int(11) | sí | MUL |  |
+| `deleted_with` | int(11) | sí |  |  |
+| `dx_itv_proxima` | varchar(10) | sí |  | *virtual* |
+| `dx_seguro_vencimiento` | varchar(10) | sí |  | *virtual* |
+| `dx_tarjeta_vencimiento` | varchar(10) | sí |  | *virtual* |
+| `dx_vencimiento` | varchar(10) | sí |  | *virtual* |
+| `dx_fecha_proxima` | varchar(10) | sí |  | *virtual* |
+| `search_text` | mediumtext | sí |  |  |
+
+#### Tabla `record_counters`
+
+Último número correlativo por aplicación y empresa.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `app_id` | int(11) | no | PRI |  |
+| `company_id` | int(11) | no | PRI |  |
+| `next_number` | int(11) | no |  |  |
+
+#### Tabla `record_files`
+
+Archivos e imágenes de los registros: nombre, tipo y huella del contenido (`blob_hash`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `record_id` | int(11) | no | MUL |  |
+| `field_key` | varchar(50) | no |  |  |
+| `name` | varchar(200) | sí |  |  |
+| `mime` | varchar(120) | no |  |  |
+| `size` | int(11) | no |  |  |
+| `width` | int(11) | sí |  |  |
+| `height` | int(11) | sí |  |  |
+| `data` | longtext | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `created_by` | int(11) | sí |  |  |
+| `blob_hash` | char(64) | sí | MUL |  |
+
+#### Tabla `record_transfers`
+
+Traspasos de registros entre centros o empresas (pendiente, aceptado, rechazado).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `app_id` | int(11) | no |  |  |
+| `company_id` | int(11) | no | MUL |  |
+| `record_id` | int(11) | no | MUL |  |
+| `from_center` | int(11) | sí |  |  |
+| `to_center` | int(11) | no |  |  |
+| `status` | varchar(12) | no |  | 'pending' |
+| `note` | varchar(1000) | sí |  |  |
+| `response` | varchar(1000) | sí |  |  |
+| `requested_by` | int(11) | sí |  |  |
+| `requested_at` | datetime | no |  | current_timestamp() |
+| `resolved_by` | int(11) | sí |  |  |
+| `resolved_at` | datetime | sí |  |  |
+
+#### Tabla `roles`
+
+Roles (perfiles de permisos).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `name` | varchar(100) | no |  |  |
+| `description` | varchar(500) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+| `is_center_admin` | tinyint(1) | no |  | 0 |
+| `chat_enabled` | tinyint(1) | no |  | 1 |
+| `chat_scope` | varchar(10) | no |  | 'company' |
+| `chat_roles` | text | sí |  |  |
+
+#### Tabla `role_permissions`
+
+Permisos de cada rol en cada aplicación (ver, crear, editar, borrar, exportar…; «solo los suyos»).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `role_id` | int(11) | no | PRI |  |
+| `app_id` | int(11) | no | PRI |  |
+| `can_view` | tinyint(1) | no |  | 0 |
+| `can_create` | tinyint(1) | no |  | 0 |
+| `can_edit` | tinyint(1) | no |  | 0 |
+| `can_delete` | tinyint(1) | no |  | 0 |
+| `can_view_trash` | tinyint(1) | no |  | 0 |
+| `can_restore` | tinyint(1) | no |  | 0 |
+| `can_purge` | tinyint(1) | no |  | 0 |
+| `can_import` | tinyint(1) | no |  | 0 |
+| `can_export` | tinyint(1) | no |  | 0 |
+| `can_email` | tinyint(1) | no |  | 0 |
+| `can_view_passwords` | tinyint(1) | no |  | 0 |
+| `can_share_passwords` | tinyint(1) | no |  | 0 |
+| `can_view_history` | tinyint(1) | no |  | 0 |
+| `can_scan` | tinyint(1) | no |  | 0 |
+| `only_own` | tinyint(1) | no |  | 0 |
+
+#### Tabla `security_blocks`
+
+Usuarios e IP bloqueados por intentos fallidos.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `kind` | varchar(10) | no | MUL |  |
+| `target` | varchar(190) | no |  |  |
+| `user_id` | int(11) | sí | MUL |  |
+| `failures` | int(11) | no |  | 0 |
+| `window_start` | datetime | no |  |  |
+| `blocked_until` | datetime | sí |  |  |
+| `blocked_at` | datetime | sí |  |  |
+| `last_at` | datetime | no |  |  |
+| `last_ip` | varchar(64) | sí |  |  |
+| `last_ident` | varchar(200) | sí |  |  |
+
+#### Tabla `sessions`
+
+Sesiones abiertas (cookie `token`), con IP, navegador y última actividad.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | bigint(20) | no | UNI | autonumérico |
+| `token` | varchar(64) | no | PRI |  |
+| `user_id` | int(11) | no | MUL |  |
+| `expires_at` | datetime | no |  |  |
+| `created_at` | datetime | sí |  |  |
+| `last_seen` | datetime | sí |  |  |
+| `ip` | varchar(64) | sí |  |  |
+| `user_agent` | varchar(300) | sí |  |  |
+| `extension` | varchar(20) | sí |  |  |
+
+#### Tabla `settings`
+
+Ajustes (clave → valor) y migraciones ya aplicadas (`migr_…`). Los secretos van cifrados (`enc:v1:`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `key` | varchar(50) | no | PRI |  |
+| `value` | mediumtext | sí |  |  |
+
+#### Tabla `share_links`
+
+Enlaces de un solo uso para enviar una contraseña.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `code` | varchar(20) | no | PRI |  |
+| `record_id` | int(11) | no | MUL |  |
+| `field_key` | varchar(50) | no |  |  |
+| `created_by` | int(11) | no |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `expires_at` | datetime | no |  |  |
+| `max_views` | int(11) | no |  | 1 |
+| `views` | int(11) | no |  | 0 |
+
+#### Tabla `stores`
+
+Almacenes de archivos (disco, SMB, NFS, SFTP, FTP, S3). Contraseñas cifradas dentro de `config`.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `name` | varchar(100) | no |  |  |
+| `type` | varchar(10) | no |  |  |
+| `config` | text | no |  |  |
+| `active` | tinyint(4) | no |  | 0 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `users`
+
+Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP_SECRET (`totp_*`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `email` | varchar(200) | no | UNI |  |
+| `name` | varchar(200) | no |  |  |
+| `phone` | varchar(50) | sí |  |  |
+| `password_hash` | varchar(100) | sí |  |  |
+| `is_superadmin` | tinyint(1) | no |  | 0 |
+| `is_accessible` | tinyint(1) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `must_change_password` | tinyint(1) | no |  | 0 |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `last_login` | datetime | sí |  |  |
+| `deleted_at` | datetime | sí |  |  |
+| `auth_method` | varchar(10) | no |  | '' |
+| `radius_username` | varchar(200) | sí |  |  |
+| `totp_secret` | text | sí |  |  |
+| `totp_pending` | text | sí |  |  |
+| `totp_enabled` | tinyint(1) | no |  | 0 |
+| `totp_last_step` | bigint(20) | sí |  |  |
+| `totp_recovery` | text | sí |  |  |
+| `totp_required` | tinyint(1) | no |  | 0 |
+| `notice_ack` | varchar(20) | sí |  |  |
+
+#### Tabla `user_assignments`
+
+Asignaciones: usuario → empresa › centro › casa › rol.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `user_id` | int(11) | no | MUL |  |
+| `role_id` | int(11) | no | MUL |  |
+| `company_id` | int(11) | no | MUL |  |
+| `center_id` | int(11) | sí | MUL |  |
+| `house_id` | int(11) | sí |  |  |
+
+#### Tabla `user_home`
+
+Panel de inicio personalizado de cada usuario.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `user_id` | int(11) | no | PRI |  |
+| `company_id` | int(11) | no | PRI |  |
+| `config` | mediumtext | no |  |  |
+
+#### Tabla `user_layouts`
+
+Columnas y orden de los listados de cada usuario.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `user_id` | int(11) | no | PRI |  |
+| `app_id` | int(11) | no | PRI |  |
+| `kind` | varchar(10) | no | PRI |  |
+| `config` | text | no |  |  |
+
+#### Tabla `work_groups`
+
+Grupos de trabajo de un centro.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `center_id` | int(11) | no | MUL |  |
+| `code` | varchar(50) | sí |  |  |
+| `name` | varchar(200) | no |  |  |
+| `notes` | text | sí |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `extra` | longtext | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `work_group_members`
+
+Quién está en cada grupo de trabajo.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `group_id` | int(11) | no | PRI |  |
+| `user_id` | int(11) | no | PRI |  |
+
+<!-- diccionario:fin -->

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Regenera el «Anexo A. Diccionario de la base de datos» de docs/DOCUMENTACION-TECNICA.md a partir de una base de
+# datos real (con todas las migraciones aplicadas: basta con que el ERP haya arrancado una vez contra ella).
+#   bash docs/diccionario-bd.sh            # base de datos «erp» (o DB_NAME)
+# Sustituye lo que hay entre <!-- diccionario:inicio --> y <!-- diccionario:fin -->.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DB="${DB_NAME:-erp}"
+DOC=docs/DOCUMENTACION-TECNICA.md
+OUT="$(mktemp)"; trap 'rm -f "$OUT" "$OUT.cols"' EXIT
+
+# Qué guarda cada tabla (las que no estén aquí salen sin descripción)
+declare -A DESC=(
+  [companies]='Empresas (organizaciones). Logo en data URI, correo propio (SMTP) en JSON.'
+  [centers]='Centros de cada empresa: de trabajo, de coste o ambos (`kind`).'
+  [houses]='Casas (pisos, viviendas) de un centro. `extra`: campos propios en JSON.'
+  [work_groups]='Grupos de trabajo de un centro.'
+  [work_group_members]='Quién está en cada grupo de trabajo.'
+  [users]='Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP_SECRET (`totp_*`).'
+  [sessions]='Sesiones abiertas (cookie `token`), con IP, navegador y última actividad.'
+  [roles]='Roles (perfiles de permisos).'
+  [role_permissions]='Permisos de cada rol en cada aplicación (ver, crear, editar, borrar, exportar…; «solo los suyos»).'
+  [user_assignments]='Asignaciones: usuario → empresa › centro › casa › rol.'
+  [security_blocks]='Usuarios e IP bloqueados por intentos fallidos.'
+  [api_keys]='Claves de la API (solo se guarda su huella).'
+  [apps]='Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formulario (`form_layout`), subapartado (`parent_app_id`)…'
+  [fields]='Campos de cada aplicación: clave, etiqueta, tipo y opciones (JSON).'
+  [entity_fields]='Campos extra de empresas, centros y casas.'
+  [app_reports]='Informes guardados de cada aplicación.'
+  [app_templates]='Plantillas PDF de cada aplicación (diseñador).'
+  [app_files]='Archivos de una aplicación (fondos de plantillas…). El contenido va al almacén (`blob_hash`).'
+  [catalog]='Listas maestras (marcas, modelos, aceites, vademécum…), con valor padre y logo.'
+  [records]='TODOS los registros de todas las aplicaciones. Los valores van en `data` (JSON, ver 5.4).'
+  [record_counters]='Último número correlativo por aplicación y empresa.'
+  [record_files]='Archivos e imágenes de los registros: nombre, tipo y huella del contenido (`blob_hash`).'
+  [record_transfers]='Traspasos de registros entre centros o empresas (pendiente, aceptado, rechazado).'
+  [client_ops]='Altas hechas sin conexión ya aplicadas (para no duplicarlas si se reenvían).'
+  [qr_tokens]='Códigos QR de los registros.'
+  [share_links]='Enlaces de un solo uso para enviar una contraseña.'
+  [notify_rules]='Reglas de aviso (por evento o por fecha).'
+  [notify_sent]='Avisos por fecha ya enviados (para no repetirlos).'
+  [notifications]='Avisos de cada usuario (campana).'
+  [due_done]='Vencimientos marcados como hechos.'
+  [chat_conversations]='Conversaciones del chat interno.'
+  [chat_members]='Quién está en cada conversación y hasta dónde ha leído.'
+  [chat_messages]='Mensajes del chat.'
+  [chat_files]='Adjuntos del chat (contenido en el almacén, `blob_hash`).'
+  [user_home]='Panel de inicio personalizado de cada usuario.'
+  [user_layouts]='Columnas y orden de los listados de cada usuario.'
+  [stores]='Almacenes de archivos (disco, SMB, NFS, SFTP, FTP, S3). Contraseñas cifradas dentro de `config`.'
+  [blobs]='Un archivo por contenido: huella SHA-256, tamaño y en qué almacén está.'
+  [blob_copies]='Copias de cada archivo en otros almacenes (alta disponibilidad).'
+  [settings]='Ajustes (clave → valor) y migraciones ya aplicadas (`migr_…`). Los secretos van cifrados (`enc:v1:`).'
+  [audit_log]='Registro de actividad (quién, cuándo, qué cambió; `changes` en JSON).'
+)
+
+{
+  echo '<!-- diccionario:inicio -->'
+  echo
+  echo "Generado con \`bash docs/diccionario-bd.sh\` el $(date +%d/%m/%Y) sobre MariaDB $(mariadb -N -e 'SELECT VERSION()' | cut -d- -f1)."
+  echo 'Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).'
+  echo
+} > "$OUT"
+
+mariadb -N -B "$DB" -e "SELECT CONCAT_WS(CHAR(31), TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, IFNULL(COLUMN_DEFAULT,''), EXTRA)
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION" > "$OUT.cols"
+
+prev=''
+while IFS=$'\x1f' read -r t c ty nul key def extra; do
+  if [[ "$t" != "$prev" ]]; then
+    [[ -n "$prev" ]] && echo
+    echo "#### Tabla \`$t\`"
+    echo
+    [[ -n "${DESC[$t]:-}" ]] && { echo "${DESC[$t]}"; echo; }
+    echo '| Columna | Tipo | Nulo | Clave | Por defecto / notas |'
+    echo '|---|---|---|---|---|'
+    prev="$t"
+  fi
+  notes="$def"
+  [[ "$def" == "NULL" ]] && notes=''
+  [[ "$extra" == *VIRTUAL* || "$extra" == *STORED* ]] && notes="*virtual*"
+  [[ "$extra" == *auto_increment* ]] && notes="autonumérico"
+  notes="${notes//|/\\|}"
+  echo "| \`$c\` | ${ty//|/\\|} | $([[ $nul == YES ]] && echo sí || echo no) | $key | $notes |"
+done < "$OUT.cols" >> "$OUT"
+printf '\n<!-- diccionario:fin -->\n' >> "$OUT"
+
+python3 - "$DOC" "$OUT" <<'EOF'
+import sys, re
+doc, new = sys.argv[1], open(sys.argv[2]).read().rstrip('\n')
+s = open(doc).read()
+pat = re.compile(r'<!-- diccionario:inicio -->.*?<!-- diccionario:fin -->', re.S)
+if not pat.search(s): sys.exit('No encuentro las marcas <!-- diccionario:inicio --> / fin en ' + doc)
+open(doc, 'w').write(pat.sub(lambda m: new, s, count=1))
+EOF
+echo "✔ Diccionario actualizado en $DOC ($(cut -d$'\x1f' -f1 "$OUT.cols" | sort -u | wc -l) tablas, $(wc -l < "$OUT.cols") columnas)"
