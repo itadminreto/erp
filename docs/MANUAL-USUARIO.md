@@ -1,0 +1,473 @@
+# Manual de usuario del ERP
+
+Guía para el trabajo diario con el ERP: entrar, moverse por el menú, buscar, trabajar con los listados y las fichas,
+los avisos, las comunicaciones y el programa de fichas de personas. No hace falta leerla entera: cada apartado se
+entiende solo.
+
+> **Sobre las pantallas.** Son capturas reales con datos inventados («Asociación Ejemplo», usuaria Ana López).
+> En tu instalación cambiarán el nombre, los colores, el logotipo y, sobre todo, **las aplicaciones y los botones
+> que ves**, porque dependen de los permisos de tu usuario. Si falta algo de lo que aquí se cuenta, pídeselo a
+> quien administra el ERP.
+
+**Índice**
+
+1. [Entrar y salir](#1-entrar-y-salir)
+2. [La pantalla de inicio y el menú](#2-la-pantalla-de-inicio-y-el-menú)
+3. [Buscar en todo (Ctrl+K)](#3-buscar-en-todo-ctrlk)
+4. [Los listados](#4-los-listados)
+5. [Otras vistas: tablero, calendario y estadísticas](#5-otras-vistas-tablero-calendario-y-estadísticas)
+6. [Abrir y editar un registro](#6-abrir-y-editar-un-registro)
+7. [Crear un registro](#7-crear-un-registro)
+8. [Trabajar con varios registros a la vez](#8-trabajar-con-varios-registros-a-la-vez)
+9. [Exportar e imprimir](#9-exportar-e-imprimir)
+10. [Avisos, vencimientos y traspasos](#10-avisos-vencimientos-y-traspasos)
+11. [Comunicaciones (chat)](#11-comunicaciones-chat)
+12. [El programa de fichas](#12-el-programa-de-fichas)
+13. [Mi cuenta: perfil, contraseña y verificación en dos pasos](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)
+14. [En el móvil y sin conexión](#14-en-el-móvil-y-sin-conexión)
+15. [Preguntas frecuentes](#15-preguntas-frecuentes)
+
+---
+
+## 1. Entrar y salir
+
+Abre el navegador (Chrome, Edge o Firefox) y escribe la dirección que te hayan dado, por ejemplo
+`http://192.168.0.201` o `https://erp.miasociacion.org`.
+
+![Pantalla de acceso](img/manual-usuario/u01-acceso.png)
+
+1. Escribe tu **correo** (o tu nombre de usuario, si te lo han dado así) y tu **contraseña**.
+2. Pulsa **Entrar**.
+
+- **La primera vez** te pedirá que cambies la contraseña que te dieron por una tuya (mínimo 8 caracteres).
+- Si tienes activada la **verificación en dos pasos**, después te pedirá el código de 6 cifras de la app del móvil
+  (ver el [apartado 13](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)).
+- Si fallas la contraseña varias veces seguidas, el acceso se bloquea un rato. Espera o avisa a quien administra el ERP.
+- **¿Has olvidado la contraseña?** No hay botón para recuperarla: pide a quien administra el ERP que te ponga una
+  nueva. Nadie (tampoco el administrador) puede ver la tuya.
+
+**Para salir**, pulsa la puerta roja 🚪 que hay abajo a la izquierda, junto a tu nombre. Hazlo siempre en
+ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administrador lo ha configurado, también tras un rato sin usarla).
+
+---
+
+## 2. La pantalla de inicio y el menú
+
+![Pantalla de inicio](img/manual-usuario/u02-inicio.png)
+
+**El menú de la izquierda** tiene:
+
+- arriba, el nombre del ERP y la **empresa** en la que estás. Si trabajas en varias, pulsa sobre ella para cambiar;
+- **Buscar…** (o la tecla **Ctrl+K**): busca en todas las aplicaciones a la vez;
+- **Inicio**, **Avisos** y **Comunicaciones**; el número de la derecha indica cuántos tienes pendientes;
+- **Aplicaciones**: las que puedes usar, con el número de registros de cada una;
+- abajo, **tu nombre**, el botón **⋯** (tu cuenta) y la puerta para salir.
+
+La flecha **«** de arriba pliega el menú para dejar más sitio.
+
+**La pantalla de inicio** muestra tarjetas con un resumen: personas en programa, ingresos del mes, avisos, últimos
+registros… Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar inicio** eliges qué
+tarjetas quieres ver y en qué orden; ese diseño es solo tuyo.
+
+### El menú de tu cuenta
+
+Pulsa **⋯** junto a tu nombre:
+
+![Menú de la cuenta](img/manual-usuario/u03-menu-cuenta.png)
+
+| Opción | Para qué sirve |
+|---|---|
+| **Mi perfil y contraseña** | Cambiar tu nombre, teléfono y contraseña ([apartado 13](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)) |
+| **Verificación en dos pasos** | Proteger tu cuenta con un código del móvil |
+| **Tema claro / oscuro** | Cambiar los colores de la pantalla. Se recuerda en ese navegador |
+| **Volver a mostrar los avisos ocultos** | Recuperar los mensajes de ayuda que marcaste como «no volver a mostrar» |
+| **Cerrar sesión** | Salir |
+
+---
+
+## 3. Buscar en todo (Ctrl+K)
+
+Pulsa **Ctrl+K** (o **Buscar…** en el menú) y escribe lo que busques: un nombre, un DNI, una matrícula, un número
+de registro, un teléfono…
+
+![Búsqueda global](img/manual-usuario/u04-buscar.png)
+
+- Los resultados salen agrupados por aplicación, con su número, su estado y su centro.
+- Muévete con las flechas **↑ ↓** y pulsa **Intro** para abrir, o haz clic.
+- Solo aparecen registros que tienes permiso para ver.
+
+---
+
+## 4. Los listados
+
+Al pulsar una aplicación del menú ves su listado. Como ejemplo, **Vehículos**:
+
+![Listado de vehículos](img/manual-usuario/u05-listado.png)
+
+De arriba abajo:
+
+- **Pestañas de la aplicación** (Vehículos, Documentos, Revisiones, Siniestros). La primera es el listado
+  principal; las demás muestran juntos los **subapartados** de todos los registros (por ejemplo, todas las
+  revisiones de todos los vehículos).
+- **Buscar…**: filtra el listado mientras escribes.
+- **Todos los centros**: muestra solo los registros de un centro.
+- **Abiertos / Cerrados / Todos** y **👤 Míos** (en las aplicaciones que los tienen, como Recados): los pendientes,
+  los terminados, o solo los que tienes asignados.
+- **Filtros**: condiciones más detalladas (ver abajo).
+- **Ver papelera**: muestra los registros borrados (si tienes permiso).
+- **Lista / Tablero / Estadísticas / Calendario**: formas de ver los mismos datos
+  ([apartado 5](#5-otras-vistas-tablero-calendario-y-estadísticas)).
+- **Columnas**: qué columnas se ven y en qué orden.
+- Arriba a la derecha: **Importar**, **Exportar**, **Imprimir** y **+ Nuevo**.
+
+En la tabla:
+
+- **Haz clic en una fila** para abrir el registro.
+- **Pulsa el título de una columna** para ordenar por ella (otra vez, para invertir el orden).
+- Las casillas de la izquierda sirven para [seleccionar varios](#8-trabajar-con-varios-registros-a-la-vez).
+- La papelera 🗑 de la derecha borra el registro (va a la papelera, se puede recuperar).
+- Abajo: cuántos registros hay, cuántos se ven por página y las flechas para pasar de página.
+
+### Filtros
+
+![Filtros](img/manual-usuario/u06-filtros.png)
+
+Elige los valores que quieras (por ejemplo, **Prioridad: Alta**) y pulsa **Aplicar**. Las fechas permiten rangos
+(«próximos 30 días», «este mes», entre dos fechas…). En **Más condiciones → Añadir condición** puedes combinar
+cualquier campo: «Nacionalidad no es España», «Fecha de nacimiento, edad mínima 65»… **Limpiar** quita todos los
+filtros. Mientras hay un filtro puesto, el botón **Filtros** aparece marcado.
+
+### Columnas
+
+![Columnas visibles](img/manual-usuario/u07-columnas.png)
+
+Marca las columnas que quieres ver y **arrástralas** por el asa ⋮⋮ para cambiar el orden. **Restablecer** vuelve
+al diseño original. Este diseño se guarda para tu usuario: lo verás igual en cualquier ordenador.
+
+---
+
+## 5. Otras vistas: tablero, calendario y estadísticas
+
+### Tablero
+
+Muestra los registros como tarjetas en columnas según su estado (Pendiente, En curso…). **Arrastra una tarjeta a
+otra columna** para cambiarle el estado (o usa el botón ⇄ de la tarjeta). Cada cambio queda en el historial. Las
+tarjetas con fecha límite cercana o pasada se marcan en naranja.
+
+![Vista de tablero](img/manual-usuario/u08-tablero.png)
+
+### Calendario
+
+Coloca cada registro en el día de una de sus fechas. En **Fecha** eliges cuál (fecha límite, cita…) y en
+**Color**, qué dato decide el color. **Mes / Semana / Día** cambian la escala; **Hoy** y las flechas, el periodo.
+Pulsa un registro para abrirlo.
+
+![Vista de calendario](img/manual-usuario/u09-calendario.png)
+
+### Estadísticas
+
+Cifras y gráficos de los registros que cumplen los filtros puestos: totales, altas por mes, reparto por estado,
+por persona asignada, por grupo… **Pulsa una barra** para ver esos registros, y **Ver tabla** para ver los números
+en una tabla.
+
+![Vista de estadísticas](img/manual-usuario/u10-estadisticas.png)
+
+---
+
+## 6. Abrir y editar un registro
+
+Al hacer clic en una fila se abre la ficha del registro:
+
+![Ficha de un vehículo](img/manual-usuario/u11-registro.png)
+
+- Arriba: el **número** del registro (Nº 1000), su título y su estado.
+- **Pestañas**: **Datos** y, debajo, los subapartados (Documentos, Revisiones, Siniestros…), **Traspasos** e
+  **Historial**.
+- Los datos están agrupados en secciones. Los campos con **\*** son obligatorios.
+- Abajo: **Papelera** (borrar), **Imprimir**, **PDF**, **Cancelar** y **Guardar**.
+
+Cambia lo que necesites y pulsa **Guardar**. Si cierras sin guardar, el ERP te avisa. Si otra persona ha cambiado
+el mismo registro mientras lo tenías abierto, también te avisará para que no se pierdan sus cambios.
+
+**Ayudas al escribir**: los teléfonos, DNI/NIE, CIF, IBAN y matrículas se comprueban al escribirlos; los importes y
+kilómetros se ven con separador de miles (`125.300`, `18.450,50 €`); los campos de fecha abren un calendario.
+
+**✥ Mover campos** te deja reordenar los campos del formulario a tu gusto (solo para ti).
+
+### Subapartados
+
+Las pestañas como **Revisiones** son listas que cuelgan del registro: cada revisión, documento o siniestro es una
+línea con sus propios datos y adjuntos. Pulsa **+ Nuevo** dentro de la pestaña para añadir una, o haz clic en una
+línea para abrirla.
+
+![Subapartado Revisiones](img/manual-usuario/u12-subapartado.png)
+
+### Historial
+
+La pestaña **Historial** muestra quién cambió qué y cuándo: el valor anterior (en rojo) y el nuevo (en verde).
+No se puede modificar.
+
+![Historial de cambios](img/manual-usuario/u13-historial.png)
+
+### Cambiar de centro (traspasos)
+
+Para pasar un registro a otro centro, elige el nuevo en **Centro de trabajo / coste** y pulsa **Guardar**. No se
+cambia en el momento: se envía un **traspaso** que el centro de destino tiene que **aceptar** (ver
+[apartado 10](#10-avisos-vencimientos-y-traspasos)). Mientras, sigue en tu centro. La pestaña **Traspasos** muestra
+los que ha tenido.
+
+### Borrar y recuperar
+
+**Papelera** envía el registro a la papelera; no se pierde. Para recuperarlo, en el listado marca **Ver papelera**,
+pulsa **↩ Restaurar** en su fila (o selecciona varios y pulsa **↩ Restaurar** en la barra). Solo quien tiene permiso puede borrarlo definitivamente.
+
+---
+
+## 7. Crear un registro
+
+Pulsa **+ Nuevo** en el listado. Se abre el formulario vacío:
+
+![Nuevo recado](img/manual-usuario/u14-nuevo.png)
+
+1. Comprueba el **centro** de arriba (sale el tuyo por defecto).
+2. Rellena los campos; los marcados con **\*** son obligatorios.
+3. Pulsa **Crear**.
+
+El registro recibe su número automáticamente. Si falta algo obligatorio o un dato no es válido (un DNI mal escrito,
+por ejemplo), el campo se marca en rojo y no se guarda hasta corregirlo.
+
+En algunos documentos (DNI, facturas, multas, pólizas…) hay un botón para **leer el documento** con una foto o un
+escaneo: rellena los campos solo. **Revisa siempre lo leído** con el documento delante.
+
+**Importar** (arriba en el listado) sirve para dar de alta muchos registros de golpe desde una hoja de Excel o CSV.
+Antes de guardar, el ERP muestra qué filas tienen errores.
+
+---
+
+## 8. Trabajar con varios registros a la vez
+
+Marca las casillas de la izquierda (o la de la cabecera, para todos los de la página). Aparece una barra de acciones:
+
+![Selección múltiple](img/manual-usuario/u15-seleccion.png)
+
+| Acción | Qué hace |
+|---|---|
+| **A la papelera** | Borra los seleccionados (se pueden recuperar) |
+| **Cambiar un dato** | Pone el mismo valor en un campo de todos (por ejemplo, asignarlos a una persona) |
+| **Cambiar de centro** | Envía un traspaso de todos a otro centro |
+| **Exportar selección** | Descarga solo esos registros |
+| **Con plantilla** | Imprime los seleccionados con una plantilla PDF |
+| **Quitar selección** | Desmarca todo |
+
+Te pedirá confirmación antes de cambiar nada.
+
+---
+
+## 9. Exportar e imprimir
+
+### Exportar
+
+![Menú Exportar](img/manual-usuario/u16-exportar.png)
+
+- **Excel (.xlsx), vista actual**: exactamente lo que ves, con las columnas visibles, la búsqueda, el centro y los
+  filtros puestos. No incluye la papelera.
+- **CSV, vista actual**: lo mismo, en texto separado por comas.
+- **Excel con contraseñas**: solo en aplicaciones con contraseñas y si tienes permiso para verlas.
+
+### Imprimir e informes
+
+![Menú Imprimir](img/manual-usuario/u17-imprimir.png)
+
+- **Lista actual**: imprime la tabla tal como la ves.
+- **Elegir campos e imprimir…**: eliges qué datos salen.
+- **Plantillas** (por ejemplo, *Parte diario por grupo*): informes con formato preparados por el administrador.
+
+Desde un registro abierto, **Imprimir** saca su ficha completa y **PDF** la descarga. En el cuadro de impresión
+del navegador puedes elegir «Guardar como PDF».
+
+---
+
+## 10. Avisos, vencimientos y traspasos
+
+En **Avisos** (menú de la izquierda) hay tres pestañas.
+
+### Avisos
+
+Mensajes que te llegan: una ITV que vence, una multa leída, un recado que te han asignado…
+
+![Avisos](img/manual-usuario/u18-avisos.png)
+
+- **✔ Leído**: lo quita de **tus** pendientes (solo para ti).
+- **✔ Hecho** (en los vencimientos): da el asunto por resuelto **para todos**; deja de avisar.
+- **🗑**: borra el aviso.
+- **Marcar todo como leído**: limpia la lista de una vez.
+
+Haz clic en el texto del aviso para abrir el registro.
+
+### Vencimientos
+
+Todas las fechas que vencen en los próximos 90 días (ITV, seguros, revisiones…), ordenadas y con los días que
+faltan. También se pueden ver en **Calendario**.
+
+![Vencimientos](img/manual-usuario/u19-vencimientos.png)
+
+Pulsa **✔ Hecho** cuando se haya resuelto (ITV pasada, seguro renovado…): deja de salir y de avisar. También
+desaparece si cambias la fecha en la ficha. Si te equivocas, en «Hechos en los últimos 30 días» puedes
+**Deshacer**.
+
+### Traspasos
+
+- **Por aceptar**: registros que otros centros quieren pasar al tuyo. **Acepta** (pasa a tu centro con todo su
+  historial) o **Rechaza**; puedes añadir una nota.
+- **Enviados**: los que has enviado tú y siguen pendientes. Puedes **anularlos**.
+
+---
+
+## 11. Comunicaciones (chat)
+
+Mensajería interna entre compañeros. Con quién puedes hablar depende de tu rol.
+
+![Comunicaciones](img/manual-usuario/u20-chat.png)
+
+- A la izquierda, tus conversaciones; el número indica mensajes sin leer.
+- Escribe abajo y pulsa **Intro** (o la flecha) para enviar. Con **Mayúsculas+Intro** haces un salto de línea.
+- El 📎 adjunta un archivo o una foto.
+- Escribe **#** seguido de un número o nombre para enlazar un registro (por ejemplo, `#1234 KLM`); quien lo reciba
+  podrá abrirlo con un clic si tiene permiso.
+- **✓✓ Visto** indica que la otra persona lo ha leído.
+
+Para empezar una conversación, pulsa **+ Nueva**:
+
+![Nueva conversación](img/manual-usuario/u21-chat-nueva.png)
+
+Busca a la persona y pulsa **Abrir conversación**. Marca **Crear un grupo** para hablar con varias a la vez y
+ponerle un nombre.
+
+---
+
+## 12. El programa de fichas
+
+Si tu asociación usa el programa de fichas de personas, verás **Fichas** y **Pre-ingresos** en el menú.
+
+### El listado de fichas
+
+![Listado de fichas](img/manual-usuario/u22-fichas.png)
+
+Funciona como cualquier listado ([apartado 4](#4-los-listados)). Arriba están las pestañas de la aplicación
+(Incidencias, Autorizados, Tratamientos, Administración de medicación) y los filtros rápidos **En programa / De
+baja / Todas**. El buscador encuentra por nombre y apellidos, DNI/NIE/pasaporte, número de ficha o teléfono.
+
+### El expediente de una persona
+
+![Expediente](img/manual-usuario/u23-ficha-persona.png)
+
+- **Cabecera**: nombre, número, documento y edad; situación, dónde está (centro y casa), desde cuándo, cuánto tiempo
+  lleva y cuántos ingresos ha tenido.
+- **Línea de estancias**: cada ingreso es una barra en el tiempo. Debajo, la tabla con fecha de ingreso, baja,
+  centro y casa, cómo terminó y duración.
+- **Ver el ingreso actual**: abre la estancia en curso (casa, fechas, datos del ingreso).
+- **Dar de baja**: cierra la estancia actual. Se abre la estancia con la fecha de hoy propuesta como baja; completa cómo terminó y guarda. La persona pasa a «De baja», pero su
+  expediente se conserva entero.
+- Las pestañas **Incidencias**, **Autorizados**, **Tratamientos**, **Administración de medicación** y
+  **Traspasos** guardan todo lo de esa persona.
+- La casa y la situación se calculan solas a partir de las estancias: no se escriben a mano.
+
+Al dar de alta una ficha nueva, si ya existe una persona con el mismo documento o un nombre parecido, el ERP te
+avisa («Esta persona ya consta» o «Ya constan personas parecidas») para que abras su expediente en lugar de duplicarlo.
+
+### Pre-ingresos: de la solicitud al ingreso
+
+Las solicitudes se registran primero en **Pre-ingresos**, con su estado (Pendiente, Aprobado, No admitido…).
+
+![Pre-ingreso aprobado](img/manual-usuario/u24-preingreso.png)
+
+Cuando se acepta a la persona, abre el pre-ingreso y pulsa **Dar ingreso**:
+
+![Dar ingreso](img/manual-usuario/u25-dar-ingreso.png)
+
+El ERP crea la ficha con los datos del pre-ingreso (o reutiliza la que ya había, si la persona estuvo antes) y le
+abre un ingreso nuevo en el centro y la casa asignados. El pre-ingreso queda enlazado con la ficha.
+
+---
+
+## 13. Mi cuenta: perfil, contraseña y verificación en dos pasos
+
+### Perfil y contraseña
+
+**⋯ → Mi perfil y contraseña**:
+
+![Mi perfil](img/manual-usuario/u26-perfil.png)
+
+Puedes cambiar tu nombre y teléfono. Para cambiar la contraseña, escribe la actual y dos veces la nueva (mínimo 8
+caracteres) y pulsa **Guardar**. Tu correo solo lo puede cambiar el administrador.
+
+### Verificación en dos pasos
+
+Protege tu cuenta aunque alguien averigüe tu contraseña: además de ella, el ERP pedirá un código que cambia cada
+30 segundos en tu móvil.
+
+![Activar la verificación en dos pasos](img/manual-usuario/u27-doble-factor.png)
+
+1. Instala en el móvil una app de autenticación (Google Authenticator, Microsoft Authenticator, FreeOTP…).
+2. En la app, **Añadir cuenta** y escanea el código QR (o escribe la clave que aparece debajo).
+3. Escribe el código de 6 cifras que muestra la app y pulsa **Activar**.
+
+A partir de entonces, al entrar te pedirá ese código. **Si cambias o pierdes el móvil**, pide al administrador que
+te la desactive para volver a configurarla.
+
+---
+
+## 14. En el móvil y sin conexión
+
+El ERP funciona en el navegador del móvil o la tableta. Los listados se ven como tarjetas y el menú se abre con
+el botón ☰ de arriba a la izquierda.
+
+| Inicio | Listado | Menú |
+|:---:|:---:|:---:|
+| ![Inicio en el móvil](img/manual-usuario/m01-movil-inicio.png) | ![Listado en el móvil](img/manual-usuario/m02-movil-lista.png) | ![Menú en el móvil](img/manual-usuario/m03-movil-menu.png) |
+
+**Instalarlo como aplicación**: si el ERP se abre con `https://`, en Chrome o Edge aparece la opción **Instalar
+como aplicación** (o «Añadir a pantalla de inicio» en el menú del navegador; en iPhone, Compartir → «Añadir a
+pantalla de inicio»). Se abre entonces como una app más, a pantalla completa.
+
+**Sin conexión**: si se corta la red, verás un aviso **Sin conexión**. Puedes seguir consultando lo que ya habías
+abierto en ese dispositivo (puede no estar al día). Lo que guardes se queda en el dispositivo y **se envía solo
+en cuanto vuelve la red**. Lo que no hayas abierto antes no se puede consultar sin conexión.
+
+> Instalar la app, usar la cámara para leer documentos y el dictado por voz necesitan que el ERP funcione con
+> **HTTPS**. Si tu dirección empieza por `http://`, esas funciones pueden no estar disponibles.
+
+---
+
+## 15. Preguntas frecuentes
+
+**No veo una aplicación, un centro o un botón que usa mi compañero.**
+Lo que ves depende de tus permisos (rol, empresa, centro y casa). Pídeselo a quien administra el ERP.
+
+**He borrado algo sin querer.**
+Está en la papelera: en el listado, marca **Ver papelera** y pulsa **↩ Restaurar** en su fila. Si no ves
+«Ver papelera», pide a alguien con permiso que lo recupere.
+
+**He cambiado un dato y no recuerdo el valor anterior.**
+Abre el registro, pestaña **Historial**: ahí está el valor de antes.
+
+**He cambiado el centro de un registro pero sigue en el mío.**
+Es normal: es un traspaso y tiene que aceptarlo el centro de destino. Mientras, lo verás en **Avisos → Traspasos →
+Enviados**.
+
+**Un vencimiento ya está resuelto pero sigue avisando.**
+Pulsa **✔ Hecho** en **Avisos → Vencimientos**, o pon la nueva fecha en la ficha (por ejemplo, la próxima ITV).
+
+**La lista no muestra todo lo que esperaba.**
+Revisa el buscador, el selector de centro, **Abiertos/Cerrados/Todos**, **Míos** y **Filtros**: se quedan puestos
+mientras navegas. Pulsa **Limpiar** en Filtros.
+
+**Exporté a Excel y faltan columnas.**
+La exportación saca la vista actual: añade las columnas que quieras en **Columnas** y vuelve a exportar.
+
+**He olvidado la contraseña o he perdido el móvil de la verificación en dos pasos.**
+Pide al administrador una contraseña nueva o que te desactive la verificación.
+
+**Me sale «Sin conexión».**
+Comprueba la red (wifi, cable). Lo que guardes mientras tanto se enviará al volver. Si el resto de compañeros
+tampoco puede entrar, avisa al administrador: puede que el servidor esté parado.

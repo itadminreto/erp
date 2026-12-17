@@ -31,6 +31,9 @@ Es una plataforma web **multi-empresa** de «aplicaciones sin programar». El su
 Fichas, Gastos, Recados, Credenciales…) con sus campos, el diseño del formulario, los avisos, los informes y las plantillas
 PDF. Después cada usuario trabaja con ellas según su rol, su empresa, su centro y su casa.
 
+Para quien usa el ERP a diario: **[manual de usuario con pantallas](MANUAL-USUARIO.md)** (capturas en `docs/img/manual-usuario/`,
+hechas con Playwright sobre datos de ejemplo).
+
 Funciones principales:
 
 - **Aplicaciones dinámicas**: 30 tipos de campo (con «Número con separador de miles» e «Importe en euros»), subapartados (por ejemplo Revisiones dentro de Vehículos) y campos
@@ -478,6 +481,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 17/12/2026 | (pendiente) | Nuevo `docs/MANUAL-USUARIO.md`: manual de usuario con pantallas (acceso, inicio y menú, Ctrl+K, listados, filtros y columnas, tablero, calendario, estadísticas, registros, subapartados, historial, traspasos, papelera, acciones en bloque, exportar e imprimir, avisos y vencimientos, chat, programa de fichas y pre-ingresos, perfil y doble factor, móvil y sin conexión, preguntas frecuentes). Arreglos: en la búsqueda global las fechas salen como dd/mm/aaaa y los importes, kilómetros y teléfonos con su formato; en el historial el centro sale con su nombre y los importes y kilómetros con separador de miles. |
 | 17/12/2026 | 90021c9 | Nuevo `docs/MANUAL-INSTALACION.md`: manual de instalación paso a paso con pantallas (terminal y navegador), del servidor vacío al primer usuario, copias, HTTPS con Arsys, réplica y actualización. Inicio: en una instalación recién hecha ya no salen paneles con «Aplicación no encontrada» y el saludo muestra la empresa recién creada. |
 | 17/12/2026 | 77c9170 | `deploy/https.sh --dns arsys`: certificado de Let's Encrypt con el DNS de Arsys mediante el plugin de terceros `certbot-dns-arsys` 1.0.0 (código revisado: solo llama a la API SOAP de Arsys en `api.servidoresdns.net:54321`). Se instala en un entorno Python aparte (`/opt/erp-certbot`) con su temporizador de renovación `erp-certbot-renovar.timer`. Pide la clave de la API sin mostrarla y avisa si no llega a la API. Sin probar contra Arsys. |
 | 17/12/2026 | 77aeaa1 | HTTPS sin aviso de certificado también con acceso solo local o por VPN: nuevo `deploy/https.sh`. Pide un certificado de Let's Encrypt validado por DNS (Cloudflare, OVH, Route53, DigitalOcean, RFC2136 o manual), sin abrir el servidor a Internet, o usa uno de una autoridad propia. Configura Nginx o Apache en el 443 con redirección 308, renovación automática con recarga del servidor web, `PUBLIC_URL`, `COOKIE_SECURE=1` y la URL pública de Ajustes. `--quitar` vuelve a http. `instalar.sh` mantiene HTTPS al reinstalar (`/etc/erp/https.env`). Probado con Nginx y un certificado de autoridad propia; la parte de Let's Encrypt, sin probar aquí. |

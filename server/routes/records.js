@@ -649,7 +649,13 @@ router.get('/_search', wrap(async (req, res) => {
           let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
           return { id: r.id, number: r.number, title: String(d[a.title_field] ?? ''), status: a.status_field ? String(d[a.status_field] ?? '') : '',
             center: r.center_code || r.center_name || '', updated_at: r.updated_at,
-            detail: shown.map((x) => d[x.key]).filter((v) => v != null && v !== '' && typeof v !== 'object').map(String).join(' · ').slice(0, 160) };
+            detail: shown.map((x) => {
+              const v = d[x.key];
+              if (v == null || v === '' || typeof v === 'object') return '';
+              const m = ['date', 'datetime'].includes(x.type) && /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+              if (m) return `${m[3]}/${m[2]}/${m[1]}`; // 2026-12-10 → 10/12/2026
+              return ['miles', 'importe', 'phone', 'docid', 'iban'].includes(x.type) ? String(toText(x, v)) : String(v);
+            }).filter(Boolean).join(' · ').slice(0, 160) };
         }) });
     }
   }

@@ -3770,6 +3770,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         const f = fieldsByKey[field];
         if (f && f.type === 'user' && usersById[v]) return usersById[v].name;
         if (f && f.type === 'group' && groupsById[v]) return groupsById[v].name;
+        if (f && f.type === 'center' && v !== '' && v != null) return centerName(v);
+        if (f && ['miles', 'importe'].includes(f.type) && v !== '' && v != null) return V.fmtNum(v, f.type);
         if (f && f.type === 'checkbox') return v === true || v === 1 ? 'Sí' : v === false || v === 0 ? 'No' : String(v);
         if (f && f.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(v))) return fmtDate(v);
         if (f && f.type === 'datetime' && v) return fmtDateTime(v);

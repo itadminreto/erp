@@ -39,4 +39,5 @@ COPIAS
 
 ACTUALIZAR después:   sudo bash /opt/erp/deploy/actualizar.sh
 Manual con pantallas: /opt/erp/docs/MANUAL-INSTALACION.md
+Manual de usuario: /opt/erp/docs/MANUAL-USUARIO.md
 Más detalle:          /opt/erp/deploy/LEEME.md
