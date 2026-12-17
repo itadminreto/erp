@@ -8,14 +8,18 @@
 # Uso (como root):
 #   sudo bash deploy/https.sh --dominio erp.midominio.org --dns cloudflare --email informatica@midominio.org
 #   sudo bash deploy/https.sh --dominio erp.midominio.org --dns ovh --email ... [--prueba]
+#   sudo bash deploy/https.sh --dominio erp.midominio.org --dns arsys --email ...
 #   sudo bash deploy/https.sh --dominio erp.midominio.org --dns manual --email ...     (TXT a mano; sin renovación sola)
 #   sudo bash deploy/https.sh --dominio erp.midominio.org --cert /ruta/cert.pem --clave /ruta/clave.pem
 #   sudo bash deploy/https.sh --servidor-web     (vuelve a escribir el virtual host con HTTPS; lo usa instalar.sh)
 #   sudo bash deploy/https.sh --quitar           (vuelve a http)
 #
-# Proveedores DNS: cloudflare, ovh, route53, digitalocean, rfc2136 (BIND/servidor DNS propio) y manual.
+# Proveedores DNS: cloudflare, ovh, arsys, route53, digitalocean, rfc2136 (BIND/servidor DNS propio) y manual.
+# Arsys usa un plugin de terceros (certbot-dns-arsys, de PyPI) que se instala aparte, en /opt/erp-certbot,
+# con su propia renovación (erp-certbot-renovar.timer); necesita salida a api.servidoresdns.net:54321.
 # Las claves de la API se piden aquí (no se ven al escribirlas) o se pasan por variables de entorno
-# (CF_API_TOKEN; OVH_ENDPOINT, OVH_APP_KEY, OVH_APP_SECRET, OVH_CONSUMER_KEY; AWS_ACCESS_KEY_ID y
+# (CF_API_TOKEN; OVH_ENDPOINT, OVH_APP_KEY, OVH_APP_SECRET, OVH_CONSUMER_KEY; ARSYS_API_LOGIN, ARSYS_API_KEY,
+# ARSYS_DOMAIN; AWS_ACCESS_KEY_ID y
 # AWS_SECRET_ACCESS_KEY; DO_TOKEN; RFC2136_SERVER, RFC2136_PORT, RFC2136_NAME, RFC2136_SECRET, RFC2136_ALGORITHM)
 # y se guardan en /etc/letsencrypt/erp-dns-*.ini (solo root) para las renovaciones.
 #
@@ -27,6 +31,8 @@ SERVICE=erp
 ENV_FILE=/etc/erp/erp.env
 HTTPS_CONF=/etc/erp/https.env
 CERT_NAME=erp
+ARSYS_VENV=/opt/erp-certbot
+ARSYS_PLUGIN=1.0.0
 
 log()  { echo "==> $*"; }
 warn() { echo "[aviso] $*" >&2; }
@@ -45,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     --clave) CLAVE="${2:-}"; shift 2 ;;
     --servidor-web) SOLO_WEB=1; shift ;;
     --quitar) QUITAR=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) die "Opción desconocida: $1 (mira: bash deploy/https.sh --help)" ;;
   esac
 done
@@ -122,7 +128,7 @@ if (( ! SOLO_WEB )); then
     CERT=/etc/erp/tls/cert.pem; CLAVE=/etc/erp/tls/clave.pem; MODO=propio
     log "Certificado propio instalado (caduca: $(openssl x509 -in "$CERT" -noout -enddate | cut -d= -f2)). Renuévalo tú antes de esa fecha."
   else
-    [[ -n "$DNS" ]] || die "Falta --dns (cloudflare, ovh, route53, digitalocean, rfc2136 o manual) o --cert y --clave"
+    [[ -n "$DNS" ]] || die "Falta --dns (cloudflare, ovh, arsys, route53, digitalocean, rfc2136 o manual) o --cert y --clave"
     [[ -n "$EMAIL" ]] || die "Falta --email (Let's Encrypt avisa ahí si un certificado no se renueva)"
     ask() { # ask VAR "Texto" [secreto]: usa la variable de entorno si ya viene puesta
       local v="${!1:-}"
@@ -133,13 +139,26 @@ if (( ! SOLO_WEB )); then
       [[ -n "$v" ]] || die "Falta $2"
       printf -v "$1" '%s' "$v"
     }
+    case "$DNS" in cloudflare|ovh|arsys|route53|digitalocean|rfc2136|manual) ;; *) die "Proveedor DNS no previsto: $DNS (cloudflare, ovh, arsys, route53, digitalocean, rfc2136 o manual)" ;; esac
     log "Instalando certbot"
     export DEBIAN_FRONTEND=noninteractive
-    PKG=certbot
-    [[ "$DNS" != manual ]] && PKG="certbot python3-certbot-dns-$DNS"
-    case "$DNS" in cloudflare|ovh|route53|digitalocean|rfc2136|manual) ;; *) die "Proveedor DNS no previsto: $DNS (cloudflare, ovh, route53, digitalocean, rfc2136 o manual)" ;; esac
-    # shellcheck disable=SC2086
-    apt-get install -y -q $PKG >/dev/null || die "No se ha podido instalar $PKG"
+    CERTBOT=certbot
+    if [[ "$DNS" == arsys ]]; then
+      # Arsys no tiene paquete de Ubuntu: certbot y el plugin van en un entorno Python aparte (no tocan el del sistema)
+      apt-get install -y -q python3-venv >/dev/null || die "No se ha podido instalar python3-venv"
+      [[ -x $ARSYS_VENV/bin/pip ]] || python3 -m venv "$ARSYS_VENV" || die "No se ha podido crear $ARSYS_VENV"
+      "$ARSYS_VENV/bin/pip" install -q --upgrade pip >/dev/null 2>&1 || true
+      "$ARSYS_VENV/bin/pip" install -q "certbot>=2.9,<6" "certbot-dns-arsys==$ARSYS_PLUGIN" \
+        || die "No se ha podido instalar certbot-dns-arsys desde PyPI (¿salida a pypi.org?)"
+      CERTBOT=$ARSYS_VENV/bin/certbot
+      timeout 8 bash -c '</dev/tcp/api.servidoresdns.net/54321' 2>/dev/null \
+        || warn "No llego a api.servidoresdns.net:54321 (la API de Arsys): abre esa salida en el cortafuegos o fallará."
+    else
+      PKG=certbot
+      [[ "$DNS" != manual ]] && PKG="certbot python3-certbot-dns-$DNS"
+      # shellcheck disable=SC2086
+      apt-get install -y -q $PKG >/dev/null || die "No se ha podido instalar $PKG"
+    fi
     install -d -m 0700 /etc/letsencrypt
     CRED=/etc/letsencrypt/erp-dns-$DNS.ini
     ARGS=()
@@ -155,6 +174,15 @@ if (( ! SOLO_WEB )); then
         printf 'dns_ovh_endpoint = %s\ndns_ovh_application_key = %s\ndns_ovh_application_secret = %s\ndns_ovh_consumer_key = %s\n' \
           "$OVH_ENDPOINT" "$OVH_APP_KEY" "$OVH_APP_SECRET" "$OVH_CONSUMER_KEY" > "$CRED"
         ARGS=(--dns-ovh --dns-ovh-credentials "$CRED" --dns-ovh-propagation-seconds 60) ;;
+      arsys)
+        BASE="$(echo "$DOMINIO" | awk -F. '{print $(NF-1)"."$NF}')"
+        [[ "$DOMINIO" =~ \.(com|org|nom|gob|edu)\.es$ ]] && BASE="$(echo "$DOMINIO" | awk -F. '{print $(NF-2)"."$(NF-1)"."$NF}')"
+        ARSYS_DOMAIN="${ARSYS_DOMAIN:-$BASE}"; ARSYS_API_LOGIN="${ARSYS_API_LOGIN:-$ARSYS_DOMAIN}"
+        log "Zona DNS en Arsys: $ARSYS_DOMAIN (usuario de la API: $ARSYS_API_LOGIN; cámbialos con ARSYS_DOMAIN y ARSYS_API_LOGIN)"
+        ask ARSYS_API_KEY "Clave de la API DNS de Arsys (panel de Arsys → el dominio → DNS → acceso por API)" secreto
+        printf 'dns_arsys_api_login = %s\ndns_arsys_api_key = %s\ndns_arsys_domain = %s\n' \
+          "$ARSYS_API_LOGIN" "$ARSYS_API_KEY" "$ARSYS_DOMAIN" > "$CRED"
+        ARGS=(--authenticator dns-arsys --dns-arsys-credentials "$CRED" --dns-arsys-propagation-seconds 120) ;;
       route53)
         ask AWS_ACCESS_KEY_ID "AWS access key id"; ask AWS_SECRET_ACCESS_KEY "AWS secret access key" secreto
         install -d -m 0700 /root/.aws
@@ -183,9 +211,36 @@ if (( ! SOLO_WEB )); then
     (( PRUEBA )) && ARGS+=(--test-cert) && warn "Modo prueba: certificado de pruebas de Let's Encrypt (el navegador avisará). Sin --prueba, el definitivo."
     NONINT=(--non-interactive); [[ "$DNS" == manual ]] && NONINT=()
     log "Pidiendo el certificado para $DOMINIO (validación por DNS; puede tardar un par de minutos)"
-    certbot certonly "${NONINT[@]}" --agree-tos -m "$EMAIL" --cert-name "$CERT_NAME" -d "$DOMINIO" --keep-until-expiring "${ARGS[@]}" \
+    "$CERTBOT" certonly "${NONINT[@]}" --agree-tos -m "$EMAIL" --cert-name "$CERT_NAME" -d "$DOMINIO" --keep-until-expiring "${ARGS[@]}" \
       || die "Let's Encrypt no ha emitido el certificado. Revisa la clave de la API y que $DOMINIO esté en esa zona DNS."
     CERT=/etc/letsencrypt/live/$CERT_NAME/fullchain.pem; CLAVE=/etc/letsencrypt/live/$CERT_NAME/privkey.pem; MODO=letsencrypt
+    if [[ "$DNS" == arsys ]]; then
+      # El certbot del sistema no ve el plugin: la renovación la hace el de $ARSYS_VENV con su propio temporizador
+      cat > /etc/systemd/system/erp-certbot-renovar.service <<EOF
+[Unit]
+Description=Renovación del certificado HTTPS del ERP (certbot con el plugin de Arsys)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=$CERTBOT -q renew
+EOF
+      cat > /etc/systemd/system/erp-certbot-renovar.timer <<'EOF'
+[Unit]
+Description=Renovación diaria del certificado HTTPS del ERP
+[Timer]
+OnCalendar=*-*-* 03,15:17:00
+RandomizedDelaySec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+      systemctl daemon-reload
+      systemctl enable --now erp-certbot-renovar.timer >/dev/null 2>&1 || warn "No he podido activar erp-certbot-renovar.timer"
+      if systemctl is-enabled --quiet certbot.timer 2>/dev/null; then
+        systemctl disable --now certbot.timer >/dev/null 2>&1 || true
+        warn "Desactivado certbot.timer del sistema (no ve el plugin de Arsys y fallaría); renueva erp-certbot-renovar.timer."
+      fi
+    fi
   fi
   cat > "$HTTPS_CONF" <<EOF
 # HTTPS del ERP (lo escribe deploy/https.sh; instalar.sh lo usa para no volver a http)
@@ -325,7 +380,12 @@ else
   echo "  $DOMINIO → $IP_DNS"
 fi
 if [[ "${MODO:-}" == letsencrypt ]]; then
-  echo "  Renovación automática: $(systemctl list-timers 2>/dev/null | grep -q certbot && echo 'activa (certbot.timer)' || echo 'revisa que exista certbot.timer o un cron de certbot')"
-  echo "  Comprobarla sin tocar nada: sudo certbot renew --dry-run"
+  if [[ -x $ARSYS_VENV/bin/certbot && -f /etc/systemd/system/erp-certbot-renovar.timer ]]; then
+    echo "  Renovación automática: $(systemctl is-active --quiet erp-certbot-renovar.timer && echo 'activa (erp-certbot-renovar.timer)' || echo 'revisa erp-certbot-renovar.timer')"
+    echo "  Comprobarla sin tocar nada: sudo $ARSYS_VENV/bin/certbot renew --dry-run"
+  else
+    echo "  Renovación automática: $(systemctl list-timers 2>/dev/null | grep -q certbot && echo 'activa (certbot.timer)' || echo 'revisa que exista certbot.timer o un cron de certbot')"
+    echo "  Comprobarla sin tocar nada: sudo certbot renew --dry-run"
+  fi
 fi
 echo "  Si tienes réplica de alta disponibilidad, pon su dirección con https:// en Ajustes → Alta disponibilidad."

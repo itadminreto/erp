@@ -282,7 +282,7 @@ SERVER_NAME="erp.tuempresa.com" ADMIN_EMAIL=admin@tuempresa.com bash /opt/erp/de
   abierto a Internet**;
 - pone Nginx o Apache en el puerto 443 y hace que http lleve a https;
 - ajusta el ERP (`PUBLIC_URL`, `COOKIE_SECURE=1`, la URL pública de Ajustes);
-- deja la **renovación automática** (certbot.timer, que recarga el servidor web al renovar).
+- deja la **renovación automática** (certbot.timer, o erp-certbot-renovar.timer con Arsys; recarga el servidor web al renovar).
 
 Antes:
 1. Elige un nombre dentro de vuestro dominio, p. ej. `erp.midominio.org`.
@@ -302,10 +302,19 @@ Con `--prueba` usa el certificado de pruebas de Let's Encrypt (el navegador avis
 sudo bash /opt/erp/deploy/https.sh --dominio erp.midominio.org --dns cloudflare --email informatica@midominio.org
 ```
 
-- **Proveedores DNS**: `cloudflare`, `ovh`, `route53`, `digitalocean`, `rfc2136` (servidor DNS propio, p. ej. BIND)
-  y `manual`. En `manual` creas tú el registro TXT que indica certbot, y hay que repetirlo antes de 90 días.
-  Si vuestro proveedor no está (IONOS, Arsys, Dinahosting…), lo más sencillo es llevar la gestión del DNS del dominio
+- **Proveedores DNS**: `cloudflare`, `ovh`, `arsys`, `route53`, `digitalocean`, `rfc2136` (servidor DNS propio, p. ej.
+  BIND) y `manual`. En `manual` creas tú el registro TXT que indica certbot, y hay que repetirlo antes de 90 días.
+  Si vuestro proveedor no está (IONOS, Dinahosting…), lo más sencillo es llevar la gestión del DNS del dominio
   a Cloudflare (gratis), o usar `manual`.
+- **Arsys** (`--dns arsys`):
+  1. En el panel de Arsys, en el dominio → DNS, activa el **acceso por API** y copia la **clave de la API**.
+  2. El servidor tiene que poder salir a `api.servidoresdns.net`, puerto **54321** (la API de Arsys), y a `pypi.org`.
+  3. Ejecuta `https.sh` con `--dns arsys`: pide la clave (no se ve al escribirla). Toma como zona y usuario de la API
+     el dominio base (`midominio.org`); si no es así, pásalos con `ARSYS_DOMAIN=… ARSYS_API_LOGIN=…` delante del comando.
+  - Usa el plugin `certbot-dns-arsys` (de terceros, en PyPI; no es de Arsys ni de certbot). Se instala aparte, en
+    `/opt/erp-certbot`, sin tocar el Python del sistema, y renueva con su propio temporizador
+    (`erp-certbot-renovar.timer`; se desactiva `certbot.timer`). Comprobar la renovación:
+    `sudo /opt/erp-certbot/bin/certbot renew --dry-run`.
 - **Certificado de una autoridad propia** (p. ej. la del dominio de Windows): `--cert cert.pem --clave clave.pem`.
   Los equipos tienen que tener instalada esa autoridad.
 - **Comprobar la renovación**: `sudo certbot renew --dry-run`.
