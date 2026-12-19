@@ -184,7 +184,8 @@ Al hacer clic en una fila se abre la ficha del registro:
 - **Pestañas**: **Datos** y, debajo, los subapartados (Documentos, Revisiones, Siniestros…), **Traspasos** e
   **Historial**.
 - Los datos están agrupados en secciones. Los campos con **\*** son obligatorios.
-- Abajo: **Papelera** (borrar), **Imprimir**, **PDF**, **Cancelar** y **Guardar**.
+- Abajo: **Imprimir**, **PDF**, **⋯** (más acciones: **Pasar a otra empresa** y **Enviar a la papelera**),
+  **Cancelar** y **Guardar**. Borrar está dentro de **⋯** para no pulsarlo sin querer.
 
 Cambia lo que necesites y pulsa **Guardar**. Si cierras sin guardar, el ERP te avisa. Si otra persona ha cambiado
 el mismo registro mientras lo tenías abierto, también te avisará para que no se pierdan sus cambios.
@@ -218,7 +219,7 @@ los que ha tenido.
 
 ### Borrar y recuperar
 
-**Papelera** envía el registro a la papelera; no se pierde. Para recuperarlo, en el listado marca **Ver papelera**,
+En la ficha, **⋯ › Enviar a la papelera** envía el registro a la papelera; no se pierde. Para recuperarlo, en el listado marca **Ver papelera**,
 pulsa **↩ Restaurar** en su fila (o selecciona varios y pulsa **↩ Restaurar** en la barra). Solo quien tiene permiso puede borrarlo definitivamente.
 
 ---
@@ -420,11 +421,19 @@ te la desactive para volver a configurarla.
 ## 14. En el móvil y sin conexión
 
 El ERP funciona en el navegador del móvil o la tableta. Los listados se ven como tarjetas y el menú se abre con
-el botón ☰ de arriba a la izquierda.
+el botón ☰ de arriba a la izquierda. En el móvil:
 
-| Inicio | Listado | Menú |
-|:---:|:---:|:---:|
-| ![Inicio en el móvil](img/manual-usuario/m01-movil-inicio.png) | ![Listado en el móvil](img/manual-usuario/m02-movil-lista.png) | ![Menú en el móvil](img/manual-usuario/m03-movil-menu.png) |
+- **El botón redondo ＋** de abajo a la derecha crea un registro nuevo.
+- **⚲ Filtros**, junto al buscador, despliega los filtros (centro, empresas, papelera…), la forma de ver los datos
+  (lista, tablero, estadísticas, calendario) y las columnas. Si hay filtros puestos, el botón lleva el número.
+  **✕ Cerrar** los vuelve a recoger.
+- En el **inicio**, el estado del sistema (solo para el administrador) se ve en una línea, y si todo va bien
+  aparece al final, después de los avisos y los datos del trabajo.
+- En el menú, las aplicaciones solo llevan número si tienen registros.
+
+| Inicio | Listado | Filtros | Menú |
+|:---:|:---:|:---:|:---:|
+| ![Inicio en el móvil](img/manual-usuario/m01-movil-inicio.png) | ![Listado en el móvil](img/manual-usuario/m02-movil-lista.png) | ![Filtros en el móvil](img/manual-usuario/m04-movil-filtros.png) | ![Menú en el móvil](img/manual-usuario/m03-movil-menu.png) |
 
 **Instalarlo como aplicación**: si el ERP se abre con `https://`, en Chrome o Edge aparece la opción **Instalar
 como aplicación** (o «Añadir a pantalla de inicio» en el menú del navegador; en iPhone, Compartir → «Añadir a

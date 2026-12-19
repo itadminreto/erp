@@ -396,7 +396,7 @@ function drawNav() {
     link('#/avisos', '🔔', 'Avisos', ((state.notif ? state.notif.unread : 0) + (state.transfers ? state.transfers.incoming.length : 0)) || null),
     state.chat && state.chat.enabled ? link('#/chat', '💬', 'Comunicaciones', state.chat.unread || null) : null,
     state.apps.length ? h('div.section', { role: 'heading', 'aria-level': '2' }, 'Aplicaciones') : null,
-    state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count, a.color)),
+    state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count || null, a.color)), // el 0 no se muestra: solo ruido
     !state.me.is_superadmin && state.me.center_admin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administración'), link('#/seguridad', '🔒', 'Seguridad')] : null,
     state.me.is_superadmin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Super admin'), link('#/seguridad', '🔒', 'Seguridad'),
       link('#/admin/companies', '🏢', 'Empresas'), link('#/admin/centers', '📍', 'Centros'), link('#/admin/groups', '🧑‍🤝‍🧑', 'Grupos de trabajo'), link('#/admin/casas', '🏠', 'Casas'), link('#/admin/users', '👥', 'Usuarios'),

@@ -172,7 +172,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const titleEl = h('div.title',
     h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, meta.app.icon || '📁'),
     h('div', h('h1', meta.app.name), h('div.muted.small', meta.app.description || '')));
-  const newBtn = P.create ? h('button.btn.primary', { onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
+  const newBtn = P.create ? h('button.btn.primary', { class: embedded ? null : 'fab', title: 'Nuevo', 'aria-label': `Nuevo en ${meta.app.name}`, onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
   const searchInp = h('input', { type: 'search', placeholder: hasEpisodes ? 'Buscar por nombre y apellidos, DNI / NIE / pasaporte, Nº o teléfono…' : 'Buscar…', class: hasEpisodes ? 'search-wide' : '', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
   // el filtro guardado solo vale si el centro sigue siendo visible para este usuario
   if (st.center && st.center !== 'none' && !meta.centers.some((c) => String(c.id) === String(st.center))) st.center = '';
@@ -370,13 +370,23 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const family = (isChild ? [meta.parent_app, ...(meta.siblings || [])] : meta.children && meta.children.length ? [meta.app, ...meta.children] : []).filter((a) => !a.episodes || a.key === key);
   const subtabs = family.length ? h('nav.app-subtabs', { 'aria-label': 'Apartados' }, family.map((a) => h('a', { href: '#/app/' + a.key, class: a.key === key ? 'on' : '', 'aria-current': a.key === key ? 'page' : null },
     h('span', { 'aria-hidden': 'true' }, a.icon || '📁'), ' ', a.name))) : null;
+  // en el móvil los filtros y la vista van recogidos tras un botón, para que la lista se vea sin bajar
+  const tbToggle = h('button.btn.mobile-only.tb-toggle', { type: 'button', 'aria-expanded': 'false', 'aria-label': 'Mostrar filtros y vista' });
+  const toolbar = h('div.toolbar', h('div.search', searchInp), tbToggle, stateSeg,
+    h('div.tb-more', allCoBtn, meta.centers.length ? centerSel : null, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn));
+  tbToggle.onclick = () => { const o = toolbar.classList.toggle('open'); tbToggle.setAttribute('aria-expanded', String(o)); paintToggle(); };
+  function paintToggle() {
+    const n = [st.allCo, st.center, st.mine, st.trash, st.overdue, Object.keys(st.filters || {}).length, (st.adv || []).length, st.view !== 'list'].filter(Boolean).length;
+    clear(tbToggle, toolbar.classList.contains('open') ? '✕ Cerrar' : '⚲ Filtros', n ? h('span.tb-n', { 'aria-label': `${n} activo${n === 1 ? '' : 's'}` }, n) : null);
+  }
+  paintToggle();
   if (embedded) {
     clear(root, h('div.embed-bar', h('div.search', searchInp), stateSeg, h('div.spacer'), viewBtns, newBtn), activeBar, listCard, tlCard);
   } else {
     clear(root,
       h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)),
       subtabs,
-      h('div.toolbar', h('div.search', searchInp), allCoBtn, meta.centers.length ? centerSel : null, stateSeg, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn),
+      toolbar,
       activeBar, bulkBar, listCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();
@@ -385,7 +395,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // ----- carga -----
   async function load() {
     if (opts.headless) return; // solo para abrir sus formularios desde otro sitio (p. ej. el expediente de la ficha)
-    saveSt();
+    saveSt(); paintToggle();
     if (st.view === 'calendar') return loadCalendar();
     if (st.view === 'stats') return loadStats();
     const KB_MAX = 500;
@@ -3578,13 +3588,18 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     if (rec && rec.deleted_at) {
       if (rec.can.restore) footer.push(h('button.btn.ok', { onclick: () => restoreRec(rec, () => m.close()) }, '↩ Restaurar'));
       if (rec.can.purge) footer.push(h('button.btn.danger', { onclick: () => purgeRec(rec, () => m.close()) }, 'Eliminar definitivamente'));
-    } else if (rec && rec.can.delete) footer.push(h('button.btn.danger', { title: 'Enviar a la papelera', 'aria-label': 'Papelera', onclick: () => deleteRec(rec, () => m.close()) }, '🗑️', h('span.lbl', ' Papelera')));
-    // pasar a otra empresa (p. ej. una línea o un vehículo que cambia de empresa)
-    if (rec && !rec.deleted_at && !isChild && !meta.app.no_company_move && rec.can.edit && (state.me.companies || []).length > 1) {
-      footer.push(h('button.btn', { title: 'Pasar este registro a otra empresa', onclick: () => moveCompany(rec, () => m.close()) }, '⇆ Otra empresa'));
     }
     if (rec) footer.push(h('button.btn', { title: 'Imprimir ficha', 'aria-label': 'Imprimir', onclick: () => printRecord(rec) }, '🖨', h('span.lbl', ' Imprimir')),
       h('button.btn', { title: 'Descargar el parte en PDF', 'aria-label': 'PDF', onclick: () => downloadPdf(rec) }, '⬇', h('span.lbl', ' PDF')), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
+    // «Otra empresa» y «Papelera» van en «⋯», lejos de Imprimir y PDF, para no pulsarlos sin querer
+    if (rec && !rec.deleted_at) {
+      const canMove = !isChild && !meta.app.no_company_move && rec.can.edit && (state.me.companies || []).length > 1;
+      const more = [
+        canMove ? { label: '⇆ Pasar a otra empresa…', onclick: () => moveCompany(rec, () => m.close()) } : null,
+        canMove && rec.can.delete ? '-' : null,
+        rec.can.delete ? { label: '🗑️ Enviar a la papelera…', danger: true, onclick: () => deleteRec(rec, () => m.close()) } : null].filter(Boolean);
+      if (more.length) { const dd = dropdown(h('button.btn.rec-more', { title: 'Más acciones', 'aria-label': 'Más acciones: otra empresa, papelera' }, '⋯'), more); dd.classList.add('up', 'left'); footer.push(dd); }
+    }
     footer.push(h('div.spacer'), ...(editable && !(rec && rec.deleted_at) ? onSaveChecks.map((x) => x.el) : []), h('button.btn.foot-cancel', { onclick: () => m.close() }, editable ? 'Cancelar' : 'Cerrar'));
     if (editable && !(rec && rec.deleted_at)) {
       const saveBtn = h('button.btn.primary', { onclick: async () => {

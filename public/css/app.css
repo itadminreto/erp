@@ -154,6 +154,21 @@ table.data .cb { width: 1%; }
 }
 @media (min-width: 761px) { .mobile-only { display: none !important; } }
 
+/* barra de la lista en el móvil: buscador y «Filtros»; el resto se despliega */
+.tb-more { display: contents; }
+.tb-n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 99px; background: var(--primary); color: var(--primary-text); font-size: .72rem; font-weight: 700; }
+@media (max-width: 760px) {
+  .toolbar > .search { min-width: 0; flex: 1 1 0; }
+  .toolbar > .tb-toggle { flex: none; }
+  .toolbar:not(.open) > .tb-more { display: none; }
+  .toolbar.open > .tb-more { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .toolbar.open > .tb-more > .spacer { display: none; }
+  /* «Nuevo» flotante, al alcance del pulgar */
+  .page-head .btn.primary.fab { position: fixed; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 40; width: 56px; height: 56px; border-radius: 50%; padding: 0; font-size: 1.6rem; line-height: 1; box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 45%, transparent); }
+  .page-head .btn.primary.fab .lbl { display: none; }
+  body:has(.page-head .fab) .content { padding-bottom: 90px; }
+}
+
 /* ---------- modales ---------- */
 .modal-bg { position: fixed; inset: 0; background: rgba(10,14,25,.45); display: flex; align-items: flex-start; justify-content: center; padding: 5vh 16px; z-index: 100; overflow-y: auto; animation: fade .12s; }
 .modal { width: 100%; max-width: 820px; background: var(--surface); border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.3); display: flex; flex-direction: column; max-height: 90vh; }
@@ -253,6 +268,9 @@ table.data .cb { width: 1%; }
 .dropdown-menu button { text-align: left; background: none; border: 0; padding: 9px 10px; border-radius: 7px; font: inherit; color: var(--text); cursor: pointer; }
 .dropdown-menu button:hover { background: var(--surface-2); }
 .dropdown-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
+.dropdown-menu button.danger-item { color: var(--danger); }
+.dropdown-menu button.danger-item:hover { background: var(--danger-bg); }
+.dropdown.left .dropdown-menu, .dropdown.up.left .dropdown-menu { right: auto; left: 0; }
 .map-table { width: 100%; border-collapse: collapse; }
 .map-table td, .map-table th { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; font-size: .88rem; }
 .result-box { padding: 12px; border-radius: 10px; background: var(--surface-2); max-height: 240px; overflow: auto; font-size: .85rem; }
@@ -1637,3 +1655,13 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .num-input { text-align: right; font-variant-numeric: tabular-nums; }
 .num-unit { color: var(--muted); font-weight: 600; align-self: center; }
 .num-cell { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Inicio en el móvil: el estado del sistema, en una línea; si todo va bien, al final (primero lo del trabajo diario) */
+@media (max-width: 760px) {
+  .t-system .sys-sum-card { grid-template-columns: 1fr; gap: 8px; padding: 10px 14px; }
+  .t-system .sys-sum-card .sys-tiles { display: none; }
+  .t-system .sys-sum-badge { font-size: 1.2rem; }
+  .t-system .sys-sum-list { margin: 2px 0 0; }
+  .t-system .sys-head { margin-bottom: 6px; }
+  .dash-grid:not(.editing) > .dash-w.t-system:has(.sys-sum-state.ok) { order: 90; }
+}
