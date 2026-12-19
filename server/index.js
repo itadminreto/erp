@@ -535,7 +535,7 @@ const fs = require('fs');
 app.get('/sw.js', (req, res) => {
   if (!swCache || process.env.NODE_ENV !== 'production') {
     const pub = path.join(__dirname, '..', 'public');
-    const files = ['/', '/css/app.css', '/manifest.webmanifest', '/icons/icon-192.png',
+    const files = ['/', '/css/app.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/iconos.svg',
       ...fs.readdirSync(path.join(pub, 'js')).filter((f) => f.endsWith('.js') && !/-page\.js$/.test(f)).map((f) => `/js/${f}`), '/js/validators.js'];
     const h = require('crypto').createHash('sha1');
     for (const f of files.slice(1)) { if (f === '/js/validators.js') continue; try { h.update(fs.readFileSync(path.join(pub, f))); } catch { /* nada */ } }

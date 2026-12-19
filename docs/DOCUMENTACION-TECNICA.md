@@ -128,11 +128,11 @@ erp/
 │   └── *.js                Un módulo por función (tabla de abajo)
 ├── public/                 Navegador
 │   ├── index.html, sw.js, manifest.webmanifest, qr.html, share.html
-│   ├── css/app.css
+│   ├── css/app.css, icons/iconos.svg (iconos de la interfaz, Lucide)
 │   └── js/*.js             Un módulo por pantalla o función (tabla de abajo)
 ├── ocr/servicio.py         Servicio local de lectura de documentos (+ requirements.txt)
 ├── deploy/                 Instalación y operación del servidor (bash) y guía LEEME.md
-├── scripts/                Herramientas de consola (restaurar, importar vehículos de Delphi)
+├── scripts/                Herramientas de consola (restaurar, importar vehículos de Delphi, generar los iconos)
 ├── test/                   Pruebas automáticas (node:test)
 ├── docs/                   Esta documentación
 └── .github/workflows/ci.yml  Pruebas en cada envío
@@ -191,6 +191,7 @@ erp/
 | outbox.js | Cambios sin enviar cuando no hay conexión |
 | security.js, totp.js | Bloqueos y doble factor |
 | a11y.js, voice.js, voice-parse.js | Accesibilidad y asistente por voz |
+| icons.js | Iconos de línea en lugar de emojis. El código sigue escribiendo emojis en botones, menús, pestañas y títulos; al pintarse, los que están en `ICON_MAP` se cambian por su icono de `/icons/iconos.svg` (nunca en campos, celdas, chat ni textos del usuario). Los botones de solo icono reciben su nombre para los lectores de pantalla. Para añadir uno: ponerlo en `ICON_MAP` y ejecutar `node scripts/iconos.js <carpeta icons de lucide-static>`. Para volver a los emojis en un navegador: `localStorage.emojis = '1'` |
 | qr-page.js, share-page.js | Páginas públicas, sin sesión |
 
 ## 5. Base de datos
@@ -692,6 +693,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 19/12/2026 | (pendiente) | Iconos de línea (Lucide 0.460, licencia ISC) en lugar de emojis en el menú, las aplicaciones, las barras de las listas, los menús, las pestañas, los botones de la ficha y los paneles: se ven igual en Windows, Android e iPhone y toman el color del texto o de la aplicación. Nuevo `public/js/icons.js` (tabla emoji → icono, se aplica al pintar), `public/icons/iconos.svg` (113 iconos, 22 KB, se guarda para trabajar sin conexión) y `scripts/iconos.js` para generarlo. Manual de usuario: capturas nuevas. |
 | 19/12/2026 | 43a4f19 | Usabilidad: en el menú lateral ya no sale el «0» de las aplicaciones vacías; en la ficha, «Pasar a otra empresa» y «Enviar a la papelera» pasan al botón **⋯** (lejos de Imprimir y PDF; papelera en rojo y con confirmación); en el móvil, los filtros, la vista y las columnas de la lista se recogen tras **⚲ Filtros** (con el número de filtros puestos), «Nuevo» es un botón redondo flotante abajo a la derecha, y en el inicio el estado del sistema se ve en una línea y, si todo va bien, al final. `dropdown()` admite elementos `danger`. Manual de usuario: textos y capturas del móvil y de la ficha. |
 | 17/12/2026 | f2c800e | Documentación de la base de datos: cómo se guarda cada tipo de campo en `records.data` y sus opciones (5.4); dónde y cómo se guardan los archivos escaneados, con el nombre por huella SHA-256 en `ab/cd/<huella>` (5.5); juego de caracteres, fechas en UTC y cifrado (5.6); Anexo A con el diccionario de las 41 tablas, generado con `docs/diccionario-bd.sh`. |
 | 17/12/2026 | ea84c75 | Documentación técnica: el apartado 8 se ordena en las tres formas de instalar (8.1 paquete con Internet, 8.2 ISO, 8.3 sin Internet) con una tabla comparativa, y 8.4 con lo común (HTTPS y rutas). |

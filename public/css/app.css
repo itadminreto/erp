@@ -1665,3 +1665,19 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
   .t-system .sys-head { margin-bottom: 6px; }
   .dash-grid:not(.editing) > .dash-w.t-system:has(.sys-sum-state.ok) { order: 90; }
 }
+
+/* Iconos de línea (Lucide) en lugar de emojis: ver public/js/icons.js */
+.i { width: 1.15em; height: 1.15em; flex: none; display: inline-block; vertical-align: -.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.i-lead { margin-right: .4em; }
+.i-ok { color: var(--ok); } .i-warn { color: var(--warn); } .i-danger { color: var(--danger); }
+.btn .i, .seg button .i, .dropdown-menu .i { width: 1.05em; height: 1.05em; }
+.nav .ico .i { width: 16px; height: 16px; vertical-align: 0; }
+.page-head .app-ico .i, .app-tile-ico .i { width: 22px; height: 22px; vertical-align: 0; }
+.dash-sec-ico .i { width: 17px; height: 17px; vertical-align: 0; }
+.app-tile-ico { color: var(--ac); }
+.dash-sec-ico { color: var(--primary); }
+.app-subtabs a .i, .tabs .i, [role=tab] .i { width: 1em; height: 1em; }
+.sys-sum-badge .i { width: 1.4em; height: 1.4em; }
+.sys-tile-ico .i { width: 1.1em; height: 1.1em; color: var(--muted); }
+.with-icons .dropdown-menu button { display: flex; align-items: center; gap: 0; }
+.btn .i-lead { margin-right: 0; }

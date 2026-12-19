@@ -1,6 +1,7 @@
 // Arranque, inicio de sesión, menú lateral y enrutado.
 import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError, clearDataCache, noticeText } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
+import { startIcons } from './icons.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
@@ -18,6 +19,8 @@ const root = document.getElementById('root');
 let shell = null, nav = null, content = null;
 
 try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* sin almacenamiento */ }
+
+startIcons(); // iconos de línea en lugar de emojis en botones, menús y títulos
 
 async function boot() {
   try {
@@ -388,7 +391,7 @@ function drawNav() {
     const on = cur === href || (href !== '#/' && cur.startsWith(href + '/'));
     return h('a', { href, class: on ? 'active' : '', title: extra != null ? `${label} (${extra})` : label, 'aria-current': on ? 'page' : null, 'aria-label': extra != null ? `${label}, ${extra} ${href === '#/avisos' ? 'pendiente' : 'registro'}${extra === 1 ? '' : 's'}` : label,
       onclick: () => shell.classList.remove('nav-open') },
-    h('span.ico', { style: color ? { background: color + '22' } : {} }, ico), h('span.lbl', label), extra != null ? h('span.count', extra) : null);
+    h('span.ico', { style: color ? { background: color + '22', color } : {} }, ico), h('span.lbl', label), extra != null ? h('span.count', extra) : null);
   };
   clear(nav,
     link('#/', '🏠', 'Inicio'),
