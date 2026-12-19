@@ -1,6 +1,6 @@
 // Vista de una aplicación: listado, formulario dinámico, papelera, historial, importación/exportación y envío de contraseñas.
 import {
-  api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, dropdown, fmtDate, fmtDateTime, debounce, download,
+  api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, dropdown, overflowTabs, fmtDate, fmtDateTime, debounce, download,
   genPassword, copy, sortable, ACTION_LABELS, state, ipMask, signaturePad, prepareImage, imageViewer, webcamPhoto, canUseWebcam,
   announce, pressable, a11yOn, isNetworkError, offlineOn,
 } from './core.js';
@@ -3534,6 +3534,23 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const coChip = rec && rec.company_id && rec.company_id !== state.companyId ? h('span.chip.co-other', { title: 'Registro de otra de tus empresas' }, `🏢 ${rec.company_name}`) : null;
     const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: restoreCo });
     m.el.classList.add('rec-modal');
+    // pestañas que no caben → «Más (n)»
+    const fitTabs = tabs ? overflowTabs(tabs) : null;
+    // pantalla completa: botón en la cabecera, se recuerda por aplicación (en las que tienen expediente, como Fichas, de entrada)
+    const fullKey = `recFull:${key}`;
+    let full = false;
+    try { const v = localStorage.getItem(fullKey); full = v === null ? (meta.children || []).some((c) => c.episodes) : v === '1'; } catch { /* sin almacenamiento */ }
+    const fullBtn = h('button.btn.ghost.icon.desktop-only.rec-full', { type: 'button' });
+    const paintFull = () => {
+      m.el.classList.toggle('full', full); m.el.parentElement.classList.toggle('full-bg', full);
+      fullBtn.textContent = full ? '⤡' : '⤢';
+      fullBtn.title = full ? 'Volver al tamaño normal' : 'Ver a pantalla completa';
+      fullBtn.setAttribute('aria-label', fullBtn.title); fullBtn.setAttribute('aria-pressed', String(full));
+      if (fitTabs) requestAnimationFrame(fitTabs);
+    };
+    fullBtn.onclick = () => { full = !full; try { localStorage.setItem(fullKey, full ? '1' : '0'); } catch { /* nada */ } paintFull(); };
+    m.el.querySelector('.modal-head').insertBefore(fullBtn, m.el.querySelector('.modal-head').lastElementChild);
+    paintFull();
     if (editable) attachClientSuggest(m.el);
     // abierta desde un aviso de un subapartado (p. ej. la multa en Documentos): directamente en esa pestaña
     if (tab && typeof switchTab === 'function') { const i = defsKeys.indexOf(tab); if (i > 0) switchTab(i); }

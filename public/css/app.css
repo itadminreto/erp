@@ -1158,10 +1158,19 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .dos-fact b { display: block; font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; }
 .dos-fact small { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; }
 .dos-chip { font-size: .85rem; }
-.dos-tl { margin: 16px 0 4px; }
+.dos-tl { margin: 26px 0 4px; }
 .dos-track { position: relative; height: 34px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
-.dos-seg { position: absolute; top: 4px; bottom: 4px; min-width: 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
-  background: color-mix(in srgb, var(--muted) 22%, var(--surface)); color: var(--muted); font: 600 .75rem/1 inherit; padding: 0 6px; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; }
+.dos-seg { position: absolute; top: 5px; bottom: 5px; min-width: 8px; border-radius: 6px; border: 1px solid transparent; z-index: 1;
+  background: color-mix(in srgb, var(--primary) 30%, var(--surface)); color: var(--primary); font: 600 .75rem/1 inherit; padding: 0 6px; overflow: hidden; white-space: nowrap; text-align: left; cursor: pointer; }
+.dos-seg.past { border-color: color-mix(in srgb, var(--primary) 45%, transparent); }
+.dos-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); }
+.dos-today { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: var(--danger); border-radius: 2px; z-index: 2; pointer-events: none; }
+.dos-today b { position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-size: .68rem; font-weight: 700; color: var(--danger); text-transform: uppercase; letter-spacing: .04em; }
+.dos-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: .78rem; color: var(--muted); margin-top: 2px; }
+.dos-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dos-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.dos-legend i.on { background: var(--ok); } .dos-legend i.vol { background: #7c3aed; }
+.dos-legend i.past { background: color-mix(in srgb, var(--primary) 30%, var(--surface)); border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent); }
 .dos-seg.on { background: var(--ok); border-color: var(--ok); color: #fff; }
 .dos-seg.vol { background: #7c3aed; border-color: #7c3aed; color: #fff; }
 .dos-seg:hover, .dos-seg:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
@@ -1681,3 +1690,15 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .sys-tile-ico .i { width: 1.1em; height: 1.1em; color: var(--muted); }
 .with-icons .dropdown-menu button { display: flex; align-items: center; gap: 0; }
 .btn .i-lead { margin-right: 0; }
+
+/* ficha a pantalla completa (botón de la cabecera; se recuerda por aplicación) */
+@media (min-width: 761px) {
+  .modal-bg.full-bg { padding: 0; align-items: stretch; }
+  .modal.full { max-width: none; max-height: none; height: 100vh; border-radius: 0; }
+  .modal.full > .modal-head, .modal.full > .tabs, .modal.full > .modal-foot { padding-left: max(20px, calc((100vw - 1320px) / 2)); padding-right: max(20px, calc((100vw - 1320px) / 2)); }
+  .modal.full > .modal-body { flex: 1; padding-left: max(20px, calc((100vw - 1320px) / 2)); padding-right: max(20px, calc((100vw - 1320px) / 2)); }
+}
+/* pestañas que no caben: «Más (n)» */
+.tabs-more { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; font: inherit; color: var(--muted); cursor: pointer; white-space: nowrap; margin-left: auto; flex: none; }
+.tabs-more:hover { color: var(--text); }
+.tabs-menu button.on { color: var(--primary); font-weight: 600; }

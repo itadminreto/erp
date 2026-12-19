@@ -25,7 +25,7 @@ export const ICON_MAP = {
   '🛢': ['fuel'], '☑': ['square-check'], '🏷': ['tag'], '☷': ['layout-grid'], '✥': ['move'], '⌨': ['keyboard'], '🩺': ['stethoscope'],
   '🧠': ['memory-stick'], '🧹': ['eraser'], '☁️': ['cloud'], '💡': ['lightbulb'], '📭': ['inbox'], '✋': ['hand'], '↳': ['corner-down-right'],
   '▦': ['square-kanban'], '📝': ['notebook-pen'], '💊': ['pill'], '⚖️': ['scale'], '⚖': ['scale'], '💥': ['zap'], '💶': ['euro'], '⋯': ['ellipsis'],
-  '▾': ['chevron-down'], '▴': ['chevron-up'],
+  '▾': ['chevron-down'], '▴': ['chevron-up'], '⤢': ['maximize-2'], '⤡': ['minimize-2'],
 };
 // iconos:fin
 

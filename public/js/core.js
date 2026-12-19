@@ -235,6 +235,41 @@ export function modal({ title, size = '', content, footer, onClose, tabs } = {})
   return { el: box, body, foot, close };
 }
 
+/**
+ * Pestañas que no caben: las últimas pasan a un botón «Más (n)» con su menú (la activa siempre queda a la vista).
+ * Devuelve la función que las vuelve a colocar (se llama sola al cambiar el ancho).
+ */
+export function overflowTabs(tabs) {
+  const btns = [...tabs.children];
+  const more = h('button.tabs-more', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', hidden: true });
+  tabs.append(more);
+  let menu = null;
+  const outside = (e) => { if (menu && !menu.contains(e.target) && !more.contains(e.target)) closeMenu(); };
+  function closeMenu() { if (!menu) return; menu.remove(); menu = null; more.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', outside, true); }
+  more.addEventListener('click', () => {
+    if (menu) return closeMenu();
+    const r = more.getBoundingClientRect();
+    menu = h('div.dropdown-menu.tabs-menu', { role: 'menu', style: { position: 'fixed', top: `${r.bottom + 4}px`, left: `${Math.max(8, Math.min(r.left, innerWidth - 260))}px`, right: 'auto', zIndex: 300 } },
+      btns.filter((b) => b.hidden).map((b) => h('button', { role: 'menuitem', type: 'button', class: b.classList.contains('active') ? 'on' : '',
+        onclick: () => { closeMenu(); b.click(); fit(); } }, ...[...b.childNodes].map((n) => n.cloneNode(true)))));
+    menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); more.focus(); } });
+    tabs.parentElement.append(menu); more.setAttribute('aria-expanded', 'true');
+    const f = menu.querySelector('button'); f && f.focus();
+    document.addEventListener('click', outside, true);
+  });
+  function fit() {
+    btns.forEach((b) => { b.hidden = false; }); more.hidden = true;
+    if (tabs.scrollWidth <= tabs.clientWidth + 1) return;
+    more.hidden = false;
+    const active = btns.find((b) => b.classList.contains('active'));
+    for (let i = btns.length - 1; i > 0 && tabs.scrollWidth > tabs.clientWidth + 1; i--) if (btns[i] !== active) btns[i].hidden = true;
+    const n = btns.filter((b) => b.hidden).length;
+    more.textContent = `Más (${n}) ▾`; more.title = `Más pestañas: ${btns.filter((b) => b.hidden).map((b) => b.textContent.trim()).join(', ')}`;
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { closeMenu(); fit(); }).observe(tabs);
+  return fit;
+}
+
 export function confirmDlg(message, { ok = 'Aceptar', danger = false, title = 'Confirmar', cancel = 'Cancelar' } = {}) {
   return new Promise((resolve) => {
     let done = false;

@@ -63,26 +63,55 @@ export function paintDossier(box, ctx) {
     acts.push(h('button.btn.primary', { type: 'button', onclick: () => ctx.onNew(prefill) }, `＋ ${ep.new_label || 'Nuevo'}`));
   }
 
-  // línea de tiempo (a escala real: años en el eje)
+  // línea de tiempo a escala real: meses en el eje si todo cabe en año y medio; si no, años. Con la marca de «hoy».
   let timeline = null;
   if (rows.length) {
-    const t0 = new Date(rows[0].data[ep.start] || today()).getFullYear();
-    const t1 = new Date().getFullYear() + 1;
-    const a = Date.UTC(t0, 0, 1) / 864e5; const b = Date.UTC(t1, 0, 1) / 864e5;
+    const tNow = dayNum(today());
+    const starts = rows.map((r) => dayNum(r.data[ep.start])).filter((x) => x !== null);
+    const ends = rows.map((r) => dayNum(r.data[ep.end]) ?? tNow).filter((x) => x !== null);
+    const first = Math.min(...starts, tNow), last = Math.max(...ends, tNow);
+    const d0 = new Date(first * 864e5), d1 = new Date(last * 864e5);
+    const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const months = last - first < 540;
+    let a, b; const ticks = [];
+    if (months) {
+      // del mes anterior al primer ingreso al mes siguiente al último día
+      a = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - 1, 1) / 864e5;
+      b = Date.UTC(d1.getUTCFullYear(), d1.getUTCMonth() + 2, 1) / 864e5;
+      const n = Math.round((b - a) / 30.4); const step = n > 12 ? 3 : n > 7 ? 2 : 1;
+      for (let i = 0; ; i += step) {
+        const d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() - 1 + i, 1)); const x = d.getTime() / 864e5;
+        if (x > b) break;
+        ticks.push([x, `${MES[d.getUTCMonth()]}${d.getUTCMonth() === 0 || i === 0 ? ' ' + String(d.getUTCFullYear()).slice(2) : ''}`]);
+      }
+    } else {
+      const y0 = d0.getUTCFullYear(), y1 = d1.getUTCFullYear() + 1;
+      a = Date.UTC(y0, 0, 1) / 864e5; b = Date.UTC(y1, 0, 1) / 864e5;
+      const step = y1 - y0 > 10 ? 2 : 1;
+      for (let y = y0; y <= y1; y += step) ticks.push([Date.UTC(y, 0, 1) / 864e5, String(y)]);
+    }
     const pct = (d) => Math.max(0, Math.min(100, ((d - a) / (b - a)) * 100));
-    const years = []; const step = t1 - t0 > 10 ? 2 : 1;
-    for (let y = t0; y <= t1; y += step) years.push(y);
+    let hasPast = false, hasVol = false, hasOn = false;
     timeline = h('div.dos-tl', { role: 'img', 'aria-label': `Línea de tiempo con ${rows.length} ingreso${rows.length === 1 ? '' : 's'}` },
-      h('div.dos-track', rows.map((r) => {
-        const s = dayNum(r.data[ep.start]); if (s === null) return null;
-        const e = dayNum(r.data[ep.end]) ?? dayNum(today());
-        const isOpen = r === open; const v = stF ? r.data[stF.key] : '';
-        const left = pct(s); const width = Math.max(pct(e) - left, 0.8);
-        return h('button.dos-seg', { type: 'button', class: isOpen ? (v === 'Voluntario' ? 'vol' : 'on') : '', style: { left: left + '%', width: width + '%' },
-          title: `${fmtDate(r.data[ep.start])} → ${r.data[ep.end] ? fmtDate(r.data[ep.end]) : 'hoy'} · ${where(r)}`, onclick: () => ctx.onOpen(r, {}) },
-        width > 9 ? h('span', where(r).split(' · ')[0]) : null);
-      })),
-      h('div.dos-axis', years.map((y) => h('span', { style: { left: pct(Date.UTC(y, 0, 1) / 864e5) + '%' } }, String(y)))));
+      h('div.dos-track',
+        ticks.map(([x]) => h('span.dos-grid', { style: { left: pct(x) + '%' } })),
+        rows.map((r) => {
+          const s = dayNum(r.data[ep.start]); if (s === null) return null;
+          const e = dayNum(r.data[ep.end]) ?? tNow;
+          const isOpen = r === open; const v = stF ? r.data[stF.key] : '';
+          const cls = isOpen ? (v === 'Voluntario' ? 'vol' : 'on') : 'past';
+          if (cls === 'vol') hasVol = true; else if (cls === 'on') hasOn = true; else hasPast = true;
+          const left = pct(s); const width = Math.max(pct(e) - left, 1.2);
+          return h('button.dos-seg', { type: 'button', class: cls, style: { left: left + '%', width: width + '%' },
+            title: `${fmtDate(r.data[ep.start])} → ${r.data[ep.end] ? fmtDate(r.data[ep.end]) : 'hoy'} · ${where(r)}`, onclick: () => ctx.onOpen(r, {}) },
+          width > 12 ? h('span', where(r).split(' · ')[0]) : null);
+        }),
+        h('span.dos-today', { style: { left: pct(tNow) + '%' }, title: `Hoy, ${fmtDate(today())}` }, h('b', 'hoy'))),
+      h('div.dos-axis', ticks.map(([x, l]) => h('span', { style: { left: pct(x) + '%' } }, l))),
+      h('div.dos-legend',
+        hasOn ? h('span', h('i.on'), 'En programa') : null,
+        hasVol ? h('span', h('i.vol'), 'Voluntario') : null,
+        hasPast ? h('span', h('i.past'), 'Estancias anteriores') : null));
   }
 
   // tabla de estancias (la más reciente arriba)

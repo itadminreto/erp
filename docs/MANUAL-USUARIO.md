@@ -182,7 +182,9 @@ Al hacer clic en una fila se abre la ficha del registro:
 
 - Arriba: el **número** del registro (Nº 1000), su título y su estado.
 - **Pestañas**: **Datos** y, debajo, los subapartados (Documentos, Revisiones, Siniestros…), **Traspasos** e
-  **Historial**.
+  **Historial**. Si no caben todas, las últimas pasan a **Más (n)**, a la derecha.
+- **⤢ Pantalla completa** (arriba a la derecha, junto a ✕): la ficha ocupa toda la pantalla; **⤡** la devuelve a
+  su tamaño. Se recuerda para cada aplicación; las fichas de personas se abren a pantalla completa de entrada.
 - Los datos están agrupados en secciones. Los campos con **\*** son obligatorios.
 - Abajo: **Imprimir**, **PDF**, **⋯** (más acciones: **Pasar a otra empresa** y **Enviar a la papelera**),
   **Cancelar** y **Guardar**. Borrar está dentro de **⋯** para no pulsarlo sin querer.
@@ -364,8 +366,10 @@ baja / Todas**. El buscador encuentra por nombre y apellidos, DNI/NIE/pasaporte,
 
 - **Cabecera**: nombre, número, documento y edad; situación, dónde está (centro y casa), desde cuándo, cuánto tiempo
   lleva y cuántos ingresos ha tenido.
-- **Línea de estancias**: cada ingreso es una barra en el tiempo. Debajo, la tabla con fecha de ingreso, baja,
-  centro y casa, cómo terminó y duración.
+- **Línea de estancias**: cada ingreso es una barra en el tiempo (en verde la estancia en curso, en morado si es
+  como voluntario y en azul claro las anteriores), con la marca roja de **hoy**. Si todo cabe en año y medio, el eje
+  va por meses; si no, por años. Pasa el ratón por una barra para ver sus fechas o púlsala para abrirla. Debajo, la
+  tabla con fecha de ingreso, baja, centro y casa, cómo terminó y duración.
 - **Ver el ingreso actual**: abre la estancia en curso (casa, fechas, datos del ingreso).
 - **Dar de baja**: cierra la estancia actual. Se abre la estancia con la fecha de hoy propuesta como baja; completa cómo terminó y guarda. La persona pasa a «De baja», pero su
   expediente se conserva entero.
