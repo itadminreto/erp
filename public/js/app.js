@@ -2,6 +2,9 @@
 import { api, h, clear, toast, toastErr, state, modal, announce, dropdown, confirmOnce, noticeOnce, unhideAll, fmtDateTime, confirmDlg, offlineOn, isNetworkError, clearDataCache, noticeText } from './core.js';
 import { startA11y, getPrefs, setPrefs } from './a11y.js';
 import { startIcons } from './icons.js';
+import { startDates } from './dates.js';
+import { dropAllDrafts } from './drafts.js';
+import { installShortcuts, showShortcuts } from './shortcuts.js';
 import { renderApp } from './records.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
@@ -21,6 +24,7 @@ let shell = null, nav = null, content = null;
 try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* sin almacenamiento */ }
 
 startIcons(); // iconos de línea en lugar de emojis en botones, menús y títulos
+startDates(); // fechas en dd/mm/aaaa y calendario en español, sea cual sea el idioma del navegador
 
 async function boot() {
   try {
@@ -47,7 +51,7 @@ async function boot() {
   startLive();
   if (state.me.offline_mode) startOutbox();
   startChatPolling();
-  if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); }
+  if (!window.__gsInstalled) { window.__gsInstalled = true; installSearchShortcut(); installShortcuts(); }
   startNotifPolling(async () => { await refreshApps(); if (/^#?\/?$/.test(location.hash)) renderHome(); else avisosChanged(); });
   const fromLogin = justLoggedIn; justLoggedIn = false;
   if (!(await loginNotice(fromLogin))) return;
@@ -245,6 +249,7 @@ function buildShell() {
     await clearOutbox();
     clearDataCache();
     try { localStorage.removeItem('erpOffline'); localStorage.removeItem('erpUser'); } catch { /* nada */ }
+    dropAllDrafts(); // borradores de altas: que no queden datos escritos en el navegador
     await api('/logout', { method: 'POST' }).catch(() => {});
     location.reload();
   };
@@ -254,6 +259,7 @@ function buildShell() {
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    { label: '⌨ Atajos de teclado (?)', onclick: showShortcuts },
     typeof Notification !== 'undefined' && Notification.permission === 'default' && window.isSecureContext
       ? { label: '🔔 Avisos en el escritorio', onclick: async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Te avisaremos aunque tengas el ERP en segundo plano' : 'No se han activado los avisos', r === 'granted' ? 'ok' : ''); buildShell(); route(); } } : null,
     installPrompt ? { label: '📲 Instalar como aplicación', onclick: async () => { const p = installPrompt; installPrompt = null; p.prompt(); await p.userChoice.catch(() => {}); buildShell(); route(); } } : null,

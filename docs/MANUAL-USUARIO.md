@@ -80,6 +80,7 @@ Pulsa **⋯** junto a tu nombre:
 | **Mi perfil y contraseña** | Cambiar tu nombre, teléfono y contraseña ([apartado 13](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)) |
 | **Verificación en dos pasos** | Proteger tu cuenta con un código del móvil |
 | **Tema claro / oscuro** | Cambiar los colores de la pantalla. Se recuerda en ese navegador |
+| **Atajos de teclado** | Ver las teclas que ahorran clics (también con la tecla **?**). Mira el [apartado 7](#7-crear-un-registro) |
 | **Volver a mostrar los avisos ocultos** | Recuperar los mensajes de ayuda que marcaste como «no volver a mostrar» |
 | **Cerrar sesión** | Salir |
 
@@ -244,6 +245,55 @@ escaneo: rellena los campos solo. **Revisa siempre lo leído** con el documento 
 
 **Importar** (arriba en el listado) sirve para dar de alta muchos registros de golpe desde una hoja de Excel o CSV.
 Antes de guardar, el ERP muestra qué filas tienen errores.
+
+### Fechas
+
+Las fechas se escriben y se ven siempre como **día/mes/año** (15/03/2026), aunque el navegador esté en otro idioma.
+Puedes escribirlas o pulsar el **📅** del campo para elegirlas en el calendario (la semana empieza en lunes):
+
+![Calendario de un campo de fecha](img/manual-usuario/u14b-fecha.png)
+
+Al escribir vale también:
+
+| Escribes | Queda |
+|---|---|
+| `hoy`, `ayer`, `mañana`, `anteayer` | Esa fecha |
+| `15` | El día 15 de este mes |
+| `15/3` o `15-3` | El 15 de marzo de este año |
+| `15/3/26`, `150326` o `15 de marzo de 2026` | 15/03/2026 |
+| `+7` / `-7` | Dentro de 7 días / hace 7 días (`+2s` semanas, `+1m` meses) |
+| `15/3 10:30` | En los campos con hora, el 15 de marzo a las 10:30 |
+
+Con el cursor en una fecha, las flechas **↑** y **↓** suman o restan un día. Si la fecha no existe (por ejemplo,
+31/2), el campo se marca en rojo.
+
+### Borradores
+
+Si cierras un formulario de **Nuevo** sin guardar (sin querer, con **Esc**, o porque se apagó el móvil), lo escrito
+queda guardado **en ese navegador**. La próxima vez que pulses **+ Nuevo** en esa aplicación verás arriba:
+«Tienes un alta sin guardar…». Pulsa **Recuperar** para seguir donde lo dejaste o **Descartar** para empezar de
+cero.
+
+![Aviso de borrador al pulsar Nuevo](img/manual-usuario/u14c-borrador.png)
+
+Los borradores se borran solos al guardar, a los 7 días y al cerrar sesión. Las fotos, firmas y archivos
+adjuntos no se guardan en el borrador: vuelve a añadirlos.
+
+### Atajos de teclado
+
+| Tecla | Qué hace |
+|---|---|
+| **N** | Nuevo registro (en un listado) |
+| **F** | Escribir en el buscador del listado |
+| **Ctrl+S** | Guardar la ficha abierta (o Crear, si es nueva) |
+| **Esc** | Cerrar la ventana |
+| **Ctrl+K** o **/** | Buscar en todo el ERP |
+| **?** | Ver la lista de atajos |
+
+Las letras no hacen nada mientras escribes en un campo. La tecla **?** (o **Atajos de teclado** en el menú de tu
+cuenta) muestra esta lista:
+
+![Atajos de teclado](img/manual-usuario/u14d-atajos.png)
 
 ---
 
@@ -480,6 +530,10 @@ La exportación saca la vista actual: añade las columnas que quieras en **Colum
 
 **He olvidado la contraseña o he perdido el móvil de la verificación en dos pasos.**
 Pide al administrador una contraseña nueva o que te desactive la verificación.
+
+**Estaba dando de alta algo y se cerró la ventana.**
+Vuelve a pulsar **+ Nuevo** en la misma aplicación y en el mismo navegador: pulsa **Recuperar** en el aviso de
+arriba.
 
 **Me sale «Sin conexión».**
 Comprueba la red (wifi, cable). Lo que guardes mientras tanto se enviará al volver. Si el resto de compañeros

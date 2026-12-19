@@ -533,7 +533,8 @@ textarea.voice-input { min-height: 120px; }
 }
 .date-filter { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .date-filter > select { flex: 0 1 230px; }
-.date-filter input[type=date] { width: auto; }
+.date-filter input[type=date], .date-filter .date-in { width: auto; }
+.date-filter .date-txt { width: 9.5em; }
 
 /* ---------- editor de informes ---------- */
 .rep-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
@@ -1702,3 +1703,41 @@ button.st-hrow:hover, button.st-hrow:focus-visible { background: var(--surface-2
 .tabs-more { background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; font: inherit; color: var(--muted); cursor: pointer; white-space: nowrap; margin-left: auto; flex: none; }
 .tabs-more:hover { color: var(--text); }
 .tabs-menu button.on { color: var(--primary); font-weight: 600; }
+
+/* ---------- campos de fecha propios (dates.js): dd/mm/aaaa y calendario en español ---------- */
+.date-in { position: relative; display: flex; align-items: center; width: 100%; min-width: 0; }
+.date-in > .date-txt { padding-right: 34px; font-variant-numeric: tabular-nums; }
+.date-in > .date-btn { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--muted); padding: 4px 6px; border-radius: 6px; cursor: pointer; line-height: 1; }
+.date-in > .date-btn:hover:not(:disabled) { color: var(--primary); background: var(--bg); }
+.date-in > .date-btn:disabled { opacity: .35; cursor: default; }
+.date-in > .date-txt.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
+.date-pop { position: fixed; z-index: 400; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 14px 40px rgba(0,0,0,.22); padding: 10px; width: 290px; animation: fade .1s; }
+.date-head { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.date-head select { min-height: 30px; padding: 3px 6px; }
+.date-head select:first-of-type { flex: 1 1 auto; text-transform: capitalize; }
+.date-head select:last-of-type { flex: 0 0 76px; }
+.date-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.date-dow { text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 0 4px; }
+.date-grid button { border: 0; background: none; color: var(--text); border-radius: 8px; height: 34px; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.date-grid button:hover:not(:disabled) { background: var(--bg); }
+.date-grid button.otro { color: var(--muted); opacity: .6; }
+.date-grid button.hoy { box-shadow: inset 0 0 0 1.5px var(--primary); font-weight: 600; }
+.date-grid button.sel { background: var(--primary); color: #fff; font-weight: 600; }
+.date-grid button:disabled { opacity: .25; cursor: default; }
+.date-grid button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.date-foot { display: flex; gap: 6px; justify-content: space-between; margin-top: 8px; }
+
+/* borrador de un alta (drafts.js) */
+.draft-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px;
+  background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); color: var(--text); }
+.draft-banner .grow { flex: 1 1 240px; }
+
+/* ayuda de atajos de teclado (shortcuts.js) */
+.kbd-help { display: flex; flex-direction: column; gap: 14px; }
+.kbd-help h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.kbd-help dl { display: grid; grid-template-columns: 96px 1fr; gap: 6px 14px; margin: 0; align-items: center; }
+.kbd-help dt { white-space: nowrap; }
+.kbd-help dd { margin: 0; }
+.kbd-plus { color: var(--muted); margin: 0 3px; font-size: 12px; }
+kbd { display: inline-block; min-width: 1.7em; padding: 1px 6px; text-align: center; font: 600 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 6px; }

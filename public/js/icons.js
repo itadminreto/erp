@@ -58,7 +58,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // (los emojis compuestos, como 🧑‍🤝‍🧑, se dejan tal cual: no se parten)
 const LEAD = new RegExp(`^(\\s*)(${KEYS.map(esc).join('|')})\\uFE0F?(?![\\u200D\\u{1F3FB}-\\u{1F3FF}])\\s?`, 'u');
 // dónde se cambian: controles y títulos de la interfaz (no los datos)
-const WHERE = 'button, .btn, summary, label, a, [role=tab], [role=menuitem], h1, h2, h3, .app-ico, .ico, .dash-sec-ico, .sys-tile-ico, .sys-sum-badge, .tab-ico, .chip, .tabs, .app-subtabs, .page-head, .dash-sec';
+const WHERE = 'button, .btn, summary, label, a, [role=tab], [role=menuitem], h1, h2, h3, .app-ico, .ico, .dash-sec-ico, .sys-tile-ico, .sys-sum-badge, .tab-ico, .chip, .tabs, .app-subtabs, .page-head, .dash-sec, .draft-banner';
 // nunca: campos, textos escritos por el usuario (chat, avisos de texto libre)
 const HARD = 'input, textarea, select, option, [contenteditable], .no-icons, .chat-body, .chat-sys, .dash-note, .notice-text, pre, code';
 // datos de la tabla y de las tarjetas: sí los botones que haya dentro, no el texto

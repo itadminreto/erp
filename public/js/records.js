@@ -57,6 +57,8 @@ import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 import V from './validators.js';
 import { captureDocument, documentPdf } from './scan.js';
+import { draftKey, readDraft, writeDraft, dropDraft, hace } from './drafts.js';
+import { CTRL } from './shortcuts.js';
 
 const MASK = '••••••••';
 const META_COLS = {
@@ -172,8 +174,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const titleEl = h('div.title',
     h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, meta.app.icon || '📁'),
     h('div', h('h1', meta.app.name), h('div.muted.small', meta.app.description || '')));
-  const newBtn = P.create ? h('button.btn.primary', { class: embedded ? null : 'fab', title: 'Nuevo', 'aria-label': `Nuevo en ${meta.app.name}`, onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
-  const searchInp = h('input', { type: 'search', placeholder: hasEpisodes ? 'Buscar por nombre y apellidos, DNI / NIE / pasaporte, Nº o teléfono…' : 'Buscar…', class: hasEpisodes ? 'search-wide' : '', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
+  const newBtn = P.create ? h('button.btn.primary', { class: embedded ? null : 'fab', title: embedded ? 'Nuevo' : 'Nuevo (tecla N)', 'data-kbd': embedded ? null : 'n', 'aria-label': `Nuevo en ${meta.app.name}`, onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
+  const searchInp = h('input', { type: 'search', placeholder: hasEpisodes ? 'Buscar por nombre y apellidos, DNI / NIE / pasaporte, Nº o teléfono…' : 'Buscar…', class: hasEpisodes ? 'search-wide' : '', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, 'data-kbd': embedded ? null : 'f', title: embedded ? null : 'Buscar en este listado (tecla F)', oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
   // el filtro guardado solo vale si el centro sigue siendo visible para este usuario
   if (st.center && st.center !== 'none' && !meta.centers.some((c) => String(c.id) === String(st.center))) st.center = '';
   if (st.center === 'none' && !meta.can_view_without_center) st.center = '';
@@ -3532,7 +3534,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const dueF = rec ? meta.fields.find((f) => f.type === 'date' && dueState(rec, f)) : null;
     const dueChip = dueF ? h('span.chip.head-chip', { class: dueState(rec, dueF) === 'over' ? 'danger' : 'warn' }, `${dueState(rec, dueF) === 'over' ? '⚠ Vencido' : 'Vence'} ${fmtDate(rec.data[dueF.key])}`) : null;
     const coChip = rec && rec.company_id && rec.company_id !== state.companyId ? h('span.chip.co-other', { title: 'Registro de otra de tus empresas' }, `🏢 ${rec.company_name}`) : null;
-    const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: restoreCo });
+    const closeHooks = []; let draftDone = null; // borrador del alta (ver más abajo)
+    const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: () => { closeHooks.forEach((fn) => fn()); restoreCo(); } });
     m.el.classList.add('rec-modal');
     // pestañas que no caben → «Más (n)»
     const fitTabs = tabs ? overflowTabs(tabs) : null;
@@ -3708,6 +3711,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           } else toast(isNew ? 'Registro creado' : 'Cambios guardados', 'ok');
           // casillas «al guardar» marcadas (p. ej. enviar el certificado de donación): con el registro ya guardado
           const toSend = onSaveChecks.filter((x) => x.cb.checked && !x.el.hidden).map((x) => x.b);
+          if (draftDone) draftDone();
           m.close(); load(); onCountsChanged && onCountsChanged();
           if (toSend.length) {
             (async () => {
@@ -3730,13 +3734,66 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           const bad = groups.findIndex((g) => g.keys.some((k) => fieldsByKey[k] && e.message.includes(fieldsByKey[k].label + ':')));
           if (bad >= 0) showSection(bad);
         }
-      } }, isNew ? 'Crear' : 'Guardar');
+      }, title: `${isNew ? 'Crear' : 'Guardar'} (${CTRL}+S)` }, isNew ? 'Crear' : 'Guardar');
       footer.push(saveBtn);
     }
     m.foot.hidden = false; footer.forEach((b) => m.foot.append(b));
     saveRef = m.foot.querySelector('.btn.primary');
     evalButtons();
     initialSnap = editable && rec ? JSON.stringify(collect().data) : null;
+    // borrador: un alta a medias se guarda en este navegador (al escribir y al cerrar) y se ofrece al volver a pulsar «Nuevo»
+    if (editable && isNew && !Object.keys(prefill).length && !fill) {
+      const SKIP = ['password', 'signature', 'image', 'file', 'qr'];
+      const dk = draftKey([state.me.id, state.companyId || '', key, (opts.parent && opts.parent.id) || '']);
+      const snap = () => {
+        const data = {};
+        for (const f of meta.fields) {
+          const i = inputs[f.key];
+          if (!i || SKIP.includes(f.type)) continue;
+          try { data[f.key] = f.type === 'checkbox' ? !!i.checked : f.type === 'multiselect' ? [...i.selectedOptions].map((o) => o.value) : i.value; } catch { /* campo que no se puede leer */ }
+        }
+        return { center: centerSelect.value || '', data };
+      };
+      const blank = JSON.stringify(snap());
+      const old = readDraft(dk);
+      let done = false;
+      const save = () => {
+        if (done) return false;
+        const s = snap();
+        if (JSON.stringify(s) === blank) return false;
+        const t = meta.app.title_field && s.data[meta.app.title_field];
+        writeDraft(dk, { ...s, title: t ? String(t).slice(0, 60) : '' });
+        return true;
+      };
+      const saveSoon = debounce(save, 1200);
+      dataPane.addEventListener('input', saveSoon); dataPane.addEventListener('change', saveSoon);
+      closeHooks.push(() => { if (save()) toast('📝 Borrador guardado en este navegador: lo recuperarás al pulsar «Nuevo»', 'ok'); });
+      draftDone = () => { done = true; dropDraft(dk); };
+      if (old) {
+        const restore = () => {
+          if (old.center && [...centerSelect.options].some((o) => o.value === old.center)) { centerSelect.value = old.center; centerSelect.dispatchEvent(new Event('change', { bubbles: true })); }
+          for (let pass = 0; pass < 2; pass++) { // dos pasadas: hay listas que dependen de otra (modelo según la marca)
+            for (const f of meta.fields) {
+              const i = inputs[f.key];
+              if (!i || SKIP.includes(f.type) || !(f.key in old.data)) continue;
+              const v = old.data[f.key];
+              try {
+                if (f.type === 'checkbox') { if (i.checked === !!v) continue; i.checked = !!v; }
+                else if (f.type === 'multiselect') { if (!Array.isArray(v)) continue; [...i.options].forEach((o) => { o.selected = v.includes(o.value); }); }
+                else { if (String(i.value ?? '') === String(v ?? '')) continue; i.value = v; }
+                if (i instanceof Element) i.dispatchEvent(new Event('change', { bubbles: true }));
+              } catch { /* ese campo se queda como está */ }
+            }
+          }
+          dataPane.dispatchEvent(new Event('change'));
+        };
+        const banner = h('div.draft-banner', { role: 'status' }, h('span', { 'aria-hidden': 'true' }, '📝'),
+          h('span.grow', 'Tienes un alta sin guardar de ', h('strong', hace(old.t)), old.title ? ` («${old.title}»)` : '', '.'),
+          h('button.btn.sm.primary', { type: 'button', onclick: () => { banner.remove(); restore(); toast('Borrador recuperado: revísalo y pulsa ' + (saveRef ? saveRef.textContent : 'Crear'), 'ok'); } }, 'Recuperar'),
+          h('button.btn.sm.ghost', { type: 'button', onclick: () => { banner.remove(); dropDraft(dk); } }, 'Descartar'));
+        dataPane.prepend(banner);
+      }
+    }
     dataPane.addEventListener('input', evalButtons); dataPane.addEventListener('change', evalButtons);
     if (suggesters.length) {
       const run = (e) => { const el = e && e.target && e.target.closest && e.target.closest('[data-key]'); suggesters.forEach((fn) => fn(el ? el.dataset.key : null)); };

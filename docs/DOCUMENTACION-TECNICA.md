@@ -192,6 +192,9 @@ erp/
 | security.js, totp.js | Bloqueos y doble factor |
 | a11y.js, voice.js, voice-parse.js | Accesibilidad y asistente por voz |
 | icons.js | Iconos de línea en lugar de emojis. El código sigue escribiendo emojis en botones, menús, pestañas y títulos; al pintarse, los que están en `ICON_MAP` se cambian por su icono de `/icons/iconos.svg` (nunca en campos, celdas, chat ni textos del usuario). Los botones de solo icono reciben su nombre para los lectores de pantalla. Para añadir uno: ponerlo en `ICON_MAP` y ejecutar `node scripts/iconos.js <carpeta icons de lucide-static>`. Para volver a los emojis en un navegador: `localStorage.emojis = '1'` |
+| dates.js, fecha.js | Campos de fecha en formato español en cualquier navegador: cada `input` de tipo `date` o `datetime-local` se convierte al pintarse en un campo de texto `dd/mm/aaaa` con calendario propio (lunes a domingo). Su `.value` sigue siendo `AAAA-MM-DD` (o `AAAA-MM-DDTHH:MM`) y dispara los mismos eventos. `fecha.js` interpreta lo escrito («hoy», «ayer», «15/3», «15/3/26», «+7»…; probado en `test/fecha.test.mjs`). Un campo concreto se deja con el del navegador con `data-native` |
+| drafts.js | Borradores de altas: lo escrito en un «Nuevo» que se cierra sin guardar se guarda en `localStorage` (`erp-borrador:<usuario>:<empresa>:<app>:<padre>`) y se ofrece al volver a pulsar «Nuevo». Caducan a los 7 días y se borran al guardar, al descartarlos y al cerrar sesión. No guarda contraseñas, firmas, imágenes, archivos ni QR |
+| shortcuts.js | Atajos de teclado (N nuevo, F buscador del listado, Ctrl+S guardar la ficha, ? ayuda). Los elementos con `data-kbd="<tecla>"` dentro de `main` se activan con esa tecla |
 | qr-page.js, share-page.js | Páginas públicas, sin sesión |
 
 ## 5. Base de datos
@@ -648,7 +651,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **144 pruebas** a fecha 17/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **148 pruebas** a fecha 19/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -693,6 +696,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 19/12/2026 | (pendiente) | Fechas siempre en **dd/mm/aaaa** con calendario propio en español, sea cual sea el idioma del navegador; se puede escribir «hoy», «ayer», «15/3», «+7»…, ↑ ↓ cambian el día y Alt+↓ abre el calendario (`dates.js`, `fecha.js`). **Borradores** de altas en el navegador (`drafts.js`): se ofrecen al volver a pulsar «Nuevo» y se borran al guardar o al cerrar sesión. **Atajos de teclado** (`shortcuts.js`): N, F, Ctrl+S y ? (ayuda, también en el menú de la cuenta). 148 pruebas. |
 | 19/12/2026 | e10ba4a | Ficha: botón **⤢ Pantalla completa** en la cabecera (se recuerda por aplicación en `localStorage` `recFull:<app>`; de entrada en las aplicaciones con expediente, como Fichas); las pestañas que no caben pasan a **Más (n)** (`overflowTabs()` en `core.js`, recoloca al cambiar el ancho y deja siempre a la vista la activa). Línea de estancias del expediente: eje por meses si todo cabe en año y medio (si no, por años), marca de «hoy», estancias anteriores en color y leyenda. Manual de usuario: textos y capturas. |
 | 19/12/2026 | 7f66caa | Iconos de línea (Lucide 0.460, licencia ISC) en lugar de emojis en el menú, las aplicaciones, las barras de las listas, los menús, las pestañas, los botones de la ficha y los paneles: se ven igual en Windows, Android e iPhone y toman el color del texto o de la aplicación. Nuevo `public/js/icons.js` (tabla emoji → icono, se aplica al pintar), `public/icons/iconos.svg` (113 iconos, 22 KB, se guarda para trabajar sin conexión) y `scripts/iconos.js` para generarlo. Manual de usuario: capturas nuevas. |
 | 19/12/2026 | 43a4f19 | Usabilidad: en el menú lateral ya no sale el «0» de las aplicaciones vacías; en la ficha, «Pasar a otra empresa» y «Enviar a la papelera» pasan al botón **⋯** (lejos de Imprimir y PDF; papelera en rojo y con confirmación); en el móvil, los filtros, la vista y las columnas de la lista se recogen tras **⚲ Filtros** (con el número de filtros puestos), «Nuevo» es un botón redondo flotante abajo a la derecha, y en el inicio el estado del sistema se ve en una línea y, si todo va bien, al final. `dropdown()` admite elementos `danger`. Manual de usuario: textos y capturas del móvil y de la ficha. |
