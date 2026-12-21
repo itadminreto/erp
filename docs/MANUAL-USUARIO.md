@@ -448,59 +448,64 @@ abre un ingreso nuevo en el centro y la casa asignados. El pre-ingreso queda enl
 
 ## 13. El TPV (punto de venta)
 
-El TPV sirve para vender en un mostrador, una tienda o un bar: se tocan los artículos, se cobra y sale el ticket.
-Está en el menú, en **TPV**. Lo que ves depende de tu rol: quien está en la caja (**TPV · Cajero/a**) vende, abre y
-cierra la caja; quien lo lleva (**TPV · Encargado/a**) además hace devoluciones, cambia los artículos, exporta y
-configura los terminales.
+El TPV funciona **como una caja registradora**: se marca el precio con los números, se pulsa la sección y, al final,
+**Efectivo** o **Tarjeta**. No hace facturas (se facturan con el otro programa): da un ticket y guarda las ventas
+para pasarlas a la contabilidad con un Excel.
 
-Los artículos se dan de alta en la aplicación **Artículos**, como cualquier otro registro: nombre, código de barras,
-familia, precio **con el IVA incluido**, tipo de IVA, foto o color y, si quieres, control de existencias.
+Está en el menú, en **TPV**. Quien está en la caja (rol **TPV · Cajero/a**) vende, abre y cierra la caja. Quien lo lleva
+(**TPV · Encargado/a**) además hace devoluciones, saca el Excel y cambia las secciones y los terminales.
 
 ### Abrir la caja
 
 Al empezar el día, el TPV pide el **fondo de caja**: cuenta el dinero con el que empiezas (el cambio), escríbelo y
-pulsa **Abrir la caja**. Si hay varios puntos de venta, elige el tuyo arriba a la izquierda. El botón ⛶ pone el TPV a
-pantalla completa, sin el menú.
+pulsa **Abrir la caja**. El botón ⛶ pone el TPV a pantalla completa, sin el menú.
 
 ### Vender
 
-![Venta en el TPV](img/manual-usuario/u31-tpv-venta.png)
+![La registradora](img/manual-usuario/u31-tpv-venta.png)
 
-- **Toca un artículo** para añadirlo al ticket. Si lo tocas otra vez, suma una unidad. Las familias de arriba filtran
-  los artículos.
-- **Lector de códigos de barras**: pasa el artículo por el lector y se añade solo. También puedes escribir parte del
-  nombre o del código en el buscador y pulsar Intro.
-- **Artículo libre**: para vender algo que no está dado de alta. Escribe la descripción, el precio y el IVA.
-- En cada línea, **−** y **+** cambian la cantidad. **Toca la línea** para cambiar la cantidad, el precio o poner un
-  descuento, o para quitarla.
+1. Si quieres, escribe arriba **qué es** (pantalón, libro…). Si no escribes nada, en el ticket sale el nombre de la
+   sección.
+2. **Marca el precio con los números**, como en una calculadora de caja: **1 2 5 0** son **12,50 €** (las dos últimas
+   cifras son los céntimos; **5 00** son 5,00 €). Lo ves en grande en la pantalla verde.
+3. **Pulsa la sección** (Otros, Ropa, Libros…). La línea pasa al ticket de la derecha. Si solo hay una sección, el botón
+   dice **Añadir al ticket**.
+
+- **Varias unidades iguales**: marca cuántas, pulsa **×** y luego el precio de una. Por ejemplo **3 × 2 0 0** y la
+  sección: 3 a 2,00 €.
+- **Te has equivocado al marcar**: **⌫** borra la última cifra y **C** borra todo el importe.
+- **Con el teclado del ordenador** también vale: los números, Intro (va a la primera sección), la tecla de borrar y Esc.
+- En el ticket, **−** y **+** cambian la cantidad. **Toca la línea** para cambiar el precio, poner un descuento,
+  cambiarle la sección o **quitarla**. **Borrar todo** vacía el ticket.
 
 ![Cambiar una línea](img/manual-usuario/u32-tpv-linea.png)
 
-Abajo ves el IVA de cada tipo y el **total**. **Vaciar** quita todas las líneas. Si cierras la página, el ticket en
-curso se queda guardado en ese ordenador.
+Si hay artículos dados de alta en la aplicación **Artículos**, sale también la pestaña **🏷 Artículos** con sus fotos,
+y el **lector de códigos de barras** funciona en las dos pestañas: se pasa el artículo y entra en el ticket.
 
 ### Cobrar
 
-Pulsa **Cobrar**. Elige cómo paga: **Efectivo**, **Tarjeta**, **Bizum** u **Otro**. En efectivo, escribe lo que te
-entrega (o toca uno de los billetes) y el TPV calcula el **cambio**. Si paga una parte de una forma y otra parte de
-otra, pulsa **Pago mixto**. Marca **Imprimir el ticket** si quieres sacarlo por la impresora de tickets (80 mm).
+- **Tarjeta**: pulsa **Tarjeta** y la venta queda cobrada.
+- **Efectivo**: pulsa **Efectivo**, marca con los números lo que te da (o toca uno de los botones: **Justo**, 30 €,
+  50 €…) y el TPV te dice el **cambio**. Pulsa **Cobrar**.
+- **Bizum, otra forma o pago mixto** (una parte en efectivo y otra con tarjeta): el enlace de debajo.
 
-| ![Cobrar](img/manual-usuario/u33-tpv-cobro.png) | ![Cambio a devolver](img/manual-usuario/u34-tpv-cambio.png) |
+| ![Cobrar en efectivo](img/manual-usuario/u33-tpv-cobro.png) | ![Cambio a devolver](img/manual-usuario/u34-tpv-cambio.png) |
 |---|---|
 
-Al cobrar, sale en grande el cambio que hay que devolver. Cada ticket lleva su número (por ejemplo `T1-2026-000006`) y
-es una **factura simplificada**.
+Al cobrar, sale en grande el cambio que hay que devolver. Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
+Para sacarlo en papel, marca **Imprimir el ticket** al cobrar en efectivo o pulsa **🖨 Imprimir** en la ventana del
+cambio. El TPV se acuerda de si lo marcaste.
 
 ### Devoluciones
 
-Pulsa **↩ Devolución**, escribe o escanea el número del ticket (o elige uno de hoy) y marca, **línea a línea**, cuántas
-unidades se devuelven (**Todo** devuelve la línea entera). Escribe el motivo, elige cómo se devuelve el dinero y pulsa
-**Devolver**. No se puede devolver más de lo que se vendió, ni dos veces lo mismo.
+Pulsa **↩ Devolución**, escribe o escanea el número del ticket (o toca uno de los de hoy) y marca, **línea a línea**,
+cuántas unidades se devuelven (**Todo** devuelve la línea entera). Escribe el motivo, elige cómo se devuelve el dinero y
+pulsa **Devolver**. No se puede devolver más de lo que se vendió, ni dos veces lo mismo.
 
 ![Devolución por líneas](img/manual-usuario/u35-tpv-devolucion.png)
 
-La devolución sale como un ticket aparte, en negativo, con su número (`T1R-…`) y la referencia del ticket original
-(**factura rectificativa**). Si el artículo lleva control de existencias, vuelve al stock.
+La devolución sale como un ticket aparte, en negativo, con su número (`T1R-…`) y el número del ticket de la compra.
 
 ### Consultar los tickets
 
@@ -511,27 +516,31 @@ una devolución desde él.
 
 ### Cerrar la caja
 
-Al acabar, pulsa **🔒 Cerrar caja**. Verás las ventas, las devoluciones, lo cobrado por cada forma de pago y el
+Al acabar, pulsa **🔒 Cerrar caja**. Verás las ventas, las devoluciones, lo cobrado en efectivo y con tarjeta y el
 **efectivo que debería haber** (fondo + efectivo cobrado − efectivo devuelto). Cuenta el cajón, escribe lo que hay y,
-si no cuadra, explica por qué en las notas. Al cerrar se imprime el **informe de cierre** (informe Z).
+si no cuadra, explica por qué en las notas. Al cerrar se imprime el **cierre de caja**.
 
 ![Cierre de caja](img/manual-usuario/u37-tpv-cierre.png)
 
-### Exportar para la contabilidad
+### Sacar las ventas a Excel
 
-**⬇ Exportar** descarga los tickets de unas fechas en ficheros que se abren con Excel o se importan en el programa de
-contabilidad:
+**⬇ Excel** descarga en un Excel los tickets de las fechas que elijas (de un día o de varios), para hacer el asiento
+en la contabilidad. Tiene tres hojas:
 
-- **Asiento contable**: un asiento por día, con los cobros (caja y bancos) al debe y las ventas y el IVA repercutido
-  al haber. Las cuentas se cambian en ⚙.
-- **Resumen por serie (SII)**: por día y serie, primer y último ticket, número de tickets y base y cuota por tipo de IVA,
-  para el asiento resumen de facturas simplificadas.
-- **Detalle de tickets**: un renglón por ticket y tipo de IVA.
+- **Resumen por día**: número de ventas, primer y último ticket, devoluciones, total, lo cobrado en efectivo y con
+  tarjeta (y Bizum u otros), y la base y el IVA de cada tipo.
+- **Tickets**: un renglón por ticket, con la hora, la forma de pago y quién lo atendió.
+- **Líneas**: cada cosa vendida o devuelta, con su descripción, sección, cantidad y precio.
 
-![Exportar](img/manual-usuario/u38-tpv-exportar.png)
+![Exportar a Excel](img/manual-usuario/u38-tpv-exportar.png)
 
-Los tickets llevan ya la numeración y la huella encadenada que pide **VeriFactu**, pero no se envían a Hacienda: la
-entidad declara por el SII y los tickets llegan a la contabilidad con estas exportaciones.
+### Secciones (para quien lleva el TPV)
+
+En **⚙** se cambian los **terminales** (puntos de venta) y las **secciones** de la registradora: las teclas grandes de
+colores. Cada sección tiene su nombre, su **IVA** (que va incluido en el precio) y su color. De partida solo está
+**Otros** al 21 %.
+
+![Secciones de la registradora](img/manual-usuario/u39-tpv-secciones.png)
 
 ---
 

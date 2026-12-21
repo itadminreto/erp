@@ -1861,6 +1861,45 @@ kbd { display: inline-block; min-width: 1.7em; padding: 1px 6px; text-align: cen
 .tpv-accgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .tpv-accgrid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; }
 .tpv-acc { font-variant-numeric: tabular-nums; max-width: 160px; }
+.tpv-reg { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.tpv-modes { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px; align-self: flex-start; }
+.tpv-mode { border: 0; background: transparent; padding: 8px 16px; border-radius: 9px; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; min-height: 40px; }
+.tpv-mode.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.tpv-body > * { min-width: 0; }
+.tpv-regdesc { width: 100%; min-width: 0; box-sizing: border-box; font-size: 1.15rem; min-height: 52px; padding: 10px 14px; border-radius: 12px; }
+.tpv-display { display: flex; align-items: baseline; justify-content: flex-end; gap: 14px; padding: 12px 20px; border-radius: 14px; min-height: 84px;
+  background: #0f172a; color: #4ade80; font-variant-numeric: tabular-nums; font-family: ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace; }
+.tpv-disp-amt { font-size: 3.2rem; font-weight: 700; line-height: 1; }
+.tpv-disp-qty { font-size: 1.8rem; color: #fbbf24; }
+.tpv-disp-code { font-size: 1.6rem; color: #93c5fd; }
+.tpv-regmain { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 440px) minmax(0, 1fr); gap: 12px; }
+.tpv-keypad { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(64px, 1fr); gap: 8px; }
+.tpv-keypad.nox { grid-auto-rows: 56px; }
+.tpv-key { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; font-size: 1.8rem; font-weight: 700;
+  cursor: pointer; box-shadow: 0 2px 0 var(--border); touch-action: manipulation; user-select: none; }
+.tpv-key:active { transform: translateY(2px); box-shadow: none; }
+.tpv-key.k-c { background: var(--danger-bg); color: var(--danger); }
+.tpv-key.k-x { background: var(--warn-bg); color: var(--warn); }
+.tpv-key.k-back { font-size: 1.5rem; }
+.tpv-key.k-0, .tpv-key.k-00 { grid-column: span 2; }
+.tpv-keypad.nox .tpv-key.k-00 { grid-column: auto; }
+.tpv-keypad.nox .tpv-key.k-0 { grid-column: span 4; }
+.tpv-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: minmax(96px, auto); gap: 10px; align-content: start; overflow-y: auto; }
+.tpv-sections.one { grid-template-columns: 1fr; grid-auto-rows: 1fr; }
+.tpv-sect { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: 16px; cursor: pointer; padding: 10px;
+  background: var(--sc); color: #fff; font: inherit; font-size: 1.3rem; font-weight: 800; box-shadow: 0 3px 0 color-mix(in srgb, var(--sc) 60%, #000); touch-action: manipulation; }
+.tpv-sect:active { transform: translateY(3px); box-shadow: none; }
+.tpv-sections.one .tpv-sect { font-size: 2rem; }
+.tpv-sect-hint { font-size: 1rem; font-weight: 600; opacity: .9; }
+.tpv-paybtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn.tpv-paybtn { min-height: 72px; flex-direction: column; gap: 2px; font-size: 1.25rem; font-weight: 800; color: #fff; border: 0; }
+.btn.tpv-paybtn .tpv-paybtn-ico .i { width: 28px; height: 28px; }
+.btn.tpv-pay-cash { background: #16a34a; } .btn.tpv-pay-card { background: #2563eb; }
+.btn.tpv-paybtn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.tpv-paybtn:disabled { opacity: .45; }
+.tpv-ticket-foot { display: flex; align-items: center; gap: 6px; }
+.tpv-sectable input[type=color] { width: 48px; height: 34px; padding: 2px; }
+.tpv-cashbox .tpv-keypad { margin-top: 4px; }
 /* pantalla completa: sin menú lateral */
 body.tpv-focus .sidebar, body.tpv-focus .topbar { display: none !important; }
 body.tpv-focus .shell { grid-template-columns: 1fr; }
@@ -1871,8 +1910,10 @@ body.tpv-focus .tpv { height: calc(100vh - 24px); }
   .tpv-body { grid-template-columns: 1fr; }
   .tpv-grid { max-height: none; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
   .tpv-tile-img { height: 64px; font-size: 1.5rem; }
-  .tpv-ticket { position: sticky; bottom: 0; }
   .tpv-lines { max-height: 34vh; min-height: 0; }
   .tpv-methods { grid-template-columns: repeat(2, 1fr); }
+  .tpv-regmain { grid-template-columns: 1fr; }
+  .tpv-keypad { grid-auto-rows: 58px; }
+  .tpv-disp-amt { font-size: 2.4rem; }
   .tpv-bar .btn:not(.icon) { padding-inline: 10px; }
 }

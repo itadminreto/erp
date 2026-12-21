@@ -3681,7 +3681,7 @@ test('lo configurado a mano no lo pisan las actualizaciones y viaja en la copia 
   assert.equal(rows.find((x) => x.t === 'apps' && x.r.id === fichas.id).r.layout_edited, 1);
 });
 
-test('TPV: venta con IVA desglosado, cobro, devolución por líneas, huella encadenada, stock, caja y asiento', async () => {
+test('TPV: venta con IVA desglosado, registradora por secciones, devolución por líneas, huella encadenada, stock, caja y Excel', async () => {
   const co = { company: ids.company };
   const tpv = require('../server/tpv');
   // artículos (uno con control de stock)
@@ -3730,16 +3730,25 @@ test('TPV: venta con IVA desglosado, cobro, devolución por líneas, huella enca
     assert.equal(r.prev_hash || null, i ? rows[i - 1].hash : null);
     assert.equal(r.hash, tpv.fingerprint({ nif: cif, code: r.code, date: r.d, type: r.kind === 'return' ? 'R5' : 'F2', tax: r.tax, total: r.total, prev: r.prev_hash, ts: r.hash_ts }));
   });
-  // exportación: asiento del día cuadrado (debe = haber)
-  const csv = (await admin.call('GET', '/tpv/export/asiento.csv', undefined, co)).body.toString('utf8');
-  const n = (s) => Number(String(s || '0').replace(/\./g, '').replace(',', '.')) || 0;
-  const lines = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map((l) => l.split(';'));
-  const head = lines[0].map((x) => x.replace(/"/g, '').toLowerCase());
-  const di = head.findIndex((x) => x.startsWith('debe')), hi = head.findIndex((x) => x.startsWith('haber'));
-  assert.ok(di > 0 && hi > 0, head.join('|'));
-  const sum = (i) => Math.round(lines.slice(1).reduce((s, l) => s + n(l[i] && l[i].replace(/"/g, '')), 0) * 100) / 100;
-  assert.equal(sum(di), 7.4); assert.equal(sum(hi), 7.4);
-  assert.match((await admin.call('GET', '/tpv/export/resumen.csv', undefined, co)).body.toString('utf8'), /TT-\d{4}-000001/);
+  // registradora: secciones con su IVA y venta «a mano» con descripción y sección
+  assert.equal((await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros', vat: 21 }, { name: 'Otros', vat: 10 }] }, co)).status, 400, 'repetida');
+  const secs = await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros', vat: 21 }, { name: 'Libros', vat: 4, color: '#16a34a' }] }, co);
+  assert.equal(secs.status, 200); assert.equal(secs.body.length, 2);
+  assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.sections.map((x) => x.name), ['Otros', 'Libros']);
+  const reg = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Novela', family: 'Libros', qty: 1, price: 6, vat: 4 }], payments: [{ method: 'tarjeta', amount: 6 }] }, co);
+  assert.equal(reg.status, 200, JSON.stringify(reg.body)); assert.equal(reg.body.lines[0].family, 'Libros');
+  // exportación a Excel: resumen por día, tickets y líneas
+  const x = await admin.call('GET', '/tpv/export/tickets.xlsx', undefined, co);
+  assert.equal(x.status, 200);
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Resumen por día', 'Tickets', 'Líneas']);
+  const res = wb.getWorksheet('Resumen por día'); const hdr = res.getRow(1).values;
+  const col = (name) => hdr.indexOf(name);
+  const day = res.getRow(2).values;
+  assert.equal(day[col('Total')], 13.4); assert.equal(day[col('Devoluciones')], -10.8); assert.equal(day[col('Nº ventas')], 2); assert.equal(day[col('Nº devoluciones')], 1);
+  assert.equal(day[col('Efectivo')], 7.4); assert.equal(day[col('Tarjeta')], 6);
+  assert.equal(wb.getWorksheet('Tickets').rowCount, 4); assert.equal(wb.getWorksheet('Líneas').rowCount, 6);
+  assert.equal(wb.getWorksheet('Líneas').getRow(6).values[5], 'Libros');
   // cierre: efectivo esperado = fondo + venta en efectivo − devolución en efectivo
   const ses = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body;
   assert.equal(ses.summary.expected_cash, 57.4);
@@ -3757,6 +3766,7 @@ test('TPV: venta con IVA desglosado, cobro, devolución por líneas, huella enca
   assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 0 }, co)).status, 200);
   assert.equal((await caja.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'bizum', amount: 1.2 }] }, co)).status, 200);
   assert.equal((await caja.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: sale.body.lines[0].id, qty: 1 }] }, co)).status, 403);
-  assert.equal((await caja.call('GET', '/tpv/export/asiento.csv', undefined, co)).status, 403);
+  assert.equal((await caja.call('GET', '/tpv/export/tickets.xlsx', undefined, co)).status, 403);
+  assert.equal((await caja.call('PUT', '/tpv/sections', { sections: [{ name: 'X', vat: 21 }] }, co)).status, 403);
   assert.equal((await caja.call('POST', '/tpv/terminals', { name: 'X', serie: 'XX' }, co)).status, 403);
 });

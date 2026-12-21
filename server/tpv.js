@@ -1,23 +1,24 @@
 'use strict';
-// TPV: venta en mostrador con tickets (facturas simplificadas), devoluciones sobre las líneas de un ticket
-// (tickets rectificativos), apertura y cierre de caja, y exportación del día para el asiento contable.
+// TPV: venta en mostrador como una caja registradora (importe + sección, con una descripción opcional) o con artículos
+// dados de alta; devoluciones sobre las líneas de un ticket, apertura y cierre de caja, y exportación a Excel por fechas
+// (para hacer el asiento del día en la contabilidad). El TPV no hace facturas: se facturan con otro programa.
 //
 // Permisos: los de la aplicación «TPV» (clave tpv) en Roles y políticas, por centro del terminal:
 //   Ver       → consultar tickets y cierres de caja
 //   Crear     → vender, abrir y cerrar la caja
-//   Editar    → hacer devoluciones y configurar terminales y cuentas contables
-//   Exportar  → exportar tickets, resumen y asiento contable
+//   Editar    → hacer devoluciones y configurar terminales y secciones
+//   Exportar  → exportar los tickets a Excel
 // Los artículos son una aplicación normal del ERP («Artículos», clave tpv_articulos).
 //
 // Los tickets no se modifican ni se borran: un error se corrige con una devolución. Cada ticket lleva la numeración
-// por serie y año sin huecos y la huella encadenada con el anterior de la empresa (SHA-256, con los datos del registro
-// de alta de VeriFactu). No se envía nada a la AEAT: la empresa está en el SII; queda preparado por si un día hace falta.
+// por serie y año sin huecos y la huella encadenada con el anterior de la empresa (SHA-256, con el formato del registro
+// de VeriFactu), para poder comprobar que no falta ni se ha cambiado ninguno. No se envía nada a la AEAT.
 const express = require('express');
 const crypto = require('crypto');
 const { all, get, run, tx, sqlDate } = require('./db');
 const { grantsFor, can } = require('./auth');
 const { audit } = require('./audit');
-const { toCSV } = require('./csv');
+const ExcelJS = require('exceljs');
 const C = require('./tpvcalc');
 
 const TZ = 'Europe/Madrid';
@@ -39,7 +40,6 @@ function isoMadrid(d = new Date()) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${off < 0 ? '-' : '+'}${hh}:${mm}`;
 }
 const amt = (n) => C.r2(n).toFixed(2); // importes de la huella: con punto y dos decimales
-const es = (n) => C.r2(n).toFixed(2).replace('.', ','); // importes del CSV: con coma (Excel en español)
 
 /**
  * Huella del registro de alta (VeriFactu): SHA-256 en hexadecimal (mayúsculas) de
@@ -52,11 +52,9 @@ function fingerprint({ nif, code, date, type, tax, total, prev, ts }) {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex').toUpperCase();
 }
 
-const DEFAULT_ACCOUNTS = {
-  efectivo: '570000', tarjeta: '572000', bizum: '572000', otro: '572000',
-  ventas: { 21: '700000', 10: '700000', 4: '700000', 0: '700000' },
-  iva: { 21: '477000', 10: '477000', 4: '477000', 0: '477000' },
-};
+/** Secciones de la registradora (teclas de departamento): nombre, IVA incluido en el precio y color. */
+const DEFAULT_SECTIONS = [{ name: 'Otros', vat: 21, color: '#64748b' }];
+const SECTION_COLORS = ['#64748b', '#2563eb', '#16a34a', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626'];
 
 // ------------------------------------------------------------------------------------------------ tablas
 async function ensureTables(pool) {
@@ -91,7 +89,7 @@ async function ensureTables(pool) {
   await q(`CREATE TABLE IF NOT EXISTS tpv_tickets (
     id INT AUTO_INCREMENT PRIMARY KEY,
     company_id INT NOT NULL, center_id INT NULL, terminal_id INT NOT NULL, session_id INT NOT NULL,
-    kind VARCHAR(10) NOT NULL DEFAULT 'sale',            -- sale (F2, factura simplificada) | return (R5, rectificativa de simplificada)
+    kind VARCHAR(10) NOT NULL DEFAULT 'sale',            -- sale (venta) | return (devolución)
     serie VARCHAR(12) NOT NULL, year SMALLINT NOT NULL, number INT NOT NULL, code VARCHAR(30) NOT NULL,
     issued_at DATETIME NOT NULL, issued_date DATE NOT NULL,
     user_id INT NULL, user_name VARCHAR(200),
@@ -150,7 +148,7 @@ const TPV_APP = {
 };
 const ROLES = [
   ['TPV · Cajero/a', 'Vender, abrir y cerrar la caja y consultar los tickets. Ve los artículos.', { tpv: P(1, 1), [ART_APP]: P(1) }],
-  ['TPV · Encargado/a', 'Todo el TPV: vender, devoluciones, terminales, cuentas contables y exportación; y mantener los artículos.',
+  ['TPV · Encargado/a', 'Todo el TPV: vender, devoluciones, terminales, secciones y exportación a Excel; y mantener los artículos.',
     { tpv: P(1, 1, 1, { export: 1 }), [ART_APP]: P(1, 1, 1, { delete: 1, import: 1, export: 1, view_history: 1 }) }],
 ];
 
@@ -189,10 +187,10 @@ async function terminal(c, req, id) {
   if (!t) throw httpError(404, 'Terminal no encontrado');
   return t;
 }
-async function accounts(companyId) {
-  const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_cuentas_${companyId}`);
-  const v = parse(r && r.value, {});
-  return { ...DEFAULT_ACCOUNTS, ...v, ventas: { ...DEFAULT_ACCOUNTS.ventas, ...(v.ventas || {}) }, iva: { ...DEFAULT_ACCOUNTS.iva, ...(v.iva || {}) } };
+async function sections(companyId) {
+  const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_secciones_${companyId}`);
+  const v = parse(r && r.value, null);
+  return Array.isArray(v) && v.length ? v : DEFAULT_SECTIONS;
 }
 const openSession = (terminalId) => get('SELECT * FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1', terminalId);
 
@@ -320,7 +318,7 @@ router.get('/config', wrap(async (req, res) => {
     config_centers: centers, can_config_without_center: canAt(c, 'edit', req, null),
     company: await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId),
     families: (fo.choices || []).map((n) => ({ name: n, color: (fo.colors || {})[n] || null })),
-    accounts: anyGrant(c, 'edit') || anyGrant(c, 'export') ? await accounts(req.companyId) : null,
+    sections: await sections(req.companyId),
     articles_app: c.art ? ART_APP : null,
   });
 }));
@@ -344,7 +342,7 @@ router.get('/articles', wrap(async (req, res) => {
   res.json(out);
 }));
 
-// terminales (puntos de venta) y cuentas contables
+// terminales (puntos de venta) y secciones de la registradora
 router.post('/terminals', wrap(async (req, res) => {
   const c = await ctx(req);
   const centerId = req.body.center_id ? Number(req.body.center_id) : null;
@@ -376,19 +374,25 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.put('/accounts', wrap(async (req, res) => {
+router.put('/sections', wrap(async (req, res) => {
   const c = await ctx(req);
-  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes cambiar las cuentas contables');
-  const acc = /^[0-9A-Za-z.]{1,20}$/;
-  const b = req.body || {}; const v = { ventas: {}, iva: {} };
-  for (const m of Object.keys(C.METHODS)) { const x = String(b[m] ?? '').trim(); if (x && !acc.test(x)) throw httpError(400, `Cuenta no válida: ${x}`); v[m] = x || DEFAULT_ACCOUNTS[m]; }
-  for (const k of ['ventas', 'iva']) for (const r of C.VAT_RATES) {
-    const x = String((b[k] || {})[r] ?? '').trim(); if (x && !acc.test(x)) throw httpError(400, `Cuenta no válida: ${x}`);
-    v[k][r] = x || DEFAULT_ACCOUNTS[k][r];
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes cambiar las secciones del TPV');
+  const list = Array.isArray(req.body.sections) ? req.body.sections : [];
+  const out = []; const seen = new Set();
+  for (const [i, x] of list.entries()) {
+    const name = String((x && x.name) || '').trim().slice(0, 40);
+    if (!name) continue;
+    if (seen.has(name.toLowerCase())) throw httpError(400, `La sección «${name}» está repetida`);
+    const vat = Number(x.vat);
+    if (!C.VAT_RATES.includes(vat)) throw httpError(400, `IVA no válido en «${name}»`);
+    const color = /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? x.color : SECTION_COLORS[i % SECTION_COLORS.length];
+    seen.add(name.toLowerCase()); out.push({ name, vat, color });
   }
-  await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_cuentas_${req.companyId}`, JSON.stringify(v));
-  await audit(req, { entity: 'tpv', action: 'update', summary: 'Cuentas contables del TPV', changes: v, companyId: req.companyId, appId: c.appId });
-  res.json(v);
+  if (!out.length) throw httpError(400, 'Tiene que haber al menos una sección');
+  if (out.length > 24) throw httpError(400, 'Como mucho 24 secciones');
+  await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_secciones_${req.companyId}`, JSON.stringify(out));
+  await audit(req, { entity: 'tpv', action: 'update', summary: `Secciones del TPV: ${out.map((x) => x.name).join(', ')}`, companyId: req.companyId, appId: c.appId });
+  res.json(out);
 }));
 
 // caja
@@ -470,7 +474,7 @@ router.post('/sales', wrap(async (req, res) => {
     if (!Number.isFinite(price) || price < 0 || price > 999999) throw httpError(400, `Precio no válido en «${description}»`);
     if (!(discount >= 0 && discount <= 100)) throw httpError(400, `Descuento no válido en «${description}»`);
     if (!C.VAT_RATES.includes(vat)) throw httpError(400, `IVA no válido en «${description}»`);
-    const line = { article_id: art ? art.id : null, code: art ? String(art.codigo || '').slice(0, 60) || null : null, family: art ? String(art.familia || '').slice(0, 100) || null : null,
+    const line = { article_id: art ? art.id : null, code: art ? String(art.codigo || '').slice(0, 60) || null : null, family: art ? String(art.familia || '').slice(0, 100) || null : String(l.family || '').trim().slice(0, 100) || null,
       description, qty, price: Math.round(price * 10000) / 10000, discount, vat };
     line.total = C.lineTotal(line);
     lines.push(line);
@@ -576,7 +580,6 @@ router.get('/tickets/:id', wrap(async (req, res) => {
 }));
 
 // exportación para la contabilidad
-const KIND = { sale: 'F2', return: 'R5' };
 async function exportData(c, req) {
   const terms = await termsFor(c, req, 'export');
   if (!terms.length) throw httpError(403, 'No tienes permiso para exportar las ventas del TPV');
@@ -592,83 +595,72 @@ async function exportData(c, req) {
 }
 const fmtD = (d) => { const [y, m, dd] = String(d).slice(0, 10).split('-'); return `${dd}/${m}/${y}`; };
 const fmtT = (utc) => new Date(String(utc).replace(' ', 'T') + 'Z').toLocaleTimeString('es-ES', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
-function sendCSV(res, name, rows) {
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
-  res.send('\ufeff' + toCSV(rows));
-}
 const nameRange = ({ from, to }) => (from === to ? from : `${from}_${to}`);
 
-/** Detalle: una fila por ticket y tipo de IVA. */
-router.get('/export/tickets.csv', wrap(async (req, res) => {
+/**
+ * Excel con los tickets de unas fechas, para hacer el asiento del día:
+ *  «Resumen por día»: ventas, devoluciones, total, cobrado por forma de pago y base/IVA por tipo;
+ *  «Tickets»: un renglón por ticket; «Líneas»: un renglón por línea (descripción, sección, cantidad, precio…).
+ */
+router.get('/export/tickets.xlsx', wrap(async (req, res) => {
   const c = await ctx(req);
   const d = await exportData(c, req);
-  const rows = [['Fecha', 'Hora', 'Ticket', 'Tipo', 'Rectifica a', 'Terminal', 'Centro', 'IVA %', 'Base', 'Cuota IVA', 'Total', 'Formas de pago', 'Atendido por', 'Motivo']];
-  for (const t of d.tickets) {
-    const pay = t.pays.map((p) => `${C.METHODS[p.method] || p.method} ${es(p.amount)}`).join(' · ');
-    for (const x of t.taxes) {
-      rows.push([fmtD(t.issued_date), fmtT(t.issued_at), t.code, KIND[t.kind], t.original_code || '', (d.terminals[t.terminal_id] || {}).name || '', d.centers[t.center_id] || '',
-        es(x.rate), es(x.base), es(x.tax), es(x.total), pay, t.user_name || '', t.reason || '']);
-    }
-  }
-  sendCSV(res, `tpv-tickets-${nameRange(d)}.csv`, rows);
-}));
-
-/** Resumen por día y serie (primer y último número), como el asiento resumen de facturas simplificadas del SII. */
-router.get('/export/resumen.csv', wrap(async (req, res) => {
-  const c = await ctx(req);
-  const d = await exportData(c, req);
-  const groups = new Map();
-  for (const t of d.tickets) {
-    const k = `${t.issued_date}|${t.serie}`;
-    const g = groups.get(k) || { date: t.issued_date, serie: t.serie, kind: t.kind, first: t.code, last: t.code, n: 0, taxes: {} };
-    g.last = t.code; g.n++;
-    for (const x of t.taxes) {
-      const r = g.taxes[x.rate] || (g.taxes[x.rate] = { base: 0, tax: 0, total: 0 });
-      r.base = C.r2(r.base + x.base); r.tax = C.r2(r.tax + x.tax); r.total = C.r2(r.total + x.total);
-    }
-    groups.set(k, g);
-  }
-  const rows = [['Fecha', 'Serie', 'Tipo', 'Primer ticket', 'Último ticket', 'Nº tickets', 'IVA %', 'Base', 'Cuota IVA', 'Total']];
-  for (const g of groups.values()) {
-    for (const [rate, x] of Object.entries(g.taxes).sort((a, b) => b[0] - a[0])) rows.push([fmtD(g.date), g.serie, KIND[g.kind], g.first, g.last, g.n, es(rate), es(x.base), es(x.tax), es(x.total)]);
-  }
-  sendCSV(res, `tpv-resumen-${nameRange(d)}.csv`, rows);
-}));
-
-/** Asiento propuesto por día: cobros por forma de pago al debe; ventas e IVA repercutido por tipo al haber. */
-router.get('/export/asiento.csv', wrap(async (req, res) => {
-  const c = await ctx(req);
-  const d = await exportData(c, req);
-  const acc = await accounts(req.companyId);
+  const lines = d.tickets.length ? await all(`SELECT * FROM tpv_lines WHERE ticket_id IN (${IN(d.tickets)}) ORDER BY ticket_id, line_no`, ...d.tickets.map((t) => t.id)) : [];
+  const byId = Object.fromEntries(d.tickets.map((t) => [t.id, t]));
+  const rates = [...new Set(d.tickets.flatMap((t) => t.taxes.map((x) => Number(x.rate))))].sort((a, b) => b - a);
+  const methods = Object.keys(C.METHODS);
+  const wb = new ExcelJS.Workbook(); wb.creator = 'ERP · TPV';
+  const EUR = '#,##0.00 [$€-es-ES];[Red]-#,##0.00 [$€-es-ES]';
+  const sheet = (name, cols) => {
+    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+    ws.columns = cols.map(([header, key, width, money]) => ({ header, key, width, style: money ? { numFmt: EUR } : {} }));
+    ws.getRow(1).font = { bold: true }; ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+    return ws;
+  };
+  // resumen por día
   const days = new Map();
   for (const t of d.tickets) {
-    const day = days.get(t.issued_date) || { debe: new Map(), haber: new Map(), series: new Map() };
-    const add = (side, account, concept, v) => { const k = `${account}|${concept}`; side.set(k, C.r2((side.get(k) || 0) + v)); };
-    for (const p of t.pays) add(day.debe, acc[p.method] || acc.otro, `Cobros TPV · ${C.METHODS[p.method] || p.method}`, Number(p.amount));
+    const g = days.get(t.issued_date) || { fecha: fmtD(t.issued_date), n: 0, nd: 0, ventas: 0, devol: 0, total: 0, first: '', last: '' };
+    g.total = C.r2(g.total + Number(t.total));
+    if (t.kind === 'sale') { g.n++; if (!g.first) g.first = t.code; g.last = t.code; } else g.nd++;
+    if (t.kind === 'sale') g.ventas = C.r2(g.ventas + Number(t.total)); else g.devol = C.r2(g.devol + Number(t.total));
+    for (const p of t.pays) g['m_' + p.method] = C.r2((g['m_' + p.method] || 0) + Number(p.amount));
     for (const x of t.taxes) {
-      add(day.haber, acc.ventas[x.rate] || acc.ventas[21], `Ventas TPV IVA ${C.qtyText(x.rate)} %`, x.base);
-      if (x.tax) add(day.haber, acc.iva[x.rate] || acc.iva[21], `IVA repercutido ${C.qtyText(x.rate)} %`, x.tax);
+      g['b' + x.rate] = C.r2((g['b' + x.rate] || 0) + Number(x.base)); g['i' + x.rate] = C.r2((g['i' + x.rate] || 0) + Number(x.tax));
     }
-    const s = day.series.get(t.serie) || { first: t.code, last: t.code }; s.last = t.code; day.series.set(t.serie, s);
-    days.set(t.issued_date, day);
+    days.set(t.issued_date, g);
   }
-  const rows = [['Fecha', 'Asiento', 'Cuenta', 'Concepto', 'Debe', 'Haber', 'Documentos']];
-  let n = 0;
-  for (const [date, day] of days) {
-    n++;
-    const docs = [...day.series.values()].map((s) => (s.first === s.last ? s.first : `${s.first} a ${s.last}`)).join(' · ');
-    const push = (side, k, v) => {
-      const [account, concept] = k.split('|');
-      if (!v) return;
-      // un importe negativo (más devoluciones que ventas) va al otro lado
-      const debe = (side === 'debe') === (v > 0);
-      rows.push([fmtD(date), n, account, concept, debe ? es(Math.abs(v)) : '', debe ? '' : es(Math.abs(v)), docs]);
-    };
-    for (const [k, v] of day.debe) push('debe', k, v);
-    for (const [k, v] of day.haber) push('haber', k, v);
+  const ws1 = sheet('Resumen por día', [['Fecha', 'fecha', 12], ['Nº ventas', 'n', 10], ['Primer ticket', 'first', 18], ['Último ticket', 'last', 18], ['Nº devoluciones', 'nd', 14],
+    ['Ventas', 'ventas', 13, 1], ['Devoluciones', 'devol', 13, 1], ['Total', 'total', 13, 1],
+    ...methods.map((m) => [C.METHODS[m], 'm_' + m, 13, 1]),
+    ...rates.flatMap((r) => [[`Base ${C.qtyText(r)} %`, 'b' + r, 13, 1], [`IVA ${C.qtyText(r)} %`, 'i' + r, 12, 1]])]);
+  for (const g of days.values()) ws1.addRow(g);
+  if (days.size > 1) {
+    const tot = { fecha: 'TOTAL' };
+    for (const g of days.values()) for (const [k, v] of Object.entries(g)) if (typeof v === 'number') tot[k] = C.r2((tot[k] || 0) + v);
+    ws1.addRow(tot).font = { bold: true };
   }
-  sendCSV(res, `tpv-asiento-${nameRange(d)}.csv`, rows);
+  // tickets
+  const ws2 = sheet('Tickets', [['Fecha', 'fecha', 12], ['Hora', 'hora', 8], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Devolución de', 'orig', 18],
+    ['Terminal', 'term', 16], ['Centro', 'centro', 18], ['Total', 'total', 12, 1], ['Forma de pago', 'pago', 22], ['Atendió', 'user', 20], ['Motivo', 'reason', 28]]);
+  for (const t of d.tickets) {
+    ws2.addRow({ fecha: fmtD(t.issued_date), hora: fmtT(t.issued_at), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', orig: t.original_code || '',
+      term: (d.terminals[t.terminal_id] || {}).name || '', centro: d.centers[t.center_id] || '', total: Number(t.total),
+      pago: t.pays.map((p) => C.METHODS[p.method] || p.method).join(' + '), user: t.user_name || '', reason: t.reason || '' });
+  }
+  // líneas
+  const ws3 = sheet('Líneas', [['Fecha', 'fecha', 12], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Descripción', 'desc', 34], ['Sección', 'fam', 16], ['Código', 'cod', 14],
+    ['Cantidad', 'qty', 10], ['Precio', 'price', 12, 1], ['Dto. %', 'disc', 8], ['Importe', 'total', 12, 1], ['IVA %', 'vat', 8]]);
+  for (const l of lines) {
+    const t = byId[l.ticket_id];
+    ws3.addRow({ fecha: fmtD(t.issued_date), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', desc: l.description, fam: l.family || '', cod: l.code || '',
+      qty: Number(l.qty), price: Number(l.price), disc: Number(l.discount) || null, total: Number(l.total), vat: Number(l.vat) });
+  }
+  await audit(req, { entity: 'tpv', action: 'export', summary: `Exportación del TPV a Excel (${fmtD(d.from)} – ${fmtD(d.to)}, ${d.tickets.length} tickets)`, companyId: req.companyId, appId: c.appId });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="tpv-${nameRange(d)}.xlsx"`);
+  await wb.xlsx.write(res); res.end();
 }));
 
-module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_ACCOUNTS };
+module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS };
