@@ -1947,3 +1947,4 @@ body.tpv-focus .tpv { height: calc(100vh - 24px); }
 .tkd-prev { background: #f1f5f9; padding: 14px; border-radius: 12px; max-height: 62vh; overflow-y: auto; }
 .tkd-prev .tk { padding: 4mm 3mm; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 @media (max-width: 900px) { .tkd { grid-template-columns: 1fr; } .tkd-right { position: static; } }
+p.warn { color: var(--warn); }

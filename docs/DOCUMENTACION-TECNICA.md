@@ -155,7 +155,7 @@ erp/
 | catalog-update.js | Actualizar listas maestras: marcas, modelos y logos de vehículo desde internet (raw.githubusercontent.com) y aceites que falten |
 | search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
 | notify.js, datestatus.js | Avisos por fecha y por evento, y estados que cambian solos con la fecha |
-| live.js | Tiempo real (Server-Sent Events) para el chat y los avisos |
+| live.js | Tiempo real (Server-Sent Events) para el chat y los avisos; avisos en el escritorio (API `Notification`) que cada usuario activa o desactiva por tipo (chat / campana) desde el menú de la cuenta, guardado en el navegador (`localStorage` `deskNotify:<usuario>`) |
 | chat.js | Chat interno |
 | reports.js, printtpl.js | Informes imprimibles y plantillas PDF (`printtpl` valida los elementos; la imagen fija `stamp` solo admite PNG/JPG/WebP en `data:` y hasta ~650 KB) |
 | clientes.js, proveedores.js | Altas automáticas de clientes (Recados) y proveedores (Gastos) |
@@ -763,6 +763,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | **Avisos en el escritorio a elección del usuario**: menú de la cuenta › «🔔 Avisos en el escritorio» (activar con el permiso del navegador, elegir chat y/o campana, desactivar todos, probar; estado bloqueado con ayuda). Preferencia por usuario y navegador en `localStorage` (`live.js`). |
 | 21/12/2026 | 7e9d59e | TPV: **diseño del ticket editable** (⚙ › ✏️ Diseñar el ticket): plantilla por bloques de la empresa (ajuste `tpv_ticket_<empresa>`, módulo `tpvticket.js`, `/js/tpv-ticket.js`) con **logotipo** (1 bit para la impresora, `GS v 0`), textos con datos, orden de las partes, vista previa igual a la impresora y prueba de impresión. Rutas `PUT /api/tpv/ticket-template` y `POST /api/tpv/ticket-template/test`. |
 | 21/12/2026 | 5996de4 | TPV: el ticket (impreso y ESC/POS) lleva el **IVA de cada línea** y el desglose base/cuota por tipo. Excel por fechas con la hoja **«Por terminal e IVA»** (ventas, devoluciones, total, base y cuota por terminal y tipo, con subtotales) y «Por día y terminal». **Usuarios de cada terminal** (tabla `tpv_terminal_users`, `GET /api/tpv/users`): si un terminal tiene usuarios, solo ellos venden en él. Usuarios: botón **«⧉ Copiar»** (`copy_from` en `POST /api/admin/users` copia grupos de trabajo y terminales). Las tablas `tpv_*` entran ya en las copias, el traslado y la alta disponibilidad. |
 | 21/12/2026 | 5161ed0 | TPV en **tablet y PC**: la registradora ya no aplasta las teclas de sección en tablet horizontal con el menú lateral; en la configuración de la impresora se indica qué forma vale para cada aparato (la de red, para tablet y PC; USB/serie, solo PC con Chrome o Edge). |

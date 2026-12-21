@@ -258,7 +258,7 @@ export function startNotifPolling(onChange) {
         const it = (await api('/notifications?limit=1')).items[0];
         if (it && !it.read_at) {
           if (!document.hidden) toast(`🔔 ${it.title}`, 'ok');
-          systemNotice(`🔔 ${it.title}`, it.body || '', '/#/avisos');
+          systemNotice(`🔔 ${it.title}`, it.body || '', '/#/avisos', 'notif');
         }
         onChange && onChange();
       }

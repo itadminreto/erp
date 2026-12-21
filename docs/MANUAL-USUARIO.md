@@ -80,6 +80,7 @@ Pulsa **⋯** junto a tu nombre:
 |---|---|
 | **Mi perfil y contraseña** | Cambiar tu nombre, teléfono y contraseña ([apartado 14](#14-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)) |
 | **Verificación en dos pasos** | Proteger tu cuenta con un código del móvil |
+| **Avisos en el escritorio** | Activar o desactivar los avisos de Windows cuando llega un mensaje o un aviso ([apartado 10](#10-avisos-vencimientos-y-traspasos)) |
 | **Tema claro / oscuro** | Cambiar los colores de la pantalla. Se recuerda en ese navegador |
 | **Atajos de teclado** | Ver las teclas que ahorran clics (también con la tecla **?**). Mira el [apartado 7](#7-crear-un-registro) |
 | **Volver a mostrar los avisos ocultos** | Recuperar los mensajes de ayuda que marcaste como «no volver a mostrar» |
@@ -357,6 +358,25 @@ Mensajes que te llegan: una ITV que vence, una multa leída, un recado que te ha
 - **Marcar todo como leído**: limpia la lista de una vez.
 
 Haz clic en el texto del aviso para abrir el registro.
+
+### Avisos en el escritorio
+
+Si entras al ERP por **https**, el navegador puede enseñarte un aviso del sistema (abajo a la derecha en Windows)
+cuando te llega un mensaje del chat o un aviso de la campana y estás trabajando en otra cosa: otra pestaña, el ERP
+minimizado u otro programa delante. **Cada usuario decide** si los quiere: menú de tu cuenta (**⋯**) ›
+**🔔 Avisos en el escritorio**.
+
+![Avisos en el escritorio](img/manual-usuario/u44-avisos-escritorio.png)
+
+- La primera vez pulsa **🔔 Activar los avisos** y, en la pregunta del navegador, **Permitir**.
+- Marca o desmarca **Mensajes del chat** y **Avisos de la campana** para elegir de qué quieres que te avise.
+- **🔕 Desactivar todos** los quita de golpe (y **🔔 Activar todos** los vuelve a poner). **Probar** saca uno de ejemplo.
+- El menú indica cómo están: *activar*, *activados*, *desactivados* o *bloqueados*. Si salen **bloqueados** es que
+  en ese navegador se dijo «Bloquear»: pulsa el candado 🔒 a la izquierda de la dirección › Notificaciones ›
+  Permitir y vuelve a cargar la página.
+
+Se guarda para ese navegador de ese ordenador (en otro equipo lo eliges de nuevo). Solo llegan mientras el ERP está
+abierto en alguna pestaña; dentro del ERP la campana y Comunicaciones funcionan igual tengas o no los avisos activados.
 
 ### Vencimientos
 

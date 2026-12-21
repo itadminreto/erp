@@ -13,7 +13,7 @@ import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from
 import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
 import { openSearch, installSearchShortcut } from './search.js';
-import { startLive, stopLive, systemNotice } from './live.js';
+import { startLive, stopLive, systemNotice, noticeLabel, noticeSettings } from './live.js';
 import { renderTemplateDesigner } from './tpl.js';
 import { startOutbox, openPanel as openOutbox, list as outboxList, clearMine as clearOutbox } from './outbox.js';
 import { renderHomeDashboard } from './home.js';
@@ -261,8 +261,7 @@ function buildShell() {
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
     { label: '⌨ Atajos de teclado (?)', onclick: showShortcuts },
-    typeof Notification !== 'undefined' && Notification.permission === 'default' && window.isSecureContext
-      ? { label: '🔔 Avisos en el escritorio', onclick: async () => { const r = await Notification.requestPermission().catch(() => 'denied'); toast(r === 'granted' ? 'Te avisaremos aunque tengas el ERP en segundo plano' : 'No se han activado los avisos', r === 'granted' ? 'ok' : ''); buildShell(); route(); } } : null,
+    noticeLabel() ? { label: noticeLabel(), onclick: () => noticeSettings(() => { buildShell(); route(); }) } : null,
     installPrompt ? { label: '📲 Instalar como aplicación', onclick: async () => { const p = installPrompt; installPrompt = null; p.prompt(); await p.userChoice.catch(() => {}); buildShell(); route(); } } : null,
     { label: '↺ Volver a mostrar los avisos ocultos', onclick: () => { unhideAll(); toast('Se volverán a mostrar los avisos y confirmaciones que ocultaste', 'ok'); } },
     state.me.accessible ? { label: '♿ Accesibilidad', onclick: openA11y } : null,
@@ -376,7 +375,7 @@ function startChatPolling() {
       const onChat = (location.hash || '').startsWith('#/chat');
       if (prev && r.last > prev.last && r.unread > (prev.unread || 0)) {
         if (!onChat && !document.hidden) toast(`💬 Mensaje nuevo${r.from ? ` de ${r.from}` : ''} en Comunicaciones`, 'ok');
-        systemNotice('💬 Mensaje nuevo', r.from ? `De ${r.from}` : 'En Comunicaciones', '/#/chat');
+        systemNotice('💬 Mensaje nuevo', r.from ? `De ${r.from}` : 'En Comunicaciones', '/#/chat', 'chat');
       }
       if (!prev || prev.unread !== r.unread || prev.enabled !== r.enabled) drawNav();
     } catch { /* sin sesión o sin red: se reintenta */ } finally { busy = false; }
