@@ -3816,6 +3816,29 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   bytes = await waitGot(2); assert.ok(bytes.equals(Buffer.concat([Buffer.from([27, 64]), kick])) || bytes.includes(kick));
   assert.ok((await admin.call('GET', `/admin/audit?q=${encodeURIComponent('Apertura del cajón')}`)).body.rows.some((r) => /cambio/.test(r.summary)), 'apertura sin venta en la auditoría');
   assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/test`, {}, co)).status, 403, 'probar: solo quien configura');
+  // diseño del ticket: plantilla por bloques con logotipo (1 bit para la impresora) y textos con datos
+  const px = Buffer.from([0xff, 0x81]).toString('base64'); // 8×2 puntos
+  const logo = { type: 'logo', size: 's', align: 'center', img: 'data:image/png;base64,iVBORw0KGgo=', raster: { 576: { w: 8, h: 2, data: px }, 384: { w: 8, h: 2, data: px } } };
+  const tpl = { blocks: [logo, { type: 'text', text: '{empresa}\nTel. {telefono}\nGracias, {usuario}', align: 'center', bold: true }, { type: 'title' }, { type: 'lines', vat: true }, { type: 'total', big: true }] };
+  assert.equal((await caja.call('PUT', '/tpv/ticket-template', { template: tpl }, co)).status, 403);
+  assert.equal((await admin.call('PUT', '/tpv/ticket-template', { template: { blocks: [{ type: 'nada' }] } }, co)).status, 400);
+  assert.equal((await admin.call('PUT', '/tpv/ticket-template', { template: { blocks: [{ ...logo, raster: {} }] } }, co)).status, 400, 'logo sin versión para la impresora');
+  const tp = await admin.call('PUT', '/tpv/ticket-template', { template: tpl }, co);
+  assert.equal(tp.status, 200, JSON.stringify(tp.body)); assert.equal(tp.body.template.blocks.length, 5);
+  assert.equal((await caja.call('GET', '/tpv/config', undefined, co)).body.ticket_template.blocks[0].type, 'logo');
+  assert.equal((await caja.call('POST', `/tpv/tickets/${sale.body.id}/print`, { terminal_id: tid, print: true }, co)).status, 200);
+  bytes = await waitGot(3);
+  assert.ok(bytes.includes(Buffer.from([0x1d, 0x76, 0x30, 0x00, 1, 0, 2, 0, 0xff, 0x81])), 'logotipo en la impresora (GS v 0)');
+  assert.ok(bytes.includes(Buffer.from('Gracias, ')), 'texto con datos'); assert.ok(!bytes.includes(Buffer.from('Tel.')), 'renglón sin dato: no sale');
+  assert.ok(!bytes.includes(Buffer.from('Entregado')), 'sin el bloque de cobros');
+  const TK = require('../server/tpvticket');
+  const tkRows = TK.layout(tp.body.template, { ...TK.sample({ name: 'Coop' }), user_name: 'Ana' }, { width: 32 });
+  assert.ok(tkRows.every((r) => !r.s || r.s.length <= (r.big ? 16 : 32)), 'nada se sale del papel');
+  assert.ok(TK.html(tkRows, { width: 32 }).includes('Gracias, Ana'));
+  assert.equal((await admin.call('POST', '/tpv/ticket-template/test', { terminal_id: tid, template: tpl }, co)).status, 200);
+  await waitGot(4);
+  assert.equal((await admin.call('PUT', '/tpv/ticket-template', { template: null }, co)).body.template, null, 'vuelve al de serie');
+  assert.equal((await admin.call('GET', '/tpv/config', undefined, co)).body.ticket_template, null);
   // USB/serie: el servidor devuelve los bytes y los manda el navegador
   const ser = await admin.call('POST', `/tpv/terminals/${tid}/test`, { printer: { mode: 'serial', baud: 19200 }, drawer: true }, co);
   assert.equal(ser.status, 200); assert.equal(ser.body.sent, 'serial'); assert.equal(ser.body.baud, 19200);

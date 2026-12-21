@@ -21,6 +21,7 @@ const { audit } = require('./audit');
 const ExcelJS = require('exceljs');
 const C = require('./tpvcalc');
 const ESC = require('./escpos');
+const TK = require('./tpvticket');
 
 const TZ = 'Europe/Madrid';
 const ART_APP = 'tpv_articulos';
@@ -219,6 +220,12 @@ async function sections(companyId) {
   const v = parse(r && r.value, null);
   return Array.isArray(v) && v.length ? v : DEFAULT_SECTIONS;
 }
+/** Diseño del ticket de la empresa (o el de serie). */
+async function ticketTemplate(companyId) {
+  const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_ticket_${companyId}`);
+  const v = parse(r && r.value, null);
+  return v && Array.isArray(v.blocks) ? v : null;
+}
 async function vatConfig(companyId) {
   const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_iva_${companyId}`);
   const v = parse(r && r.value, null);
@@ -365,6 +372,8 @@ router.get('/config', wrap(async (req, res) => {
     families: (fo.choices || []).map((n) => ({ name: n, color: (fo.colors || {})[n] || null })),
     sections: await sections(req.companyId),
     vat: await vatConfig(req.companyId),
+    ticket_template: await ticketTemplate(req.companyId), // null = el de serie
+    company_id: req.companyId,
     articles_app: c.art ? ART_APP : null,
   });
 }));
@@ -685,8 +694,34 @@ router.post('/tickets/:id/print', wrap(async (req, res) => {
   const print = req.body.print !== false;
   if (!print && !drawer) return res.json({ ok: true });
   t.footer = term.footer; t.terminal_name = t.terminal_name || term.name;
-  const bytes = print ? ESC.ticketBytes(t, printerOf(term), { drawer, copy: !!req.body.copy }) : ESC.drawerBytes(printerOf(term));
+  const bytes = print ? ESC.ticketBytes(t, printerOf(term), { drawer, copy: !!req.body.copy, template: await ticketTemplate(req.companyId) }) : ESC.drawerBytes(printerOf(term));
   res.json(await output(term, bytes));
+}));
+
+/** Diseño del ticket (plantilla por bloques de la empresa). `template: null` vuelve al de serie. */
+router.put('/ticket-template', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes configurar el TPV');
+  const key = `tpv_ticket_${req.companyId}`;
+  if (req.body.template === null) {
+    await run('DELETE FROM settings WHERE `key` = ?', key);
+    await audit(req, { entity: 'tpv', action: 'update', summary: 'Diseño del ticket del TPV: el de serie', companyId: req.companyId, appId: c.appId });
+    return res.json({ template: null });
+  }
+  const tpl = TK.normalize(req.body.template);
+  await run('INSERT INTO settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)', key, JSON.stringify(tpl));
+  await audit(req, { entity: 'tpv', action: 'update', summary: `Diseño del ticket del TPV (${tpl.blocks.length} bloques${tpl.blocks.some((b) => b.type === 'logo') ? ', con logotipo' : ''})`, companyId: req.companyId, appId: c.appId });
+  res.json({ template: tpl });
+}));
+/** Ticket de ejemplo con un diseño (aún sin guardar) por la impresora del terminal. */
+router.post('/ticket-template/test', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.body.terminal_id);
+  need(c, 'edit', req, t.center_id);
+  const tpl = req.body.template ? TK.normalize(req.body.template) : await ticketTemplate(req.companyId);
+  const company = await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId);
+  const sample = { ...TK.sample(company || {}), terminal_name: t.name, footer: t.footer || '' };
+  res.json(await output(t, ESC.ticketBytes(sample, printerOf(t), { template: tpl })));
 }));
 
 /** Abrir el cajón sin venta (queda en la auditoría). */

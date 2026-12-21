@@ -4,6 +4,7 @@
 // El servidor (server/tpv.js) recalcula y guarda todo; aquí solo se enseña.
 import { api, h, clear, toast, toastErr, modal, confirmDlg, state, download } from './core.js';
 import C from './tpv-calc.js';
+import T from './tpv-ticket.js';
 
 const { money, qtyText, r2 } = C;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,33 +20,10 @@ const amountInput = (attrs = {}) => h('input.tpv-amount', { type: 'text', inputm
 const num = (el) => C.parseAmount(el.value);
 
 // ------------------------------------------------------------------------------------------------ ticket impreso (80 mm)
-export function ticketHtml(t) {
-  const co = t.company || {};
-  const ret = t.kind === 'return';
-  const rows = t.lines.map((l) => `<tr><td colspan="3">${esc(l.description)}</td></tr>
-    <tr class="sub"><td>${qtyText(Math.abs(l.qty))} × ${money(l.price, false)}${Number(l.discount) ? ` −${qtyText(l.discount)}%` : ''}</td><td class="r">IVA ${qtyText(l.vat)}%</td><td class="r">${money(l.total, false)}</td></tr>`).join('');
-  const taxes = (t.taxes || []).map((x) => `<tr><td>${qtyText(x.rate)}%</td><td class="r">${money(x.base, false)}</td><td class="r">${money(x.tax, false)}</td><td class="r">${money(x.total, false)}</td></tr>`).join('');
-  const pays = t.payments.map((p) => `<tr><td>${esc(C.METHODS[p.method] || p.method)}</td><td class="r">${money(p.amount, false)}</td></tr>`
-    + (p.given !== null && p.given !== undefined ? `<tr><td>Entregado</td><td class="r">${money(p.given, false)}</td></tr><tr><td>Cambio</td><td class="r">${money(p.change_given, false)}</td></tr>` : '')).join('');
-  return `<div class="tk">
-    <div class="c b big">${esc(co.name || '')}</div>
-    ${co.cif ? `<div class="c">NIF ${esc(co.cif)}</div>` : ''}${co.address ? `<div class="c">${esc(co.address)}</div>` : ''}${co.phone ? `<div class="c">Tel. ${esc(co.phone)}</div>` : ''}
-    <div class="hr"></div>
-    <div class="c b">${ret ? 'DEVOLUCIÓN' : 'TICKET'}</div>
-    <div class="row"><span>Nº ${esc(t.code)}</span><span>${esc(dt(t.issued_at))}</span></div>
-    ${ret ? `<div>Ticket de la compra: ${esc(t.original_code || '')}${t.original_issued_at ? ` (${esc(dt(t.original_issued_at).split(',')[0])})` : ''}</div>${t.reason ? `<div>Motivo: ${esc(t.reason)}</div>` : ''}` : ''}
-    <div class="row"><span>${esc(t.terminal_name || '')}${t.center_name ? ' · ' + esc(t.center_name) : ''}</span><span>${esc(t.user_name || '')}</span></div>
-    <div class="hr"></div>
-    <table>${rows}</table>
-    <div class="hr"></div>
-    <div class="row b big"><span>${ret ? 'TOTAL DEVUELTO' : 'TOTAL'}</span><span>${money(t.total)}</span></div>
-    <div class="hr"></div>
-    <table>${pays}</table>
-    <div class="hr"></div>
-    ${taxes ? `<table class="tx"><tr class="h"><td>IVA</td><td class="r">Base</td><td class="r">Cuota</td><td class="r">Total</td></tr>${taxes}</table>` : ''}
-    <div class="c small">IVA incluido${t.footer ? '<br>' + esc(t.footer).replace(/\n/g, '<br>') : ''}</div>
-    <div class="c small">Ticket ${esc(t.code)}</div>
-  </div>`;
+let TPL = null; let TWIDTH = 48; // diseño del ticket de la empresa (null = el de serie) y letras por renglón del terminal
+/** Ticket con el diseño de la empresa (el mismo que sale por la impresora de tickets). */
+export function ticketHtml(t, { template = TPL, width = TWIDTH, copy = false } = {}) {
+  return T.html(T.layout(template || T.DEFAULT_TEMPLATE, t, { width, copy }), { width });
 }
 const TICKET_CSS = `
   .tk { width: 72mm; font: 12px/1.35 ui-monospace, 'DejaVu Sans Mono', Menlo, Consolas, monospace; color: #000; }
@@ -54,7 +32,8 @@ const TICKET_CSS = `
   .tk .row { display: flex; justify-content: space-between; gap: 6px; }
   .tk table { width: 100%; border-collapse: collapse; } .tk td { padding: 0; vertical-align: top; }
   .tk .r { text-align: right; white-space: nowrap; } .tk tr.sub td { padding-bottom: 3px; color: #222; }
-  .tk .tx { margin-top: 4px; font-size: 11px; } .tk .tx .h td { border-bottom: 1px solid #000; }`;
+  .tk .tx { margin-top: 4px; font-size: 11px; } .tk .tx .h td { border-bottom: 1px solid #000; }
+  ${T.CSS}`;
 function printHtml(inner, title) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
@@ -104,6 +83,7 @@ function closingHtml(s, term, company) {
 export async function renderTpv(root) {
   let cfg;
   try { cfg = await api('/tpv/config'); } catch (e) { clear(root, h('div.empty', e.message)); return; }
+  TPL = cfg.ticket_template;
   const coKey = state.companyId || 0;
   const S = { term: null, session: null, articles: [], family: '', q: '', cart: [], sel: -1, last: null, mode: ls.get('tpvMode', 'caja') };
   const sections = () => (cfg.sections && cfg.sections.length ? cfg.sections : [{ name: 'Otros', color: '#64748b' }]);
@@ -122,6 +102,7 @@ export async function renderTpv(root) {
   if (!usable.length) return paintNoTerminal();
 
   async function loadTerminal() {
+    TWIDTH = (S.term && S.term.printer && S.term.printer.width) || 48;
     ls.set(`tpvTerminal:${coKey}`, S.term.id);
     S.cart = ls.get(cartKey(), []) || []; S.sel = -1;
     const [session, articles] = await Promise.all([
@@ -655,11 +636,140 @@ export async function renderTpv(root) {
         h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
           h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.muted', 'Todos')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
       h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
+      h('h3.tpv-h3', '🧾 Diseño del ticket'),
+      h('p.muted.small', cfg.ticket_template ? 'El ticket lleva un diseño propio de la empresa.' : 'El ticket lleva el diseño de serie. Puedes cambiarlo: poner el logotipo, textos, quitar o mover partes…'),
+      h('div', h('button.btn', { onclick: () => ticketDesigner() }, '✏️ Diseñar el ticket')),
       vatForm(),
       sectionsForm());
-    const reload = async () => { cfg = await api('/tpv/config'); paintS(); };
+    const reload = async () => { cfg = await api('/tpv/config'); TPL = cfg.ticket_template; paintS(); };
     paintS();
-    modal({ title: '⚙ TPV: terminales, IVA y secciones', size: 'lg', content: box, onClose: () => renderTpv(root) });
+    modal({ title: '⚙ TPV: terminales, ticket, IVA y secciones', size: 'lg', content: box, onClose: () => renderTpv(root) });
+  }
+  // ---------- diseño del ticket (plantilla por bloques, con vista previa igual que la impresora)
+  /** Imagen → versiones de 1 bit para la impresora (576 y 384 puntos de ancho) y una vista previa en blanco y negro. */
+  async function rasterize(src, size, threshold) {
+    const img = new Image(); img.src = src; await img.decode();
+    const f = T.LOGO_SIZES[size] || 0.6; const out = { raster: {} };
+    for (const dots of [576, 384]) {
+      const w = Math.max(8, Math.round((dots * f) / 8) * 8);
+      const hh = Math.max(1, Math.min(600, Math.round((img.naturalHeight * w) / img.naturalWidth)));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.drawImage(img, 0, 0, w, hh);
+      const px = g.getImageData(0, 0, w, hh);
+      const bytes = new Uint8Array((w / 8) * hh);
+      for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const lum = 0.299 * px.data[i] + 0.587 * px.data[i + 1] + 0.114 * px.data[i + 2];
+        const black = lum < threshold;
+        if (black) bytes[y * (w / 8) + (x >> 3)] |= 0x80 >> (x & 7);
+        px.data[i] = px.data[i + 1] = px.data[i + 2] = black ? 0 : 255; px.data[i + 3] = 255;
+      }
+      let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      out.raster[dots] = { w, h: hh, data: btoa(bin) };
+      if (dots === 576) { g.putImageData(px, 0, 0); out.preview = cv.toDataURL('image/png'); }
+    }
+    return out;
+  }
+  /** Imagen elegida → PNG/JPG de como mucho 800 puntos de ancho (para guardarla en la plantilla). */
+  async function shrink(src) {
+    const img = new Image(); img.src = src; await img.decode();
+    const k = Math.min(1, 800 / img.naturalWidth);
+    const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/png');
+  }
+  const blobToData = (b) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(b); });
+  const NEW_BLOCK = {
+    logo: () => ({ type: 'logo', align: 'center', size: 'm', threshold: 150 }), text: () => ({ type: 'text', text: '', align: 'center', bold: false, big: false }),
+    title: () => ({ type: 'title' }), info: () => ({ type: 'info', terminal: true, user: true }), lines: () => ({ type: 'lines', vat: true, section: false }),
+    total: () => ({ type: 'total', big: false }), payments: () => ({ type: 'payments', change: true }), taxes: () => ({ type: 'taxes' }),
+    footer: () => ({ type: 'footer' }), hr: () => ({ type: 'hr', char: '-' }), blank: () => ({ type: 'blank', n: 1 }),
+  };
+  const BLOCK_ICON = { logo: '🖼', text: '🔤', title: '🧾', info: '#', lines: '🛒', total: '€', payments: '💶', taxes: '%', footer: '⬇', hr: '—', blank: '␣' };
+  function ticketDesigner() {
+    let tpl = JSON.parse(JSON.stringify(cfg.ticket_template || T.DEFAULT_TEMPLATE));
+    let sel = 0;
+    const wSel = h('select', { 'aria-label': 'Papel de la vista previa', onchange: () => paintPrev() },
+      [[48, '80 mm · 48 letras'], [42, '80 mm · 42 letras'], [32, '58 mm · 32 letras']].map(([v, l]) => h('option', { value: v, selected: v === TWIDTH }, l)));
+    const list = h('div.tkd-list', { role: 'list' }); const props = h('div.tkd-props'); const prev = h('div.tkd-prev');
+    const sampleT = () => ({ ...T.sample(cfg.company || {}), terminal_name: (S.term && S.term.name) || 'Mostrador', center_name: (S.term && S.term.center_name) || '',
+      footer: (S.term && S.term.footer) || 'Gracias por su compra' });
+    const paintPrev = () => { const width = Number(wSel.value); prev.innerHTML = `<style>${T.CSS}</style>${T.html(T.layout(tpl, sampleT(), { width }), { width })}`; };
+    const summary = (b) => ({ text: (b.text || '').split('\n')[0] || '(vacío)', logo: b.img ? ({ s: 'pequeño', m: 'mediano', l: 'grande' }[b.size] || '') : 'sin imagen', hr: (b.char || '-').repeat(8), blank: `${b.n || 1}` }[b.type] || '');
+    const move = (i, d) => (e) => { e.stopPropagation(); const j = i + d; if (j < 0 || j >= tpl.blocks.length) return; [tpl.blocks[i], tpl.blocks[j]] = [tpl.blocks[j], tpl.blocks[i]]; sel = j; paint(); };
+    const del = (i) => (e) => { e.stopPropagation(); tpl.blocks.splice(i, 1); sel = Math.min(sel, tpl.blocks.length - 1); paint(); };
+    const paintList = () => clear(list, tpl.blocks.map((b, i) => h('div.tkd-item', { role: 'listitem', class: i === sel ? 'on' : '', tabindex: 0, onclick: () => { sel = i; paint(); }, onkeydown: (e) => { if (e.key === 'Enter') { sel = i; paint(); } } },
+      h('span.tkd-ico', BLOCK_ICON[b.type] || '•'), h('span.tkd-name', T.TYPES[b.type], h('span.muted.small', ` ${summary(b)}`)),
+      h('span.tkd-btns', h('button.btn.icon.sm.ghost', { 'aria-label': 'Subir', title: 'Subir', disabled: i === 0, onclick: move(i, -1) }, '↑'),
+        h('button.btn.icon.sm.ghost', { 'aria-label': 'Bajar', title: 'Bajar', disabled: i === tpl.blocks.length - 1, onclick: move(i, 1) }, '↓'),
+        h('button.btn.icon.sm.ghost', { 'aria-label': `Quitar ${T.TYPES[b.type]}`, title: 'Quitar', onclick: del(i) }, '✕')))));
+    const changed = () => { paintPrev(); paintList(); };
+    const alignSel = (b) => h('select', { onchange: (e) => { b.align = e.target.value; changed(); } }, [['left', 'Izquierda'], ['center', 'Centrado'], ['right', 'Derecha']].map(([v, l]) => h('option', { value: v, selected: b.align === v }, l)));
+    const check = (b, k, label, def = false) => h('label.check', h('input', { type: 'checkbox', checked: b[k] === undefined ? def : !!b[k], onchange: (e) => { b[k] = e.target.checked; changed(); } }), ` ${label}`);
+    const field = (label, el) => h('div.field', h('label', label), el);
+    function paintProps() {
+      const b = tpl.blocks[sel];
+      if (!b) return clear(props, h('p.muted', 'Añade un bloque con «＋ Añadir».'));
+      const body = [];
+      if (b.type === 'text') {
+        const ta = h('textarea', { rows: 4, maxlength: 600, oninput: (e) => { b.text = e.target.value; changed(); } }); ta.value = b.text || '';
+        const ins = (k) => { const p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + `{${k}}` + ta.value.slice(ta.selectionEnd ?? p); b.text = ta.value; ta.focus(); changed(); };
+        body.push(field('Texto (puede tener varios renglones)', ta),
+          h('div.tkd-fields', h('span.muted.small', 'Poner un dato: '), Object.entries(T.FIELDS).map(([k, l]) => h('button.btn.sm.ghost', { type: 'button', title: l, onclick: () => ins(k) }, `{${k}}`))),
+          h('p.muted.small', 'Un renglón con un dato que no está puesto (por ejemplo, «Tel. {telefono}» sin teléfono) no sale.'),
+          h('div.row', field('Alineación', alignSel(b)), check(b, 'bold', 'Negrita'), check(b, 'big', 'Letra grande')));
+      } else if (b.type === 'logo') {
+        const pv = h('div.tkd-logo', b.preview ? h('img', { src: b.preview, alt: 'Logotipo en blanco y negro' }) : h('span.muted.small', 'Sin imagen'));
+        const redo = async () => { if (!b.img) return; Object.assign(b, await rasterize(b.img, b.size, b.threshold || 150)); paintProps(); changed(); };
+        const setImg = async (src) => { try { b.img = await shrink(src); await redo(); } catch { toast('No se puede leer esa imagen', 'error'); } };
+        const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) setImg(await blobToData(f)); } });
+        const fromCo = async () => {
+          try { const r = await fetch(`/api/companies/${cfg.company_id}/logo`); if (!r.ok) throw new Error(); setImg(await blobToData(await r.blob())); }
+          catch { toast('La empresa no tiene logotipo: súbelo en Administración › Empresas o elige una imagen', 'error'); }
+        };
+        const sizeSel = h('select', { onchange: (e) => { b.size = e.target.value; redo(); } }, [['s', 'Pequeño'], ['m', 'Mediano'], ['l', 'Todo el ancho']].map(([v, l]) => h('option', { value: v, selected: b.size === v }, l)));
+        const thr = h('input', { type: 'range', min: 60, max: 220, step: 10, value: b.threshold || 150, 'aria-label': 'Intensidad', onchange: (e) => { b.threshold = Number(e.target.value); redo(); } });
+        body.push(h('div.row', h('button.btn', { type: 'button', onclick: () => file.click() }, '📁 Elegir imagen'), h('button.btn', { type: 'button', onclick: fromCo }, '🏢 Usar el logo de la empresa'), file), pv,
+          h('div.row', field('Tamaño', sizeSel), field('Alineación', alignSel(b)), field('Intensidad (más oscuro →)', thr)),
+          h('p.muted.small', 'Las impresoras de tickets imprimen en blanco y negro: así se verá. Un logotipo sencillo, con fondo blanco, sale mejor.'));
+      } else if (b.type === 'info') body.push(check(b, 'terminal', 'Terminal y centro', true), check(b, 'user', 'Quién atiende', true), h('p.muted.small', 'Siempre llevan el número del ticket y la fecha; las devoluciones, el ticket de la compra y el motivo.'));
+      else if (b.type === 'lines') body.push(check(b, 'vat', 'IVA de cada línea', true), check(b, 'section', 'Sección de cada línea'));
+      else if (b.type === 'total') body.push(check(b, 'big', 'Letra grande'));
+      else if (b.type === 'payments') body.push(check(b, 'change', 'Entregado y cambio (en efectivo)', true));
+      else if (b.type === 'hr') body.push(field('Raya', h('select', { onchange: (e) => { b.char = e.target.value; changed(); } }, [['-', '- - - -'], ['=', '= = = ='], ['*', '* * * *'], ['.', '. . . .']].map(([v, l]) => h('option', { value: v, selected: b.char === v }, l)))));
+      else if (b.type === 'blank') body.push(field('Líneas en blanco', h('select', { onchange: (e) => { b.n = Number(e.target.value); changed(); } }, [1, 2, 3, 4, 5].map((n) => h('option', { value: n, selected: (b.n || 1) === n }, n)))));
+      else if (b.type === 'footer') body.push(h('p.muted.small', 'El pie que tiene cada terminal (⚙ › Cambiar el terminal › «Pie del ticket»).'));
+      else if (b.type === 'taxes') body.push(h('p.muted.small', 'Base, cuota y total de cada tipo de IVA del ticket.'));
+      else body.push(h('p.muted.small', 'Este bloque no tiene opciones.'));
+      clear(props, h('h4.tkd-h4', `${BLOCK_ICON[b.type] || ''} ${T.TYPES[b.type]}`), ...body);
+    }
+    const paint = () => { paintList(); paintProps(); paintPrev(); };
+    const addSel = h('select', { 'aria-label': 'Añadir un bloque', onchange: (e) => {
+      const k = e.target.value; e.target.value = ''; if (!k) return;
+      const at = sel >= 0 ? sel + 1 : tpl.blocks.length; tpl.blocks.splice(at, 0, NEW_BLOCK[k]()); sel = at; paint();
+    } }, h('option', { value: '' }, '＋ Añadir…'), Object.entries(T.TYPES).map(([k, l]) => h('option', { value: k }, l)));
+    const payload = () => ({ blocks: tpl.blocks.filter((b) => b.type !== 'logo' || b.img) });
+    const test = async () => {
+      if (!S.term) return;
+      if (!direct()) return printHtml(T.html(T.layout(payload(), sampleT(), { width: TWIDTH }), { width: TWIDTH }), 'Prueba del ticket');
+      try { await hw('/tpv/ticket-template/test', { terminal_id: S.term.id, template: payload() }); toast('Ticket de prueba enviado a la impresora', 'ok'); } catch (e) { toastErr(e); }
+    };
+    const save = async () => {
+      try {
+        const r = await api('/tpv/ticket-template', { method: 'PUT', body: { template: payload() } });
+        cfg.ticket_template = r.template; TPL = r.template; toast('Diseño del ticket guardado', 'ok'); m.close();
+      } catch (e) { toastErr(e); }
+    };
+    const reset = async () => {
+      if (!(await confirmDlg('¿Volver al diseño de serie? Se pierde el diseño propio (también el logotipo).', { ok: 'Volver al de serie' }))) return;
+      tpl = JSON.parse(JSON.stringify(T.DEFAULT_TEMPLATE)); sel = 0; paint();
+    };
+    const m = modal({ title: '✏️ Diseño del ticket', size: 'lg', content: h('div.tkd',
+      h('div.tkd-left', h('div.row', addSel, h('span.muted.small', 'Toca un bloque para cambiarlo; ↑ ↓ para moverlo.')), list, props),
+      h('div.tkd-right', h('div.row', h('strong', 'Vista previa'), wSel), prev, h('p.muted.small', 'Es un ticket de ejemplo. Así sale por la impresora de tickets.'))),
+    footer: [h('button.btn.ghost', { onclick: reset }, 'Volver al de serie'), h('button.btn', { onclick: test }, '🖨 Imprimir una prueba'), h('div.spacer'),
+      h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
+    paint();
   }
   function vatForm() {
     const rows = h('tbody');

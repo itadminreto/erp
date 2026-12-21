@@ -497,7 +497,8 @@ y el **lector de códigos de barras** funciona en las dos pestañas: se pasa el 
 |---|---|
 
 Al cobrar, sale en grande el cambio que hay que devolver. En el ticket, cada línea lleva su **IVA** y, al final, el
-desglose de base y cuota por tipo de IVA. Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
+desglose de base y cuota por tipo de IVA. El diseño del ticket (logo, textos…) se cambia en ⚙ (ver «Diseño del
+ticket»). Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
 Para sacarlo en papel, marca **Imprimir el ticket** al cobrar en efectivo o pulsa **🖨 Imprimir** en la ventana del
 cambio. El TPV se acuerda de si lo marcaste. Si hay cajón portamonedas, se abre solo al cobrar en efectivo (ver
 «Impresora de tickets y cajón portamonedas»).
@@ -558,6 +559,28 @@ varios terminales: al entrar en el TPV elige en cuál trabaja.
 ![Usuarios del terminal](img/manual-usuario/u42-tpv-usuarios.png)
 
 ![IVA y secciones](img/manual-usuario/u39-tpv-secciones.png)
+
+### Diseño del ticket
+
+En **⚙ › ✏️ Diseñar el ticket** se cambia cómo sale el ticket (el mismo diseño para todos los terminales de la empresa).
+El ticket está hecho de **bloques** que se ponen uno debajo de otro: a la izquierda está la lista y a la derecha la
+**vista previa**, que es igual a lo que sale por la impresora de tickets.
+
+![Diseño del ticket](img/manual-usuario/u43-tpv-diseno-ticket.png)
+
+- **＋ Añadir…** pone un bloque nuevo debajo del que está marcado. **↑ ↓** lo mueven y **✕** lo quita.
+- **Logotipo**: pulsa **📁 Elegir imagen** o **🏢 Usar el logo de la empresa**. Elige el tamaño (pequeño, mediano o todo
+  el ancho) y la **intensidad**: las impresoras de tickets imprimen en blanco y negro y así se ve en el recuadro. Un logo
+  sencillo y con fondo blanco sale mejor.
+- **Texto**: lo que quieras (por ejemplo, el horario, «Cambios con el ticket en 15 días» o la web), centrado o no, en
+  negrita o con letra grande. Con los botones `{empresa}`, `{nif}`, `{direccion}`, `{telefono}`, `{usuario}`, `{fecha}`…
+  se ponen esos datos. Un renglón con un dato que no está puesto (por ejemplo, «Tel. {telefono}» sin teléfono) no sale.
+- **Título**, **número, fecha, terminal y quién atiende**, **líneas** (con o sin el IVA y la sección de cada una),
+  **total** (puede ir en letra grande), **forma de pago y cambio**, **desglose del IVA**, **pie del terminal**,
+  **rayas** y **líneas en blanco**.
+
+**🖨 Imprimir una prueba** saca un ticket de ejemplo por la impresora del terminal antes de guardar. **Volver al de
+serie** deja el diseño como venía.
 
 ### Impresora de tickets y cajón portamonedas
 

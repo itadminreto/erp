@@ -174,7 +174,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
-| tpv.js, tpvcalc.js, escpos.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES). `escpos.js` compone los tickets, el cierre y la apertura del cajón en ESC/POS y los manda a una impresora de red (TCP 9100) |
+| tpv.js, tpvcalc.js, escpos.js, tpvticket.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES). `escpos.js` compone los tickets, el cierre y la apertura del cajón en ESC/POS y los manda a una impresora de red (TCP 9100). `tpvticket.js` es el diseño del ticket por bloques (plantilla de la empresa → renglones de ancho fijo → ESC/POS o HTML); el navegador lo recibe como `/js/tpv-ticket.js` |
 | donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
 
 ### Módulos del navegador (`public/js/`)
@@ -433,7 +433,7 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   línea (`orig_line_id`). No se puede devolver más de lo vendido en cada línea. Los tickets no se modifican ni se borran.
 - **IVA**: los precios llevan el IVA. El desglose se calcula por tipo sobre el total del ticket:
   base = redondeo(total ÷ (1 + tipo)), cuota = total − base. El ticket impreso lleva el IVA de cada línea y el desglose
-  (base y cuota por tipo).
+  (base y cuota por tipo), según el diseño del ticket.
 - **Huella encadenada**: cada ticket guarda la huella SHA-256 (con el formato del registro de VeriFactu:
   `IDEmisorFactura=<CIF>&NumSerieFactura=<código>&FechaExpedicionFactura=dd-mm-aaaa&TipoFactura=F2|R5&CuotaTotal=…&ImporteTotal=…&Huella=<anterior>&FechaHoraHusoGenRegistro=<fecha ISO con huso de Madrid>`)
   y la del anterior (`prev_hash`), en una sola cadena por empresa (`tpv_chain`). Sirve para comprobar que no falta ni se
@@ -447,6 +447,15 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
     forma de pago y base e IVA por tipo (con fila de total si hay varios días).
   - «Tickets»: un renglón por ticket. «Líneas»: un renglón por línea (terminal, descripción, sección, código, cantidad, precio,
     descuento, importe, IVA).
+- **Diseño del ticket** (`server/tpvticket.js`, ajuste `tpv_ticket_<empresa>`; sin él, `DEFAULT_TEMPLATE`): lista de
+  bloques `logo`, `text` (con `{empresa}`, `{nif}`, `{direccion}`, `{telefono}`, `{email}`, `{terminal}`, `{centro}`,
+  `{usuario}`, `{ticket}`, `{fecha}`, `{hora}`, `{total}`; un renglón cuyos datos están todos vacíos no sale), `title`,
+  `info`, `lines`, `total`, `payments`, `taxes`, `footer`, `hr` y `blank` (máximo 40). `layout()` los convierte en
+  renglones del ancho del papel (48, 42 o 32 letras; la letra grande es de doble ancho y alto); `escpos.js` los imprime
+  (logo con `GS v 0`) y `html()` los pinta para el diálogo de imprimir y la vista previa. El logo se guarda como imagen
+  (máx. 800 px) y, hecho en el navegador, en 1 bit a 576 y 384 puntos (`raster`), con una vista previa en blanco y
+  negro. Rutas: `PUT /api/tpv/ticket-template` (`{template}`; `null` = el de serie; permiso de editar) y
+  `POST /api/tpv/ticket-template/test` (ticket de ejemplo por la impresora del terminal).
 - **Impresora de tickets y cajón** (`tpv_terminals.printer`, JSON; `server/escpos.js`). Tres formas por terminal:
   - `browser`: el diálogo de imprimir del navegador (HTML de 80 mm); el cajón lo abre el controlador de Windows.
   - `network` (la única que vale desde una tablet; el servidor tiene que llegar a la IP): el servidor manda ESC/POS por TCP a `host:port` (normalmente 9100). Solo IP de red privada
@@ -754,6 +763,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | TPV: **diseño del ticket editable** (⚙ › ✏️ Diseñar el ticket): plantilla por bloques de la empresa (ajuste `tpv_ticket_<empresa>`, módulo `tpvticket.js`, `/js/tpv-ticket.js`) con **logotipo** (1 bit para la impresora, `GS v 0`), textos con datos, orden de las partes, vista previa igual a la impresora y prueba de impresión. Rutas `PUT /api/tpv/ticket-template` y `POST /api/tpv/ticket-template/test`. |
 | 21/12/2026 | 5996de4 | TPV: el ticket (impreso y ESC/POS) lleva el **IVA de cada línea** y el desglose base/cuota por tipo. Excel por fechas con la hoja **«Por terminal e IVA»** (ventas, devoluciones, total, base y cuota por terminal y tipo, con subtotales) y «Por día y terminal». **Usuarios de cada terminal** (tabla `tpv_terminal_users`, `GET /api/tpv/users`): si un terminal tiene usuarios, solo ellos venden en él. Usuarios: botón **«⧉ Copiar»** (`copy_from` en `POST /api/admin/users` copia grupos de trabajo y terminales). Las tablas `tpv_*` entran ya en las copias, el traslado y la alta disponibilidad. |
 | 21/12/2026 | 5161ed0 | TPV en **tablet y PC**: la registradora ya no aplasta las teclas de sección en tablet horizontal con el menú lateral; en la configuración de la impresora se indica qué forma vale para cada aparato (la de red, para tablet y PC; USB/serie, solo PC con Chrome o Edge). |
 | 21/12/2026 | c58bf5a | TPV: **impresora de tickets y cajón portamonedas** por terminal (`tpv_terminals.printer`, módulo `escpos.js`): impresora de red (el servidor manda ESC/POS al puerto 9100), USB/serie desde Chrome (Web Serial) o la del navegador. Código de apertura del cajón configurable, cajón al cobrar en efectivo, botón «🗄 Cajón» (queda en la auditoría), prueba de impresión y cierre por la impresora de tickets. |

@@ -9,6 +9,7 @@
 //   serial   → USB/serie desde Chrome o Edge (Web Serial): el servidor genera los bytes y el navegador los envía
 const net = require('net');
 const C = require('./tpvcalc');
+const TK = require('./tpvticket');
 
 const DEFAULTS = { mode: 'browser', host: '', port: 9100, width: 48, codepage: 'pc858', drawer: 'cash', drawer_code: '27,112,0,25,250', cut: true, baud: 9600, feed: 4 };
 const CODEPAGES = { pc858: 19, pc850: 2, ascii: null };
@@ -88,6 +89,8 @@ function doc(cfg) {
     feed: (n) => raw(0x1b, 0x64, n),
     cut: () => raw(0x1d, 0x56, 0x42, 0x00), // corte parcial dejando un poco de papel
     drawer: () => raw(parseCode(cfg.drawer_code)),
+    /** Imagen de 1 bit (logotipo): GS v 0, filas de w/8 bytes (bit 1 = punto negro). */
+    image: ({ w, h, data }) => { const bytes = Buffer.from(data, 'base64'); const xb = w / 8; raw(0x1d, 0x76, 0x30, 0x00, xb & 0xff, (xb >> 8) & 0xff, h & 0xff, (h >> 8) & 0xff); for (const x of bytes) b.push(x); return api; },
     bytes: () => Buffer.from(b),
   };
   raw(0x1b, 0x40); // reinicio
@@ -104,36 +107,20 @@ function finish(d, cfg, { drawer } = {}) {
   return d.bytes();
 }
 
-/** Ticket de venta o devolución (con la apertura del cajón si `drawer`). */
-function ticketBytes(t, cfg, { drawer = false, copy = false } = {}) {
-  const d = doc(cfg); const W = cfg.width; const co = t.company || {};
-  const ret = t.kind === 'return';
-  d.align('center').bold(true).size(true, true).wrap(co.name || '', Math.floor(W / 2)).size(false, false).bold(false);
-  if (co.cif) d.line(`NIF ${co.cif}`);
-  if (co.address) d.wrap(co.address);
-  if (co.phone) d.line(`Tel. ${co.phone}`);
-  d.align('left').hr();
-  d.align('center').bold(true).line(ret ? 'DEVOLUCIÓN' : 'TICKET').bold(false).align('left');
-  if (copy) d.align('center').line('(copia)').align('left');
-  d.lr(`Nº ${t.code}`, fmtDT(t.issued_at));
-  d.lr(t.terminal_name || '', t.user_name || '');
-  if (ret) { d.line(`Ticket de la compra: ${t.original_code || ''}`); if (t.reason) d.wrap(`Motivo: ${t.reason}`); }
-  d.hr();
-  for (const l of t.lines) {
-    d.wrap(l.description);
-    const q = `  ${C.qtyText(Math.abs(l.qty))} x ${C.money(l.price, false)}${Number(l.discount) ? ` -${C.qtyText(l.discount)}%` : ''}  IVA ${C.qtyText(l.vat)}%`;
-    d.lr(q, C.money(l.total, false));
+/** Ticket de venta o devolución con el diseño de la empresa (`template`) y la apertura del cajón si `drawer`. */
+function ticketBytes(t, cfg, { drawer = false, copy = false, template = null } = {}) {
+  const d = doc(cfg);
+  const dots = TK.dotsFor(cfg.width);
+  for (const r of TK.layout(template || TK.DEFAULT_TEMPLATE, t, { width: cfg.width, copy })) {
+    d.align(r.align || 'left');
+    if (r.logo) { const img = r.logo.raster && r.logo.raster[String(dots)]; if (img) d.image(img); continue; }
+    if (r.hr) { d.line(r.s); continue; }
+    if (r.bold) d.bold(true);
+    if (r.big) d.size(true, true);
+    d.line(r.s);
+    if (r.big) d.size(false, false);
+    if (r.bold) d.bold(false);
   }
-  d.hr();
-  d.bold(true).size(false, true).lr(ret ? 'TOTAL DEVUELTO' : 'TOTAL', eur(t.total, cfg)).size(false, false).bold(false);
-  for (const p of t.payments || []) {
-    d.lr(C.METHODS[p.method] || p.method, C.money(p.amount, false));
-    if (p.given !== null && p.given !== undefined) { d.lr('Entregado', C.money(p.given, false)); d.lr('Cambio', C.money(p.change_given, false)); }
-  }
-  d.hr();
-  for (const x of t.taxes || []) d.lr(`IVA ${C.qtyText(x.rate)}%  base ${C.money(x.base, false)}`, `cuota ${C.money(x.tax, false)}`);
-  d.align('center').line('IVA incluido');
-  if (t.footer) d.wrap(t.footer);
   d.align('left');
   return finish(d, cfg, { drawer });
 }
