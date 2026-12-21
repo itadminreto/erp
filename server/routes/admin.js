@@ -407,7 +407,18 @@ async function saveUser(req, before) {
     return id;
   });
 }
-router.post('/users', wrap(async (req, res) => res.status(201).json({ id: await saveUser(req, null) })));
+router.post('/users', wrap(async (req, res) => {
+  // «Copiar usuario»: el formulario ya trae sus accesos; aquí se copian también sus grupos de trabajo y terminales del TPV
+  const from = req.body && req.body.copy_from ? await get('SELECT id, name FROM users WHERE id = ? AND deleted_at IS NULL', Number(req.body.copy_from)) : null;
+  if (req.body && req.body.copy_from && !from) throw httpError(400, 'El usuario que copias no existe');
+  const id = await saveUser(req, null);
+  if (from) {
+    await run('INSERT IGNORE INTO work_group_members (group_id, user_id) SELECT group_id, ? FROM work_group_members WHERE user_id = ?', id, from.id);
+    await run('INSERT IGNORE INTO tpv_terminal_users (terminal_id, user_id) SELECT terminal_id, ? FROM tpv_terminal_users WHERE user_id = ?', id, from.id);
+    await audit(req, { entity: 'users', entityId: id, action: 'update', summary: `Usuario creado como copia de ${from.name} (accesos, grupos de trabajo y terminales del TPV)` });
+  }
+  res.status(201).json({ id });
+}));
 router.put('/users/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrado');

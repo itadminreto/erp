@@ -74,6 +74,11 @@ async function ensureTables(pool) {
   )`);
   // impresora de tickets y cajón de cada terminal (JSON; ver server/escpos.js)
   await q('ALTER TABLE tpv_terminals ADD COLUMN IF NOT EXISTS printer TEXT NULL');
+  // usuarios de cada terminal (si un terminal tiene, solo ellos venden en él; quien lo configura, siempre)
+  await q(`CREATE TABLE IF NOT EXISTS tpv_terminal_users (
+    terminal_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (terminal_id, user_id), KEY idx_tpvtu_user (user_id),
+    CONSTRAINT fk_tpvtu_term FOREIGN KEY (terminal_id) REFERENCES tpv_terminals(id) ON DELETE CASCADE,
+    CONSTRAINT fk_tpvtu_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
   await q(`CREATE TABLE IF NOT EXISTS tpv_counters (
     company_id INT NOT NULL, serie VARCHAR(12) NOT NULL, year SMALLINT NOT NULL, last INT NOT NULL DEFAULT 0,
     PRIMARY KEY (company_id, serie, year)
@@ -190,7 +195,24 @@ function need(c, perm, req, centerId, msg) { if (!canAt(c, perm, req, centerId))
 async function terminal(c, req, id) {
   const t = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id = ?', Number(id), req.companyId);
   if (!t) throw httpError(404, 'Terminal no encontrado');
+  t.users = (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.id)).map((r) => r.user_id);
   return t;
+}
+/** Usuarios asignados a los terminales de una empresa: { terminal_id: [user_id…] }. */
+async function terminalUsers(companyId) {
+  const out = {};
+  for (const r of await all('SELECT tu.terminal_id, tu.user_id FROM tpv_terminal_users tu JOIN tpv_terminals t ON t.id = tu.terminal_id WHERE t.company_id = ?', companyId)) {
+    (out[r.terminal_id] = out[r.terminal_id] || []).push(r.user_id);
+  }
+  return out;
+}
+/** Vender, abrir/cerrar la caja y el cajón: permiso de crear y, si el terminal tiene usuarios, estar entre ellos (o configurarlo). */
+const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id)
+  && (!(t.users || []).length || t.users.includes(req.user.id) || canAt(c, 'edit', req, t.center_id));
+function needSell(c, req, t, msg) {
+  if (canSell(c, req, t)) return;
+  if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios del terminal «${t.name}»`);
+  throw httpError(403, msg || 'No tienes permiso para esto en el TPV de este centro');
 }
 async function sections(companyId) {
   const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_secciones_${companyId}`);
@@ -327,8 +349,10 @@ router.get('/config', wrap(async (req, res) => {
   if (!['view', 'create', 'edit', 'export'].some((p) => anyGrant(c, p))) throw httpError(403, 'No tienes acceso al TPV');
   const terms = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id
     WHERE t.company_id = ? ORDER BY t.active DESC, t.name`, req.companyId);
-  const visible = terms.filter((t) => ['view', 'create', 'edit', 'export'].some((p) => canAt(c, p, req, t.center_id)))
-    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canAt(c, 'create', req, t.center_id), ret: canAt(c, 'edit', req, t.center_id), view: canAt(c, 'view', req, t.center_id), export: canAt(c, 'export', req, t.center_id), config: canAt(c, 'edit', req, t.center_id) } }));
+  const tu = await terminalUsers(req.companyId);
+  terms.forEach((t) => { t.users = tu[t.id] || []; });
+  const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canAt(c, p, req, t.center_id)) || canSell(c, req, t))
+    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canSell(c, req, t), ret: canAt(c, 'edit', req, t.center_id), view: canAt(c, 'view', req, t.center_id), export: canAt(c, 'export', req, t.center_id), config: canAt(c, 'edit', req, t.center_id) } }));
   const fam = c.art ? await get("SELECT options FROM fields WHERE app_id = ? AND `key` = 'familia'", c.art.id) : null;
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
@@ -348,7 +372,7 @@ router.get('/config', wrap(async (req, res) => {
 router.get('/articles', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.query.terminal);
-  need(c, 'create', req, t.center_id);
+  needSell(c, req, t);
   if (!c.art) return res.json([]);
   const rows = await all(`SELECT id, center_id, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND (center_id IS NULL OR center_id <=> ?)`,
     c.art.id, req.companyId, t.center_id);
@@ -365,6 +389,35 @@ router.get('/articles', wrap(async (req, res) => {
 }));
 
 // terminales (puntos de venta) y secciones de la registradora
+/** Usuarios que pueden vender en el TPV de la empresa (para asignarlos a los terminales). */
+async function sellers(companyId) {
+  return all(`SELECT DISTINCT u.id, u.name, u.email, a.center_id FROM users u
+    JOIN user_assignments a ON a.user_id = u.id AND a.company_id = ?
+    JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
+    JOIN role_permissions rp ON rp.role_id = a.role_id AND rp.can_create = 1
+    JOIN apps ap ON ap.id = rp.app_id AND ap.\`key\` = 'tpv'
+    WHERE u.deleted_at IS NULL AND u.active = 1 AND u.is_superadmin = 0 ORDER BY u.name`, companyId);
+}
+async function saveUsers(req, termId, users) {
+  if (!Array.isArray(users)) throw httpError(400, 'Lista de usuarios no válida');
+  const ok = new Set((await sellers(req.companyId)).map((u) => u.id));
+  const ids = [...new Set(users.map(Number))];
+  const bad = ids.filter((id) => !ok.has(id));
+  if (bad.length) throw httpError(400, 'Algún usuario no puede vender en el TPV de esta empresa');
+  await run('DELETE FROM tpv_terminal_users WHERE terminal_id = ?', termId);
+  for (const id of ids) await run('INSERT INTO tpv_terminal_users (terminal_id, user_id) VALUES (?, ?)', termId, id);
+}
+router.get('/users', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes configurar el TPV');
+  const map = new Map();
+  for (const u of await sellers(req.companyId)) {
+    const x = map.get(u.id) || { id: u.id, name: u.name, email: u.email, centers: [] };
+    x.centers.push(u.center_id); map.set(u.id, x);
+  }
+  res.json([...map.values()]);
+}));
+
 router.post('/terminals', wrap(async (req, res) => {
   const c = await ctx(req);
   const centerId = req.body.center_id ? Number(req.body.center_id) : null;
@@ -380,6 +433,7 @@ router.post('/terminals', wrap(async (req, res) => {
   const printer = printerFromBody(req.body.printer);
   const id = Number((await run('INSERT INTO tpv_terminals (company_id, center_id, name, serie, footer, printer) VALUES (?,?,?,?,?,?)',
     req.companyId, centerId, name, serie, String(req.body.footer || '').slice(0, 500) || null, JSON.stringify(printer))).lastInsertRowid);
+  if (req.body.users !== undefined) await saveUsers(req, id, req.body.users);
   await audit(req, { entity: 'tpv', entityId: id, action: 'create', summary: `Terminal de TPV «${name}» (serie ${serie})`, companyId: req.companyId, appId: c.appId });
   res.json({ id });
 }));
@@ -394,6 +448,7 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   const active = req.body.active !== undefined ? (req.body.active ? 1 : 0) : t.active;
   const printer = req.body.printer !== undefined ? printerFromBody(req.body.printer) : printerOf(t);
   await run('UPDATE tpv_terminals SET name = ?, footer = ?, active = ?, printer = ? WHERE id = ?', name, footer, active, JSON.stringify(printer), t.id);
+  if (req.body.users !== undefined) await saveUsers(req, t.id, req.body.users);
   await audit(req, { entity: 'tpv', entityId: t.id, action: 'update', summary: `Terminal de TPV «${name}»${active ? '' : ' (desactivado)'}`, companyId: req.companyId, appId: c.appId });
   res.json({ ok: true });
 }));
@@ -444,7 +499,7 @@ router.get('/terminals/:id/session', wrap(async (req, res) => {
 router.post('/terminals/:id/open', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.params.id);
-  need(c, 'create', req, t.center_id, 'No puedes abrir la caja de este terminal');
+  needSell(c, req, t, 'No puedes abrir la caja de este terminal');
   if (!t.active) throw httpError(400, 'Este terminal está desactivado');
   const cash = C.r2(req.body.opening_cash || 0);
   if (!(cash >= 0)) throw httpError(400, 'Fondo de caja no válido');
@@ -463,7 +518,7 @@ router.post('/sessions/:id/close', wrap(async (req, res) => {
   const s = await get('SELECT s.* FROM tpv_sessions s JOIN tpv_terminals t ON t.id = s.terminal_id WHERE s.id = ? AND t.company_id = ?', Number(req.params.id), req.companyId);
   if (!s) throw httpError(404, 'Caja no encontrada');
   const t = await terminal(c, req, s.terminal_id);
-  need(c, 'create', req, t.center_id, 'No puedes cerrar la caja de este terminal');
+  needSell(c, req, t, 'No puedes cerrar la caja de este terminal');
   if (s.closed_at) throw httpError(409, 'Esta caja ya está cerrada');
   const counted = C.r2(req.body.counted_cash);
   if (!Number.isFinite(counted) || counted < 0) throw httpError(400, 'Escribe el efectivo contado');
@@ -488,7 +543,7 @@ router.get('/sessions', wrap(async (req, res) => {
 router.post('/sales', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.body.terminal_id);
-  need(c, 'create', req, t.center_id, 'No puedes vender en este terminal');
+  needSell(c, req, t, 'No puedes vender en este terminal');
   if (!t.active) throw httpError(400, 'Este terminal está desactivado');
   const raw = Array.isArray(req.body.lines) ? req.body.lines : [];
   if (!raw.length) throw httpError(400, 'El ticket no tiene líneas');
@@ -625,7 +680,7 @@ router.post('/tickets/:id/print', wrap(async (req, res) => {
   if (!t || !['view', 'edit', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, 'Ticket no encontrado');
   const term = await terminal(c, req, req.body.terminal_id || t.terminal_id);
   const drawer = !!req.body.drawer;
-  if (drawer) need(c, 'create', req, term.center_id, 'No puedes abrir el cajón de este terminal');
+  if (drawer) needSell(c, req, term, 'No puedes abrir el cajón de este terminal');
   else if (!['view', 'create'].some((p) => canAt(c, p, req, term.center_id))) throw httpError(403, 'No puedes imprimir en este terminal');
   const print = req.body.print !== false;
   if (!print && !drawer) return res.json({ ok: true });
@@ -638,7 +693,7 @@ router.post('/tickets/:id/print', wrap(async (req, res) => {
 router.post('/terminals/:id/drawer', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.params.id);
-  need(c, 'create', req, t.center_id, 'No puedes abrir el cajón de este terminal');
+  needSell(c, req, t, 'No puedes abrir el cajón de este terminal');
   const out = await output(t, ESC.drawerBytes(printerOf(t)));
   await audit(req, { entity: 'tpv', entityId: t.id, action: 'drawer', summary: `Apertura del cajón sin venta en «${t.name}»${req.body && req.body.reason ? `: ${String(req.body.reason).slice(0, 200)}` : ''}`, companyId: req.companyId, appId: c.appId });
   res.json(out);
@@ -686,7 +741,8 @@ const nameRange = ({ from, to }) => (from === to ? from : `${from}_${to}`);
 
 /**
  * Excel con los tickets de unas fechas, para hacer el asiento del día:
- *  «Resumen por día»: ventas, devoluciones, total, cobrado por forma de pago y base/IVA por tipo;
+ *  «Por terminal e IVA»: ventas, devoluciones, total, base y cuota de cada tipo de IVA por terminal (con subtotales);
+ *  «Por día y terminal»: ventas, devoluciones, total, cobrado por forma de pago y base/IVA por tipo;
  *  «Tickets»: un renglón por ticket; «Líneas»: un renglón por línea (descripción, sección, cantidad, precio…).
  */
 router.get('/export/tickets.xlsx', wrap(async (req, res) => {
@@ -705,10 +761,44 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
     return ws;
   };
-  // resumen por día
+  const termName = (id) => (d.terminals[id] || {}).name || '';
+  const termCenter = (id) => d.centers[(d.terminals[id] || {}).center_id] || 'Todos';
+  const termOrder = (a, b) => termName(a).localeCompare(termName(b), 'es') || a - b;
+  // por terminal y tipo de IVA (todo el periodo)
+  const byTerm = new Map();
+  for (const t of d.tickets) {
+    const m = byTerm.get(t.terminal_id) || new Map(); byTerm.set(t.terminal_id, m);
+    for (const x of t.taxes) {
+      const g = m.get(Number(x.rate)) || { ventas: 0, devol: 0, total: 0, base: 0, iva: 0 };
+      g[t.kind === 'sale' ? 'ventas' : 'devol'] = C.r2(g[t.kind === 'sale' ? 'ventas' : 'devol'] + Number(x.total));
+      g.total = C.r2(g.total + Number(x.total)); g.base = C.r2(g.base + Number(x.base)); g.iva = C.r2(g.iva + Number(x.tax));
+      m.set(Number(x.rate), g);
+    }
+  }
+  const ws0 = sheet('Por terminal e IVA', [['Terminal', 'term', 20], ['Centro', 'centro', 20], ['IVA %', 'rate', 8], ['Ventas', 'ventas', 13, 1], ['Devoluciones', 'devol', 13, 1],
+    ['Total', 'total', 13, 1], ['Base imponible', 'base', 14, 1], ['Cuota IVA', 'iva', 13, 1]]);
+  const add = (a, g) => { for (const k of ['ventas', 'devol', 'total', 'base', 'iva']) a[k] = C.r2((a[k] || 0) + g[k]); return a; };
+  const grand = new Map();
+  for (const id of [...byTerm.keys()].sort(termOrder)) {
+    const m = byTerm.get(id); const sub = { term: `Total ${termName(id)}` };
+    for (const r of [...m.keys()].sort((a, b) => b - a)) {
+      const g = m.get(r);
+      ws0.addRow({ term: termName(id), centro: termCenter(id), rate: r, ...g });
+      add(sub, g); grand.set(r, add(grand.get(r) || {}, g));
+    }
+    ws0.addRow(sub).font = { bold: true };
+  }
+  if (byTerm.size > 1) {
+    ws0.addRow({});
+    const all = { term: 'TOTAL' };
+    for (const r of [...grand.keys()].sort((a, b) => b - a)) { ws0.addRow({ term: 'Todos los terminales', rate: r, ...grand.get(r) }); add(all, grand.get(r)); }
+    ws0.addRow(all).font = { bold: true };
+  }
+  // resumen por día y terminal
   const days = new Map();
   for (const t of d.tickets) {
-    const g = days.get(t.issued_date) || { fecha: fmtD(t.issued_date), n: 0, nd: 0, ventas: 0, devol: 0, total: 0, first: '', last: '' };
+    const key = `${t.issued_date}|${termName(t.terminal_id)}|${t.terminal_id}`;
+    const g = days.get(key) || { fecha: fmtD(t.issued_date), term: termName(t.terminal_id), n: 0, nd: 0, ventas: 0, devol: 0, total: 0, first: '', last: '' };
     g.total = C.r2(g.total + Number(t.total));
     if (t.kind === 'sale') { g.n++; if (!g.first) g.first = t.code; g.last = t.code; } else g.nd++;
     if (t.kind === 'sale') g.ventas = C.r2(g.ventas + Number(t.total)); else g.devol = C.r2(g.devol + Number(t.total));
@@ -716,16 +806,17 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
     for (const x of t.taxes) {
       g['b' + x.rate] = C.r2((g['b' + x.rate] || 0) + Number(x.base)); g['i' + x.rate] = C.r2((g['i' + x.rate] || 0) + Number(x.tax));
     }
-    days.set(t.issued_date, g);
+    days.set(key, g);
   }
-  const ws1 = sheet('Resumen por día', [['Fecha', 'fecha', 12], ['Nº ventas', 'n', 10], ['Primer ticket', 'first', 18], ['Último ticket', 'last', 18], ['Nº devoluciones', 'nd', 14],
+  const ws1 = sheet('Por día y terminal', [['Fecha', 'fecha', 12], ['Terminal', 'term', 18], ['Nº ventas', 'n', 10], ['Primer ticket', 'first', 18], ['Último ticket', 'last', 18], ['Nº devoluciones', 'nd', 14],
     ['Ventas', 'ventas', 13, 1], ['Devoluciones', 'devol', 13, 1], ['Total', 'total', 13, 1],
     ...methods.map((m) => [C.METHODS[m], 'm_' + m, 13, 1]),
     ...rates.flatMap((r) => [[`Base ${C.qtyText(r)} %`, 'b' + r, 13, 1], [`IVA ${C.qtyText(r)} %`, 'i' + r, 12, 1]])]);
-  for (const g of days.values()) ws1.addRow(g);
-  if (days.size > 1) {
+  const dayRows = [...days.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([, g]) => g);
+  for (const g of dayRows) ws1.addRow(g);
+  if (dayRows.length > 1) {
     const tot = { fecha: 'TOTAL' };
-    for (const g of days.values()) for (const [k, v] of Object.entries(g)) if (typeof v === 'number') tot[k] = C.r2((tot[k] || 0) + v);
+    for (const g of dayRows) for (const [k, v] of Object.entries(g)) if (typeof v === 'number') tot[k] = C.r2((tot[k] || 0) + v);
     ws1.addRow(tot).font = { bold: true };
   }
   // tickets
@@ -737,11 +828,11 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
       pago: t.pays.map((p) => C.METHODS[p.method] || p.method).join(' + '), user: t.user_name || '', reason: t.reason || '' });
   }
   // líneas
-  const ws3 = sheet('Líneas', [['Fecha', 'fecha', 12], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Descripción', 'desc', 34], ['Sección', 'fam', 16], ['Código', 'cod', 14],
+  const ws3 = sheet('Líneas', [['Fecha', 'fecha', 12], ['Terminal', 'term', 16], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Descripción', 'desc', 34], ['Sección', 'fam', 16], ['Código', 'cod', 14],
     ['Cantidad', 'qty', 10], ['Precio', 'price', 12, 1], ['Dto. %', 'disc', 8], ['Importe', 'total', 12, 1], ['IVA %', 'vat', 8]]);
   for (const l of lines) {
     const t = byId[l.ticket_id];
-    ws3.addRow({ fecha: fmtD(t.issued_date), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', desc: l.description, fam: l.family || '', cod: l.code || '',
+    ws3.addRow({ fecha: fmtD(t.issued_date), term: termName(t.terminal_id), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', desc: l.description, fam: l.family || '', cod: l.code || '',
       qty: Number(l.qty), price: Number(l.price), disc: Number(l.discount) || null, total: Number(l.total), vat: Number(l.vat) });
   }
   await audit(req, { entity: 'tpv', action: 'export', summary: `Exportación del TPV a Excel (${fmtD(d.from)} – ${fmtD(d.to)}, ${d.tickets.length} tickets)`, companyId: req.companyId, appId: c.appId });

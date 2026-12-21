@@ -249,7 +249,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
 | Archivos | `stores` (almacenes), `blobs`, `blob_copies` |
-| TPV | `tpv_terminals`, `tpv_sessions` (caja), `tpv_tickets`, `tpv_lines`, `tpv_payments`, `tpv_counters` (numeración), `tpv_chain` (última huella por empresa). Los artículos son registros de la app «Artículos» (`tpv_articulos`) |
+| TPV | `tpv_terminals`, `tpv_terminal_users` (usuarios de cada terminal), `tpv_sessions` (caja), `tpv_tickets`, `tpv_lines`, `tpv_payments`, `tpv_counters` (numeración), `tpv_chain` (última huella por empresa). Los artículos son registros de la app «Artículos» (`tpv_articulos`) |
 | Sistema | `settings` (ajustes y migraciones aplicadas), `audit_log` |
 
 Para ver las columnas exactas en un servidor:
@@ -432,8 +432,8 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
 - **Devoluciones**: un ticket aparte con importes negativos que apunta al ticket original (`original_id`) y a cada
   línea (`orig_line_id`). No se puede devolver más de lo vendido en cada línea. Los tickets no se modifican ni se borran.
 - **IVA**: los precios llevan el IVA. El desglose se calcula por tipo sobre el total del ticket:
-  base = redondeo(total ÷ (1 + tipo)), cuota = total − base. En el ticket impreso solo pone «IVA incluido»; el desglose
-  va en el Excel.
+  base = redondeo(total ÷ (1 + tipo)), cuota = total − base. El ticket impreso lleva el IVA de cada línea y el desglose
+  (base y cuota por tipo).
 - **Huella encadenada**: cada ticket guarda la huella SHA-256 (con el formato del registro de VeriFactu:
   `IDEmisorFactura=<CIF>&NumSerieFactura=<código>&FechaExpedicionFactura=dd-mm-aaaa&TipoFactura=F2|R5&CuotaTotal=…&ImporteTotal=…&Huella=<anterior>&FechaHoraHusoGenRegistro=<fecha ISO con huso de Madrid>`)
   y la del anterior (`prev_hash`), en una sola cadena por empresa (`tpv_chain`). Sirve para comprobar que no falta ni se
@@ -441,9 +441,11 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
 - **Caja**: se abre con un fondo; al cerrar se cuenta el efectivo y queda el descuadre (`expected_cash`, `counted_cash`) y
   un resumen en JSON (cobros por forma de pago, IVA, devoluciones) que se imprime.
 - **Exportación a Excel** (`GET /api/tpv/export/tickets.xlsx?from=&to=&terminal=`), para hacer el asiento del día:
-  - «Resumen por día»: nº de ventas, primer y último ticket, nº de devoluciones, ventas, devoluciones, total, cobrado por
+  - «Por terminal e IVA»: por terminal y tipo de IVA, ventas, devoluciones, total, base y cuota; subtotal por terminal
+    y, con varios, total de todos por tipo.
+  - «Por día y terminal»: nº de ventas, primer y último ticket, nº de devoluciones, ventas, devoluciones, total, cobrado por
     forma de pago y base e IVA por tipo (con fila de total si hay varios días).
-  - «Tickets»: un renglón por ticket. «Líneas»: un renglón por línea (descripción, sección, código, cantidad, precio,
+  - «Tickets»: un renglón por ticket. «Líneas»: un renglón por línea (terminal, descripción, sección, código, cantidad, precio,
     descuento, importe, IVA).
 - **Impresora de tickets y cajón** (`tpv_terminals.printer`, JSON; `server/escpos.js`). Tres formas por terminal:
   - `browser`: el diálogo de imprimir del navegador (HTML de 80 mm); el cajón lo abre el controlador de Windows.
@@ -457,6 +459,9 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   (`{terminal_id, print, drawer, copy}`), `POST /api/tpv/terminals/:id/drawer` (apertura sin venta, queda en la
   auditoría con acción `drawer`), `POST /api/tpv/terminals/:id/test` (prueba con la configuración aún sin guardar;
   permiso de editar) y `POST /api/tpv/sessions/:id/print` (cierre). Abrir el cajón pide el permiso de crear (vender).
+- **Usuarios de cada terminal** (`tpv_terminal_users`): si un terminal tiene usuarios, solo ellos pueden vender, abrir y
+  cerrar la caja y abrir el cajón en él (`needSell`); quien tiene el permiso de editar en ese centro, siempre. Sin
+  usuarios, vale el permiso de crear. `GET /api/tpv/users` lista los usuarios con un rol que puede vender en el TPV.
 - **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender, abrir y
   cerrar la caja; **editar** = devoluciones y configuración (terminales, tipos de IVA y secciones); **exportar** = Excel.
 
@@ -749,6 +754,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | TPV: el ticket (impreso y ESC/POS) lleva el **IVA de cada línea** y el desglose base/cuota por tipo. Excel por fechas con la hoja **«Por terminal e IVA»** (ventas, devoluciones, total, base y cuota por terminal y tipo, con subtotales) y «Por día y terminal». **Usuarios de cada terminal** (tabla `tpv_terminal_users`, `GET /api/tpv/users`): si un terminal tiene usuarios, solo ellos venden en él. Usuarios: botón **«⧉ Copiar»** (`copy_from` en `POST /api/admin/users` copia grupos de trabajo y terminales). Las tablas `tpv_*` entran ya en las copias, el traslado y la alta disponibilidad. |
 | 21/12/2026 | 5161ed0 | TPV en **tablet y PC**: la registradora ya no aplasta las teclas de sección en tablet horizontal con el menú lateral; en la configuración de la impresora se indica qué forma vale para cada aparato (la de red, para tablet y PC; USB/serie, solo PC con Chrome o Edge). |
 | 21/12/2026 | c58bf5a | TPV: **impresora de tickets y cajón portamonedas** por terminal (`tpv_terminals.printer`, módulo `escpos.js`): impresora de red (el servidor manda ESC/POS al puerto 9100), USB/serie desde Chrome (Web Serial) o la del navegador. Código de apertura del cajón configurable, cajón al cobrar en efectivo, botón «🗄 Cajón» (queda en la auditoría), prueba de impresión y cierre por la impresora de tickets. |
 | 21/12/2026 | 1f2d1ae | TPV: el **IVA se elige al vender** con botones grandes (21 % marcado, 10 %…); vuelve al marcado tras cada línea y las líneas con otro IVA se ven en naranja. Los tipos de IVA se dan de alta en ⚙ (ajuste `tpv_iva_<empresa>`, `PUT /api/tpv/vat`); las secciones ya no llevan IVA. |
@@ -1505,6 +1511,15 @@ TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones 
 | `active` | tinyint(1) | no |  | 1 |
 | `created_at` | datetime | no |  | current_timestamp() |
 | `printer` | text | sí |  |  |
+
+#### Tabla `tpv_terminal_users`
+
+TPV: usuarios que venden en cada terminal (si un terminal no tiene ninguno, vende cualquiera con permiso).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `terminal_id` | int(11) | no | PRI |  |
+| `user_id` | int(11) | no | PRI |  |
 
 #### Tabla `tpv_tickets`
 

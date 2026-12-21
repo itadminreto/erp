@@ -108,7 +108,6 @@ function finish(d, cfg, { drawer } = {}) {
 function ticketBytes(t, cfg, { drawer = false, copy = false } = {}) {
   const d = doc(cfg); const W = cfg.width; const co = t.company || {};
   const ret = t.kind === 'return';
-  const multi = new Set(t.lines.map((l) => Number(l.vat))).size > 1;
   d.align('center').bold(true).size(true, true).wrap(co.name || '', Math.floor(W / 2)).size(false, false).bold(false);
   if (co.cif) d.line(`NIF ${co.cif}`);
   if (co.address) d.wrap(co.address);
@@ -122,7 +121,7 @@ function ticketBytes(t, cfg, { drawer = false, copy = false } = {}) {
   d.hr();
   for (const l of t.lines) {
     d.wrap(l.description);
-    const q = `  ${C.qtyText(Math.abs(l.qty))} x ${C.money(l.price, false)}${Number(l.discount) ? ` -${C.qtyText(l.discount)}%` : ''}${multi ? `  IVA ${C.qtyText(l.vat)}%` : ''}`;
+    const q = `  ${C.qtyText(Math.abs(l.qty))} x ${C.money(l.price, false)}${Number(l.discount) ? ` -${C.qtyText(l.discount)}%` : ''}  IVA ${C.qtyText(l.vat)}%`;
     d.lr(q, C.money(l.total, false));
   }
   d.hr();
@@ -131,11 +130,9 @@ function ticketBytes(t, cfg, { drawer = false, copy = false } = {}) {
     d.lr(C.METHODS[p.method] || p.method, C.money(p.amount, false));
     if (p.given !== null && p.given !== undefined) { d.lr('Entregado', C.money(p.given, false)); d.lr('Cambio', C.money(p.change_given, false)); }
   }
-  if (multi) {
-    d.hr();
-    for (const x of t.taxes || []) d.lr(`IVA ${C.qtyText(x.rate)}%  base ${C.money(x.base, false)}`, `cuota ${C.money(x.tax, false)}`);
-  }
-  d.hr().align('center').line('IVA incluido');
+  d.hr();
+  for (const x of t.taxes || []) d.lr(`IVA ${C.qtyText(x.rate)}%  base ${C.money(x.base, false)}`, `cuota ${C.money(x.tax, false)}`);
+  d.align('center').line('IVA incluido');
   if (t.footer) d.wrap(t.footer);
   d.align('left');
   return finish(d, cfg, { drawer });

@@ -1926,3 +1926,5 @@ body.tpv-focus .tpv { height: calc(100vh - 24px); }
   .tpv-bar .btn:not(.icon) { padding-inline: 10px; }
 }
 .tpv-form p.warn { color: var(--warn); margin: 0; }
+.tpv-users { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 12px; max-height: 220px; overflow-y: auto; padding: 8px; border: 1px solid var(--border); border-radius: 10px; }
+.copy-note { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border-left: 4px solid var(--primary, #4f46e5); }

@@ -3741,14 +3741,19 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   const x = await admin.call('GET', '/tpv/export/tickets.xlsx', undefined, co);
   assert.equal(x.status, 200);
   const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body);
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Resumen por día', 'Tickets', 'Líneas']);
-  const res = wb.getWorksheet('Resumen por día'); const hdr = res.getRow(1).values;
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Por terminal e IVA', 'Por día y terminal', 'Tickets', 'Líneas']);
+  // por terminal y tipo de IVA: 21 % (ventas 15,80, devolución −10,80), 10 % (2,40), 4 % (6,00) y el subtotal del terminal
+  const pti = wb.getWorksheet('Por terminal e IVA');
+  const ptiRows = []; pti.eachRow((r, i) => { if (i > 1) ptiRows.push(r.values.slice(1)); });
+  assert.deepEqual(ptiRows.map((r) => [r[0], r[2], r[3], r[4], r[5]]), [['Caja test', 21, 15.8, -10.8, 5], ['Caja test', 10, 2.4, 0, 2.4], ['Caja test', 4, 6, 0, 6], ['Total Caja test', undefined, 24.2, -10.8, 13.4]]);
+  assert.equal(Math.round((ptiRows[3][6] + ptiRows[3][7]) * 100) / 100, 13.4, 'base + cuota = total');
+  const res = wb.getWorksheet('Por día y terminal'); const hdr = res.getRow(1).values;
   const col = (name) => hdr.indexOf(name);
   const day = res.getRow(2).values;
-  assert.equal(day[col('Total')], 13.4); assert.equal(day[col('Devoluciones')], -10.8); assert.equal(day[col('Nº ventas')], 2); assert.equal(day[col('Nº devoluciones')], 1);
+  assert.equal(day[col('Terminal')], 'Caja test'); assert.equal(day[col('Total')], 13.4); assert.equal(day[col('Devoluciones')], -10.8); assert.equal(day[col('Nº ventas')], 2); assert.equal(day[col('Nº devoluciones')], 1);
   assert.equal(day[col('Efectivo')], 7.4); assert.equal(day[col('Tarjeta')], 6);
   assert.equal(wb.getWorksheet('Tickets').rowCount, 4); assert.equal(wb.getWorksheet('Líneas').rowCount, 6);
-  assert.equal(wb.getWorksheet('Líneas').getRow(6).values[5], 'Libros');
+  assert.equal(wb.getWorksheet('Líneas').getRow(6).values[6], 'Libros');
   // IVA elegido al vender: de partida 21 (marcado) y 10; se dan de alta otros en ⚙
   assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.vat, { rates: [21, 10], default: 21 });
   const sellCard = (l) => admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Varios', qty: 1, price: 2, ...l }], payments: [{ method: 'tarjeta', amount: 2 }] }, co);
@@ -3819,4 +3824,35 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   await new Promise((r) => fake.close(r));
   const off = await caja.call('POST', `/tpv/terminals/${tid}/drawer`, {}, co);
   assert.equal(off.status, 502); assert.match(off.body.error, /impresora/i);
+
+  // usuarios de cada terminal: si tiene, solo ellos venden (quien configura, siempre)
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Caja dos', email: 'caja2@test.com', password: 'cajapass123', assignments: [{ company_id: ids.company, role_id: cajero.id }] })).status, 201);
+  const caja2 = client(); assert.equal((await caja2.login('caja2@test.com', 'cajapass123')).status, 200);
+  assert.equal((await caja.call('GET', '/tpv/users', undefined, co)).status, 403);
+  const sellersList = (await admin.call('GET', '/tpv/users', undefined, co)).body;
+  const idOf = (email) => sellersList.find((u) => u.email === email).id;
+  assert.ok(sellersList.length >= 2 && !sellersList.some((u) => u.email === 'admin@erp.local'));
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [999999] }, co)).status, 400, 'usuario que no vende');
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com')] }, co)).status, 200);
+  const sellOn = (who) => who.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Varios', qty: 1, price: 1 }], payments: [{ method: 'tarjeta', amount: 1 }] }, co);
+  const no = await sellOn(caja); assert.equal(no.status, 403); assert.match(no.body.error, /usuarios del terminal/);
+  assert.equal((await caja.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).can.sell, false);
+  assert.equal((await sellOn(caja2)).status, 200);
+  assert.equal((await sellOn(admin)).status, 200, 'quien configura puede usar todos');
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com'), idOf('caja@test.com')] }, co)).status, 200);
+  assert.equal((await sellOn(caja)).status, 200, 'un usuario en varios terminales / varios usuarios por terminal');
+  assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).users.sort(), [idOf('caja2@test.com'), idOf('caja@test.com')].sort());
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [] }, co)).status, 200);
+  assert.equal((await sellOn(caja)).status, 200, 'sin usuarios: todos los que tienen permiso');
+  // copiar un usuario al dar de alta: accesos (los manda el formulario), grupos de trabajo y terminales del TPV
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com')] }, co)).status, 200);
+  const src = (await admin.call('GET', '/admin/users')).body.find((u) => u.email === 'caja2@test.com');
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Caja tres', email: 'caja3@test.com', password: 'cajapass123', copy_from: 999999, assignments: src.assignments })).status, 400);
+  const cp = await admin.call('POST', '/admin/users', { name: 'Caja tres', email: 'caja3@test.com', password: 'cajapass123', copy_from: src.id,
+    assignments: src.assignments.map((x) => ({ company_id: x.company_id, center_id: x.center_id, house_id: x.house_id, role_id: x.role_id })) });
+  assert.equal(cp.status, 201, JSON.stringify(cp.body));
+  const caja3 = client(); assert.equal((await caja3.login('caja3@test.com', 'cajapass123')).status, 200);
+  assert.ok((await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).users.includes(cp.body.id), 'copia los terminales');
+  assert.equal((await sellOn(caja3)).status, 200, 'vende como el usuario copiado');
+  assert.equal((await sellOn(caja)).status, 403);
 });

@@ -222,19 +222,22 @@ export async function renderUsers(root) {
         h('td', { style: { whiteSpace: 'normal' } }, u.assignments.map((a) => h('span.chip', { style: { margin: '2px' } }, `${a.company_name} › ${a.center_name || 'Todos'}${a.house_name ? ` › 🏠 ${a.house_name}` : ''} › ${a.role_name}`))),
         h('td.small', fmtDateTime(u.last_login)),
         h('td', h('span.chip', { class: u.active ? 'ok' : '' }, u.active ? 'Activo' : 'Inactivo')),
-        h('td.actions', { onclick: (e) => e.stopPropagation() }, u.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(u) }, `Editar ${u.name}`), u.deleted_at
+        h('td.actions', { onclick: (e) => e.stopPropagation() }, u.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(u) }, `Editar ${u.name}`),
+          u.deleted_at ? null : h('button.btn.sm.ghost', { title: 'Nuevo usuario con los mismos accesos (roles, empresas, centros), grupos y terminales del TPV', 'aria-label': `Copiar a ${u.name}`, onclick: () => edit(null, u) }, '⧉ Copiar'), u.deleted_at
           ? h('button.btn.sm.ok', { onclick: async () => { await api(`/admin/users/${u.id}/restore`, { method: 'POST' }); load(); } }, '↩ Restaurar')
           : h('button.btn.sm.ghost', { 'aria-label': `Enviar a ${u.name} a la papelera`, onclick: async () => { if (await confirmDlg(`¿Enviar a ${u.name} a la papelera? Perderá el acceso.`, { danger: true })) { try { await api(`/admin/users/${u.id}`, { method: 'DELETE' }); load(); } catch (e) { toastErr(e); } } } }, '🗑️'))))))));
   }
-  function edit(u) {
+  /** u: el usuario que se edita (null = nuevo); src: el usuario que se copia (todo menos nombre, email, teléfono y contraseña). */
+  function edit(u, src = null) {
+    const base = u || src;
     const f = {
       name: h('input', { value: u ? u.name : '' }), email: h('input', { type: 'email', value: u ? u.email : '' }), phone: h('input', { type: 'tel', value: u ? u.phone || '' : '' }),
       password: h('input', { type: 'password', autocomplete: 'new-password', placeholder: u ? 'Dejar vacío para no cambiar' : 'Mínimo 8 caracteres' }),
-      is_superadmin: h('input', { type: 'checkbox', checked: u ? !!u.is_superadmin : false }),
-      accessible: h('input', { type: 'checkbox', checked: u ? !!u.accessible : false }),
-      totp_required: h('input', { type: 'checkbox', checked: u ? !!u.totp_required : false }),
-      auth_method: h('select', h('option', { value: '', selected: !u || u.auth_method !== 'local' }, 'Según Ajustes (RADIUS si está activado)'),
-        h('option', { value: 'local', selected: u && u.auth_method === 'local' }, 'Siempre contraseña local del ERP')),
+      is_superadmin: h('input', { type: 'checkbox', checked: base ? !!base.is_superadmin : false }),
+      accessible: h('input', { type: 'checkbox', checked: base ? !!base.accessible : false }),
+      totp_required: h('input', { type: 'checkbox', checked: base ? !!base.totp_required : false }),
+      auth_method: h('select', h('option', { value: '', selected: !base || base.auth_method !== 'local' }, 'Según Ajustes (RADIUS si está activado)'),
+        h('option', { value: 'local', selected: base && base.auth_method === 'local' }, 'Siempre contraseña local del ERP')),
       radius_username: h('input', { value: u ? u.radius_username || '' : '', placeholder: 'Si es distinto del email (p. ej. ana.lopez)', autocomplete: 'off' }),
       active: h('input', { type: 'checkbox', checked: u ? !!u.active : true }),
       must_change_password: h('input', { type: 'checkbox', checked: u ? !!u.must_change_password : true }),
@@ -258,10 +261,11 @@ export async function renderUsers(root) {
       row.get = () => ({ company_id: comp.value, center_id: cen.value || null, house_id: hou.value || null, role_id: role.value });
       asgList.append(row);
     };
-    (u ? u.assignments : []).forEach(addAsg);
+    (base ? base.assignments : []).forEach(addAsg);
     const m = modal({
-      title: u ? `Usuario · ${u.name}` : 'Nuevo usuario', size: '',
+      title: u ? `Usuario · ${u.name}` : src ? `Nuevo usuario (copia de ${src.name})` : 'Nuevo usuario', size: '',
       content: h('div.stack',
+        src ? h('div.copy-note', `Se copian los accesos (empresa, centro, casa y rol), las opciones de abajo, los grupos de trabajo y los terminales del TPV de ${src.name}. Escribe el nombre, el email y la contraseña del usuario nuevo.`) : null,
         h('div.two-col', h('div.field', h('label', 'Nombre *'), f.name), h('div.field', h('label', 'Email (usuario de acceso) *'), f.email),
           h('div.field', h('label', 'Teléfono (para WhatsApp/SMS)'), f.phone), h('div.field', h('label', u ? 'Nueva contraseña (local)' : 'Contraseña inicial (local)'), f.password,
             h('div.help', 'No hace falta si entra con RADIUS.')),
@@ -279,6 +283,7 @@ export async function renderUsers(root) {
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
         const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
         if (f.password.value) body.password = f.password.value;
+        if (src) body.copy_from = src.id;
         try { if (u) await api(`/admin/users/${u.id}`, { method: 'PUT', body }); else await api('/admin/users', { method: 'POST', body }); toast('Usuario guardado', 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
       } }, 'Guardar')],
     });

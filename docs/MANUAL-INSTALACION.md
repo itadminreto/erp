@@ -305,6 +305,12 @@ Menú **👥 Usuarios → ＋ Nuevo usuario**:
 
 Pásale la contraseña inicial por un canal seguro; al entrar tendrá que cambiarla.
 
+**Muchos usuarios iguales**: en la lista, pulsa **⧉ Copiar** en uno que ya esté bien hecho. Se abre un usuario nuevo con
+sus mismos **accesos** (empresa, centro, casa y rol) y opciones, y al guardar también se copian sus **grupos de trabajo**
+y sus **terminales del TPV**. Solo hay que escribir el nombre, el email y la contraseña.
+
+![Copiar un usuario](img/manual/w11b-copiar-usuario.png)
+
 > **Crea un segundo super administrador** (marcando «Super administrador»), para informática: si un día se pierde la
 > contraseña del primero, el otro puede cambiarla desde *Usuarios*.
 

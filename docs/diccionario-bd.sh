@@ -46,6 +46,7 @@ declare -A DESC=(
   [chat_messages]='Mensajes del chat.'
   [chat_files]='Adjuntos del chat (contenido en el almacén, `blob_hash`).'
   [tpv_terminals]='TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones usan la serie + R) y su impresora de tickets y cajón (printer, JSON).'
+  [tpv_terminal_users]='TPV: usuarios que venden en cada terminal (si un terminal no tiene ninguno, vende cualquiera con permiso).'
   [tpv_sessions]='TPV: aperturas y cierres de caja (fondo, efectivo esperado y contado, resumen en JSON).'
   [tpv_tickets]='TPV: tickets (venta o devolución), totales, IVA por tipo en JSON y huella encadenada (`prev_hash`, `hash`).'
   [tpv_lines]='TPV: líneas de cada ticket (cantidad negativa en las devoluciones; `orig_line_id` = línea devuelta).'

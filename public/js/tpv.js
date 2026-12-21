@@ -23,7 +23,8 @@ export function ticketHtml(t) {
   const co = t.company || {};
   const ret = t.kind === 'return';
   const rows = t.lines.map((l) => `<tr><td colspan="3">${esc(l.description)}</td></tr>
-    <tr class="sub"><td>${qtyText(Math.abs(l.qty))} × ${money(l.price, false)}${Number(l.discount) ? ` −${qtyText(l.discount)}%` : ''}</td><td></td><td class="r">${money(l.total, false)}</td></tr>`).join('');
+    <tr class="sub"><td>${qtyText(Math.abs(l.qty))} × ${money(l.price, false)}${Number(l.discount) ? ` −${qtyText(l.discount)}%` : ''}</td><td class="r">IVA ${qtyText(l.vat)}%</td><td class="r">${money(l.total, false)}</td></tr>`).join('');
+  const taxes = (t.taxes || []).map((x) => `<tr><td>${qtyText(x.rate)}%</td><td class="r">${money(x.base, false)}</td><td class="r">${money(x.tax, false)}</td><td class="r">${money(x.total, false)}</td></tr>`).join('');
   const pays = t.payments.map((p) => `<tr><td>${esc(C.METHODS[p.method] || p.method)}</td><td class="r">${money(p.amount, false)}</td></tr>`
     + (p.given !== null && p.given !== undefined ? `<tr><td>Entregado</td><td class="r">${money(p.given, false)}</td></tr><tr><td>Cambio</td><td class="r">${money(p.change_given, false)}</td></tr>` : '')).join('');
   return `<div class="tk">
@@ -41,6 +42,7 @@ export function ticketHtml(t) {
     <div class="hr"></div>
     <table>${pays}</table>
     <div class="hr"></div>
+    ${taxes ? `<table class="tx"><tr class="h"><td>IVA</td><td class="r">Base</td><td class="r">Cuota</td><td class="r">Total</td></tr>${taxes}</table>` : ''}
     <div class="c small">IVA incluido${t.footer ? '<br>' + esc(t.footer).replace(/\n/g, '<br>') : ''}</div>
     <div class="c small">Ticket ${esc(t.code)}</div>
   </div>`;
@@ -115,7 +117,8 @@ export async function renderTpv(root) {
   const cartKey = () => `tpvCart:${coKey}:${S.term && S.term.id}`;
   const saveCart = () => ls.set(cartKey(), S.cart);
 
-  const usable = cfg.terminals.filter((t) => t.active);
+  // los terminales donde puede vender; si no vende en ninguno (consulta), todos los que ve
+  const usable = cfg.terminals.filter((t) => t.active && t.can.sell).length ? cfg.terminals.filter((t) => t.active && t.can.sell) : cfg.terminals.filter((t) => t.active);
   if (!usable.length) return paintNoTerminal();
 
   async function loadTerminal() {
@@ -341,7 +344,7 @@ export async function renderTpv(root) {
       return h('div.tpv-line', { role: 'listitem', class: i === S.sel ? 'sel' : '', tabindex: 0, onclick: () => lineDlg(i), onkeydown: (e) => { if (e.key === 'Enter') lineDlg(i); } },
         h('div.tpv-line-main', h('div.tpv-line-desc', l.description),
           h('div.tpv-line-sub', `${qtyText(l.qty)} × ${money(l.price)}`, l.discount ? h('span.tpv-disc', ` −${qtyText(l.discount)} %`) : null, !l.article_id && l.family && l.family !== l.description ? h('span.muted', ` · ${l.family}`) : null,
-            Number(l.vat) !== vatCfg().default ? h('span.tpv-linevat', ` · IVA ${qtyText(l.vat)} %`) : null)),
+            h('span', { class: Number(l.vat) !== vatCfg().default ? 'tpv-linevat' : 'muted' }, ` · IVA ${qtyText(l.vat)} %`))),
         h('div.tpv-line-qty', h('button.btn.icon.sm', { 'aria-label': `Una menos de ${l.description}`, onclick: step(-1) }, '−'), h('span', qtyText(l.qty)),
           h('button.btn.icon.sm', { 'aria-label': `Una más de ${l.description}`, onclick: step(1) }, '+')),
         h('div.tpv-line-tot', money(tot)));
@@ -640,7 +643,7 @@ export async function renderTpv(root) {
     modal({ title: '⬇ Exportar a Excel', size: 'md', content: h('div.stack',
       h('div.tpv-filter', h('label', 'Desde ', from), h('label', 'Hasta ', to), terms.length > 1 ? which : null),
       h('button.btn.primary.tpv-big', { onclick: get }, '⬇ Descargar Excel'),
-      h('p.muted.small', 'El Excel lleva tres hojas: «Resumen por día» (número de tickets, ventas, devoluciones, total, lo cobrado en efectivo, tarjeta… y la base y el IVA de cada tipo), «Tickets» (uno por renglón) y «Líneas» (cada cosa vendida o devuelta, con su descripción y sección). Con él se hace el asiento del día.')) });
+      h('p.muted.small', 'El Excel lleva cuatro hojas: «Por terminal e IVA» (lo vendido y devuelto en cada terminal por tipo de IVA, con su base y su cuota, y los totales), «Por día y terminal» (número de tickets, ventas, devoluciones, total, lo cobrado en efectivo, tarjeta… y la base y el IVA de cada tipo), «Tickets» (uno por renglón) y «Líneas» (cada cosa vendida o devuelta, con su terminal, descripción, sección e IVA). Con él se hace el asiento.')) });
   }
 
   // ---------- configuración
@@ -648,9 +651,9 @@ export async function renderTpv(root) {
     const box = h('div.stack');
     const paintS = () => clear(box,
       h('h3.tpv-h3', 'Terminales (puntos de venta)'),
-      h('table.tpv-table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Centro'), h('th', 'Serie'), h('th', 'Estado'), h('th'))),
+      h('table.tpv-table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Centro'), h('th', 'Serie'), h('th', 'Usuarios'), h('th', 'Estado'), h('th'))),
         h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
-          h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
+          h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.muted', 'Todos')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
       h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
       vatForm(),
       sectionsForm());
@@ -710,6 +713,18 @@ export async function renderTpv(root) {
       cfg.config_centers.map((c) => h('option', { value: c.id, selected: t && t.center_id === c.id }, c.name)));
     const footer = h('textarea', { id: 'tt-footer', rows: 2, maxlength: 500, placeholder: 'Gracias por su compra · Horario…' }); footer.value = t ? t.footer || '' : '';
     const active = h('input', { type: 'checkbox', id: 'tt-active', checked: t ? !!t.active : true });
+    // usuarios que venden en este terminal (ninguno marcado = todos los que tienen permiso)
+    const chosen = new Set(t ? t.users || [] : []);
+    const usersBox = h('div.tpv-users', h('span.muted.small', 'Cargando usuarios…'));
+    let sellers = [];
+    const paintUsers = () => {
+      const cid = t ? t.center_id : (Number(center.value) || null);
+      const list = sellers.filter((u) => chosen.has(u.id) || u.centers.includes(null) || !cid || u.centers.includes(cid));
+      clear(usersBox, list.length ? list.map((u) => h('label.check', h('input', { type: 'checkbox', checked: chosen.has(u.id), onchange: (e) => { if (e.target.checked) chosen.add(u.id); else chosen.delete(u.id); } }), ` ${u.name}`, h('span.muted.small', ` ${u.email}`)))
+        : h('span.muted.small', 'No hay usuarios con un rol que pueda vender en el TPV. Dalos de alta en Administración › Usuarios (por ejemplo, con el rol «TPV · Cajero/a»).'));
+    };
+    api('/tpv/users', { busy: false }).then((r) => { sellers = r; paintUsers(); }).catch((e) => clear(usersBox, h('span.warn.small', e.message)));
+    center.addEventListener('change', paintUsers);
     // impresora de tickets y cajón
     const p0 = (t && t.printer) || { mode: 'browser', host: '', port: 9100, width: 48, codepage: 'pc858', drawer: 'cash', drawer_code: '27,112,0,25,250', cut: true, baud: 9600 };
     const sel = (id, opts, v) => h('select', { id }, opts.map(([val, label]) => h('option', { value: val, selected: String(val) === String(v) }, label)));
@@ -747,8 +762,8 @@ export async function renderTpv(root) {
     mode.addEventListener('change', paintMode); paintMode();
     const save = async () => {
       try {
-        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked, printer: printerBody() } });
-        else await api('/tpv/terminals', { method: 'POST', body: { name: name.value, serie: serie.value, center_id: center.value || null, footer: footer.value, printer: printerBody() } });
+        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked, printer: printerBody(), users: [...chosen] } });
+        else await api('/tpv/terminals', { method: 'POST', body: { name: name.value, serie: serie.value, center_id: center.value || null, footer: footer.value, printer: printerBody(), users: [...chosen] } });
         m.close(); toast('Terminal guardado', 'ok'); after && after();
       } catch (e) { toastErr(e); }
     };
@@ -758,6 +773,9 @@ export async function renderTpv(root) {
       h('p.muted.small', t ? 'La serie y el centro no se cambian: ya hay tickets con ellos.' : 'Cada terminal numera sus tickets con su serie y el año: T1-2026-000001. Las devoluciones usan la serie seguida de R (T1R-…). No se puede cambiar después.'),
       h('div.field', h('label', { for: 'tt-footer' }, 'Pie del ticket'), footer),
       t ? h('label.check', active, ' Activo (se puede vender en él)') : null,
+      h('h3.tpv-h3', '👥 Usuarios que venden en este terminal'),
+      h('p.muted.small', 'Si no marcas a nadie, puede vender cualquiera con permiso en el TPV. Si marcas a alguien, solo esos (quien configura el TPV puede usar todos). Un usuario puede estar en varios terminales.'),
+      usersBox,
       h('h3.tpv-h3', '🖨 Impresora de tickets y cajón'),
       h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });

@@ -496,7 +496,8 @@ y el **lector de códigos de barras** funciona en las dos pestañas: se pasa el 
 | ![Cobrar en efectivo](img/manual-usuario/u33-tpv-cobro.png) | ![Cambio a devolver](img/manual-usuario/u34-tpv-cambio.png) |
 |---|---|
 
-Al cobrar, sale en grande el cambio que hay que devolver. Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
+Al cobrar, sale en grande el cambio que hay que devolver. En el ticket, cada línea lleva su **IVA** y, al final, el
+desglose de base y cuota por tipo de IVA. Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
 Para sacarlo en papel, marca **Imprimir el ticket** al cobrar en efectivo o pulsa **🖨 Imprimir** en la ventana del
 cambio. El TPV se acuerda de si lo marcaste. Si hay cajón portamonedas, se abre solo al cobrar en efectivo (ver
 «Impresora de tickets y cajón portamonedas»).
@@ -528,13 +529,15 @@ si no cuadra, explica por qué en las notas. Al cerrar se imprime el **cierre de
 
 ### Sacar las ventas a Excel
 
-**⬇ Excel** descarga en un Excel los tickets de las fechas que elijas (de un día o de varios), para hacer el asiento
-en la contabilidad. Tiene tres hojas:
+**⬇ Excel** descarga en un Excel los tickets de las fechas que elijas (desde y hasta), para hacer el asiento en la
+contabilidad. Tiene cuatro hojas:
 
-- **Resumen por día**: número de ventas, primer y último ticket, devoluciones, total, lo cobrado en efectivo y con
+- **Por terminal e IVA**: para cada terminal, lo vendido, lo devuelto y el total de cada **tipo de IVA**, con su base
+  imponible y su cuota; un subtotal por terminal y, si hay varios, el total de todos por tipo de IVA.
+- **Por día y terminal**: número de ventas, primer y último ticket, devoluciones, total, lo cobrado en efectivo y con
   tarjeta (y Bizum u otros), y la base y el IVA de cada tipo.
 - **Tickets**: un renglón por ticket, con la hora, la forma de pago y quién lo atendió.
-- **Líneas**: cada cosa vendida o devuelta, con su descripción, sección, cantidad y precio.
+- **Líneas**: cada cosa vendida o devuelta, con su terminal, descripción, sección, cantidad, precio e IVA.
 
 ![Exportar a Excel](img/manual-usuario/u38-tpv-exportar.png)
 
@@ -546,7 +549,13 @@ En **⚙** se cambian:
   **10 %**. Con **＋ Añadir tipo de IVA** se da de alta otro (por ejemplo, el 4 %). Los precios llevan el IVA incluido.
 - Las **secciones** de la registradora: las teclas grandes de colores, con su nombre y su color. De partida solo está
   **Otros**.
-- Los **terminales** (puntos de venta).
+- Los **terminales** (puntos de venta): nombre, pie del ticket, **usuarios** e impresora (ver más abajo).
+
+En cada terminal se marcan los **usuarios que venden en él**. Si no se marca a nadie, puede vender cualquiera con
+permiso en el TPV; si se marca a alguien, solo esos (quien configura el TPV puede usar todos). Un usuario puede estar en
+varios terminales: al entrar en el TPV elige en cuál trabaja.
+
+![Usuarios del terminal](img/manual-usuario/u42-tpv-usuarios.png)
 
 ![IVA y secciones](img/manual-usuario/u39-tpv-secciones.png)
 

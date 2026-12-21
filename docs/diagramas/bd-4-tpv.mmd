@@ -1,6 +1,8 @@
 erDiagram
   companies ||--o{ tpv_terminals : "terminales"
   centers |o--o{ tpv_terminals : "centro (opcional)"
+  tpv_terminals ||--o{ tpv_terminal_users : "usuarios que venden"
+  users ||--o{ tpv_terminal_users : "en sus terminales"
   tpv_terminals ||--o{ tpv_sessions : "aperturas y cierres"
   tpv_terminals ||--o{ tpv_tickets : "tickets"
   tpv_sessions ||--o{ tpv_tickets : "en la caja"
@@ -16,6 +18,11 @@ erDiagram
     int center_id FK
     string serie "T1 (devoluciones T1R)"
     bool active
+    json printer "impresora y cajon"
+  }
+  tpv_terminal_users {
+    int terminal_id PK
+    int user_id PK
   }
   tpv_sessions {
     int id PK
