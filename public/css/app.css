@@ -1948,3 +1948,7 @@ body.tpv-focus .tpv { height: calc(100vh - 24px); }
 .tkd-prev .tk { padding: 4mm 3mm; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 @media (max-width: 900px) { .tkd { grid-template-columns: 1fr; } .tkd-right { position: static; } }
 p.warn { color: var(--warn); }
+/* paneles del TPV en el inicio */
+.tpv-home td, .tpv-home th { white-space: nowrap; }
+.tpv-home td .muted.small { white-space: normal; }
+.tpv-home .chip.sm { font-size: 11px; padding: 1px 7px; vertical-align: 1px; }

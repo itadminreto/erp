@@ -68,7 +68,8 @@ La flecha **«** de arriba pliega el menú para dejar más sitio.
 
 **La pantalla de inicio** muestra tarjetas con un resumen: personas en programa, ingresos del mes, avisos, últimos
 registros… Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar inicio** eliges qué
-tarjetas quieres ver y en qué orden; ese diseño es solo tuyo.
+tarjetas quieres ver y en qué orden; ese diseño es solo tuyo. Las ventas del TPV tienen su propio panel
+(**🛒 Ventas del TPV**, ver [apartado 13](#13-el-tpv-punto-de-venta)).
 
 ### El menú de tu cuenta
 
@@ -539,6 +540,30 @@ La devolución sale como un ticket aparte, en negativo, con su número (`T1R-…
 una devolución desde él.
 
 ![Tickets del día](img/manual-usuario/u36-tpv-tickets.png)
+
+### Las ventas en la pantalla de inicio
+
+Quien tiene acceso al TPV ve en el **Inicio** un apartado **🛒 TPV** con las ventas de hoy por caja, las del mes por
+forma de pago, el **estado de las cajas** (abierta o cerrada, quién la abrió, lo vendido desde que se abrió, el efectivo
+que debería haber en el cajón y lo de hoy) y los **tickets de hoy**. Toca una caja para abrir el TPV en ella, o un
+ticket para verlo e imprimirlo.
+
+![Ventas del TPV en el inicio](img/manual-usuario/u45-tpv-inicio.png)
+
+Para cambiarlos o añadir otros: **✎ Personalizar inicio** › **＋ Añadir panel** › **🛒 Ventas del TPV**.
+
+![Panel de ventas del TPV](img/manual-usuario/u46-tpv-panel.png)
+
+| Opción | Qué puedes elegir |
+|---|---|
+| **Qué mostrar** | *Totales* (un importe con la comparación con el periodo anterior, la minigráfica y las barras del desglose), *Estado de las cajas* o *Últimos tickets* |
+| **Qué calcular** | Ventas netas (ventas − devoluciones), ventas, devoluciones, número de tickets, ticket medio, base imponible, cuota de IVA o unidades vendidas |
+| **Periodo** | Hoy, esta semana, este mes, el mes anterior, este año, los últimos 30 días o todo |
+| **Desglose** | Por caja, por centro, por usuario (quién cobra), por forma de pago, por tipo de IVA, por sección o familia, por artículo (los más vendidos), por día o por hora del día |
+| **Cajas** | Una, varias o ninguna marcada (= todas las que puedes ver, también las nuevas) |
+| **Centro** | Solo las cajas de un centro (si hay varios) |
+
+Cada uno ve solo las cajas de los centros en los que tiene permiso para ver el TPV.
 
 ### Cerrar la caja
 

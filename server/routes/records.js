@@ -760,7 +760,7 @@ router.get('/_due/done', wrap(async (req, res) => {
 }));
 
 // ---------- inicio configurable: paneles de cada usuario (totales, recuentos, vencimientos…) ----------
-const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'list', 'due', 'note'];
+const HOME_TYPES = ['avisos', 'apps', 'system', 'voice', 'kpi', 'list', 'due', 'note', 'tpv'];
 const NUMERIC = ['number', 'decimal', 'miles', 'importe'];
 const GROUPABLE = ['select', 'lookup', 'user', 'center', 'group', 'checkbox', 'text'];
 /** Limpia la configuración de un panel (solo claves y valores conocidos). */
@@ -781,6 +781,7 @@ function cleanWidget(w) {
       limit: Math.min(Math.max(Number(w.limit) || 10, 3), 50), sort: s(w.sort, 50), dir: w.dir === 'asc' ? 'asc' : 'desc' });
   }
   if (w.type === 'due') o.days = Math.min(Math.max(Number(w.days) || 30, 1), 365);
+  if (w.type === 'tpv') Object.assign(o, require('../tpv').cleanHome(w));
   if (w.type === 'note') o.text = s(w.text, 2000);
   return o;
 }
@@ -807,6 +808,7 @@ router.get('/_home/sources', wrap(async (req, res) => {
       .map((f) => ({ key: f.key, label: f.label, type: f.type, choices: f.options.choices || null }));
     let home = [];
     try { home = (JSON.parse(a.home_widgets || '[]') || []).map(cleanWidget).filter(Boolean); } catch { /* nada */ }
+    if (a.key === 'tpv' && !home.length) home = require('../tpv').HOME_DEFAULT.map(cleanWidget); // ventas de hoy por caja, estado de las cajas…
     out.push({ key: a.key, name: parent ? `${parent.name} › ${a.name}` : a.name, icon: a.icon, has_status: !!a.status_field, open_label: a.open_label || null, fields,
       parent: !!a.parent_app_id, home });
   }
@@ -822,34 +824,7 @@ router.put('/_home/app-default', wrap(async (req, res) => {
   await audit(req, { entity: 'apps', entityId: app.id, action: 'update', appId: app.id, summary: `Inicio por defecto de ${app.name}: ${widgets.length} panel${widgets.length === 1 ? '' : 'es'}` });
   res.json({ widgets });
 }));
-/** Rango de fechas de un periodo (fechas locales AAAA-MM-DD). */
-function periodRange(period, now = new Date()) {
-  const { ymd } = require('../notify');
-  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
-  const dow = (now.getDay() + 6) % 7; // lunes = 0
-  const fmt = (dt) => ymd(dt);
-  switch (period) {
-    case 'today': return [fmt(now), fmt(now)];
-    case 'week': return [fmt(new Date(y, m, d - dow)), fmt(new Date(y, m, d - dow + 6))];
-    case 'month': return [fmt(new Date(y, m, 1)), fmt(new Date(y, m + 1, 0))];
-    case 'prev_month': return [fmt(new Date(y, m - 1, 1)), fmt(new Date(y, m, 0))];
-    case 'year': return [fmt(new Date(y, 0, 1)), fmt(new Date(y, 11, 31))];
-    case 'last30': return [fmt(new Date(y, m, d - 29)), fmt(now)];
-    case 'next30': return [fmt(now), fmt(new Date(y, m, d + 30))];
-    default: return null;
-  }
-}
-/** Periodos que se pueden comparar con el anterior (y cuánto se desplazan). */
-const PERIOD_STEP = { today: ['day', 1], week: ['day', 7], month: ['month', 1], prev_month: ['month', 1], year: ['year', 1], last30: ['day', 30], next30: ['day', 30] };
-const PERIOD_PREV_LABEL = { today: 'ayer', week: 'semana anterior', month: 'mes anterior', prev_month: 'mes previo', year: 'año anterior', last30: '30 días anteriores', next30: '30 días anteriores' };
-/** El rango del periodo, `k` periodos hacia atrás. */
-function shiftedRange(period, k) {
-  const [unit, n] = PERIOD_STEP[period];
-  const now = new Date();
-  const ref = unit === 'day' ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - n * k)
-    : unit === 'month' ? new Date(now.getFullYear(), now.getMonth() - n * k, Math.min(now.getDate(), 28)) : new Date(now.getFullYear() - n * k, now.getMonth(), Math.min(now.getDate(), 28));
-  return periodRange(period, ref);
-}
+const { periodRange, shiftedRange, PERIOD_STEP, PERIOD_PREV_LABEL } = require('../periods');
 /** Valor de un panel de totales: recuento, suma, media… de una app, con filtros y desglose opcional. */
 router.post('/_home/kpi', wrap(async (req, res) => {
   const w = cleanWidget({ ...(req.body || {}), type: 'kpi' });

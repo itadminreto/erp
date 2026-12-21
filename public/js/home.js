@@ -17,7 +17,21 @@ const TYPES = {
   voice: ['📞', 'Recogida por voz', 'Botones del asistente por voz.'],
   note: ['📝', 'Nota', 'Un texto fijo: teléfonos, recordatorios…'],
   system: ['🖥', 'Sistema', 'Base de datos, memoria, disco y sesiones (solo super admin).'],
+  tpv: ['🛒', 'Ventas del TPV', 'Ventas, tickets y cajas: por caja, centro, usuario, forma de pago, IVA, sección, día u hora.'],
 };
+// panel del TPV: qué enseña, qué calcula y cómo se desglosa
+const TPV_VIEWS = { total: 'Totales (con desglose y comparación)', cajas: 'Estado de las cajas (abiertas, efectivo en el cajón, ventas de hoy)', tickets: 'Últimos tickets' };
+const TPV_METRICS = { net: 'Ventas netas (ventas − devoluciones)', sales: 'Ventas (sin restar devoluciones)', returns: 'Devoluciones', count: 'Número de tickets', avg: 'Ticket medio',
+  base: 'Base imponible (sin IVA)', tax: 'Cuota de IVA', units: 'Unidades vendidas' };
+const TPV_GROUPS = { '': 'Sin desglose', terminal: 'Por caja (terminal)', center: 'Por centro', user: 'Por usuario (quién cobra)', method: 'Por forma de pago', vat: 'Por tipo de IVA',
+  family: 'Por sección o familia', article: 'Por artículo (los más vendidos)', day: 'Por día', hour: 'Por hora del día' };
+const TPV_NO_PAY = ['base', 'tax', 'units']; // no se pueden repartir por forma de pago
+/** Un panel de totales antiguo hecho sobre la app TPV (contaba registros, siempre 0) pasa a ser un panel del TPV. */
+const asTpv = (w) => (w.type === 'kpi' && w.app === 'tpv' ? { ...w, type: 'tpv', view: 'total', metric: w.metric === 'count' ? 'count' : 'net', group_by: w.group_by === '_center' ? 'center' : '', period: w.period || 'today' } : w);
+const money = (v) => `${num(v, 2)} €`;
+const utc = (v) => new Date(String(v).replace(' ', 'T') + 'Z');
+const hm = (v) => utc(v).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+const dm = (v) => utc(v).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const uid = () => Math.random().toString(36).slice(2, 10);
 /** Inicio por defecto: avisos, los paneles de cada programa al que tiene acceso (Fichas, Pre-ingresos…) y los accesos. */
 const defaults = async () => {
@@ -108,7 +122,7 @@ export async function renderHomeDashboard(content, ctx) {
   }
 
   function sectionOf(w) {
-    if (w.app && ['kpi', 'list'].includes(w.type)) {
+    if (w.app && ['kpi', 'list', 'tpv'].includes(w.type)) {
       const a = (state.apps || []).find((x) => x.key === w.app);
       if (!a) return { key: 'app:' + w.app, el: h('div.dash-sec') };
       return { key: 'app:' + w.app, el: h('div.dash-sec', h('span.dash-sec-ico', { style: { background: (a.color || '#4f46e5') + '22' }, 'aria-hidden': 'true' }, a.icon || '📁'),
@@ -155,7 +169,8 @@ export async function renderHomeDashboard(content, ctx) {
       case 'apps': return clear(body, ctx.appCards());
       case 'note': return clear(body, h('div.card.card-pad.dash-note', w.title ? h('h2', w.title) : null, h('div', { style: { whiteSpace: 'pre-wrap' } }, w.text || '')));
       case 'due': return fillDue(w, body);
-      case 'kpi': return fillKpi(w, body);
+      case 'kpi': return w.app === 'tpv' ? fillTpv(asTpv(w), body) : fillKpi(w, body);
+      case 'tpv': return fillTpv(w, body);
       case 'list': return fillList(w, body);
       default: return null;
     }
@@ -173,7 +188,21 @@ export async function renderHomeDashboard(content, ctx) {
     const unit = w.unit || '';
     const fmtV = (v) => `${num(v, dec)}${unit ? ' ' + unit : ''}`;
     const title = w.title || (w.metric === 'count' ? src.name : `${METRICS[w.metric]} ${f ? f.label.toLowerCase() : ''}`);
-    const max = Math.max(...r.groups.map((g) => Math.abs(g.value)), 1);
+    const { trend, spark, bars } = kpiExtras(w, r, fmtV);
+    let condTxt = [];
+    if ((w.conds || []).length) { try { const t = await filterTargets(await appMeta(w.app)); condTxt = w.conds.map((c) => condText(c, t)).filter(Boolean); } catch { /* nada */ } }
+    const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', ...condTxt, w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
+      w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? `solo ${(src.open_label || 'abiertos').toLowerCase()}` : ''].filter(Boolean).join(' · ');
+    clear(box,
+      h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📊')),
+      h('div.kpi2-value', fmtV(r.value)),
+      trend,
+      spark,
+      bars,
+      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}`, onclick: () => openWith(w) }, `${src.name} →`)));
+  }
+  /** Comparación con el periodo anterior, minigráfica y barras del desglose de un panel de totales. */
+  function kpiExtras(w, r, fmtV) {
     // comparación con el periodo anterior
     let trend = null;
     if (r.prev !== undefined) {
@@ -198,20 +227,54 @@ export async function renderHomeDashboard(content, ctx) {
       // punto final (aparte, para que no se deforme al estirar la gráfica)
       spark.append(h('i.kpi2-dot', { style: { left: `${pts[pts.length - 1][0]}%`, top: `${(pts[pts.length - 1][1] / 40) * 100}%` } }));
     }
-    let condTxt = [];
-    if ((w.conds || []).length) { try { const t = await filterTargets(await appMeta(w.app)); condTxt = w.conds.map((c) => condText(c, t)).filter(Boolean); } catch { /* nada */ } }
-    const context = [PERIODS[w.period] && w.period ? PERIODS[w.period] : 'Todo el tiempo', ...condTxt, w.metric !== 'count' ? `${num(r.count, 0)} registro${r.count === 1 ? '' : 's'}` : '',
-      w.filter_field ? `${(src.fields.find((x) => x.key === w.filter_field) || {}).label || w.filter_field}: ${w.filter_value}` : '', w.only_open ? `solo ${(src.open_label || 'abiertos').toLowerCase()}` : ''].filter(Boolean).join(' · ');
-    clear(box,
-      h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📊')),
-      h('div.kpi2-value', fmtV(r.value)),
-      trend,
-      spark,
-      r.groups.length ? h('div.kpi2-bars', r.groups.map((g) => h('div.kpi2-bar', { title: `${g.label}: ${fmtV(g.value)}` },
-        h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label), h('span.kpi2-num', fmtV(g.value))),
-        h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max * 100)}%` } }))))) : null,
-      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}`, onclick: () => openWith(w) }, `${src.name} →`)));
+    const max2 = Math.max(...(r.groups || []).map((g) => Math.abs(g.value)), 1);
+    const bars = (r.groups || []).length ? h('div.kpi2-bars', r.groups.map((g) => h('div.kpi2-bar', { title: `${g.label}: ${fmtV(g.value)}` },
+      h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label), h('span.kpi2-num', fmtV(g.value))),
+      h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max2 * 100)}%` } }))))) : null;
+    return { trend, spark, bars };
   }
+
+  /** Panel del TPV: totales con desglose, estado de las cajas o últimos tickets (de las cajas elegidas o de todas). */
+  async function fillTpv(w, body) {
+    const box = h('div.card', { class: w.view === 'total' || !w.view ? 'kpi2' : 'card-pad dash-list', style: { '--c': w.color || '#16a34a' } });
+    clear(body, box);
+    clear(box, h('div.kpi2-skel', h('span'), h('span'), h('span')));
+    const r = await api('/tpv/home', { method: 'POST', body: w });
+    const scope = r.all ? 'Todas las cajas' : r.terminals.length === 1 ? r.terminals[0].name : `${r.terminals.length} cajas`;
+    const open = (tid) => { try { if (tid) localStorage.setItem(`tpvTerminal:${state.companyId || 0}`, JSON.stringify(tid)); } catch { /* nada */ } location.hash = '#/app/tpv'; };
+    if (w.view === 'cajas') {
+      const title = w.title || 'Estado de las cajas';
+      return clear(box, h('div.row', { style: { alignItems: 'baseline' } }, h('h2', { style: { flex: 1 } }, `🛒 ${title}`), h('span.chip', scope)),
+        r.cajas.length ? h('div.table-wrap', h('table.tbl.tpv-home', h('thead', h('tr', h('th', 'Caja'), h('th.num', 'Caja abierta'), h('th.num', 'Efectivo'), h('th.num', 'Hoy'))),
+          h('tbody', r.cajas.map((x) => h('tr', { tabindex: 0, style: { cursor: 'pointer' }, title: `Abrir el TPV en ${x.name}`, onclick: () => open(x.id), onkeydown: (e) => { if (e.key === 'Enter') open(x.id); } },
+            h('td', h('strong', x.name), ' ', x.open ? h('span.chip.ok.sm', `Abierta ${hm(x.opened_at)}`) : h('span.chip.sm', 'Cerrada'),
+              h('div.muted.small', [x.center_name, x.open ? x.opened_by : x.last_closed_at ? `cerró ${x.last_closed_by || ''} ${dm(x.last_closed_at)}${x.last_diff ? ` · descuadre ${money(x.last_diff)}` : ''}` : 'sin abrir todavía'].filter(Boolean).join(' · '))),
+            h('td.num', x.open ? h('span', money(x.session_total), h('div.muted.small', `${x.session_sales} ticket${x.session_sales === 1 ? '' : 's'}`)) : '—'),
+            h('td.num', x.open ? money(x.expected_cash) : '—'),
+            h('td.num', money(x.today_total), h('div.muted.small', `${x.today_count} ticket${x.today_count === 1 ? '' : 's'}`))))))) : h('p.muted', 'No hay cajas activas.'),
+        h('div.kpi2-foot', h('span', ''), h('a', { href: '#/app/tpv' }, 'Abrir el TPV →')));
+    }
+    if (w.view === 'tickets') {
+      const title = w.title || 'Últimos tickets';
+      const show = async (id) => { const m = await import('./tpv.js'); m.showTicket(id); };
+      return clear(box, h('div.row', { style: { alignItems: 'baseline' } }, h('h2', { style: { flex: 1 } }, `🧾 ${title}`), h('span.chip', `${r.total}`)),
+        r.rows.length ? h('div.table-wrap', h('table.tbl.tpv-home', h('thead', h('tr', h('th', 'Fecha'), h('th', 'Ticket'), r.terminals.length > 1 ? h('th', 'Caja') : null, h('th', 'Usuario'), h('th', 'Pago'), h('th.num', 'Total'))),
+          h('tbody', r.rows.map((t) => h('tr', { tabindex: 0, style: { cursor: 'pointer' }, class: t.kind === 'return' ? 'tpv-ret-row' : '', onclick: () => show(t.id), onkeydown: (e) => { if (e.key === 'Enter') show(t.id); } },
+            h('td', dm(t.issued_at)), h('td', t.code, t.kind === 'return' ? h('span.chip.sm', 'Devolución') : null), r.terminals.length > 1 ? h('td', t.terminal_name) : null,
+            h('td', t.user_name || ''), h('td', t.methods.join(' + ')), h('td.num', money(t.total))))))) : h('p.muted', 'No hay tickets en ese periodo.'),
+        h('div.kpi2-foot', h('span', [w.period ? PERIODS[w.period] : 'Todo el tiempo', scope, `total ${money(r.sum)}`].join(' · ')), h('a', { href: '#/app/tpv' }, 'Abrir el TPV →')));
+    }
+    const isMoney = !['count', 'units'].includes(w.metric);
+    const fmtV = (v) => (isMoney ? money(v) : num(v, Number.isInteger(Number(v)) ? 0 : 2));
+    const { trend, spark, bars } = kpiExtras(w, r, fmtV);
+    const title = w.title || `${TPV_METRICS[w.metric] || 'Ventas'}`;
+    const context = [w.period ? PERIODS[w.period] : 'Todo el tiempo', scope, w.metric !== 'count' ? `${num(r.count, 0)} ticket${r.count === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    clear(box,
+      h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, '🛒')),
+      h('div.kpi2-value', fmtV(r.value)), trend, spark, bars,
+      h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/tpv' }, 'TPV →')));
+  }
+
   /** Abre la aplicación con las condiciones del panel ya aplicadas en el listado. */
   function openWith(w) {
     try {
@@ -275,11 +338,11 @@ export async function renderHomeDashboard(content, ctx) {
       sugg.map(({ a, list }) => h('div', h('div.muted.small', `${a.icon || ''} ${a.name}`), h('div.row', { style: { gap: '6px', flexWrap: 'wrap', marginTop: '4px' } },
         list.map((w0) => h('button.btn.sm', { onclick: () => addOne(w0) }, `${TYPES[w0.type][0]} ${w0.title || a.name}`)))))) : null;
     const m = modal({ title: '＋ Añadir panel', size: 'sm',
-      content: h('div.stack', { style: { gap: '8px' } }, suggBox, sugg.length ? h('h3', { style: { margin: '8px 0 0' } }, 'O crea uno a tu medida') : null, Object.entries(TYPES).filter(([k]) => k !== 'system' || state.me.is_superadmin).map(([k, [ico, name, desc]]) =>
+      content: h('div.stack', { style: { gap: '8px' } }, suggBox, sugg.length ? h('h3', { style: { margin: '8px 0 0' } }, 'O crea uno a tu medida') : null, Object.entries(TYPES).filter(([k]) => (k !== 'system' || state.me.is_superadmin) && (k !== 'tpv' || progs.some((a) => a.key === 'tpv'))).map(([k, [ico, name, desc]]) =>
         h('button.btn.dash-type', { onclick: async () => {
           m.close();
-          const w = { id: uid(), type: k, size: k === 'kpi' ? 'sm' : ['due', 'note', 'list'].includes(k) ? 'md' : 'lg' };
-          if (['kpi', 'list', 'due', 'note'].includes(k)) { const ok = await editWidget(w, true); if (!ok) return; } else { widgets.push(w); await save(); draw(); }
+          const w = { id: uid(), type: k, size: ['kpi', 'tpv'].includes(k) ? 'sm' : ['due', 'note', 'list'].includes(k) ? 'md' : 'lg', ...(k === 'tpv' ? { app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal' } : {}) };
+          if (['kpi', 'list', 'due', 'note', 'tpv'].includes(k)) { const ok = await editWidget(w, true); if (!ok) return; } else { widgets.push(w); await save(); draw(); }
         } }, h('span.ico', { 'aria-hidden': 'true' }, ico), h('span', h('strong', name), h('br'), h('span.muted.small', desc))))) });
   }
 
@@ -290,7 +353,7 @@ export async function renderHomeDashboard(content, ctx) {
     const size = h('select', { id: 'w-size' }, Object.entries(SIZES).map(([k, l]) => h('option', { value: k, selected: (w.size || 'sm') === k }, l)));
     let extra = []; let read = () => ({});
     if (w.type === 'kpi') {
-      const src = await sources();
+      const src = (await sources()).filter((a) => a.key !== 'tpv'); // el TPV tiene su propio panel (🛒 Ventas del TPV)
       const app = h('select', { id: 'w-app' }, src.map((a) => h('option', { value: a.key, selected: a.key === w.app }, `${a.icon || ''} ${a.name}`)));
       const metric = h('select', { id: 'w-metric' }, Object.entries(METRICS).map(([k, l]) => h('option', { value: k, selected: (w.metric || 'count') === k }, k === 'count' ? l : `${l}…`)));
       const field = h('select', { id: 'w-field' }); const dateF = h('select', { id: 'w-datef' }); const groupBy = h('select', { id: 'w-group' });
@@ -330,7 +393,7 @@ export async function renderHomeDashboard(content, ctx) {
       read = () => ({ app: app.value, metric: metric.value, field: metric.value === 'count' ? '' : field.value, period: period.value, date_field: dateF.value,
         filter_field: '', filter_value: '', conds: conds ? conds.value() : initConds, only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, unit: unit.value, color: color.value });
     } else if (w.type === 'list') {
-      const src = (await sources()).filter((a) => !a.parent);
+      const src = (await sources()).filter((a) => !a.parent && a.key !== 'tpv');
       const app = h('select', { id: 'w-app' }, src.map((a) => h('option', { value: a.key, selected: a.key === w.app }, `${a.icon || ''} ${a.name}`)));
       const condsBox = h('div'); const colsBox = h('div.cols-pick', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px' } });
       const sort = h('select', { id: 'w-sort' }); const dir = h('select', { id: 'w-dir' }, h('option', { value: 'desc', selected: w.dir !== 'asc' }, 'De más reciente a más antiguo / de mayor a menor'), h('option', { value: 'asc', selected: w.dir === 'asc' }, 'Al revés'));
@@ -359,6 +422,34 @@ export async function renderHomeDashboard(content, ctx) {
       setTimeout(() => syncL(true));
       read = () => ({ app: app.value, conds: conds ? conds.value() : (w.conds || []), only_open: onlyOpen.checked && !openLbl.hidden,
         columns: colChecks.filter(([cb]) => cb.checked).map(([cb]) => cb.value).slice(0, 6), sort: sort.value, dir: dir.value, limit: Number(limit.value) || 10 });
+    } else if (w.type === 'tpv' || (w.type === 'kpi' && w.app === 'tpv')) {
+      if (w.type === 'kpi') Object.assign(w, asTpv(w));
+      let tc = { terminals: [] }; try { tc = await api('/tpv/config'); } catch { /* sin acceso */ }
+      const terms = tc.terminals || [];
+      const view = h('select', { id: 'w-view' }, Object.entries(TPV_VIEWS).map(([k, l]) => h('option', { value: k, selected: (w.view || 'total') === k }, l)));
+      const metric = h('select', { id: 'w-metric' }, Object.entries(TPV_METRICS).map(([k, l]) => h('option', { value: k, selected: (w.metric || 'net') === k }, l)));
+      const period = h('select', { id: 'w-period' }, Object.entries(PERIODS).filter(([k]) => k !== 'next30').map(([k, l]) => h('option', { value: k, selected: (w.period ?? 'today') === k }, l)));
+      const groupBy = h('select', { id: 'w-group' }, Object.entries(TPV_GROUPS).map(([k, l]) => h('option', { value: k, selected: (w.group_by || '') === k }, l)));
+      const centers = [...new Map(terms.filter((t) => t.center_id).map((t) => [t.center_id, t.center_name])).entries()];
+      const center = h('select', { id: 'w-center' }, h('option', { value: '' }, 'Todos los centros'), centers.map(([id, n]) => h('option', { value: id, selected: Number(w.center) === id }, n)));
+      const checks = terms.map((t) => { const cb = h('input', { type: 'checkbox', value: t.id, checked: (w.terminals || []).includes(t.id) }); return [cb, h('label.check.small', cb, ` ${t.name}${t.center_name ? ` (${t.center_name})` : ''}${t.active ? '' : ' · desactivada'}`)]; });
+      const termsBox = h('div.field', h('label', 'Cajas (terminales)'), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px' } }, checks.map((x) => x[1])),
+        h('div.help', 'Sin marcar ninguna: todas las que puedes ver (también las que se creen más adelante).'));
+      const limit = h('input', { id: 'w-limit', type: 'number', min: 3, max: 50, value: w.limit || 10 });
+      const color = h('input', { id: 'w-color', type: 'color', value: w.color || '#16a34a' });
+      const fMetric = fld('Qué calcular', metric); const fGroup = fld('Desglose', groupBy, 'Barras con cada caja, forma de pago, tipo de IVA…; la hora y el día salen en orden. Un panel ancho enseña más.');
+      const fPeriod = fld('Periodo', period); const fLimit = fld('Cuántos mostrar', limit); const fColor = fld('Color', color);
+      const syncT = () => {
+        const v = view.value;
+        fMetric.hidden = fGroup.hidden = fColor.hidden = v !== 'total'; fPeriod.hidden = v === 'cajas'; fLimit.hidden = v !== 'tickets';
+        [...groupBy.options].forEach((o) => { o.disabled = o.value === 'method' && TPV_NO_PAY.includes(metric.value); });
+        if (groupBy.selectedOptions[0] && groupBy.selectedOptions[0].disabled) groupBy.value = '';
+      };
+      view.onchange = syncT; metric.onchange = syncT; setTimeout(syncT);
+      extra = terms.length ? [fld('Qué mostrar', view), fMetric, fPeriod, fGroup, termsBox, centers.length > 1 ? fld('Centro', center) : null, fLimit, fColor].filter(Boolean)
+        : [h('p.muted', 'Todavía no hay terminales en el TPV (o no puedes ver ninguno).')];
+      read = () => ({ type: 'tpv', app: 'tpv', view: view.value, metric: metric.value, period: period.value, group_by: groupBy.value,
+        terminals: checks.filter(([cb]) => cb.checked).map(([cb]) => Number(cb.value)), center: center.value ? Number(center.value) : null, limit: Number(limit.value) || 10, color: color.value });
     } else if (w.type === 'due') {
       const days = h('input', { id: 'w-days', type: 'number', min: 1, max: 365, value: w.days || 30 });
       extra = [fld('Días hacia adelante', days, 'Se basan en los avisos por fecha de cada aplicación (Apps y campos → Avisos automáticos).')];
@@ -370,7 +461,7 @@ export async function renderHomeDashboard(content, ctx) {
     }
     return new Promise((done) => {
       let ok = false;
-      const m = modal({ title: `${TYPES[w.type][0]} ${isNew ? 'Nuevo panel' : 'Panel'}: ${TYPES[w.type][1]}`, size: 'sm',
+      const m = modal({ title: `${TYPES[asTpv(w).type][0]} ${isNew ? 'Nuevo panel' : 'Panel'}: ${TYPES[asTpv(w).type][1]}`, size: 'sm',
         content: h('div.stack', fld('Título', title), ...extra, fld('Tamaño', size)),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
           const vals = read();

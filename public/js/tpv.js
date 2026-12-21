@@ -47,6 +47,19 @@ function printHtml(inner, title) {
   setTimeout(() => { frame.contentWindow.focus(); frame.contentWindow.print(); setTimeout(() => frame.remove(), 60e3); }, 80);
 }
 export const printTicket = (t) => printHtml(ticketHtml(t), `Ticket ${t.code}`);
+/** Ver un ticket fuera de la pantalla del TPV (desde el panel de inicio): con el diseño de la empresa y el ancho de su caja. */
+export async function showTicket(id) {
+  let t; try { t = await api('/tpv/tickets/' + id); } catch (e) { return toastErr(e); }
+  let width = 48;
+  try {
+    const c = await api('/tpv/config'); TPL = c.ticket_template;
+    const term = c.terminals.find((x) => x.id === t.terminal_id); width = (term && term.printer && term.printer.width) || 48;
+  } catch { /* con el diseño de serie */ }
+  const paper = h('div.tpv-paper'); paper.innerHTML = `<style>${TICKET_CSS}</style>${ticketHtml(t, { width })}`;
+  const m = modal({ title: `Ticket ${t.code}`, size: 'sm', content: paper,
+    footer: [h('button.btn', { onclick: () => printHtml(ticketHtml(t, { width }), `Ticket ${t.code}`) }, '🖨 Imprimir'), h('div.spacer'),
+      h('button.btn', { onclick: () => { m.close(); location.hash = '#/app/tpv'; } }, 'Abrir el TPV')] });
+}
 
 // impresora ESC/POS por USB/serie desde el navegador (Web Serial: Chrome o Edge, con https)
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

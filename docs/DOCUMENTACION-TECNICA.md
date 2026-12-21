@@ -155,6 +155,7 @@ erp/
 | catalog-update.js | Actualizar listas maestras: marcas, modelos y logos de vehículo desde internet (raw.githubusercontent.com) y aceites que falten |
 | search.js | Texto de búsqueda de cada registro (`search_text`) y búsqueda global |
 | notify.js, datestatus.js | Avisos por fecha y por evento, y estados que cambian solos con la fecha |
+| periods.js | Periodos de los paneles de inicio (hoy, esta semana, este mes…) y los periodos anteriores para comparar; lo usan los paneles de totales y el del TPV |
 | live.js | Tiempo real (Server-Sent Events) para el chat y los avisos; avisos en el escritorio (API `Notification`) que cada usuario activa o desactiva por tipo (chat / campana) desde el menú de la cuenta, guardado en el navegador (`localStorage` `deskNotify:<usuario>`) |
 | chat.js | Chat interno |
 | reports.js, printtpl.js | Informes imprimibles y plantillas PDF (`printtpl` valida los elementos; la imagen fija `stamp` solo admite PNG/JPG/WebP en `data:` y hasta ~650 KB) |
@@ -186,7 +187,7 @@ erp/
 | records.js | Listado, formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
 | admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
-| home.js, dossier.js, filters.js, search.js | Inicio configurable, expediente, filtros avanzados y búsqueda global |
+| home.js, dossier.js, filters.js, search.js | Inicio configurable (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
 | notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
 | reports.js, tpl.js, print.js | Informes, diseñador de plantillas e impresión |
 | outbox.js | Cambios sin enviar cuando no hay conexión |
@@ -440,6 +441,14 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   ha cambiado ningún ticket.
 - **Caja**: se abre con un fondo; al cerrar se cuenta el efectivo y queda el descuadre (`expected_cash`, `counted_cash`) y
   un resumen en JSON (cobros por forma de pago, IVA, devoluciones) que se imprime.
+- **Panel de inicio «🛒 Ventas del TPV»** (tipo de panel `tpv` de `user_home`; `POST /api/tpv/home` con la configuración del
+  panel): `view` = `total` (métrica `net`/`sales`/`returns`/`count`/`avg`/`base`/`tax`/`units`, periodo con comparación y serie
+  de 6 periodos, desglose `terminal`/`center`/`user`/`method`/`vat`/`family`/`article`/`day`/`hour`; se calcula sobre
+  `tpv_tickets`, `tpv_lines` o `tpv_payments` según el desglose), `cajas` (caja abierta, efectivo esperado, ventas de hoy,
+  último cierre y descuadre) o `tickets` (los últimos N). Filtros: cajas (`terminals`, vacío = todas) y `center`. Solo
+  terminales con permiso Ver en su centro. Si el super admin no ha fijado el inicio del programa TPV, salen
+  `HOME_DEFAULT` (ventas de hoy por caja, del mes por forma de pago, estado de las cajas y tickets de hoy). Los periodos
+  (`periodRange`, `shiftedRange`) están en `server/periods.js`, compartido con los paneles de totales.
 - **Exportación a Excel** (`GET /api/tpv/export/tickets.xlsx?from=&to=&terminal=`), para hacer el asiento del día:
   - «Por terminal e IVA»: por terminal y tipo de IVA, ventas, devoluciones, total, base y cuota; subtotal por terminal
     y, con varios, total de todos por tipo.
@@ -763,6 +772,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | **TPV en el inicio**: panel «🛒 Ventas del TPV» (`POST /api/tpv/home`) con totales por caja, centro, usuario, forma de pago, IVA, sección, artículo, día u hora; estado de las cajas; últimos tickets; filtro por cajas y centro; paneles por defecto del TPV. Los paneles de totales/listas ya no ofrecen la app TPV (no tiene registros); los antiguos se ven como panel del TPV. Nuevo `server/periods.js`. |
 | 21/12/2026 | 2c73eeb | **Avisos en el escritorio a elección del usuario**: menú de la cuenta › «🔔 Avisos en el escritorio» (activar con el permiso del navegador, elegir chat y/o campana, desactivar todos, probar; estado bloqueado con ayuda). Preferencia por usuario y navegador en `localStorage` (`live.js`). |
 | 21/12/2026 | 7e9d59e | TPV: **diseño del ticket editable** (⚙ › ✏️ Diseñar el ticket): plantilla por bloques de la empresa (ajuste `tpv_ticket_<empresa>`, módulo `tpvticket.js`, `/js/tpv-ticket.js`) con **logotipo** (1 bit para la impresora, `GS v 0`), textos con datos, orden de las partes, vista previa igual a la impresora y prueba de impresión. Rutas `PUT /api/tpv/ticket-template` y `POST /api/tpv/ticket-template/test`. |
 | 21/12/2026 | 5996de4 | TPV: el ticket (impreso y ESC/POS) lleva el **IVA de cada línea** y el desglose base/cuota por tipo. Excel por fechas con la hoja **«Por terminal e IVA»** (ventas, devoluciones, total, base y cuota por terminal y tipo, con subtotales) y «Por día y terminal». **Usuarios de cada terminal** (tabla `tpv_terminal_users`, `GET /api/tpv/users`): si un terminal tiene usuarios, solo ellos venden en él. Usuarios: botón **«⧉ Copiar»** (`copy_from` en `POST /api/admin/users` copia grupos de trabajo y terminales). Las tablas `tpv_*` entran ya en las copias, el traslado y la alta disponibilidad. |

@@ -876,4 +876,140 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
   await wb.xlsx.write(res); res.end();
 }));
 
-module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT };
+
+// ------------------------------------------------------------------------------------------------ panel de inicio
+// Panel «🛒 Ventas del TPV» del inicio configurable: totales con desglose (por caja, centro, usuario, forma de pago,
+// IVA, sección, artículo, día u hora), estado de las cajas o los últimos tickets. Solo cuenta los terminales que el
+// usuario puede ver (permiso Ver del TPV en el centro de cada terminal).
+const HOME_VIEWS = ['total', 'cajas', 'tickets'];
+const HOME_METRICS = ['net', 'sales', 'returns', 'count', 'avg', 'base', 'tax', 'units'];
+const HOME_GROUPS = ['', 'terminal', 'center', 'user', 'method', 'vat', 'family', 'article', 'day', 'hour'];
+const GROUP_LEVEL = { terminal: 'ticket', center: 'ticket', user: 'ticket', day: 'ticket', hour: 'ticket', method: 'pay', vat: 'line', family: 'line', article: 'line' };
+/** Paneles del TPV que salen por defecto en el inicio de quien tiene acceso (si el super admin no ha puesto otros). */
+const HOME_DEFAULT = [
+  { type: 'tpv', app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal', size: 'sm', title: 'Ventas de hoy por caja' },
+  { type: 'tpv', app: 'tpv', view: 'total', metric: 'net', period: 'month', group_by: 'method', size: 'sm', title: 'Ventas del mes por forma de pago' },
+  { type: 'tpv', app: 'tpv', view: 'cajas', size: 'md', title: 'Estado de las cajas' },
+  { type: 'tpv', app: 'tpv', view: 'tickets', period: 'today', limit: 8, size: 'lg', title: 'Tickets de hoy' },
+];
+/** Configuración de un panel del TPV (solo valores conocidos). */
+function cleanHome(w) {
+  const o = { app: 'tpv', view: HOME_VIEWS.includes(w.view) ? w.view : 'total', metric: HOME_METRICS.includes(w.metric) ? w.metric : 'net',
+    period: String(w.period ?? 'today').slice(0, 12), group_by: HOME_GROUPS.includes(w.group_by) ? w.group_by : '',
+    terminals: (Array.isArray(w.terminals) ? w.terminals : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50),
+    center: Number.isInteger(Number(w.center)) && Number(w.center) > 0 ? Number(w.center) : null,
+    limit: Math.min(Math.max(Number(w.limit) || 10, 3), 50), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '' };
+  if (GROUP_LEVEL[o.group_by] === 'pay' && ['base', 'tax', 'units'].includes(o.metric)) o.group_by = '';
+  return o;
+}
+/** Expresión SQL de la métrica según dónde se cuenta: tickets, líneas o pagos. */
+function metricExpr(metric, level) {
+  const col = { ticket: 't.total', line: 'l.total', pay: 'p.amount' }[level];
+  const S = "t.kind = 'sale'"; const R = "t.kind = 'return'";
+  const nSales = `COUNT(DISTINCT CASE WHEN ${S} THEN t.id END)`;
+  switch (metric) {
+    case 'sales': return `SUM(CASE WHEN ${S} THEN ${col} ELSE 0 END)`;
+    case 'returns': return `-SUM(CASE WHEN ${R} THEN ${col} ELSE 0 END)`;
+    case 'count': return nSales;
+    case 'avg': return `SUM(CASE WHEN ${S} THEN ${col} ELSE 0 END) / NULLIF(${nSales}, 0)`;
+    case 'base': return level === 'line' ? 'SUM(l.total / (1 + l.vat / 100))' : 'SUM(t.base)';
+    case 'tax': return level === 'line' ? 'SUM(l.total - l.total / (1 + l.vat / 100))' : 'SUM(t.tax)';
+    case 'units': return 'SUM(l.qty)';
+    default: return `SUM(${col})`;
+  }
+}
+const FROM_LEVEL = { ticket: 'tpv_tickets t', line: 'tpv_lines l JOIN tpv_tickets t ON t.id = l.ticket_id', pay: 'tpv_payments p JOIN tpv_tickets t ON t.id = p.ticket_id' };
+
+router.post('/home', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const w = cleanHome(req.body || {});
+  const { periodRange, shiftedRange, PERIOD_STEP, PERIOD_PREV_LABEL } = require('./periods');
+  const all0 = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.company_id = ? ORDER BY t.name`, req.companyId);
+  const visible = all0.filter((t) => canAt(c, 'view', req, t.center_id));
+  if (!visible.length) throw httpError(403, 'No puedes ver las ventas de ningún terminal');
+  let terms = visible;
+  if (w.terminals.length) terms = terms.filter((t) => w.terminals.includes(t.id));
+  if (w.center) terms = terms.filter((t) => t.center_id === w.center);
+  const ids = terms.map((t) => t.id);
+  const scope = { terminals: terms.map((t) => ({ id: t.id, name: t.name })), all: terms.length === visible.length };
+  if (!ids.length) return res.json({ ...scope, value: 0, count: 0, groups: [], rows: [], cajas: [] });
+  const base = `t.company_id = ? AND t.terminal_id IN (${IN(ids)})`; const bp = [req.companyId, ...ids];
+  const range = periodRange(w.period, new Date(localDate() + 'T12:00:00'));
+
+  if (w.view === 'cajas') {
+    const today = localDate();
+    const day = await all(`SELECT terminal_id, SUM(total) v, SUM(kind = 'sale') n FROM tpv_tickets t WHERE ${base} AND issued_date = ? GROUP BY terminal_id`, ...bp, today);
+    const byT = Object.fromEntries(day.map((r) => [r.terminal_id, r]));
+    const cajas = [];
+    for (const t of terms.filter((x) => x.active)) {
+      const s = await openSession(t.id);
+      const sum = s ? await sessionSummary(s) : null;
+      const last = s ? null : await get('SELECT closed_at, closed_by_name, counted_cash, expected_cash FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NOT NULL ORDER BY id DESC LIMIT 1', t.id);
+      cajas.push({ id: t.id, name: t.name, center_name: t.center_name, open: !!s, opened_at: s && s.opened_at, opened_by: s && s.opened_by_name,
+        session_total: sum ? sum.total : 0, session_sales: sum ? sum.sales : 0, expected_cash: sum ? sum.expected_cash : null, methods: sum ? sum.methods : null,
+        today_total: byT[t.id] ? C.r2(byT[t.id].v) : 0, today_count: byT[t.id] ? Number(byT[t.id].n) : 0,
+        last_closed_at: last && last.closed_at, last_closed_by: last && last.closed_by_name,
+        last_diff: last && last.counted_cash !== null && last.expected_cash !== null ? C.r2(last.counted_cash - last.expected_cash) : null });
+    }
+    return res.json({ ...scope, cajas });
+  }
+
+  if (w.view === 'tickets') {
+    const rows = await all(`SELECT t.id, t.kind, t.code, t.issued_at, t.total, t.user_name, t.terminal_id FROM tpv_tickets t WHERE ${base}${range ? ' AND t.issued_date BETWEEN ? AND ?' : ''}
+      ORDER BY t.id DESC LIMIT ${w.limit}`, ...bp, ...(range || []));
+    const cnt = await get(`SELECT COUNT(*) n, SUM(total) v FROM tpv_tickets t WHERE ${base}${range ? ' AND t.issued_date BETWEEN ? AND ?' : ''}`, ...bp, ...(range || []));
+    const pays = rows.length ? await all(`SELECT ticket_id, method FROM tpv_payments WHERE ticket_id IN (${IN(rows)})`, ...rows.map((r) => r.id)) : [];
+    const names = Object.fromEntries(terms.map((t) => [t.id, t.name]));
+    return res.json({ ...scope, range, total: Number(cnt.n), sum: C.r2(cnt.v || 0),
+      rows: rows.map((r) => ({ ...r, total: Number(r.total), terminal_name: names[r.terminal_id], methods: [...new Set(pays.filter((p) => p.ticket_id === r.id).map((p) => C.METHODS[p.method] || p.method))] })) });
+  }
+
+  // totales
+  const level = w.metric === 'units' ? 'line' : 'ticket';
+  const valueIn = async (rg) => {
+    const x = await get(`SELECT ${metricExpr(w.metric, level)} v, COUNT(DISTINCT CASE WHEN t.kind = 'sale' THEN t.id END) n FROM ${FROM_LEVEL[level]}
+      WHERE ${base}${rg ? ' AND t.issued_date BETWEEN ? AND ?' : ''}`, ...bp, ...(rg || []));
+    return { v: x.v === null ? 0 : C.r2(Number(x.v)), n: Number(x.n || 0) };
+  };
+  const tot = await valueIn(range);
+  const out = { ...scope, value: tot.v, count: tot.n, range, groups: [] };
+  if (range && PERIOD_STEP[w.period]) {
+    const series = [];
+    for (let k = 5; k >= 0; k--) {
+      const rg = k === 0 ? range : shiftedRange(w.period, k);
+      series.push({ from: rg[0], to: rg[1], value: k === 0 ? tot.v : (await valueIn(rg)).v });
+    }
+    out.series = series; out.prev = series[4].value; out.prev_label = PERIOD_PREV_LABEL[w.period];
+  }
+  if (w.group_by) {
+    const gl = GROUP_LEVEL[w.group_by];
+    const off = Number(isoMadrid().slice(-6, -3)) * 60;
+    const col = { terminal: 't.terminal_id', center: 't.center_id', user: 't.user_id', day: 't.issued_date', hour: `HOUR(DATE_ADD(t.issued_at, INTERVAL ${off} MINUTE))`,
+      method: 'p.method', vat: 'l.vat', family: 'l.family', article: 'l.description' }[w.group_by];
+    const n = w.size === 'lg' ? 31 : w.group_by === 'day' ? 14 : 10;
+    const order = w.group_by === 'hour' ? 'k ASC' : w.group_by === 'day' ? 'k DESC' : 'v DESC';
+    let rows = await all(`SELECT ${col} k, ${metricExpr(w.metric, gl)} v, MAX(t.user_name) un FROM ${FROM_LEVEL[gl]}
+      WHERE ${base}${range ? ' AND t.issued_date BETWEEN ? AND ?' : ''} GROUP BY ${col} ORDER BY ${order} LIMIT ${w.group_by === 'hour' ? 24 : n}`, ...bp, ...(range || []));
+    if (w.group_by === 'day') rows = rows.reverse();
+    const tn = Object.fromEntries(all0.map((t) => [t.id, t.name]));
+    const cn = Object.fromEntries((await all('SELECT id, name FROM centers WHERE company_id = ?', req.companyId)).map((x) => [x.id, x.name]));
+    const label = (r) => {
+      const k = r.k;
+      switch (w.group_by) {
+        case 'terminal': return tn[k] || `Terminal ${k}`;
+        case 'center': return k ? cn[k] || `Centro ${k}` : 'Sin centro';
+        case 'user': return r.un || 'Sin usuario';
+        case 'day': { const d = typeof k === 'string' ? k : localDate(new Date(k)); return `${d.slice(8, 10)}/${d.slice(5, 7)}`; }
+        case 'hour': return `${String(k).padStart(2, '0')}:00`;
+        case 'method': return C.METHODS[k] || k;
+        case 'vat': return `IVA ${Number(k).toLocaleString('es-ES')} %`;
+        case 'family': return k || 'Sin sección';
+        default: return k || '(sin nombre)';
+      }
+    };
+    out.groups = rows.map((r) => ({ label: label(r), value: r.v === null ? 0 : C.r2(Number(r.v)), key: r.k }));
+  }
+  res.json(out);
+}));
+
+module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };

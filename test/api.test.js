@@ -3754,6 +3754,28 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.equal(day[col('Efectivo')], 7.4); assert.equal(day[col('Tarjeta')], 6);
   assert.equal(wb.getWorksheet('Tickets').rowCount, 4); assert.equal(wb.getWorksheet('Líneas').rowCount, 6);
   assert.equal(wb.getWorksheet('Líneas').getRow(6).values[6], 'Libros');
+  // panel de inicio «Ventas del TPV»: totales con desglose, estado de las cajas y últimos tickets
+  const home = (w) => admin.call('POST', '/tpv/home', w, co).then((r) => r.body);
+  const byTerm = await home({ view: 'total', metric: 'net', period: 'today', group_by: 'terminal' });
+  assert.equal(byTerm.value, 13.4); assert.equal(byTerm.count, 2); assert.deepEqual(byTerm.groups.map((g) => [g.label, g.value]), [['Caja test', 13.4]]);
+  assert.equal(byTerm.series.length, 6); assert.equal(byTerm.prev_label, 'ayer');
+  assert.deepEqual((await home({ metric: 'net', period: 'today', group_by: 'method' })).groups.map((g) => [g.label, g.value]), [['Efectivo', 7.4], ['Tarjeta', 6]]);
+  assert.deepEqual((await home({ metric: 'net', period: '', group_by: 'vat' })).groups.map((g) => [g.label, g.value]), [['IVA 4 %', 6], ['IVA 21 %', 5], ['IVA 10 %', 2.4]]);
+  assert.equal((await home({ metric: 'returns', period: 'today' })).value, 10.8);
+  assert.equal((await home({ metric: 'count', period: 'today', group_by: 'user' })).groups[0].value, 2);
+  assert.equal((await home({ metric: 'tax', period: 'today' })).value, Math.round((13.4 - ptiRows[3][6]) * 100) / 100, 'cuota = total − base');
+  assert.equal((await home({ metric: 'units', period: 'today', group_by: 'family' })).groups.find((g) => g.label === 'Libros').value, 1);
+  assert.equal((await home({ metric: 'net', period: 'today', terminals: [999999] })).value, 0, 'caja que no es suya: nada');
+  const cajas = await home({ view: 'cajas' });
+  assert.equal(cajas.cajas.length, 1); assert.equal(cajas.cajas[0].open, true); assert.equal(cajas.cajas[0].today_total, 13.4); assert.equal(cajas.cajas[0].expected_cash, 57.4);
+  const last = await home({ view: 'tickets', period: 'today', limit: 3 });
+  assert.equal(last.total, 3); assert.equal(last.rows[0].kind, 'sale'); assert.equal(last.rows[0].methods[0], 'Tarjeta');
+  // el panel se guarda en el inicio con sus opciones; el TPV trae paneles por defecto
+  const saved = (await admin.call('PUT', '/apps/_home', { widgets: [{ type: 'tpv', view: 'total', metric: 'avg', period: 'month', group_by: 'hour', terminals: [tid, 'x'], size: 'sm' }] }, co)).body.widgets[0];
+  assert.deepEqual([saved.app, saved.metric, saved.group_by, saved.terminals], ['tpv', 'avg', 'hour', [tid]]);
+  assert.equal((await admin.call('PUT', '/apps/_home', { widgets: [{ type: 'tpv', metric: 'tax', group_by: 'method' }] }, co)).body.widgets[0].group_by, '', 'la cuota no se reparte por forma de pago');
+  await admin.call('PUT', '/apps/_home', { reset: true }, co);
+  assert.ok((await admin.call('GET', '/apps/_home/sources', undefined, co)).body.find((a) => a.key === 'tpv').home.some((w) => w.view === 'cajas'));
   // IVA elegido al vender: de partida 21 (marcado) y 10; se dan de alta otros en ⚙
   assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.vat, { rates: [21, 10], default: 21 });
   const sellCard = (l) => admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Varios', qty: 1, price: 2, ...l }], payments: [{ method: 'tarjeta', amount: 2 }] }, co);
