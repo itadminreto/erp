@@ -498,7 +498,8 @@ y el **lector de códigos de barras** funciona en las dos pestañas: se pasa el 
 
 Al cobrar, sale en grande el cambio que hay que devolver. Cada ticket lleva su número (por ejemplo `T1-2026-000011`).
 Para sacarlo en papel, marca **Imprimir el ticket** al cobrar en efectivo o pulsa **🖨 Imprimir** en la ventana del
-cambio. El TPV se acuerda de si lo marcaste.
+cambio. El TPV se acuerda de si lo marcaste. Si hay cajón portamonedas, se abre solo al cobrar en efectivo (ver
+«Impresora de tickets y cajón portamonedas»).
 
 ### Devoluciones
 
@@ -548,6 +549,37 @@ En **⚙** se cambian:
 - Los **terminales** (puntos de venta).
 
 ![IVA y secciones](img/manual-usuario/u39-tpv-secciones.png)
+
+### Impresora de tickets y cajón portamonedas
+
+El cajón se enchufa a la impresora de tickets (cable RJ11/RJ12, el de teléfono) y se abre cuando la impresora recibe
+el **código de apertura**. Se configura en **⚙ › Cambiar** (el terminal) › **Impresora de tickets y cajón**:
+
+![Impresora y cajón del terminal](img/manual-usuario/u40-tpv-impresora.png)
+
+- **Impresora**, una de estas tres formas:
+  - **Impresora de red (IP)** (la más recomendable): la impresora va con cable de red. Escribe su **IP** (sale en la
+    hoja que imprime al encenderla con el botón FEED pulsado) y el puerto **9100**. Imprime el servidor del ERP: no
+    hace falta instalar nada en el ordenador y no sale ningún diálogo.
+  - **USB o serie, desde Chrome/Edge**: la impresora va al ordenador por USB o por cable serie. Pulsa
+    **🔌 Elegir el puerto** una vez en ese ordenador y elige la impresora. Hace falta entrar al ERP por **https**. En
+    Windows, si la impresora USB no aparece, instala el controlador «USB virtual COM» (puerto serie) del fabricante.
+  - **La del ordenador (Windows)**: imprime con el diálogo normal del navegador. El cajón lo abre el **controlador de
+    la impresora**: Propiedades de la impresora › Preferencias › «Cajón portamonedas: abrir al imprimir». Para que no
+    salga el diálogo, arranca Chrome con `--kiosk-printing`.
+- **Papel**: 80 mm (48 o 42 letras por renglón, según el modelo) o 58 mm (32).
+- **Caracteres**: PC858 para que salgan los acentos y el €. Si salen letras raras, prueba PC850 o «Sin acentos».
+- **Abrir el cajón**: al cobrar o devolver en **efectivo** (lo normal), en **cada venta** o **nunca**.
+- **Código del cajón**: el de casi todas las impresoras (Epson y compatibles) es `27,112,0,25,250`. Si el cajón va al
+  segundo conector, `27,112,1,25,250`; algunas marcas usan `16,20,1,0,5`. Mira el manual de la impresora («cash
+  drawer» / «ESC p»). También se puede escribir en hexadecimal: `1B 70 00 19 FA`.
+- **Cortar el papel al acabar**, si la impresora tiene cuchilla.
+
+Con **🖨 Imprimir una prueba** y **🗄 Probar el cajón** se comprueba antes de guardar.
+
+Con la impresora de red o USB, en la barra del TPV aparece el botón **🗄 Cajón**, que abre el cajón **sin venta** (por
+ejemplo, para dar cambio). Cada apertura sin venta queda apuntada en la auditoría. Al cerrar la caja, el botón
+**🗄 Abrir el cajón para contar** lo abre para hacer el recuento, y el cierre sale por la impresora de tickets.
 
 ---
 

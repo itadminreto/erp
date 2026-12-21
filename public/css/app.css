@@ -1925,3 +1925,4 @@ body.tpv-focus .tpv { height: calc(100vh - 24px); }
   .tpv-disp-amt { font-size: 2.4rem; }
   .tpv-bar .btn:not(.icon) { padding-inline: 10px; }
 }
+.tpv-form p.warn { color: var(--warn); margin: 0; }

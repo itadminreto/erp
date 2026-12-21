@@ -20,6 +20,7 @@ const { grantsFor, can } = require('./auth');
 const { audit } = require('./audit');
 const ExcelJS = require('exceljs');
 const C = require('./tpvcalc');
+const ESC = require('./escpos');
 
 const TZ = 'Europe/Madrid';
 const ART_APP = 'tpv_articulos';
@@ -71,6 +72,8 @@ async function ensureTables(pool) {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_tpv_serie (company_id, serie)
   )`);
+  // impresora de tickets y cajón de cada terminal (JSON; ver server/escpos.js)
+  await q('ALTER TABLE tpv_terminals ADD COLUMN IF NOT EXISTS printer TEXT NULL');
   await q(`CREATE TABLE IF NOT EXISTS tpv_counters (
     company_id INT NOT NULL, serie VARCHAR(12) NOT NULL, year SMALLINT NOT NULL, last INT NOT NULL DEFAULT 0,
     PRIMARY KEY (company_id, serie, year)
@@ -200,6 +203,16 @@ async function vatConfig(companyId) {
   return v && Array.isArray(v.rates) && v.rates.length ? v : DEFAULT_VAT;
 }
 const validRate = (v) => Number.isFinite(v) && v >= 0 && v <= 30 && Math.round(v * 100) === v * 100;
+/** Impresora del terminal (con los valores por defecto). */
+function printerOf(t) { try { return ESC.normalize(parse(t.printer, {})); } catch { return { ...ESC.DEFAULTS }; } }
+function printerFromBody(b) { try { return ESC.normalize(b); } catch (e) { throw httpError(400, e.message); } }
+/** Manda bytes a la impresora del terminal: de red, desde el servidor; USB/serie, se devuelven para que los envíe el navegador. */
+async function output(t, bytes) {
+  const cfg = printerOf(t);
+  if (cfg.mode === 'network') { await ESC.sendNetwork(cfg, bytes); return { ok: true, sent: 'network' }; }
+  if (cfg.mode === 'serial') return { ok: true, sent: 'serial', baud: cfg.baud, bytes: bytes.toString('base64') };
+  throw httpError(400, 'Este terminal imprime con el navegador (sin órdenes para la impresora ni el cajón)');
+}
 const openSession = (terminalId) => get('SELECT * FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1', terminalId);
 
 /** Siguiente número de la serie en el año (bloquea la fila hasta terminar la transacción). */
@@ -315,7 +328,7 @@ router.get('/config', wrap(async (req, res) => {
   const terms = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id
     WHERE t.company_id = ? ORDER BY t.active DESC, t.name`, req.companyId);
   const visible = terms.filter((t) => ['view', 'create', 'edit', 'export'].some((p) => canAt(c, p, req, t.center_id)))
-    .map((t) => ({ ...t, can: { sell: canAt(c, 'create', req, t.center_id), ret: canAt(c, 'edit', req, t.center_id), view: canAt(c, 'view', req, t.center_id), export: canAt(c, 'export', req, t.center_id), config: canAt(c, 'edit', req, t.center_id) } }));
+    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canAt(c, 'create', req, t.center_id), ret: canAt(c, 'edit', req, t.center_id), view: canAt(c, 'view', req, t.center_id), export: canAt(c, 'export', req, t.center_id), config: canAt(c, 'edit', req, t.center_id) } }));
   const fam = c.art ? await get("SELECT options FROM fields WHERE app_id = ? AND `key` = 'familia'", c.art.id) : null;
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
@@ -364,8 +377,9 @@ router.post('/terminals', wrap(async (req, res) => {
   if (await get('SELECT 1 x FROM tpv_terminals WHERE company_id = ? AND (serie = ? OR CONCAT(serie, \'R\') = ? OR serie = ?)', req.companyId, serie, serie, serie + 'R')) {
     throw httpError(409, `La serie ${serie} ya la usa otro terminal (las devoluciones usan la serie seguida de R)`);
   }
-  const id = Number((await run('INSERT INTO tpv_terminals (company_id, center_id, name, serie, footer) VALUES (?,?,?,?,?)',
-    req.companyId, centerId, name, serie, String(req.body.footer || '').slice(0, 500) || null)).lastInsertRowid);
+  const printer = printerFromBody(req.body.printer);
+  const id = Number((await run('INSERT INTO tpv_terminals (company_id, center_id, name, serie, footer, printer) VALUES (?,?,?,?,?,?)',
+    req.companyId, centerId, name, serie, String(req.body.footer || '').slice(0, 500) || null, JSON.stringify(printer))).lastInsertRowid);
   await audit(req, { entity: 'tpv', entityId: id, action: 'create', summary: `Terminal de TPV «${name}» (serie ${serie})`, companyId: req.companyId, appId: c.appId });
   res.json({ id });
 }));
@@ -378,7 +392,8 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   if (!name) throw httpError(400, 'Falta el nombre del terminal');
   const footer = req.body.footer !== undefined ? String(req.body.footer || '').slice(0, 500) || null : t.footer;
   const active = req.body.active !== undefined ? (req.body.active ? 1 : 0) : t.active;
-  await run('UPDATE tpv_terminals SET name = ?, footer = ?, active = ? WHERE id = ?', name, footer, active, t.id);
+  const printer = req.body.printer !== undefined ? printerFromBody(req.body.printer) : printerOf(t);
+  await run('UPDATE tpv_terminals SET name = ?, footer = ?, active = ?, printer = ? WHERE id = ?', name, footer, active, JSON.stringify(printer), t.id);
   await audit(req, { entity: 'tpv', entityId: t.id, action: 'update', summary: `Terminal de TPV «${name}»${active ? '' : ' (desactivado)'}`, companyId: req.companyId, appId: c.appId });
   res.json({ ok: true });
 }));
@@ -600,6 +615,55 @@ router.get('/tickets/:id', wrap(async (req, res) => {
   const t = await ticketFull(Number(req.params.id), req.companyId);
   if (!t || !['view', 'edit', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, 'Ticket no encontrado');
   res.json(t);
+}));
+
+// impresora de tickets y cajón portamonedas
+/** Imprime un ticket en la impresora del terminal y, si se pide, abre el cajón. */
+router.post('/tickets/:id/print', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await ticketFull(Number(req.params.id), req.companyId);
+  if (!t || !['view', 'edit', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, 'Ticket no encontrado');
+  const term = await terminal(c, req, req.body.terminal_id || t.terminal_id);
+  const drawer = !!req.body.drawer;
+  if (drawer) need(c, 'create', req, term.center_id, 'No puedes abrir el cajón de este terminal');
+  else if (!['view', 'create'].some((p) => canAt(c, p, req, term.center_id))) throw httpError(403, 'No puedes imprimir en este terminal');
+  const print = req.body.print !== false;
+  if (!print && !drawer) return res.json({ ok: true });
+  t.footer = term.footer; t.terminal_name = t.terminal_name || term.name;
+  const bytes = print ? ESC.ticketBytes(t, printerOf(term), { drawer, copy: !!req.body.copy }) : ESC.drawerBytes(printerOf(term));
+  res.json(await output(term, bytes));
+}));
+
+/** Abrir el cajón sin venta (queda en la auditoría). */
+router.post('/terminals/:id/drawer', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.params.id);
+  need(c, 'create', req, t.center_id, 'No puedes abrir el cajón de este terminal');
+  const out = await output(t, ESC.drawerBytes(printerOf(t)));
+  await audit(req, { entity: 'tpv', entityId: t.id, action: 'drawer', summary: `Apertura del cajón sin venta en «${t.name}»${req.body && req.body.reason ? `: ${String(req.body.reason).slice(0, 200)}` : ''}`, companyId: req.companyId, appId: c.appId });
+  res.json(out);
+}));
+
+/** Página de prueba (con la configuración que se está escribiendo, aún sin guardar). */
+router.post('/terminals/:id/test', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.params.id);
+  need(c, 'edit', req, t.center_id);
+  const cfg = req.body.printer ? printerFromBody(req.body.printer) : printerOf(t);
+  const bytes = req.body.drawer ? ESC.drawerBytes(cfg) : ESC.testBytes(cfg, t.name);
+  res.json(await output({ ...t, printer: JSON.stringify(cfg) }, bytes));
+}));
+
+/** Reimprimir el cierre de una caja en la impresora del terminal. */
+router.post('/sessions/:id/print', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const s = await get('SELECT s.* FROM tpv_sessions s JOIN tpv_terminals t ON t.id = s.terminal_id WHERE s.id = ? AND t.company_id = ?', Number(req.params.id), req.companyId);
+  if (!s) throw httpError(404, 'Caja no encontrada');
+  const t = await terminal(c, req, s.terminal_id);
+  if (!['view', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(403, 'No puedes imprimir en este terminal');
+  s.summary = parse(s.summary, null) || await sessionSummary(s);
+  const company = await get('SELECT name FROM companies WHERE id = ?', req.companyId);
+  res.json(await output(t, ESC.closingBytes(s, t, company || {}, printerOf(t))));
 }));
 
 // exportación para la contabilidad

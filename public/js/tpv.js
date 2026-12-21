@@ -67,6 +67,26 @@ function printHtml(inner, title) {
 }
 export const printTicket = (t) => printHtml(ticketHtml(t), `Ticket ${t.code}`);
 
+// impresora ESC/POS por USB/serie desde el navegador (Web Serial: Chrome o Edge, con https)
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const serialOk = () => 'serial' in navigator && window.isSecureContext;
+async function serialSend(r) {
+  if (!('serial' in navigator)) throw new Error('Este navegador no puede usar la impresora USB/serie: hace falta Chrome o Edge.');
+  if (!window.isSecureContext) throw new Error('Para usar la impresora USB/serie hay que entrar al ERP por https.');
+  const ports = await navigator.serial.getPorts();
+  if (!ports.length) throw new Error('Falta elegir el puerto de la impresora: ⚙ › Cambiar el terminal › «Elegir el puerto».');
+  const port = ports[0];
+  if (!port.writable) await port.open({ baudRate: r.baud || 9600 });
+  const w = port.writable.getWriter();
+  try { await w.write(fromB64(r.bytes)); } finally { w.releaseLock(); }
+}
+/** Orden a la impresora o al cajón: la de red la manda el servidor; la USB/serie, este navegador. */
+async function hw(path, body = {}) {
+  const r = await api(path, { method: 'POST', body, busy: false });
+  if (r && r.sent === 'serial') await serialSend(r);
+  return r;
+}
+
 function closingHtml(s, term, company) {
   const m = s.summary;
   const rows = (pairs) => pairs.map(([a, b]) => `<div class="row"><span>${a}</span><span>${b}</span></div>`).join('');
@@ -129,7 +149,25 @@ export async function renderTpv(root) {
   const cardBtn = h('button.btn.tpv-paybtn.tpv-pay-card', { onclick: () => payCard() }, h('span.tpv-paybtn-ico', { 'aria-hidden': 'true' }, '💳'), h('span', 'Tarjeta'));
   const otherBtn = h('button.btn.ghost.sm', { onclick: () => charge('otro') }, 'Bizum, otra forma o pago mixto…');
   const clearBtn = h('button.btn.ghost.sm.tpv-clear', { title: 'Vaciar el ticket', onclick: async () => { if (S.cart.length && await confirmDlg('¿Borrar todo el ticket?', { ok: 'Borrar todo', danger: true })) { S.cart = []; S.sel = -1; saveCart(); paintTicket(); } } }, '🗑 Borrar todo');
-  const lastBtn = h('button.btn.ghost.sm', { hidden: true, onclick: () => S.last && printTicket(S.last) }, '🖨 Reimprimir el último');
+  const lastBtn = h('button.btn.ghost.sm', { hidden: true, onclick: () => S.last && reprint(S.last) }, '🖨 Reimprimir el último');
+  const pr = () => (S.term && S.term.printer) || { mode: 'browser' };
+  const direct = () => pr().mode !== 'browser';
+  /** Después de cobrar o devolver: ticket (si se pide) y cajón (según el terminal). */
+  function afterTicket(t, print) {
+    const p = pr();
+    if (p.mode === 'browser') { if (print) printTicket(t); return; }
+    const cash = (t.payments || []).some((x) => x.method === 'efectivo');
+    const drawer = p.drawer === 'always' || (p.drawer === 'cash' && cash);
+    if (!print && !drawer) return;
+    hw(`/tpv/tickets/${t.id}/print`, { terminal_id: S.term.id, print, drawer }).catch((e) => toast(e.message, 'error'));
+  }
+  function reprint(t, copy = false) {
+    if (!direct()) return printTicket(t);
+    hw(`/tpv/tickets/${t.id}/print`, { terminal_id: S.term.id, print: true, copy }).then(() => toast('Ticket enviado a la impresora', 'ok')).catch((e) => toast(e.message, 'error'));
+  }
+  function openDrawer() {
+    hw(`/tpv/terminals/${S.term.id}/drawer`).then(() => toast('Cajón abierto', 'ok')).catch((e) => toast(e.message, 'error'));
+  }
 
   // registradora: importe tecleado como en una caja (250 → 2,50 €), × para la cantidad, tecla de sección para apuntarlo
   const R = { raw: '', qty: 1, vat: vatCfg().default };
@@ -213,6 +251,7 @@ export async function renderTpv(root) {
       h('span.tpv-logo', { 'aria-hidden': 'true' }, '🛒'), termSel, status, h('div.spacer'),
       t.can.ret ? h('button.btn', { onclick: () => returnDlg() }, '↩ Devolución') : null,
       t.can.view ? h('button.btn', { onclick: () => ticketsDlg() }, '🧾 Tickets') : null,
+      open && t.can.sell && direct() ? h('button.btn', { title: 'Abrir el cajón sin venta (queda apuntado)', onclick: openDrawer }, '🗄 Cajón') : null,
       open && t.can.sell ? h('button.btn', { onclick: () => closeDlg() }, '🔒 Cerrar caja') : null,
       cfg.can.export ? h('button.btn', { onclick: () => exportDlg() }, '⬇ Excel') : null,
       cfg.can.config ? h('button.btn.icon', { title: 'Terminales y secciones', 'aria-label': 'Configurar el TPV', onclick: () => settingsDlg() }, '⚙') : null,
@@ -355,7 +394,7 @@ export async function renderTpv(root) {
   async function sell(payments, print) {
     const t = await api('/tpv/sales', { method: 'POST', body: { terminal_id: S.term.id, lines: S.cart.map(({ article_id, description, family, qty, price, discount, vat }) => ({ article_id, description, family: article_id ? undefined : family, qty, price, discount, vat: article_id ? undefined : vat })), payments } });
     S.cart = []; S.sel = -1; S.last = t; saveCart(); paintTicket();
-    if (print) printTicket(t);
+    afterTicket(t, print);
     doneDlg(t);
     refreshArticles();
   }
@@ -442,7 +481,7 @@ export async function renderTpv(root) {
     const m = modal({ title: '✔ Cobrado', size: 'sm',
       content: h('div.tpv-done', h('div.tpv-done-code', `Ticket ${t.code}`),
         cash ? [h('div.tpv-done-lbl', 'Cambio a devolver'), h('div.tpv-done-big', money(cash.change_given))] : [h('div.tpv-done-lbl', `Cobrado con ${t.payments.map((p) => (C.METHODS[p.method] || p.method).toLowerCase()).join(' y ')}`), h('div.tpv-done-big', money(t.total))]),
-      footer: [h('button.btn', { onclick: () => printTicket(t) }, '🖨 Imprimir'), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Nuevo ticket')], onClose: focusSearch });
+      footer: [h('button.btn', { onclick: () => reprint(t) }, '🖨 Imprimir'), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Nuevo ticket')], onClose: focusSearch });
     setTimeout(() => { const b = m.foot.querySelector('.primary'); if (b) b.focus(); }, 40);
   }
   async function refreshArticles() {
@@ -502,10 +541,10 @@ export async function renderTpv(root) {
         try {
           const r = await api('/tpv/returns', { method: 'POST', body: { terminal_id: S.term.id, original_id: t.id, lines, reason: reason.value, method: meth.value } });
           m.close(); S.last = r; paintTicket(); refreshArticles();
-          if (ls.get('tpvAutoPrint', true)) printTicket(r);
+          afterTicket(r, ls.get('tpvAutoPrint', true));
           modal({ title: '✔ Devolución hecha', size: 'sm', content: h('div.tpv-done', h('div.tpv-done-code', `Ticket ${r.code} · devolución de ${t.code}`),
             h('div.tpv-done-lbl', `Devolver al cliente (${C.METHODS[meth.value]})`), h('div.tpv-done-big', money(-r.total))),
-          footer: [h('button.btn', { onclick: () => printTicket(r) }, '🖨 Imprimir'), h('div.spacer')], onClose: focusSearch });
+          footer: [h('button.btn', { onclick: () => reprint(r) }, '🖨 Imprimir'), h('div.spacer')], onClose: focusSearch });
         } catch (e) { okBtn.disabled = false; toastErr(e); }
       }
       clear(detail, h('div.tpv-ret-head', h('strong', `Ticket ${t.code}`), h('span.muted', ` · ${dt(t.issued_at)} · ${money(t.total)} · ${t.user_name || ''}`)),
@@ -549,7 +588,7 @@ export async function renderTpv(root) {
     const paper = h('div.tpv-paper'); paper.innerHTML = `<style>${TICKET_CSS}</style>${ticketHtml(t)}`;
     const termOfT = cfg.terminals.find((x) => x.id === t.terminal_id);
     const m = modal({ title: `Ticket ${t.code}`, size: 'sm', content: paper,
-      footer: [h('button.btn', { onclick: () => printTicket(t) }, '🖨 Imprimir'), h('div.spacer'),
+      footer: [h('button.btn', { onclick: () => reprint(t, true) }, '🖨 Imprimir'), h('div.spacer'),
         t.kind === 'sale' && S.term.can.ret && termOfT && t.lines.some((l) => l.returned < l.qty) && S.session ? h('button.btn.primary', { onclick: () => { m.close(); returnDlg(t); } }, '↩ Devolver líneas') : null] });
   }
 
@@ -571,7 +610,8 @@ export async function renderTpv(root) {
       try {
         const r = await api(`/tpv/sessions/${s.id}/close`, { method: 'POST', body: { counted_cash: v, notes: notes.value } });
         m.close(); toast('Caja cerrada', 'ok');
-        printHtml(closingHtml(r, S.term, cfg.company), 'Cierre de caja');
+        if (direct()) hw(`/tpv/sessions/${r.id}/print`).catch((e) => toast(e.message, 'error'));
+        else printHtml(closingHtml(r, S.term, cfg.company), 'Cierre de caja');
         await loadTerminal();
       } catch (e) { toastErr(e); }
     };
@@ -579,6 +619,7 @@ export async function renderTpv(root) {
       kv('Ventas', `${m0.sales} · ${money(m0.sales_total)}`), kv('Devoluciones', `${m0.returns} · ${money(m0.returns_total)}`), kv('Total', money(m0.total), 'tot'),
       h('div.tpv-sep'), Object.entries(m0.methods).filter(([, v]) => v).map(([k, v]) => kv(`${METHOD_ICON[k]} ${C.METHODS[k]}`, money(v))),
       h('div.tpv-sep'), kv('Fondo inicial', money(m0.opening_cash)), kv('Efectivo que debería haber', money(m0.expected_cash), 'tot'),
+      direct() ? h('button.btn', { type: 'button', onclick: openDrawer }, '🗄 Abrir el cajón para contar') : null,
       h('div.field', h('label', { for: 'tz-count' }, 'Efectivo contado en el cajón'), h('div.tpv-cashrow', counted, h('span', '€'))), diff,
       h('div.field', h('label', { for: 'tz-notes' }, 'Notas'), notes)),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: go }, 'Cerrar la caja e imprimir')], onClose: focusSearch });
@@ -669,19 +710,56 @@ export async function renderTpv(root) {
       cfg.config_centers.map((c) => h('option', { value: c.id, selected: t && t.center_id === c.id }, c.name)));
     const footer = h('textarea', { id: 'tt-footer', rows: 2, maxlength: 500, placeholder: 'Gracias por su compra · Horario…' }); footer.value = t ? t.footer || '' : '';
     const active = h('input', { type: 'checkbox', id: 'tt-active', checked: t ? !!t.active : true });
+    // impresora de tickets y cajón
+    const p0 = (t && t.printer) || { mode: 'browser', host: '', port: 9100, width: 48, codepage: 'pc858', drawer: 'cash', drawer_code: '27,112,0,25,250', cut: true, baud: 9600 };
+    const sel = (id, opts, v) => h('select', { id }, opts.map(([val, label]) => h('option', { value: val, selected: String(val) === String(v) }, label)));
+    const mode = sel('tp-mode', [['browser', 'La del ordenador (Windows), con el diálogo de imprimir'], ['network', 'Impresora de red (cable de red, IP)'], ['serial', 'USB o serie, directa desde Chrome/Edge']], p0.mode);
+    const host = h('input', { id: 'tp-host', value: p0.host || '', placeholder: '192.168.1.50', inputmode: 'decimal', maxlength: 15 });
+    const port = h('input', { id: 'tp-port', value: p0.port || 9100, inputmode: 'numeric', maxlength: 5 });
+    const width = sel('tp-width', [[48, '80 mm (48 letras)'], [42, '80 mm (42 letras)'], [32, '58 mm (32 letras)']], p0.width);
+    const cp = sel('tp-cp', [['pc858', 'PC858 (acentos y €) · Epson y compatibles'], ['pc850', 'PC850 (acentos, € como EUR)'], ['ascii', 'Sin acentos']], p0.codepage);
+    const drawer = sel('tp-drawer', [['cash', 'Al cobrar o devolver en efectivo'], ['always', 'En cada venta'], ['never', 'Nunca (solo con el botón «Cajón»)']], p0.drawer);
+    const code = h('input', { id: 'tp-code', value: p0.drawer_code || '27,112,0,25,250', maxlength: 80, spellcheck: false });
+    const cut = h('input', { type: 'checkbox', id: 'tp-cut', checked: p0.cut !== false });
+    const baud = sel('tp-baud', [9600, 19200, 38400, 57600, 115200].map((b) => [b, `${b} baudios`]), p0.baud);
+    const portInfo = h('span.muted.small');
+    const paintPort = async () => { if (!('serial' in navigator)) return; const ps = await navigator.serial.getPorts(); portInfo.textContent = ps.length ? '✔ Puerto elegido en este ordenador' : 'Sin puerto elegido en este ordenador'; };
+    const choosePort = async () => {
+      if (!serialOk()) return toast(!('serial' in navigator) ? 'Este navegador no puede: usa Chrome o Edge' : 'Hay que entrar al ERP por https', 'error');
+      try { await navigator.serial.requestPort(); paintPort(); } catch { /* cancelado */ }
+    };
+    const printerBody = () => ({ mode: mode.value, host: host.value.trim(), port: Number(port.value) || 9100, width: Number(width.value), codepage: cp.value, drawer: drawer.value, drawer_code: code.value.trim(), cut: cut.checked, baud: Number(baud.value) });
+    const test = async (isDrawer) => {
+      try { await hw(`/tpv/terminals/${t.id}/test`, { printer: printerBody(), drawer: isDrawer }); toast(isDrawer ? 'Orden de abrir el cajón enviada' : 'Página de prueba enviada', 'ok'); } catch (e) { toastErr(e); }
+    };
+    const netBox = h('div.tpv-form-row', h('div.field', h('label', { for: 'tp-host' }, 'IP de la impresora'), host), h('div.field', h('label', { for: 'tp-port' }, 'Puerto'), port));
+    const serBox = h('div.stack', h('div.row', h('button.btn', { type: 'button', onclick: choosePort }, '🔌 Elegir el puerto'), portInfo), h('div.field', h('label', { for: 'tp-baud' }, 'Velocidad (solo serie RS-232)'), baud),
+      !serialOk() ? h('p.warn.small', 'Este navegador no puede usar la impresora USB/serie: hace falta Chrome o Edge y entrar al ERP por https.') : null);
+    const escBox = h('div.stack',
+      h('div.tpv-form-row', h('div.field', h('label', { for: 'tp-width' }, 'Papel'), width), h('div.field', h('label', { for: 'tp-cp' }, 'Caracteres'), cp)),
+      h('div.tpv-form-row', h('div.field', h('label', { for: 'tp-drawer' }, 'Abrir el cajón'), drawer), h('div.field', h('label', { for: 'tp-code' }, 'Código del cajón'), code)),
+      h('p.muted.small', 'El cajón va enchufado a la impresora. El código de casi todas (Epson y compatibles) es 27,112,0,25,250 (ESC p). Si tu cajón va al segundo conector: 27,112,1,25,250. Otras marcas: 16,20,1,0,5 (DLE DC4). También vale en hexadecimal: 1B 70 00 19 FA.'),
+      h('label.check', cut, ' Cortar el papel al acabar'),
+      t ? h('div.row', h('button.btn', { type: 'button', onclick: () => test(false) }, '🖨 Imprimir una prueba'), h('button.btn', { type: 'button', onclick: () => test(true) }, '🗄 Probar el cajón'))
+        : h('p.muted.small', 'Guarda el terminal y vuelve a abrirlo para probar la impresora y el cajón.'));
+    const brBox = h('p.muted.small', 'Se imprime con el diálogo del navegador. El cajón lo abre el controlador de la impresora: en Windows, Propiedades de la impresora › Preferencias › «Cajón portamonedas: abrir al imprimir». Para que no salga el diálogo de imprimir, abre Chrome con la opción --kiosk-printing.');
+    const paintMode = () => { netBox.hidden = mode.value !== 'network'; serBox.hidden = mode.value !== 'serial'; escBox.hidden = mode.value === 'browser'; brBox.hidden = mode.value !== 'browser'; if (mode.value === 'serial') paintPort(); };
+    mode.addEventListener('change', paintMode); paintMode();
     const save = async () => {
       try {
-        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked } });
-        else await api('/tpv/terminals', { method: 'POST', body: { name: name.value, serie: serie.value, center_id: center.value || null, footer: footer.value } });
+        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked, printer: printerBody() } });
+        else await api('/tpv/terminals', { method: 'POST', body: { name: name.value, serie: serie.value, center_id: center.value || null, footer: footer.value, printer: printerBody() } });
         m.close(); toast('Terminal guardado', 'ok'); after && after();
       } catch (e) { toastErr(e); }
     };
-    const m = modal({ title: t ? `Terminal ${t.name}` : '＋ Nuevo terminal', size: 'sm', content: h('div.stack.tpv-form',
+    const m = modal({ title: t ? `Terminal ${t.name}` : '＋ Nuevo terminal', size: 'md', content: h('div.stack.tpv-form',
       h('div.field', h('label', { for: 'tt-name' }, 'Nombre'), name),
       h('div.tpv-form-row', h('div.field', h('label', { for: 'tt-serie' }, 'Serie de los tickets'), serie), h('div.field', h('label', { for: 'tt-center' }, 'Centro'), center)),
       h('p.muted.small', t ? 'La serie y el centro no se cambian: ya hay tickets con ellos.' : 'Cada terminal numera sus tickets con su serie y el año: T1-2026-000001. Las devoluciones usan la serie seguida de R (T1R-…). No se puede cambiar después.'),
       h('div.field', h('label', { for: 'tt-footer' }, 'Pie del ticket'), footer),
-      t ? h('label.check', active, ' Activo (se puede vender en él)') : null),
+      t ? h('label.check', active, ' Activo (se puede vender en él)') : null,
+      h('h3.tpv-h3', '🖨 Impresora de tickets y cajón'),
+      h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
     setTimeout(() => name.focus(), 30);
   }

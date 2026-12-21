@@ -3781,4 +3781,42 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.equal((await caja.call('PUT', '/tpv/sections', { sections: [{ name: 'X' }] }, co)).status, 403);
   assert.equal((await caja.call('PUT', '/tpv/vat', { rates: [21], default: 21 }, co)).status, 403);
   assert.equal((await caja.call('POST', '/tpv/terminals', { name: 'X', serie: 'XX' }, co)).status, 403);
+
+  // impresora de tickets (ESC/POS) y cajón portamonedas
+  const ESC = require('../server/escpos');
+  assert.deepEqual([...ESC.parseCode('27,112,0,25,250')], [27, 112, 0, 25, 250]);
+  assert.deepEqual([...ESC.parseCode('1B 70 01 19 FA')], [27, 112, 1, 25, 250]);
+  assert.throws(() => ESC.parseCode('27,300'));
+  assert.equal(ESC.encode('€', 'pc858')[0], 0xd5);
+  assert.throws(() => ESC.normalize({ mode: 'network', host: '8.8.8.8' }), /red local|privada|IP/i, 'solo impresoras de la red local');
+  assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/drawer`, {}, co)).status, 400, 'impresora del navegador: el cajón lo abre el controlador');
+  const net = require('node:net');
+  const got = [];
+  const fake = net.createServer((sock) => { const parts = []; sock.on('data', (d) => parts.push(d)); sock.on('end', () => got.push(Buffer.concat(parts))); });
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  const waitGot = async (n) => { for (let i = 0; i < 50 && got.length < n; i++) await new Promise((r) => setTimeout(r, 40)); assert.equal(got.length, n); return got[n - 1]; };
+  const printer = { mode: 'network', host: '127.0.0.1', port: fake.address().port, width: 42, drawer: 'cash', drawer_code: '27,112,0,25,250' };
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { name: 'Caja 1', printer: { ...printer, port: 80 } }, co)).status, 400, 'puerto no válido');
+  assert.equal((await caja.call('PUT', `/tpv/terminals/${tid}`, { name: 'Caja 1', printer }, co)).status, 403);
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { name: 'Caja 1', printer }, co)).status, 200);
+  const tcfg = (await caja.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid);
+  assert.equal(tcfg.printer.mode, 'network'); assert.equal(tcfg.printer.width, 42);
+  const kick = Buffer.from([27, 112, 0, 25, 250]);
+  const pr = await caja.call('POST', `/tpv/tickets/${sale.body.id}/print`, { terminal_id: tid, print: true, drawer: true }, co);
+  assert.equal(pr.status, 200); assert.equal(pr.body.sent, 'network');
+  let bytes = await waitGot(1);
+  assert.ok(bytes.includes(Buffer.from('TOTAL')), 'ticket con el total'); assert.ok(bytes.includes(Buffer.from(sale.body.code)));
+  assert.ok(bytes.includes(kick), 'abre el cajón'); assert.ok(bytes.includes(Buffer.from([0x1d, 0x56])), 'corta el papel');
+  assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/drawer`, { reason: 'cambio' }, co)).status, 200);
+  bytes = await waitGot(2); assert.ok(bytes.equals(Buffer.concat([Buffer.from([27, 64]), kick])) || bytes.includes(kick));
+  assert.ok((await admin.call('GET', `/admin/audit?q=${encodeURIComponent('Apertura del cajón')}`)).body.rows.some((r) => /cambio/.test(r.summary)), 'apertura sin venta en la auditoría');
+  assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/test`, {}, co)).status, 403, 'probar: solo quien configura');
+  // USB/serie: el servidor devuelve los bytes y los manda el navegador
+  const ser = await admin.call('POST', `/tpv/terminals/${tid}/test`, { printer: { mode: 'serial', baud: 19200 }, drawer: true }, co);
+  assert.equal(ser.status, 200); assert.equal(ser.body.sent, 'serial'); assert.equal(ser.body.baud, 19200);
+  assert.ok(Buffer.from(ser.body.bytes, 'base64').includes(kick));
+  // impresora apagada o desconectada: error claro
+  await new Promise((r) => fake.close(r));
+  const off = await caja.call('POST', `/tpv/terminals/${tid}/drawer`, {}, co);
+  assert.equal(off.status, 502); assert.match(off.body.error, /impresora/i);
 });

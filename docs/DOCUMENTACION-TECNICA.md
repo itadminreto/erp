@@ -174,7 +174,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
-| tpv.js, tpvcalc.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES) |
+| tpv.js, tpvcalc.js, escpos.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES). `escpos.js` compone los tickets, el cierre y la apertura del cajón en ESC/POS y los manda a una impresora de red (TCP 9100) |
 | donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
 
 ### Módulos del navegador (`public/js/`)
@@ -196,7 +196,7 @@ erp/
 | dates.js, fecha.js | Campos de fecha en formato español en cualquier navegador: cada `input` de tipo `date` o `datetime-local` se convierte al pintarse en un campo de texto `dd/mm/aaaa` con calendario propio (lunes a domingo). Su `.value` sigue siendo `AAAA-MM-DD` (o `AAAA-MM-DDTHH:MM`) y dispara los mismos eventos. `fecha.js` interpreta lo escrito («hoy», «ayer», «15/3», «15/3/26», «+7»…; probado en `test/fecha.test.mjs`). Un campo concreto se deja con el del navegador con `data-native` |
 | drafts.js | Borradores de altas: lo escrito en un «Nuevo» que se cierra sin guardar se guarda en `localStorage` (`erp-borrador:<usuario>:<empresa>:<app>:<padre>`) y se ofrece al volver a pulsar «Nuevo». Caducan a los 7 días y se borran al guardar, al descartarlos y al cerrar sesión. No guarda contraseñas, firmas, imágenes, archivos ni QR |
 | shortcuts.js | Atajos de teclado (N nuevo, F buscador del listado, Ctrl+S guardar la ficha, ? ayuda). Los elementos con `data-kbd="<tecla>"` dentro de `main` se activan con esa tecla |
-| tpv.js | Pantalla del TPV (`#/app/tpv`), pensada como una **caja registradora**: descripción opcional, importe tecleado en céntimos (1250 → 12,50 €) con teclado en pantalla o físico, × para la cantidad, botones de **IVA** (el marcado, 21 %, vuelve tras cada línea), teclas de **sección** y botones grandes **Efectivo** / **Tarjeta**. Pestaña «Artículos» (catálogo con familias) si hay artículos dados de alta; el lector de códigos de barras funciona en las dos. Líneas con cantidad/precio/descuento/sección, cobro en efectivo con cambio (teclado en pantalla), Bizum o mixto, ticket de 80 mm, devoluciones por líneas, tickets del día, cierre de caja, exportación a Excel y ajustes (terminales y secciones). El ticket en curso se guarda en `localStorage` (`tpvCart:<empresa>:<terminal>`) |
+| tpv.js | Pantalla del TPV (`#/app/tpv`), pensada como una **caja registradora**: descripción opcional, importe tecleado en céntimos (1250 → 12,50 €) con teclado en pantalla o físico, × para la cantidad, botones de **IVA** (el marcado, 21 %, vuelve tras cada línea), teclas de **sección** y botones grandes **Efectivo** / **Tarjeta**. Pestaña «Artículos» (catálogo con familias) si hay artículos dados de alta; el lector de códigos de barras funciona en las dos. Líneas con cantidad/precio/descuento/sección, cobro en efectivo con cambio (teclado en pantalla), Bizum o mixto, ticket de 80 mm, devoluciones por líneas, tickets del día, cierre de caja, exportación a Excel y ajustes (terminales con su impresora y cajón, IVA y secciones). Con impresora de red o USB/serie: botón «🗄 Cajón», apertura del cajón al cobrar en efectivo y envío por Web Serial (`navigator.serial`) cuando la impresora va al ordenador. El ticket en curso se guarda en `localStorage` (`tpvCart:<empresa>:<terminal>`) |
 | qr-page.js, share-page.js | Páginas públicas, sin sesión |
 
 ## 5. Base de datos
@@ -445,6 +445,18 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
     forma de pago y base e IVA por tipo (con fila de total si hay varios días).
   - «Tickets»: un renglón por ticket. «Líneas»: un renglón por línea (descripción, sección, código, cantidad, precio,
     descuento, importe, IVA).
+- **Impresora de tickets y cajón** (`tpv_terminals.printer`, JSON; `server/escpos.js`). Tres formas por terminal:
+  - `browser`: el diálogo de imprimir del navegador (HTML de 80 mm); el cajón lo abre el controlador de Windows.
+  - `network`: el servidor manda ESC/POS por TCP a `host:port` (normalmente 9100). Solo IP de red privada
+    (10/8, 172.16/12, 192.168/16, 169.254/16, 127/8) y puerto 1024–65535; tiempo de espera de 6 s; si falla, error 502.
+  - `serial`: el servidor devuelve los bytes en base64 (`{sent:'serial', baud, bytes}`) y el navegador los escribe por
+    Web Serial (Chrome/Edge, con https). El puerto se elige una vez por ordenador.
+  Ajustes: ancho (32, 42 o 48 letras), página de códigos (`pc858` con €, `pc850`, `ascii`), corte, avance, cuándo abrir
+  el cajón (`cash` = cobro o devolución en efectivo, `always`, `never`) y **código del cajón** (bytes en decimal o
+  hexadecimal, 1–16; por defecto `27,112,0,25,250` = ESC p 0 25 250). Rutas: `POST /api/tpv/tickets/:id/print`
+  (`{terminal_id, print, drawer, copy}`), `POST /api/tpv/terminals/:id/drawer` (apertura sin venta, queda en la
+  auditoría con acción `drawer`), `POST /api/tpv/terminals/:id/test` (prueba con la configuración aún sin guardar;
+  permiso de editar) y `POST /api/tpv/sessions/:id/print` (cierre). Abrir el cajón pide el permiso de crear (vender).
 - **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender, abrir y
   cerrar la caja; **editar** = devoluciones y configuración (terminales, tipos de IVA y secciones); **exportar** = Excel.
 
@@ -737,6 +749,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | TPV: **impresora de tickets y cajón portamonedas** por terminal (`tpv_terminals.printer`, módulo `escpos.js`): impresora de red (el servidor manda ESC/POS al puerto 9100), USB/serie desde Chrome (Web Serial) o la del navegador. Código de apertura del cajón configurable, cajón al cobrar en efectivo, botón «🗄 Cajón» (queda en la auditoría), prueba de impresión y cierre por la impresora de tickets. |
 | 21/12/2026 | 1f2d1ae | TPV: el **IVA se elige al vender** con botones grandes (21 % marcado, 10 %…); vuelve al marcado tras cada línea y las líneas con otro IVA se ven en naranja. Los tipos de IVA se dan de alta en ⚙ (ajuste `tpv_iva_<empresa>`, `PUT /api/tpv/vat`); las secciones ya no llevan IVA. |
 | 21/12/2026 | 484c780 | TPV como **caja registradora**: teclado numérico grande (importe en céntimos, × para la cantidad), teclas de **sección** con su IVA (ajuste `tpv_secciones_<empresa>`, editable en ⚙) y descripción opcional; botones directos **Efectivo** (con teclado para lo entregado y el cambio) y **Tarjeta**; los artículos pasan a una pestaña opcional. El ticket ya no es factura simplificada. Las cuentas contables y los tres CSV se sustituyen por **un Excel por fechas** (resumen por día, tickets y líneas). |
 | 21/12/2026 | 2172e87 | **TPV** (punto de venta): apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a», tablas `tpv_*` (migración `migr_tpv_v1`), pantalla táctil con catálogo, lector de códigos de barras, artículo libre, líneas editables, cobro en efectivo/tarjeta/Bizum/mixto con cambio, ticket de 80 mm, **devoluciones por líneas** (rectificativas), apertura y cierre de caja con informe Z, huella encadenada preparada para VeriFactu (sin envío) y **exportación diaria para el asiento contable** (asiento, resumen SII y detalle). Nuevo diagrama `bd-4-tpv`. 149 pruebas. |
@@ -1478,7 +1491,7 @@ TPV: aperturas y cierres de caja (fondo, efectivo esperado y contado, resumen en
 
 #### Tabla `tpv_terminals`
 
-TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones usan la serie + R).
+TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones usan la serie + R) y su impresora de tickets y cajón (printer, JSON).
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1490,6 +1503,7 @@ TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones 
 | `footer` | varchar(500) | sí |  |  |
 | `active` | tinyint(1) | no |  | 1 |
 | `created_at` | datetime | no |  | current_timestamp() |
+| `printer` | text | sí |  |  |
 
 #### Tabla `tpv_tickets`
 
