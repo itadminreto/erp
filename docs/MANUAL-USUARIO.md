@@ -23,9 +23,10 @@ entiende solo.
 10. [Avisos, vencimientos y traspasos](#10-avisos-vencimientos-y-traspasos)
 11. [Comunicaciones (chat)](#11-comunicaciones-chat)
 12. [El programa de fichas](#12-el-programa-de-fichas)
-13. [Mi cuenta: perfil, contraseña y verificación en dos pasos](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)
-14. [En el móvil y sin conexión](#14-en-el-móvil-y-sin-conexión)
-15. [Preguntas frecuentes](#15-preguntas-frecuentes)
+13. [El TPV (punto de venta)](#13-el-tpv-punto-de-venta)
+14. [Mi cuenta: perfil, contraseña y verificación en dos pasos](#14-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)
+15. [En el móvil y sin conexión](#15-en-el-móvil-y-sin-conexión)
+16. [Preguntas frecuentes](#16-preguntas-frecuentes)
 
 ---
 
@@ -41,7 +42,7 @@ Abre el navegador (Chrome, Edge o Firefox) y escribe la dirección que te hayan 
 
 - **La primera vez** te pedirá que cambies la contraseña que te dieron por una tuya (mínimo 8 caracteres).
 - Si tienes activada la **verificación en dos pasos**, después te pedirá el código de 6 cifras de la app del móvil
-  (ver el [apartado 13](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)).
+  (ver el [apartado 14](#14-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)).
 - Si fallas la contraseña varias veces seguidas, el acceso se bloquea un rato. Espera o avisa a quien administra el ERP.
 - **¿Has olvidado la contraseña?** No hay botón para recuperarla: pide a quien administra el ERP que te ponga una
   nueva. Nadie (tampoco el administrador) puede ver la tuya.
@@ -77,7 +78,7 @@ Pulsa **⋯** junto a tu nombre:
 
 | Opción | Para qué sirve |
 |---|---|
-| **Mi perfil y contraseña** | Cambiar tu nombre, teléfono y contraseña ([apartado 13](#13-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)) |
+| **Mi perfil y contraseña** | Cambiar tu nombre, teléfono y contraseña ([apartado 14](#14-mi-cuenta-perfil-contraseña-y-verificación-en-dos-pasos)) |
 | **Verificación en dos pasos** | Proteger tu cuenta con un código del móvil |
 | **Tema claro / oscuro** | Cambiar los colores de la pantalla. Se recuerda en ese navegador |
 | **Atajos de teclado** | Ver las teclas que ahorran clics (también con la tecla **?**). Mira el [apartado 7](#7-crear-un-registro) |
@@ -445,7 +446,96 @@ abre un ingreso nuevo en el centro y la casa asignados. El pre-ingreso queda enl
 
 ---
 
-## 13. Mi cuenta: perfil, contraseña y verificación en dos pasos
+## 13. El TPV (punto de venta)
+
+El TPV sirve para vender en un mostrador, una tienda o un bar: se tocan los artículos, se cobra y sale el ticket.
+Está en el menú, en **TPV**. Lo que ves depende de tu rol: quien está en la caja (**TPV · Cajero/a**) vende, abre y
+cierra la caja; quien lo lleva (**TPV · Encargado/a**) además hace devoluciones, cambia los artículos, exporta y
+configura los terminales.
+
+Los artículos se dan de alta en la aplicación **Artículos**, como cualquier otro registro: nombre, código de barras,
+familia, precio **con el IVA incluido**, tipo de IVA, foto o color y, si quieres, control de existencias.
+
+### Abrir la caja
+
+Al empezar el día, el TPV pide el **fondo de caja**: cuenta el dinero con el que empiezas (el cambio), escríbelo y
+pulsa **Abrir la caja**. Si hay varios puntos de venta, elige el tuyo arriba a la izquierda. El botón ⛶ pone el TPV a
+pantalla completa, sin el menú.
+
+### Vender
+
+![Venta en el TPV](img/manual-usuario/u31-tpv-venta.png)
+
+- **Toca un artículo** para añadirlo al ticket. Si lo tocas otra vez, suma una unidad. Las familias de arriba filtran
+  los artículos.
+- **Lector de códigos de barras**: pasa el artículo por el lector y se añade solo. También puedes escribir parte del
+  nombre o del código en el buscador y pulsar Intro.
+- **Artículo libre**: para vender algo que no está dado de alta. Escribe la descripción, el precio y el IVA.
+- En cada línea, **−** y **+** cambian la cantidad. **Toca la línea** para cambiar la cantidad, el precio o poner un
+  descuento, o para quitarla.
+
+![Cambiar una línea](img/manual-usuario/u32-tpv-linea.png)
+
+Abajo ves el IVA de cada tipo y el **total**. **Vaciar** quita todas las líneas. Si cierras la página, el ticket en
+curso se queda guardado en ese ordenador.
+
+### Cobrar
+
+Pulsa **Cobrar**. Elige cómo paga: **Efectivo**, **Tarjeta**, **Bizum** u **Otro**. En efectivo, escribe lo que te
+entrega (o toca uno de los billetes) y el TPV calcula el **cambio**. Si paga una parte de una forma y otra parte de
+otra, pulsa **Pago mixto**. Marca **Imprimir el ticket** si quieres sacarlo por la impresora de tickets (80 mm).
+
+| ![Cobrar](img/manual-usuario/u33-tpv-cobro.png) | ![Cambio a devolver](img/manual-usuario/u34-tpv-cambio.png) |
+|---|---|
+
+Al cobrar, sale en grande el cambio que hay que devolver. Cada ticket lleva su número (por ejemplo `T1-2026-000006`) y
+es una **factura simplificada**.
+
+### Devoluciones
+
+Pulsa **↩ Devolución**, escribe o escanea el número del ticket (o elige uno de hoy) y marca, **línea a línea**, cuántas
+unidades se devuelven (**Todo** devuelve la línea entera). Escribe el motivo, elige cómo se devuelve el dinero y pulsa
+**Devolver**. No se puede devolver más de lo que se vendió, ni dos veces lo mismo.
+
+![Devolución por líneas](img/manual-usuario/u35-tpv-devolucion.png)
+
+La devolución sale como un ticket aparte, en negativo, con su número (`T1R-…`) y la referencia del ticket original
+(**factura rectificativa**). Si el artículo lleva control de existencias, vuelve al stock.
+
+### Consultar los tickets
+
+**🧾 Tickets** muestra los tickets de un día; las devoluciones salen en rojo. Toca uno para verlo, reimprimirlo o hacer
+una devolución desde él.
+
+![Tickets del día](img/manual-usuario/u36-tpv-tickets.png)
+
+### Cerrar la caja
+
+Al acabar, pulsa **🔒 Cerrar caja**. Verás las ventas, las devoluciones, lo cobrado por cada forma de pago y el
+**efectivo que debería haber** (fondo + efectivo cobrado − efectivo devuelto). Cuenta el cajón, escribe lo que hay y,
+si no cuadra, explica por qué en las notas. Al cerrar se imprime el **informe de cierre** (informe Z).
+
+![Cierre de caja](img/manual-usuario/u37-tpv-cierre.png)
+
+### Exportar para la contabilidad
+
+**⬇ Exportar** descarga los tickets de unas fechas en ficheros que se abren con Excel o se importan en el programa de
+contabilidad:
+
+- **Asiento contable**: un asiento por día, con los cobros (caja y bancos) al debe y las ventas y el IVA repercutido
+  al haber. Las cuentas se cambian en ⚙.
+- **Resumen por serie (SII)**: por día y serie, primer y último ticket, número de tickets y base y cuota por tipo de IVA,
+  para el asiento resumen de facturas simplificadas.
+- **Detalle de tickets**: un renglón por ticket y tipo de IVA.
+
+![Exportar](img/manual-usuario/u38-tpv-exportar.png)
+
+Los tickets llevan ya la numeración y la huella encadenada que pide **VeriFactu**, pero no se envían a Hacienda: la
+entidad declara por el SII y los tickets llegan a la contabilidad con estas exportaciones.
+
+---
+
+## 14. Mi cuenta: perfil, contraseña y verificación en dos pasos
 
 ### Perfil y contraseña
 
@@ -472,7 +562,7 @@ te la desactive para volver a configurarla.
 
 ---
 
-## 14. En el móvil y sin conexión
+## 15. En el móvil y sin conexión
 
 El ERP funciona en el navegador del móvil o la tableta. Los listados se ven como tarjetas y el menú se abre con
 el botón ☰ de arriba a la izquierda. En el móvil:
@@ -502,7 +592,7 @@ en cuanto vuelve la red**. Lo que no hayas abierto antes no se puede consultar s
 
 ---
 
-## 15. Preguntas frecuentes
+## 16. Preguntas frecuentes
 
 **No veo una aplicación, un centro o un botón que usa mi compañero.**
 Lo que ves depende de tus permisos (rol, empresa, centro y casa). Pídeselo a quien administra el ERP.

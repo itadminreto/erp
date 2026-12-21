@@ -6,6 +6,7 @@ import { startDates } from './dates.js';
 import { dropAllDrafts } from './drafts.js';
 import { installShortcuts, showShortcuts } from './shortcuts.js';
 import { renderApp } from './records.js';
+import { renderTpv } from './tpv.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
 import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from './notifications.js';
@@ -433,6 +434,7 @@ async function routeInner() {
       try { sessionStorage.setItem('openRec', JSON.stringify({ app: b, id: Number(c) })); } catch { /* nada */ }
       history.replaceState(null, '', '#/app/' + b);
     }
+    if (a === 'app' && b === 'tpv') return await renderTpv(content); // el TPV tiene su propia pantalla (sus permisos son los de la app «TPV»)
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);

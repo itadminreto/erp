@@ -3680,3 +3680,83 @@ test('lo configurado a mano no lo pisan las actualizaciones y viaja en la copia 
   assert.equal(fr.r.user_edited, 1); assert.equal(fr.r.label, 'Nombre (a mano)');
   assert.equal(rows.find((x) => x.t === 'apps' && x.r.id === fichas.id).r.layout_edited, 1);
 });
+
+test('TPV: venta con IVA desglosado, cobro, devolución por líneas, huella encadenada, stock, caja y asiento', async () => {
+  const co = { company: ids.company };
+  const tpv = require('../server/tpv');
+  // artículos (uno con control de stock)
+  const art = async (nombre, precio, iva, extra = {}) => {
+    const r = await admin.call('POST', '/apps/tpv_articulos/records', { center_id: null, data: { nombre, precio, iva, familia: 'General', activo: true, ...extra } }, co);
+    assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body.id;
+  };
+  const cafe = await art('Café TPV', 1.2, '10', { codigo: '8400001' });
+  const cami = await art('Camiseta TPV', 12, '21', { control_stock: true, stock: 5 });
+  const term = await admin.call('POST', '/tpv/terminals', { name: 'Caja test', serie: 'TT', center_id: null }, co);
+  assert.equal(term.status, 200, JSON.stringify(term.body)); const tid = term.body.id;
+  assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Otra', serie: 'TT' }, co)).status, 409, 'serie repetida');
+  // sin caja abierta no se vende
+  const line = [{ article_id: cafe, qty: 1, price: 1.2 }];
+  assert.equal((await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'tarjeta', amount: 1.2 }] }, co)).status, 409, 'caja cerrada');
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 50 }, co)).status, 200);
+  const arts = (await admin.call('GET', `/tpv/articles?terminal=${tid}`, undefined, co)).body;
+  assert.ok(arts.some((a) => a.id === cafe && a.code === '8400001' && a.vat === 10));
+  // venta: 2 cafés (10 %), camiseta con 10 % de descuento (21 %), arreglo a mano (21 %)
+  const sale = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ article_id: cafe, qty: 2, price: 1.2 }, { article_id: cami, qty: 1, price: 12, discount: 10 }, { description: 'Arreglo', qty: 1, price: 5, vat: 21 }],
+    payments: [{ method: 'efectivo', amount: 18.2, given: 20 }] }, co);
+  assert.equal(sale.status, 200, JSON.stringify(sale.body));
+  assert.equal(sale.body.code, `TT-${new Date().getFullYear()}-000001`);
+  assert.equal(sale.body.total, 18.2);
+  const t21 = sale.body.taxes.find((x) => x.rate === 21), t10 = sale.body.taxes.find((x) => x.rate === 10);
+  assert.deepEqual([t21.base, t21.tax, t10.base, t10.tax], [13.06, 2.74, 2.18, 0.22]);
+  assert.equal(sale.body.payments[0].change_given, 1.8);
+  // el cobro tiene que cuadrar con el total
+  assert.match((await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'efectivo', amount: 1 }] }, co)).body.error, /cobr|total/i);
+  const stockOf = async () => (await admin.call('GET', `/tpv/articles?terminal=${tid}`, undefined, co)).body.find((a) => a.id === cami).stock;
+  assert.equal(await stockOf(), 4);
+  // devolución de la camiseta: rectificativa en serie TTR, en negativo; el stock vuelve
+  const camLine = sale.body.lines.find((l) => l.article_id === cami);
+  const ret = await admin.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: camLine.id, qty: 1 }], reason: 'Talla', method: 'efectivo' }, co);
+  assert.equal(ret.status, 200, JSON.stringify(ret.body));
+  assert.match(ret.body.code, /^TTR-\d{4}-000001$/); assert.equal(ret.body.total, -10.8); assert.equal(ret.body.kind, 'return');
+  assert.equal(await stockOf(), 5);
+  // no se puede devolver más de lo vendido
+  assert.match((await admin.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: camLine.id, qty: 1 }] }, co)).body.error, /quedan 0/);
+  const found = await admin.call('GET', `/tpv/tickets/find?code=${sale.body.code}`, undefined, co);
+  assert.equal(found.body.lines.find((l) => l.id === camLine.id).returned, 1); assert.equal(found.body.returns.length, 1);
+  // huella tipo VeriFactu: cada registro enlaza con el anterior y se puede recalcular
+  const rows = await db.all("SELECT t.*, DATE_FORMAT(issued_date, '%Y-%m-%d') d FROM tpv_tickets t WHERE company_id = ? ORDER BY id", ids.company);
+  const cif = (await db.get('SELECT cif FROM companies WHERE id = ?', ids.company)).cif;
+  rows.forEach((r, i) => {
+    assert.equal(r.prev_hash || null, i ? rows[i - 1].hash : null);
+    assert.equal(r.hash, tpv.fingerprint({ nif: cif, code: r.code, date: r.d, type: r.kind === 'return' ? 'R5' : 'F2', tax: r.tax, total: r.total, prev: r.prev_hash, ts: r.hash_ts }));
+  });
+  // exportación: asiento del día cuadrado (debe = haber)
+  const csv = (await admin.call('GET', '/tpv/export/asiento.csv', undefined, co)).body.toString('utf8');
+  const n = (s) => Number(String(s || '0').replace(/\./g, '').replace(',', '.')) || 0;
+  const lines = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map((l) => l.split(';'));
+  const head = lines[0].map((x) => x.replace(/"/g, '').toLowerCase());
+  const di = head.findIndex((x) => x.startsWith('debe')), hi = head.findIndex((x) => x.startsWith('haber'));
+  assert.ok(di > 0 && hi > 0, head.join('|'));
+  const sum = (i) => Math.round(lines.slice(1).reduce((s, l) => s + n(l[i] && l[i].replace(/"/g, '')), 0) * 100) / 100;
+  assert.equal(sum(di), 7.4); assert.equal(sum(hi), 7.4);
+  assert.match((await admin.call('GET', '/tpv/export/resumen.csv', undefined, co)).body.toString('utf8'), /TT-\d{4}-000001/);
+  // cierre: efectivo esperado = fondo + venta en efectivo − devolución en efectivo
+  const ses = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body;
+  assert.equal(ses.summary.expected_cash, 57.4);
+  const cl = await admin.call('POST', `/tpv/sessions/${ses.id}/close`, { counted_cash: 57 }, co);
+  assert.equal(cl.status, 200); assert.equal(cl.body.summary.difference, -0.4);
+
+  // permisos: cajero/a vende pero no devuelve ni configura ni exporta
+  const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+  const cajero = roles.find((r) => r.name === 'TPV · Cajero/a');
+  assert.ok(cajero, 'rol de cajero');
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Caja', email: 'caja@test.com', password: 'cajapass123', assignments: [{ company_id: ids.company, role_id: cajero.id }] })).status, 201);
+  const caja = client(); assert.equal((await caja.login('caja@test.com', 'cajapass123')).status, 200);
+  const cfg = (await caja.call('GET', '/tpv/config', undefined, co)).body;
+  assert.equal(cfg.can.config, false); assert.equal(cfg.can.export, false);
+  assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 0 }, co)).status, 200);
+  assert.equal((await caja.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'bizum', amount: 1.2 }] }, co)).status, 200);
+  assert.equal((await caja.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: sale.body.lines[0].id, qty: 1 }] }, co)).status, 403);
+  assert.equal((await caja.call('GET', '/tpv/export/asiento.csv', undefined, co)).status, 403);
+  assert.equal((await caja.call('POST', '/tpv/terminals', { name: 'X', serie: 'XX' }, co)).status, 403);
+});

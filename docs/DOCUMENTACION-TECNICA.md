@@ -174,6 +174,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
+| tpv.js, tpvcalc.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada tipo VeriFactu y exportaciones CSV para la contabilidad (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES) |
 | donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
 
 ### Módulos del navegador (`public/js/`)
@@ -195,6 +196,7 @@ erp/
 | dates.js, fecha.js | Campos de fecha en formato español en cualquier navegador: cada `input` de tipo `date` o `datetime-local` se convierte al pintarse en un campo de texto `dd/mm/aaaa` con calendario propio (lunes a domingo). Su `.value` sigue siendo `AAAA-MM-DD` (o `AAAA-MM-DDTHH:MM`) y dispara los mismos eventos. `fecha.js` interpreta lo escrito («hoy», «ayer», «15/3», «15/3/26», «+7»…; probado en `test/fecha.test.mjs`). Un campo concreto se deja con el del navegador con `data-native` |
 | drafts.js | Borradores de altas: lo escrito en un «Nuevo» que se cierra sin guardar se guarda en `localStorage` (`erp-borrador:<usuario>:<empresa>:<app>:<padre>`) y se ofrece al volver a pulsar «Nuevo». Caducan a los 7 días y se borran al guardar, al descartarlos y al cerrar sesión. No guarda contraseñas, firmas, imágenes, archivos ni QR |
 | shortcuts.js | Atajos de teclado (N nuevo, F buscador del listado, Ctrl+S guardar la ficha, ? ayuda). Los elementos con `data-kbd="<tecla>"` dentro de `main` se activan con esa tecla |
+| tpv.js | Pantalla del TPV (`#/app/tpv`): catálogo con buscador y lector de códigos de barras, familias, artículo libre, líneas con cantidad/precio/descuento, cobro (efectivo con cambio, tarjeta, Bizum, otro o mixto), ticket de 80 mm, devoluciones por líneas, tickets del día, cierre de caja con informe Z, exportación y ajustes (terminales y cuentas). El ticket en curso se guarda en `localStorage` (`tpvCart:<empresa>:<terminal>`) |
 | qr-page.js, share-page.js | Páginas públicas, sin sesión |
 
 ## 5. Base de datos
@@ -231,6 +233,10 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 
 ![Base de datos: avisos, chat y auditoría](img/bd-3-avisos-chat.png)
 
+**TPV (punto de venta)**
+
+![Base de datos: TPV](img/bd-4-tpv.png)
+
 ### 5.3 Tablas
 
 | Grupo | Tablas |
@@ -243,6 +249,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
 | Archivos | `stores` (almacenes), `blobs`, `blob_copies` |
+| TPV | `tpv_terminals`, `tpv_sessions` (caja), `tpv_tickets`, `tpv_lines`, `tpv_payments`, `tpv_counters` (numeración), `tpv_chain` (última huella por empresa). Los artículos son registros de la app «Artículos» (`tpv_articulos`) |
 | Sistema | `settings` (ajustes y migraciones aplicadas), `audit_log` |
 
 Para ver las columnas exactas en un servidor:
@@ -406,6 +413,35 @@ servidor (`copia-completa.sh`, `.tar`) copia la carpeta del almacén tal cual.
 
 El diccionario completo de la base de datos, tabla por tabla y columna por columna, está en el
 [Anexo A](#anexo-a-diccionario-de-la-base-de-datos).
+
+### 5.7 TPV: tickets, huella y contabilidad
+
+- **Artículos**: app «Artículos» (`tpv_articulos`), con nombre, código de barras, familia, precio **IVA incluido**, tipo de IVA
+  (21, 10, 4 o 0), activo, foto, color y, si se quiere, control de stock. Con control de stock, cada venta lo baja y cada
+  devolución lo sube (`JSON_SET` sobre `records.data`). También se puede vender un **artículo libre** escrito a mano.
+- **Terminales**: cada punto de venta tiene su **serie** (`T1`, `BAR`…); sus devoluciones usan la serie seguida de `R`
+  (`T1R`). La numeración es por serie y año, sin huecos (`tpv_counters`, con bloqueo de fila): `T1-2026-000001`.
+- **Tickets**: una venta es una **factura simplificada (F2)**; una devolución es una **rectificativa simplificada (R5)**
+  con importes negativos que apunta al ticket original (`original_id`) y a cada línea (`orig_line_id`). No se puede
+  devolver más de lo vendido en cada línea. Los tickets no se modifican ni se borran.
+- **IVA**: los precios llevan el IVA. El desglose se calcula por tipo sobre el total del ticket:
+  base = redondeo(total ÷ (1 + tipo)), cuota = total − base.
+- **Huella (preparado para VeriFactu, sin envío)**: cada ticket guarda la huella SHA-256 de
+  `IDEmisorFactura=<CIF>&NumSerieFactura=<código>&FechaExpedicionFactura=dd-mm-aaaa&TipoFactura=F2|R5&CuotaTotal=…&ImporteTotal=…&Huella=<anterior>&FechaHoraHusoGenRegistro=<fecha ISO con huso de Madrid>`
+  y la del anterior (`prev_hash`), en una sola cadena por empresa (`tpv_chain`). Así se puede comprobar que no falta ni se
+  ha cambiado ningún ticket. **No se envía nada a la AEAT**: la entidad está en el SII y los tickets se llevan a la
+  contabilidad con las exportaciones.
+- **Caja**: se abre con un fondo; al cerrar se cuenta el efectivo y queda el descuadre (`expected_cash`, `counted_cash`) y
+  un resumen en JSON (cobros por forma de pago, IVA, devoluciones) que se imprime como informe Z.
+- **Exportaciones** (CSV con `;`, coma decimal y BOM, para Excel o el programa de contabilidad), por fechas y terminal:
+  - `asiento.csv`: un asiento por día. Al **debe** los cobros por forma de pago (efectivo 570, tarjeta/Bizum/otro 572);
+    al **haber** las ventas (700) y el IVA repercutido (477) por tipo. Un importe negativo cambia de lado. Las cuentas se
+    cambian en ⚙ del TPV (ajuste `tpv_cuentas_<empresa>`).
+  - `resumen.csv`: por día y serie, primer y último ticket, número de tickets, base y cuota por tipo (lo que pide el SII
+    para el asiento resumen de facturas simplificadas).
+  - `tickets.csv`: un renglón por ticket y tipo de IVA, con la forma de pago y el ticket que rectifica cada devolución.
+- **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender, abrir y
+  cerrar la caja; **editar** = devoluciones y configuración (terminales y cuentas); **exportar** = exportaciones.
 
 ## 6. Permisos y seguridad
 
@@ -651,7 +687,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **148 pruebas** a fecha 19/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **149 pruebas** a fecha 21/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -696,6 +732,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | **TPV** (punto de venta): apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a», tablas `tpv_*` (migración `migr_tpv_v1`), pantalla táctil con catálogo, lector de códigos de barras, artículo libre, líneas editables, cobro en efectivo/tarjeta/Bizum/mixto con cambio, ticket de 80 mm, **devoluciones por líneas** (rectificativas), apertura y cierre de caja con informe Z, huella encadenada preparada para VeriFactu (sin envío) y **exportación diaria para el asiento contable** (asiento, resumen SII y detalle). Nuevo diagrama `bd-4-tpv`. 149 pruebas. |
 | 19/12/2026 | cabce59 | Fechas siempre en **dd/mm/aaaa** con calendario propio en español, sea cual sea el idioma del navegador; se puede escribir «hoy», «ayer», «15/3», «+7»…, ↑ ↓ cambian el día y Alt+↓ abre el calendario (`dates.js`, `fecha.js`). **Borradores** de altas en el navegador (`drafts.js`): se ofrecen al volver a pulsar «Nuevo» y se borran al guardar o al cerrar sesión. **Atajos de teclado** (`shortcuts.js`): N, F, Ctrl+S y ? (ayuda, también en el menú de la cuenta). 148 pruebas. |
 | 19/12/2026 | e10ba4a | Ficha: botón **⤢ Pantalla completa** en la cabecera (se recuerda por aplicación en `localStorage` `recFull:<app>`; de entrada en las aplicaciones con expediente, como Fichas); las pestañas que no caben pasan a **Más (n)** (`overflowTabs()` en `core.js`, recoloca al cambiar el ancho y deja siempre a la vista la activa). Línea de estancias del expediente: eje por meses si todo cabe en año y medio (si no, por años), marca de «hoy», estancias anteriores en color y leyenda. Manual de usuario: textos y capturas. |
 | 19/12/2026 | 7f66caa | Iconos de línea (Lucide 0.460, licencia ISC) en lugar de emojis en el menú, las aplicaciones, las barras de las listas, los menús, las pestañas, los botones de la ficha y los paneles: se ven igual en Windows, Android e iPhone y toman el color del texto o de la aplicación. Nuevo `public/js/icons.js` (tabla emoji → icono, se aplica al pintar), `public/icons/iconos.svg` (113 iconos, 22 KB, se guarda para trabajar sin conexión) y `scripts/iconos.js` para generarlo. Manual de usuario: capturas nuevas. |
@@ -758,7 +795,7 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 17/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 21/12/2026 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
 
 #### Tabla `api_keys`
@@ -1357,6 +1394,125 @@ Almacenes de archivos (disco, SMB, NFS, SFTP, FTP, S3). Contraseñas cifradas de
 | `active` | tinyint(4) | no |  | 0 |
 | `created_at` | datetime | no |  | current_timestamp() |
 | `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `tpv_chain`
+
+TPV: última huella de la cadena de cada empresa.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `company_id` | int(11) | no | PRI |  |
+| `last_hash` | char(64) | sí |  |  |
+| `last_ticket_id` | int(11) | sí |  |  |
+
+#### Tabla `tpv_counters`
+
+TPV: último número por empresa, serie y año.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `company_id` | int(11) | no | PRI |  |
+| `serie` | varchar(12) | no | PRI |  |
+| `year` | smallint(6) | no | PRI |  |
+| `last` | int(11) | no |  | 0 |
+
+#### Tabla `tpv_lines`
+
+TPV: líneas de cada ticket (cantidad negativa en las devoluciones; `orig_line_id` = línea devuelta).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `ticket_id` | int(11) | no | MUL |  |
+| `line_no` | smallint(6) | no |  |  |
+| `article_id` | int(11) | sí |  |  |
+| `code` | varchar(60) | sí |  |  |
+| `description` | varchar(200) | no |  |  |
+| `family` | varchar(100) | sí |  |  |
+| `qty` | decimal(10,3) | no |  |  |
+| `price` | decimal(12,4) | no |  |  |
+| `discount` | decimal(5,2) | no |  | 0.00 |
+| `vat` | decimal(5,2) | no |  |  |
+| `total` | decimal(12,2) | no |  |  |
+| `orig_line_id` | int(11) | sí | MUL |  |
+
+#### Tabla `tpv_payments`
+
+TPV: cobros de cada ticket por forma de pago (entregado y cambio en efectivo).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `ticket_id` | int(11) | no | MUL |  |
+| `method` | varchar(20) | no |  |  |
+| `amount` | decimal(12,2) | no |  |  |
+| `given` | decimal(12,2) | sí |  |  |
+| `change_given` | decimal(12,2) | sí |  |  |
+
+#### Tabla `tpv_sessions`
+
+TPV: aperturas y cierres de caja (fondo, efectivo esperado y contado, resumen en JSON).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `terminal_id` | int(11) | no | MUL |  |
+| `opened_by` | int(11) | sí |  |  |
+| `opened_by_name` | varchar(200) | sí |  |  |
+| `opened_at` | datetime | no |  |  |
+| `opening_cash` | decimal(12,2) | no |  | 0.00 |
+| `closed_by` | int(11) | sí |  |  |
+| `closed_by_name` | varchar(200) | sí |  |  |
+| `closed_at` | datetime | sí |  |  |
+| `expected_cash` | decimal(12,2) | sí |  |  |
+| `counted_cash` | decimal(12,2) | sí |  |  |
+| `notes` | varchar(1000) | sí |  |  |
+| `summary` | longtext | sí |  |  |
+
+#### Tabla `tpv_terminals`
+
+TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones usan la serie + R).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `company_id` | int(11) | no | MUL |  |
+| `center_id` | int(11) | sí |  |  |
+| `name` | varchar(100) | no |  |  |
+| `serie` | varchar(10) | no |  |  |
+| `footer` | varchar(500) | sí |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `tpv_tickets`
+
+TPV: tickets (F2 venta, R5 devolución), totales, IVA por tipo en JSON y huella encadenada (`prev_hash`, `hash`).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `company_id` | int(11) | no | MUL |  |
+| `center_id` | int(11) | sí |  |  |
+| `terminal_id` | int(11) | no |  |  |
+| `session_id` | int(11) | no |  |  |
+| `kind` | varchar(10) | no |  | 'sale' |
+| `serie` | varchar(12) | no |  |  |
+| `year` | smallint(6) | no |  |  |
+| `number` | int(11) | no |  |  |
+| `code` | varchar(30) | no |  |  |
+| `issued_at` | datetime | no |  |  |
+| `issued_date` | date | no |  |  |
+| `user_id` | int(11) | sí |  |  |
+| `user_name` | varchar(200) | sí |  |  |
+| `total` | decimal(12,2) | no |  |  |
+| `base` | decimal(12,2) | no |  |  |
+| `tax` | decimal(12,2) | no |  |  |
+| `taxes` | text | no |  |  |
+| `original_id` | int(11) | sí | MUL |  |
+| `reason` | varchar(300) | sí |  |  |
+| `prev_hash` | char(64) | sí |  |  |
+| `hash` | char(64) | no |  |  |
+| `hash_ts` | varchar(30) | no |  |  |
 
 #### Tabla `users`
 

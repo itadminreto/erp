@@ -982,6 +982,12 @@ async function init() {
     await require('./donaciones').addStampSlot();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_donaciones_v2', '1')");
   }
+  // TPV: tablas de tickets, caja y numeración (siempre); apps Artículos y TPV con sus roles (una vez)
+  await require('./tpv').ensureTables(pool);
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_tpv_v1'")).length) {
+    await require('./tpv').install();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

@@ -454,6 +454,7 @@ app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
 app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin', requireSuper, adminRouter);
 app.use('/api/chat', requireAuth, require('./chat').router);
+app.use('/api/tpv', requireAuth, require('./tpv').router);
 app.get('/api/companies/:id/centers', requireAuth, wrap(async (req, res) => {
   const id = Number(req.params.id);
   if (!(await userCompanies(req.user)).some((c) => c.id === id)) throw httpError(403, 'Sin acceso');
@@ -525,6 +526,8 @@ app.use('/vendor/flags', express.static(path.join(path.dirname(require.resolve('
 // las mismas reglas de validación (DNI, NIE, matrículas…) para el navegador, como módulo
 const validatorsJs = `const module = { exports: {} };\n${require('fs').readFileSync(path.join(__dirname, 'validators.js'), 'utf8').replace("'use strict';", '')}\nexport default module.exports;\n`;
 app.get('/js/validators.js', (req, res) => { res.type('application/javascript').send(validatorsJs); });
+const tpvCalcJs = `const module = { exports: {} };\n${require('fs').readFileSync(path.join(__dirname, 'tpvcalc.js'), 'utf8').replace("'use strict';", '')}\nexport default module.exports;\n`;
+app.get('/js/tpv-calc.js', (req, res) => { res.type('application/javascript').send(tpvCalcJs); });
 app.use('/vendor/html2pdf.bundle.min.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('html2pdf.js/package.json')), 'dist', 'html2pdf.bundle.min.js')));
 app.get('/qr/:token', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'qr.html')));
 // el service worker y el manifiesto se revisan siempre (si no, una versión vieja podría quedarse en el móvil)
@@ -536,9 +539,10 @@ app.get('/sw.js', (req, res) => {
   if (!swCache || process.env.NODE_ENV !== 'production') {
     const pub = path.join(__dirname, '..', 'public');
     const files = ['/', '/css/app.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/iconos.svg',
-      ...fs.readdirSync(path.join(pub, 'js')).filter((f) => f.endsWith('.js') && !/-page\.js$/.test(f)).map((f) => `/js/${f}`), '/js/validators.js'];
+      ...fs.readdirSync(path.join(pub, 'js')).filter((f) => f.endsWith('.js') && !/-page\.js$/.test(f)).map((f) => `/js/${f}`), '/js/validators.js', '/js/tpv-calc.js'];
     const h = require('crypto').createHash('sha1');
-    for (const f of files.slice(1)) { if (f === '/js/validators.js') continue; try { h.update(fs.readFileSync(path.join(pub, f))); } catch { /* nada */ } }
+    for (const f of files.slice(1)) { if (f === '/js/validators.js' || f === '/js/tpv-calc.js') continue; try { h.update(fs.readFileSync(path.join(pub, f))); } catch { /* nada */ } }
+    h.update(validatorsJs + tpvCalcJs); // los que se generan desde el servidor también cuentan para la versión
     swCache = fs.readFileSync(path.join(pub, 'sw.js'), 'utf8')
       .replace("'__VERSION__'", JSON.stringify(h.digest('hex').slice(0, 10)))
       .replace("'__FILES__'", JSON.stringify(files));

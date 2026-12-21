@@ -1,0 +1,57 @@
+erDiagram
+  companies ||--o{ tpv_terminals : "terminales"
+  centers |o--o{ tpv_terminals : "centro (opcional)"
+  tpv_terminals ||--o{ tpv_sessions : "aperturas y cierres"
+  tpv_terminals ||--o{ tpv_tickets : "tickets"
+  tpv_sessions ||--o{ tpv_tickets : "en la caja"
+  tpv_tickets ||--o{ tpv_lines : "lineas"
+  tpv_tickets ||--o{ tpv_payments : "cobros"
+  tpv_tickets |o--o{ tpv_tickets : "devolucion de"
+  tpv_lines |o--o{ tpv_lines : "linea devuelta"
+  records |o--o{ tpv_lines : "articulo"
+  companies ||--|| tpv_chain : "ultima huella"
+  tpv_terminals {
+    int id PK
+    int company_id FK
+    int center_id FK
+    string serie "T1 (devoluciones T1R)"
+    bool active
+  }
+  tpv_sessions {
+    int id PK
+    int terminal_id FK
+    decimal opening_cash
+    decimal expected_cash
+    decimal counted_cash
+    datetime closed_at
+  }
+  tpv_tickets {
+    int id PK
+    string kind "sale o return"
+    string code "T1-2026-000001"
+    date issued_date
+    decimal total
+    json taxes "por tipo de IVA"
+    int original_id FK
+    string prev_hash
+    string hash "SHA-256 VeriFactu"
+  }
+  tpv_lines {
+    int id PK
+    int ticket_id FK
+    int article_id FK
+    decimal qty "negativa en devolucion"
+    decimal price "IVA incluido"
+    decimal vat
+    int orig_line_id FK
+  }
+  tpv_payments {
+    int id PK
+    int ticket_id FK
+    string method "efectivo tarjeta bizum otro"
+    decimal amount
+  }
+  tpv_chain {
+    int company_id PK
+    string last_hash
+  }
