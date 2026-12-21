@@ -447,7 +447,7 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
     descuento, importe, IVA).
 - **Impresora de tickets y cajón** (`tpv_terminals.printer`, JSON; `server/escpos.js`). Tres formas por terminal:
   - `browser`: el diálogo de imprimir del navegador (HTML de 80 mm); el cajón lo abre el controlador de Windows.
-  - `network`: el servidor manda ESC/POS por TCP a `host:port` (normalmente 9100). Solo IP de red privada
+  - `network` (la única que vale desde una tablet; el servidor tiene que llegar a la IP): el servidor manda ESC/POS por TCP a `host:port` (normalmente 9100). Solo IP de red privada
     (10/8, 172.16/12, 192.168/16, 169.254/16, 127/8) y puerto 1024–65535; tiempo de espera de 6 s; si falla, error 502.
   - `serial`: el servidor devuelve los bytes en base64 (`{sent:'serial', baud, bytes}`) y el navegador los escribe por
     Web Serial (Chrome/Edge, con https). El puerto se elige una vez por ordenador.
@@ -749,6 +749,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 21/12/2026 | (pendiente) | TPV en **tablet y PC**: la registradora ya no aplasta las teclas de sección en tablet horizontal con el menú lateral; en la configuración de la impresora se indica qué forma vale para cada aparato (la de red, para tablet y PC; USB/serie, solo PC con Chrome o Edge). |
 | 21/12/2026 | c58bf5a | TPV: **impresora de tickets y cajón portamonedas** por terminal (`tpv_terminals.printer`, módulo `escpos.js`): impresora de red (el servidor manda ESC/POS al puerto 9100), USB/serie desde Chrome (Web Serial) o la del navegador. Código de apertura del cajón configurable, cajón al cobrar en efectivo, botón «🗄 Cajón» (queda en la auditoría), prueba de impresión y cierre por la impresora de tickets. |
 | 21/12/2026 | 1f2d1ae | TPV: el **IVA se elige al vender** con botones grandes (21 % marcado, 10 %…); vuelve al marcado tras cada línea y las líneas con otro IVA se ven en naranja. Los tipos de IVA se dan de alta en ⚙ (ajuste `tpv_iva_<empresa>`, `PUT /api/tpv/vat`); las secciones ya no llevan IVA. |
 | 21/12/2026 | 484c780 | TPV como **caja registradora**: teclado numérico grande (importe en céntimos, × para la cantidad), teclas de **sección** con su IVA (ajuste `tpv_secciones_<empresa>`, editable en ⚙) y descripción opcional; botones directos **Efectivo** (con teclado para lo entregado y el cambio) y **Tarjeta**; los artículos pasan a una pestaña opcional. El ticket ya no es factura simplificada. Las cuentas contables y los tres CSV se sustituyen por **un Excel por fechas** (resumen por día, tickets y líneas). |

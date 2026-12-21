@@ -558,13 +558,15 @@ el **código de apertura**. Se configura en **⚙ › Cambiar** (el terminal) �
 ![Impresora y cajón del terminal](img/manual-usuario/u40-tpv-impresora.png)
 
 - **Impresora**, una de estas tres formas:
-  - **Impresora de red (IP)** (la más recomendable): la impresora va con cable de red. Escribe su **IP** (sale en la
+  - **Impresora de red (IP)** (la recomendable, y la única que vale desde una **tablet**): la impresora va con cable
+    de red o wifi. Escribe su **IP** (sale en la
     hoja que imprime al encenderla con el botón FEED pulsado) y el puerto **9100**. Imprime el servidor del ERP: no
-    hace falta instalar nada en el ordenador y no sale ningún diálogo.
-  - **USB o serie, desde Chrome/Edge**: la impresora va al ordenador por USB o por cable serie. Pulsa
+    hace falta instalar nada en el ordenador ni en la tablet y no sale ningún diálogo. El servidor del ERP tiene que
+    llegar a esa IP (misma red o VPN). Dale a la impresora una IP fija.
+  - **USB o serie** (solo en un PC con Chrome o Edge, no en tablets): la impresora va al ordenador por USB o por cable serie. Pulsa
     **🔌 Elegir el puerto** una vez en ese ordenador y elige la impresora. Hace falta entrar al ERP por **https**. En
     Windows, si la impresora USB no aparece, instala el controlador «USB virtual COM» (puerto serie) del fabricante.
-  - **La del ordenador (Windows)**: imprime con el diálogo normal del navegador. El cajón lo abre el **controlador de
+  - **La instalada en el ordenador**: imprime con el diálogo normal del navegador. El cajón lo abre el **controlador de
     la impresora**: Propiedades de la impresora › Preferencias › «Cajón portamonedas: abrir al imprimir». Para que no
     salga el diálogo, arranca Chrome con `--kiosk-printing`.
 - **Papel**: 80 mm (48 o 42 letras por renglón, según el modelo) o 58 mm (32).

@@ -713,7 +713,7 @@ export async function renderTpv(root) {
     // impresora de tickets y cajón
     const p0 = (t && t.printer) || { mode: 'browser', host: '', port: 9100, width: 48, codepage: 'pc858', drawer: 'cash', drawer_code: '27,112,0,25,250', cut: true, baud: 9600 };
     const sel = (id, opts, v) => h('select', { id }, opts.map(([val, label]) => h('option', { value: val, selected: String(val) === String(v) }, label)));
-    const mode = sel('tp-mode', [['browser', 'La del ordenador (Windows), con el diálogo de imprimir'], ['network', 'Impresora de red (cable de red, IP)'], ['serial', 'USB o serie, directa desde Chrome/Edge']], p0.mode);
+    const mode = sel('tp-mode', [['network', 'Impresora de red (IP) · vale para tablet y PC (recomendada)'], ['serial', 'USB o serie · solo PC con Chrome o Edge'], ['browser', 'La instalada en el ordenador · con el diálogo de imprimir']], p0.mode);
     const host = h('input', { id: 'tp-host', value: p0.host || '', placeholder: '192.168.1.50', inputmode: 'decimal', maxlength: 15 });
     const port = h('input', { id: 'tp-port', value: p0.port || 9100, inputmode: 'numeric', maxlength: 5 });
     const width = sel('tp-width', [[48, '80 mm (48 letras)'], [42, '80 mm (42 letras)'], [32, '58 mm (32 letras)']], p0.width);
@@ -742,7 +742,7 @@ export async function renderTpv(root) {
       h('label.check', cut, ' Cortar el papel al acabar'),
       t ? h('div.row', h('button.btn', { type: 'button', onclick: () => test(false) }, '🖨 Imprimir una prueba'), h('button.btn', { type: 'button', onclick: () => test(true) }, '🗄 Probar el cajón'))
         : h('p.muted.small', 'Guarda el terminal y vuelve a abrirlo para probar la impresora y el cajón.'));
-    const brBox = h('p.muted.small', 'Se imprime con el diálogo del navegador. El cajón lo abre el controlador de la impresora: en Windows, Propiedades de la impresora › Preferencias › «Cajón portamonedas: abrir al imprimir». Para que no salga el diálogo de imprimir, abre Chrome con la opción --kiosk-printing.');
+    const brBox = h('p.muted.small', 'En una tablet sale el diálogo de imprimir y no se puede abrir el cajón: usa una impresora de red. En un PC, se imprime con el diálogo del navegador. El cajón lo abre el controlador de la impresora: en Windows, Propiedades de la impresora › Preferencias › «Cajón portamonedas: abrir al imprimir». Para que no salga el diálogo de imprimir, abre Chrome con la opción --kiosk-printing.');
     const paintMode = () => { netBox.hidden = mode.value !== 'network'; serBox.hidden = mode.value !== 'serial'; escBox.hidden = mode.value === 'browser'; brBox.hidden = mode.value !== 'browser'; if (mode.value === 'serial') paintPort(); };
     mode.addEventListener('change', paintMode); paintMode();
     const save = async () => {
