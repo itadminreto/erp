@@ -52,8 +52,10 @@ function fingerprint({ nif, code, date, type, tax, total, prev, ts }) {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex').toUpperCase();
 }
 
-/** Secciones de la registradora (teclas de departamento): nombre, IVA incluido en el precio y color. */
-const DEFAULT_SECTIONS = [{ name: 'Otros', vat: 21, color: '#64748b' }];
+/** Secciones de la registradora (teclas de departamento): nombre y color. El IVA se elige en cada venta. */
+const DEFAULT_SECTIONS = [{ name: 'Otros', color: '#64748b' }];
+/** Tipos de IVA que se pueden elegir al vender (dados de alta en ⚙) y el que sale marcado. */
+const DEFAULT_VAT = { rates: [21, 10], default: 21 };
 const SECTION_COLORS = ['#64748b', '#2563eb', '#16a34a', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626'];
 
 // ------------------------------------------------------------------------------------------------ tablas
@@ -192,6 +194,12 @@ async function sections(companyId) {
   const v = parse(r && r.value, null);
   return Array.isArray(v) && v.length ? v : DEFAULT_SECTIONS;
 }
+async function vatConfig(companyId) {
+  const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_iva_${companyId}`);
+  const v = parse(r && r.value, null);
+  return v && Array.isArray(v.rates) && v.rates.length ? v : DEFAULT_VAT;
+}
+const validRate = (v) => Number.isFinite(v) && v >= 0 && v <= 30 && Math.round(v * 100) === v * 100;
 const openSession = (terminalId) => get('SELECT * FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1', terminalId);
 
 /** Siguiente número de la serie en el año (bloquea la fila hasta terminar la transacción). */
@@ -319,6 +327,7 @@ router.get('/config', wrap(async (req, res) => {
     company: await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId),
     families: (fo.choices || []).map((n) => ({ name: n, color: (fo.colors || {})[n] || null })),
     sections: await sections(req.companyId),
+    vat: await vatConfig(req.companyId),
     articles_app: c.art ? ART_APP : null,
   });
 }));
@@ -383,15 +392,28 @@ router.put('/sections', wrap(async (req, res) => {
     const name = String((x && x.name) || '').trim().slice(0, 40);
     if (!name) continue;
     if (seen.has(name.toLowerCase())) throw httpError(400, `La sección «${name}» está repetida`);
-    const vat = Number(x.vat);
-    if (!C.VAT_RATES.includes(vat)) throw httpError(400, `IVA no válido en «${name}»`);
     const color = /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? x.color : SECTION_COLORS[i % SECTION_COLORS.length];
-    seen.add(name.toLowerCase()); out.push({ name, vat, color });
+    seen.add(name.toLowerCase()); out.push({ name, color });
   }
   if (!out.length) throw httpError(400, 'Tiene que haber al menos una sección');
   if (out.length > 24) throw httpError(400, 'Como mucho 24 secciones');
   await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_secciones_${req.companyId}`, JSON.stringify(out));
   await audit(req, { entity: 'tpv', action: 'update', summary: `Secciones del TPV: ${out.map((x) => x.name).join(', ')}`, companyId: req.companyId, appId: c.appId });
+  res.json(out);
+}));
+
+router.put('/vat', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes cambiar los tipos de IVA del TPV');
+  const rates = [...new Set((Array.isArray(req.body.rates) ? req.body.rates : []).map((x) => Number(C.parseAmount(x))))];
+  if (!rates.length) throw httpError(400, 'Tiene que haber al menos un tipo de IVA');
+  if (rates.length > 6) throw httpError(400, 'Como mucho 6 tipos de IVA');
+  for (const r of rates) if (!validRate(r)) throw httpError(400, `Tipo de IVA no válido: ${r}`);
+  rates.sort((a, b) => b - a);
+  const def = Number(C.parseAmount(req.body.default));
+  const out = { rates, default: rates.includes(def) ? def : rates[0] };
+  await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_iva_${req.companyId}`, JSON.stringify(out));
+  await audit(req, { entity: 'tpv', action: 'update', summary: `Tipos de IVA del TPV: ${rates.map((r) => C.qtyText(r) + ' %').join(', ')} (marcado: ${C.qtyText(out.default)} %)`, companyId: req.companyId, appId: c.appId });
   res.json(out);
 }));
 
@@ -456,6 +478,7 @@ router.post('/sales', wrap(async (req, res) => {
   const raw = Array.isArray(req.body.lines) ? req.body.lines : [];
   if (!raw.length) throw httpError(400, 'El ticket no tiene líneas');
   if (raw.length > 300) throw httpError(400, 'Demasiadas líneas en un ticket');
+  const vc = await vatConfig(req.companyId);
   const lines = [];
   for (const l of raw) {
     let art = null;
@@ -467,13 +490,13 @@ router.post('/sales', wrap(async (req, res) => {
     }
     const qty = C.r3(l.qty); const price = Number(C.parseAmount(l.price));
     const discount = C.r2(l.discount || 0);
-    const vat = art && (l.vat === undefined || l.vat === null) ? Number(art.iva ?? 21) : Number(l.vat);
+    const vat = l.vat === undefined || l.vat === null || l.vat === '' ? (art ? Number(art.iva ?? vc.default) : Number(vc.default)) : Number(l.vat);
     const description = String(l.description || (art && art.nombre) || '').trim().slice(0, 200);
     if (!description) throw httpError(400, 'Una línea no tiene descripción');
     if (!(qty > 0) || qty > 99999) throw httpError(400, `Cantidad no válida en «${description}»`);
     if (!Number.isFinite(price) || price < 0 || price > 999999) throw httpError(400, `Precio no válido en «${description}»`);
     if (!(discount >= 0 && discount <= 100)) throw httpError(400, `Descuento no válido en «${description}»`);
-    if (!C.VAT_RATES.includes(vat)) throw httpError(400, `IVA no válido en «${description}»`);
+    if (!(C.VAT_RATES.includes(vat) || vc.rates.includes(vat)) || !validRate(vat)) throw httpError(400, `IVA no válido en «${description}»`);
     const line = { article_id: art ? art.id : null, code: art ? String(art.codigo || '').slice(0, 60) || null : null, family: art ? String(art.familia || '').slice(0, 100) || null : String(l.family || '').trim().slice(0, 100) || null,
       description, qty, price: Math.round(price * 10000) / 10000, discount, vat };
     line.total = C.lineTotal(line);
@@ -663,4 +686,4 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
   await wb.xlsx.write(res); res.end();
 }));
 
-module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS };
+module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT };

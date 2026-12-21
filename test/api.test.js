@@ -3731,8 +3731,8 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
     assert.equal(r.hash, tpv.fingerprint({ nif: cif, code: r.code, date: r.d, type: r.kind === 'return' ? 'R5' : 'F2', tax: r.tax, total: r.total, prev: r.prev_hash, ts: r.hash_ts }));
   });
   // registradora: secciones con su IVA y venta «a mano» con descripción y sección
-  assert.equal((await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros', vat: 21 }, { name: 'Otros', vat: 10 }] }, co)).status, 400, 'repetida');
-  const secs = await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros', vat: 21 }, { name: 'Libros', vat: 4, color: '#16a34a' }] }, co);
+  assert.equal((await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros' }, { name: 'otros' }] }, co)).status, 400, 'repetida');
+  const secs = await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Otros' }, { name: 'Libros', color: '#16a34a' }] }, co);
   assert.equal(secs.status, 200); assert.equal(secs.body.length, 2);
   assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.sections.map((x) => x.name), ['Otros', 'Libros']);
   const reg = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Novela', family: 'Libros', qty: 1, price: 6, vat: 4 }], payments: [{ method: 'tarjeta', amount: 6 }] }, co);
@@ -3749,6 +3749,17 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.equal(day[col('Efectivo')], 7.4); assert.equal(day[col('Tarjeta')], 6);
   assert.equal(wb.getWorksheet('Tickets').rowCount, 4); assert.equal(wb.getWorksheet('Líneas').rowCount, 6);
   assert.equal(wb.getWorksheet('Líneas').getRow(6).values[5], 'Libros');
+  // IVA elegido al vender: de partida 21 (marcado) y 10; se dan de alta otros en ⚙
+  assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.vat, { rates: [21, 10], default: 21 });
+  const sellCard = (l) => admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Varios', qty: 1, price: 2, ...l }], payments: [{ method: 'tarjeta', amount: 2 }] }, co);
+  assert.equal((await sellCard({ vat: 10 })).body.lines[0].vat, 10);
+  assert.equal((await sellCard({})).body.lines[0].vat, 21, 'sin IVA: el marcado');
+  assert.equal((await sellCard({ vat: 5 })).status, 400, 'tipo no dado de alta');
+  assert.equal((await admin.call('PUT', '/tpv/vat', { rates: [21, 10, 'abc'] }, co)).status, 400);
+  const vc = await admin.call('PUT', '/tpv/vat', { rates: ['10', 21, '5'], default: 10 }, co);
+  assert.deepEqual(vc.body, { rates: [21, 10, 5], default: 10 });
+  assert.equal((await sellCard({ vat: 5 })).body.lines[0].vat, 5);
+  assert.equal((await sellCard({})).body.lines[0].vat, 10, 'ahora el marcado es el 10');
   // cierre: efectivo esperado = fondo + venta en efectivo − devolución en efectivo
   const ses = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body;
   assert.equal(ses.summary.expected_cash, 57.4);
@@ -3767,6 +3778,7 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.equal((await caja.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'bizum', amount: 1.2 }] }, co)).status, 200);
   assert.equal((await caja.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: sale.body.lines[0].id, qty: 1 }] }, co)).status, 403);
   assert.equal((await caja.call('GET', '/tpv/export/tickets.xlsx', undefined, co)).status, 403);
-  assert.equal((await caja.call('PUT', '/tpv/sections', { sections: [{ name: 'X', vat: 21 }] }, co)).status, 403);
+  assert.equal((await caja.call('PUT', '/tpv/sections', { sections: [{ name: 'X' }] }, co)).status, 403);
+  assert.equal((await caja.call('PUT', '/tpv/vat', { rates: [21], default: 21 }, co)).status, 403);
   assert.equal((await caja.call('POST', '/tpv/terminals', { name: 'X', serie: 'XX' }, co)).status, 403);
 });

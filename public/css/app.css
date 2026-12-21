@@ -1900,6 +1900,14 @@ kbd { display: inline-block; min-width: 1.7em; padding: 1px 6px; text-align: cen
 .tpv-ticket-foot { display: flex; align-items: center; gap: 6px; }
 .tpv-sectable input[type=color] { width: 48px; height: 34px; padding: 2px; }
 .tpv-cashbox .tpv-keypad { margin-top: 4px; }
+.tpv-vatrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tpv-vat-lbl { font-weight: 800; font-size: 1.1rem; margin-right: 4px; }
+.tpv-vat { min-width: 96px; min-height: 52px; padding: 6px 18px; border: 2px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+  font: inherit; font-size: 1.3rem; font-weight: 800; cursor: pointer; touch-action: manipulation; }
+.tpv-vat.on { background: #0f172a; border-color: #0f172a; color: #fff; }
+.tpv-vat-warn { font-weight: 700; color: var(--warn); background: var(--warn-bg); padding: 6px 10px; border-radius: 8px; }
+.tpv-linevat { color: var(--warn); font-weight: 700; }
+.tpv-sectable label.check { white-space: nowrap; }
 /* pantalla completa: sin menú lateral */
 body.tpv-focus .sidebar, body.tpv-focus .topbar { display: none !important; }
 body.tpv-focus .shell { grid-template-columns: 1fr; }

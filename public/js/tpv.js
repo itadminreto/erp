@@ -84,7 +84,8 @@ export async function renderTpv(root) {
   try { cfg = await api('/tpv/config'); } catch (e) { clear(root, h('div.empty', e.message)); return; }
   const coKey = state.companyId || 0;
   const S = { term: null, session: null, articles: [], family: '', q: '', cart: [], sel: -1, last: null, mode: ls.get('tpvMode', 'caja') };
-  const sections = () => (cfg.sections && cfg.sections.length ? cfg.sections : [{ name: 'Otros', vat: 21, color: '#64748b' }]);
+  const sections = () => (cfg.sections && cfg.sections.length ? cfg.sections : [{ name: 'Otros', color: '#64748b' }]);
+  const vatCfg = () => (cfg.vat && cfg.vat.rates && cfg.vat.rates.length ? cfg.vat : { rates: [21, 10], default: 21 });
   const famColor = (name) => {
     const f = cfg.families.find((x) => x.name === name);
     if (f && f.color) return f.color;
@@ -131,11 +132,19 @@ export async function renderTpv(root) {
   const lastBtn = h('button.btn.ghost.sm', { hidden: true, onclick: () => S.last && printTicket(S.last) }, '🖨 Reimprimir el último');
 
   // registradora: importe tecleado como en una caja (250 → 2,50 €), × para la cantidad, tecla de sección para apuntarlo
-  const R = { raw: '', qty: 1 };
+  const R = { raw: '', qty: 1, vat: vatCfg().default };
   const regDesc = h('input.tpv-regdesc', { id: 'tpv-desc', maxlength: 200, autocomplete: 'off', placeholder: 'Qué es (opcional): pantalón, libro, lámpara…', 'aria-label': 'Descripción (opcional)',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); enter(); } } });
   const regDisp = h('div.tpv-display', { 'aria-live': 'polite' });
   const sectBox = h('div.tpv-sections', { role: 'group', 'aria-label': 'Secciones' });
+  const vatBox = h('div.tpv-vatrow', { role: 'group', 'aria-label': 'IVA' });
+  function paintVat() {
+    const vc = vatCfg();
+    vatBox.hidden = vc.rates.length < 2;
+    clear(vatBox, h('span.tpv-vat-lbl', 'IVA'), vc.rates.map((r) => h('button.tpv-vat', { type: 'button', class: R.vat === r ? 'on' : '', 'aria-pressed': R.vat === r ? 'true' : 'false',
+      onclick: () => { R.vat = r; paintVat(); } }, `${qtyText(r)} %`)),
+    R.vat !== vc.default ? h('span.tpv-vat-warn', `Esta línea va al ${qtyText(R.vat)} %`) : null);
+  }
   const regAmount = () => (R.raw.length <= 7 ? Number(R.raw || '0') / 100 : NaN);
   function paintDisp() {
     clear(regDisp, R.qty !== 1 ? h('span.tpv-disp-qty', `${R.qty} ×`) : null,
@@ -161,9 +170,9 @@ export async function renderTpv(root) {
     const price = regAmount();
     if (!(price > 0)) { toast('Primero escribe el precio con los números', 'error'); return; }
     const desc = regDesc.value.trim();
-    S.cart.push({ article_id: null, description: desc || sec.name, family: sec.name, qty: R.qty, price: r2(price), discount: 0, vat: Number(sec.vat) });
-    S.sel = S.cart.length - 1; R.raw = ''; R.qty = 1; regDesc.value = '';
-    saveCart(); paintTicket(); paintDisp();
+    S.cart.push({ article_id: null, description: desc || sec.name, family: sec.name, qty: R.qty, price: r2(price), discount: 0, vat: R.vat });
+    S.sel = S.cart.length - 1; R.raw = ''; R.qty = 1; R.vat = vatCfg().default; regDesc.value = '';
+    saveCart(); paintTicket(); paintDisp(); paintVat();
   }
   /** Intro: si lo tecleado es el código de barras de un artículo, se añade; si no, el importe va a la primera sección. */
   function enter() {
@@ -214,7 +223,7 @@ export async function renderTpv(root) {
     const modes = S.articles.length ? h('div.tpv-modes', tab('caja', '🔢 Registradora'), tab('arts', '🏷 Artículos')) : null;
     const left = S.mode === 'arts'
       ? h('section.tpv-cat', { 'aria-label': 'Artículos' }, modes, h('div.tpv-searchrow', searchInp), famBar, grid)
-      : h('section.tpv-reg', { 'aria-label': 'Registradora' }, modes, regDesc, regDisp, h('div.tpv-regmain', keypad(key), sectBox));
+      : h('section.tpv-reg', { 'aria-label': 'Registradora' }, modes, regDesc, regDisp, vatBox, h('div.tpv-regmain', keypad(key), sectBox));
     const ticket = h('section.tpv-ticket', { 'aria-label': 'Ticket' },
       h('div.tpv-ticket-head', h('h2', 'Ticket'), h('div.spacer'), lastBtn), linesBox, totBox,
       h('div.tpv-paybtns', cashBtn, cardBtn), h('div.tpv-ticket-foot', clearBtn, h('div.spacer'), otherBtn));
@@ -222,7 +231,7 @@ export async function renderTpv(root) {
     if (!t.can.sell) clear(root, h('div.tpv', bar, h('div.card.empty.tpv-empty', h('p', 'Puedes consultar este terminal, pero no vender en él.'))));
     else if (!open) clear(root, h('div.tpv', bar, openCard()));
     else clear(root, h('div.tpv', bar, body));
-    if (t.can.sell && open) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); } paintTicket(); focusSearch(); }
+    if (t.can.sell && open) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); paintVat(); } paintTicket(); focusSearch(); }
   }
   const focusSearch = () => { if (S.mode === 'arts' && matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-bg')) searchInp.focus(); };
 
@@ -292,7 +301,8 @@ export async function renderTpv(root) {
       const step = (d) => (e) => { e.stopPropagation(); l.qty = C.r3(l.qty + d); S.sel = i; if (l.qty <= 0) S.cart.splice(i, 1); saveCart(); paintTicket(); };
       return h('div.tpv-line', { role: 'listitem', class: i === S.sel ? 'sel' : '', tabindex: 0, onclick: () => lineDlg(i), onkeydown: (e) => { if (e.key === 'Enter') lineDlg(i); } },
         h('div.tpv-line-main', h('div.tpv-line-desc', l.description),
-          h('div.tpv-line-sub', `${qtyText(l.qty)} × ${money(l.price)}`, l.discount ? h('span.tpv-disc', ` −${qtyText(l.discount)} %`) : null, !l.article_id && l.family && l.family !== l.description ? h('span.muted', ` · ${l.family}`) : null)),
+          h('div.tpv-line-sub', `${qtyText(l.qty)} × ${money(l.price)}`, l.discount ? h('span.tpv-disc', ` −${qtyText(l.discount)} %`) : null, !l.article_id && l.family && l.family !== l.description ? h('span.muted', ` · ${l.family}`) : null,
+            Number(l.vat) !== vatCfg().default ? h('span.tpv-linevat', ` · IVA ${qtyText(l.vat)} %`) : null)),
         h('div.tpv-line-qty', h('button.btn.icon.sm', { 'aria-label': `Una menos de ${l.description}`, onclick: step(-1) }, '−'), h('span', qtyText(l.qty)),
           h('button.btn.icon.sm', { 'aria-label': `Una más de ${l.description}`, onclick: step(1) }, '+')),
         h('div.tpv-line-tot', money(tot)));
@@ -310,8 +320,10 @@ export async function renderTpv(root) {
     const price = amountInput({ id: 'tl-price', value: money(l.price, false) });
     const disc = amountInput({ id: 'tl-disc', value: l.discount ? qtyText(l.discount) : '' , placeholder: '0' });
     const desc = h('input', { id: 'tl-desc', value: l.description, maxlength: 200 });
-    const secs = sections().some((x) => x.name === l.family) || !l.family ? sections() : [...sections(), { name: l.family, vat: l.vat }];
+    const secs = sections().some((x) => x.name === l.family) || !l.family ? sections() : [...sections(), { name: l.family }];
     const sect = h('select', { id: 'tl-sect' }, secs.map((x) => h('option', { value: x.name, selected: x.name === l.family }, x.name)));
+    const rates = [...new Set([...vatCfg().rates, Number(l.vat)])];
+    const vat = h('select', { id: 'tl-vat' }, rates.map((r) => h('option', { value: r, selected: r === Number(l.vat) }, `${qtyText(r)} %`)));
     const preview = h('div.tpv-preview');
     const upd = () => { const tmp = { qty: num(qty), price: num(price), discount: num(disc) || 0 }; preview.textContent = Number.isFinite(tmp.qty) && Number.isFinite(tmp.price) ? `Importe: ${money(C.lineTotal(tmp))}` : ''; };
     [qty, price, disc].forEach((x) => x.addEventListener('input', upd)); upd();
@@ -321,14 +333,15 @@ export async function renderTpv(root) {
       if (!(p >= 0)) return toast('Precio no válido', 'error');
       if (!(d >= 0 && d <= 100)) return toast('El descuento va de 0 a 100 %', 'error');
       Object.assign(l, { qty: C.r3(q), price: r2(p), discount: r2(d) });
-      if (!l.article_id) { const x = secs.find((y) => y.name === sect.value) || secs[0]; l.family = x.name; l.vat = Number(x.vat); l.description = desc.value.trim() || x.name; }
+      if (!l.article_id) { const x = secs.find((y) => y.name === sect.value) || secs[0]; if (l.description === l.family) l.description = x.name; l.family = x.name; l.vat = Number(vat.value); l.description = desc.value.trim() || l.description; }
       saveCart(); paintTicket(); m.close();
     };
     const m = modal({ title: l.description, size: 'sm',
       content: h('div.stack.tpv-form',
         !l.article_id ? h('div.field', h('label', { for: 'tl-desc' }, 'Qué es'), desc) : null,
         h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-qty' }, 'Cantidad'), qty), h('div.field', h('label', { for: 'tl-price' }, 'Precio (IVA incl.)'), price)),
-        h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-disc' }, 'Descuento %'), disc), !l.article_id && secs.length > 1 ? h('div.field', h('label', { for: 'tl-sect' }, 'Sección'), sect) : h('div')),
+        h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-disc' }, 'Descuento %'), disc), !l.article_id ? h('div.field', h('label', { for: 'tl-vat' }, 'IVA'), vat) : h('div')),
+        !l.article_id && secs.length > 1 ? h('div.field', h('label', { for: 'tl-sect' }, 'Sección'), sect) : null,
         preview),
       footer: [h('button.btn.danger', { onclick: () => { S.cart.splice(i, 1); S.sel = -1; saveCart(); paintTicket(); m.close(); } }, '🗑 Quitar línea'), h('div.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Aceptar')],
@@ -598,20 +611,44 @@ export async function renderTpv(root) {
         h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
           h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
       h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
+      vatForm(),
       sectionsForm());
     const reload = async () => { cfg = await api('/tpv/config'); paintS(); };
     paintS();
-    modal({ title: '⚙ TPV: terminales y secciones', size: 'lg', content: box, onClose: () => renderTpv(root) });
+    modal({ title: '⚙ TPV: terminales, IVA y secciones', size: 'lg', content: box, onClose: () => renderTpv(root) });
+  }
+  function vatForm() {
+    const rows = h('tbody');
+    const addRow = (r = '', isDef = false) => {
+      const rate = h('input.tpv-acc', { value: r === '' ? '' : qtyText(r), inputmode: 'decimal', maxlength: 5, 'aria-label': 'Tipo de IVA (%)', placeholder: '21' });
+      const def = h('input', { type: 'radio', name: 'tpv-vat-def', checked: isDef, 'aria-label': 'Es el que sale marcado' });
+      const tr = h('tr', h('td', h('div.tpv-cashrow', rate, h('span', '%'))), h('td', h('label.check', def, ' Marcado al vender')),
+        h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar este tipo de IVA', onclick: () => tr.remove() }, '✕')));
+      tr.read = () => ({ rate: C.parseAmount(rate.value), def: def.checked, empty: !rate.value.trim() });
+      rows.append(tr);
+    };
+    const vc = vatCfg();
+    vc.rates.forEach((r) => addRow(r, r === vc.default));
+    const save = async () => {
+      const list = [...rows.children].map((tr) => tr.read()).filter((x) => !x.empty);
+      if (list.some((x) => !Number.isFinite(x.rate))) return toast('Revisa los tipos de IVA', 'error');
+      const d = list.find((x) => x.def);
+      try { cfg.vat = await api('/tpv/vat', { method: 'PUT', body: { rates: list.map((x) => x.rate), default: d ? d.rate : list[0] && list[0].rate } }); toast('Tipos de IVA guardados', 'ok'); } catch (e) { toastErr(e); }
+    };
+    return h('div.stack',
+      h('h3.tpv-h3', 'Tipos de IVA'),
+      h('p.muted.small', 'Los que se pueden elegir al vender. El marcado es el que sale puesto en cada línea; después de cada línea vuelve a él. Los precios llevan el IVA incluido.'),
+      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'IVA'), h('th', 'Al vender'), h('th'))), rows),
+      h('div.row', h('button.btn', { type: 'button', onclick: () => addRow() }, '＋ Añadir tipo de IVA'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar tipos de IVA')));
   }
   function sectionsForm() {
     const rows = h('tbody');
     const COLORS = ['#64748b', '#2563eb', '#16a34a', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626'];
     const addRow = (x = {}) => {
       const name = h('input', { value: x.name || '', maxlength: 40, 'aria-label': 'Nombre de la sección', placeholder: 'Por ejemplo: Ropa' });
-      const vat = h('select', { 'aria-label': 'IVA' }, C.VAT_RATES.map((r) => h('option', { value: r, selected: r === Number(x.vat ?? 21) }, `${r} %`)));
       const color = h('input', { type: 'color', value: x.color || COLORS[rows.children.length % COLORS.length], 'aria-label': 'Color' });
-      const tr = h('tr', h('td', name), h('td', vat), h('td', color), h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
-      tr.read = () => ({ name: name.value.trim(), vat: Number(vat.value), color: color.value });
+      const tr = h('tr', h('td', name), h('td', color), h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
+      tr.read = () => ({ name: name.value.trim(), color: color.value });
       rows.append(tr);
     };
     sections().forEach(addRow);
@@ -620,8 +657,8 @@ export async function renderTpv(root) {
     };
     return h('div.stack',
       h('h3.tpv-h3', 'Secciones de la registradora'),
-      h('p.muted.small', 'Son las teclas grandes con las que se apunta lo que se vende (como los departamentos de una caja registradora). Cada una con su IVA, que va incluido en el precio. Con una sola («Otros»), se ve un único botón «Añadir al ticket».'),
-      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'IVA'), h('th', 'Color'), h('th'))), rows),
+      h('p.muted.small', 'Son las teclas grandes con las que se apunta lo que se vende (como los departamentos de una caja registradora). Con una sola («Otros»), se ve un único botón «Añadir al ticket».'),
+      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'Color'), h('th'))), rows),
       h('div.row', h('button.btn', { type: 'button', onclick: () => addRow() }, '＋ Añadir sección'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar secciones')));
   }
   function terminalDlg(t, after) {

@@ -468,15 +468,18 @@ pulsa **Abrir la caja**. El botón ⛶ pone el TPV a pantalla completa, sin el m
    sección.
 2. **Marca el precio con los números**, como en una calculadora de caja: **1 2 5 0** son **12,50 €** (las dos últimas
    cifras son los céntimos; **5 00** son 5,00 €). Lo ves en grande en la pantalla verde.
-3. **Pulsa la sección** (Otros, Ropa, Libros…). La línea pasa al ticket de la derecha. Si solo hay una sección, el botón
-   dice **Añadir al ticket**.
+3. **Mira el IVA**: sale marcado el **21 %**. Si lo que vendes va al **10 %**, pulsa **10 %** antes de seguir (sale un
+   aviso naranja «Esta línea va al 10 %»).
+4. **Pulsa la sección** (Otros, Ropa, Libros…). La línea pasa al ticket de la derecha. Si solo hay una sección, el botón
+   dice **Añadir al ticket**. Después de cada línea, el IVA vuelve solo al 21 %.
 
 - **Varias unidades iguales**: marca cuántas, pulsa **×** y luego el precio de una. Por ejemplo **3 × 2 0 0** y la
   sección: 3 a 2,00 €.
 - **Te has equivocado al marcar**: **⌫** borra la última cifra y **C** borra todo el importe.
 - **Con el teclado del ordenador** también vale: los números, Intro (va a la primera sección), la tecla de borrar y Esc.
-- En el ticket, **−** y **+** cambian la cantidad. **Toca la línea** para cambiar el precio, poner un descuento,
-  cambiarle la sección o **quitarla**. **Borrar todo** vacía el ticket.
+- En el ticket, las líneas que no van al 21 % lo dicen en naranja («IVA 10 %»).
+- **−** y **+** cambian la cantidad. **Toca la línea** para cambiar el precio, el IVA, poner un descuento, cambiarle la
+  sección o **quitarla**. **Borrar todo** vacía el ticket.
 
 ![Cambiar una línea](img/manual-usuario/u32-tpv-linea.png)
 
@@ -534,13 +537,17 @@ en la contabilidad. Tiene tres hojas:
 
 ![Exportar a Excel](img/manual-usuario/u38-tpv-exportar.png)
 
-### Secciones (para quien lleva el TPV)
+### IVA, secciones y terminales (para quien lleva el TPV)
 
-En **⚙** se cambian los **terminales** (puntos de venta) y las **secciones** de la registradora: las teclas grandes de
-colores. Cada sección tiene su nombre, su **IVA** (que va incluido en el precio) y su color. De partida solo está
-**Otros** al 21 %.
+En **⚙** se cambian:
 
-![Secciones de la registradora](img/manual-usuario/u39-tpv-secciones.png)
+- Los **tipos de IVA** que se pueden elegir al vender y cuál sale **marcado**. De partida, el **21 %** (marcado) y el
+  **10 %**. Con **＋ Añadir tipo de IVA** se da de alta otro (por ejemplo, el 4 %). Los precios llevan el IVA incluido.
+- Las **secciones** de la registradora: las teclas grandes de colores, con su nombre y su color. De partida solo está
+  **Otros**.
+- Los **terminales** (puntos de venta).
+
+![IVA y secciones](img/manual-usuario/u39-tpv-secciones.png)
 
 ---
 
