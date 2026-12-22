@@ -193,10 +193,10 @@ const canAt = (c, perm, req, centerId) => can(c.grants, perm, req.user, { center
 const anyGrant = (c, perm) => (c.grants[perm] || []).length > 0;
 /**
  * Ver o usar un terminal con un permiso: el del centro del terminal y, si el terminal tiene usuarios asignados, ser uno
- * de ellos (quien lo configura, con permiso de editar en ese centro, los ve todos). Sin usuarios asignados: cualquiera
- * con el permiso.
+ * de ellos (quien lo configura, con permiso de editar en ese centro, los ve todos). Sin usuarios asignados: solo quien
+ * lo configura (una caja nueva no la ve nadie más hasta asignarle personas).
  */
-const assigned = (req, t) => !(t.users || []).length || t.users.includes(req.user.id);
+const assigned = (req, t) => (t.users || []).includes(req.user.id);
 const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && (assigned(req, t) || canAt(c, 'edit', req, t.center_id));
 /** ¿Puede ver este ticket (por el centro y los usuarios de su terminal)? */
 async function ticketVisible(c, req, t, perms) {
@@ -219,12 +219,11 @@ async function terminalUsers(companyId) {
   }
   return out;
 }
-/** Vender, abrir/cerrar la caja y el cajón: permiso de crear y, si el terminal tiene usuarios, estar entre ellos (o configurarlo). */
-const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id)
-  && (!(t.users || []).length || t.users.includes(req.user.id) || canAt(c, 'edit', req, t.center_id));
+/** Vender, abrir/cerrar la caja y el cajón: permiso de crear y estar entre los usuarios del terminal (o configurarlo). */
+const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id) && (assigned(req, t) || canAt(c, 'edit', req, t.center_id));
 function needSell(c, req, t, msg) {
   if (canSell(c, req, t)) return;
-  if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios del terminal «${t.name}»`);
+  if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»: pide a quien lleva el TPV que te asigne`);
   throw httpError(403, msg || 'No tienes permiso para esto en el TPV de este centro');
 }
 async function sections(companyId) {
@@ -388,6 +387,7 @@ router.get('/config', wrap(async (req, res) => {
     .filter((ce) => canAt(c, 'edit', req, ce.id));
   res.json({
     terminals: visible,
+    terminals_total: terms.filter((t) => t.active).length,
     can: { config: anyGrant(c, 'edit'), export: anyGrant(c, 'export'), sell: anyGrant(c, 'create'), ret: anyGrant(c, 'edit') },
     config_centers: centers, can_config_without_center: canAt(c, 'edit', req, null),
     company: await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId),
@@ -422,7 +422,7 @@ router.get('/articles', wrap(async (req, res) => {
 // terminales (puntos de venta) y secciones de la registradora
 /** Usuarios que pueden vender en el TPV de la empresa (para asignarlos a los terminales). */
 async function sellers(companyId) {
-  return all(`SELECT DISTINCT u.id, u.name, u.email, a.center_id FROM users u
+  return all(`SELECT DISTINCT u.id, u.name, u.email, a.center_id, rp.can_edit FROM users u
     JOIN user_assignments a ON a.user_id = u.id AND a.company_id = ?
     JOIN roles r ON r.id = a.role_id AND r.deleted_at IS NULL
     JOIN role_permissions rp ON rp.role_id = a.role_id AND rp.can_create = 1
@@ -443,8 +443,8 @@ router.get('/users', wrap(async (req, res) => {
   if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes configurar el TPV');
   const map = new Map();
   for (const u of await sellers(req.companyId)) {
-    const x = map.get(u.id) || { id: u.id, name: u.name, email: u.email, centers: [] };
-    x.centers.push(u.center_id); map.set(u.id, x);
+    const x = map.get(u.id) || { id: u.id, name: u.name, email: u.email, centers: [], manages: [] };
+    x.centers.push(u.center_id); if (u.can_edit) x.manages.push(u.center_id); map.set(u.id, x);
   }
   res.json([...map.values()]);
 }));
@@ -460,7 +460,7 @@ router.put('/terminal-users', wrap(async (req, res) => {
       const t = await terminal(c, req, x.id);
       need(c, 'edit', req, t.center_id, `No puedes configurar el terminal «${t.name}»`);
       await saveUsers(req, t.id, Array.isArray(x.users) ? x.users : []);
-      done.push(`${t.name}: ${(x.users || []).length ? `${x.users.length} usuario${x.users.length === 1 ? '' : 's'}` : 'cualquiera'}`);
+      done.push(`${t.name}: ${(x.users || []).length ? `${x.users.length} usuario${x.users.length === 1 ? '' : 's'}` : 'nadie'}`);
     }
   });
   if (done.length) await audit(req, { entity: 'tpv', entityId: null, action: 'update', summary: `Usuarios de las cajas · ${done.join(' · ')}`.slice(0, 1000), companyId: req.companyId, appId: c.appId });

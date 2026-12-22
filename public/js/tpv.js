@@ -150,6 +150,8 @@ export async function renderTpv(root) {
 
   function paintNoTerminal() {
     clear(root, h('div.page-head', h('h1', '🛒 TPV')),
+      cfg.terminals_total && !cfg.can.config ? h('div.card.empty.tpv-empty', h('p', h('strong', 'No tienes ninguna caja asignada.')),
+        h('p.muted', 'Pide a quien lleva el TPV que te ponga en la caja en la que trabajas (⚙ › 👥 Quién vende en cada caja).')) :
       h('div.card.empty.tpv-empty', h('p', 'Todavía no hay ningún terminal (punto de venta) en esta empresa.'),
         cfg.can.config ? h('button.btn.primary', { onclick: () => terminalDlg(null, () => renderTpv(root)) }, '＋ Crear el primer terminal')
           : h('p.muted', 'Pide a quien administra el TPV que cree uno.')));
@@ -681,7 +683,7 @@ export async function renderTpv(root) {
       h('h3.tpv-h3', 'Terminales (puntos de venta)'),
       h('table.tpv-table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Centro'), h('th', 'Serie'), h('th', 'Usuarios'), h('th', 'Estado'), h('th'))),
         h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
-          h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.muted', 'Todos')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
+          h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.chip.warn.sm', { title: 'Sin nadie asignado: solo la usa quien configura el TPV' }, 'Nadie')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
       h('div.row', h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
         cfg.terminals.some((x) => x.can.config) ? h('button.btn', { onclick: () => usersMatrix(reload) }, '👥 Quién vende en cada caja') : null),
       h('h3.tpv-h3', '🧾 Diseño del ticket'),
@@ -708,6 +710,8 @@ export async function renderTpv(root) {
     const info = h('p.muted.small');
     // puede vender en la caja: su rol le deja vender en el centro de la caja (o en todos)
     const may = (u, x) => u.centers.includes(null) || (!!x.center_id && u.centers.includes(x.center_id));
+    // configura el TPV en el centro de la caja: la ve y la usa siempre, esté o no marcado
+    const boss = (u, x) => (u.manages || []).includes(null) || (!!x.center_id && (u.manages || []).includes(x.center_id));
     const changed = () => terms.filter((x) => [...sel.get(x.id)].sort().join(',') !== orig.get(x.id));
     function paint() {
       const cols = terms.filter((x) => (!onlyActive.checked || x.active) && (!cen.value || String(x.center_id || 0) === cen.value));
@@ -715,17 +719,18 @@ export async function renderTpv(root) {
       const rows = sellers.filter((u) => !words || `${u.name} ${u.email}`.toLowerCase().includes(words));
       const cell = (u, x) => {
         if (!may(u, x)) return h('td.tpv-mx-no', { title: `${u.name} no tiene permiso de vender en el centro de ${x.name}` }, '—');
+        if (boss(u, x)) return h('td.tpv-mx-no', { title: `${u.name} configura el TPV: ve y usa todas las cajas de su centro` }, h('span.tpv-mx-boss', '🔑'));
         const on = sel.get(x.id).has(u.id);
         return h('td.tpv-mx-cell', h('button.tpv-mx-btn', { type: 'button', class: on ? 'on' : '', 'aria-pressed': on ? 'true' : 'false', 'aria-label': `${u.name} vende en ${x.name}`,
           onclick: () => { if (on) sel.get(x.id).delete(u.id); else sel.get(x.id).add(u.id); paint(); } }, on ? '✓' : ''));
       };
-      const toggleCol = (x) => { const s0 = sel.get(x.id); const all = rows.filter((u) => may(u, x)); const every = all.length && all.every((u) => s0.has(u.id)); all.forEach((u) => (every ? s0.delete(u.id) : s0.add(u.id))); paint(); };
-      const toggleRow = (u) => { const cs = cols.filter((x) => may(u, x)); const every = cs.length && cs.every((x) => sel.get(x.id).has(u.id)); cs.forEach((x) => (every ? sel.get(x.id).delete(u.id) : sel.get(x.id).add(u.id))); paint(); };
+      const toggleCol = (x) => { const s0 = sel.get(x.id); const all = rows.filter((u) => may(u, x) && !boss(u, x)); const every = all.length && all.every((u) => s0.has(u.id)); all.forEach((u) => (every ? s0.delete(u.id) : s0.add(u.id))); paint(); };
+      const toggleRow = (u) => { const cs = cols.filter((x) => may(u, x) && !boss(u, x)); const every = cs.length && cs.every((x) => sel.get(x.id).has(u.id)); cs.forEach((x) => (every ? sel.get(x.id).delete(u.id) : sel.get(x.id).add(u.id))); paint(); };
       clear(box, !cols.length ? h('p.muted', 'No hay cajas con este filtro.') : !rows.length ? h('p.muted', sellers.length ? 'Ningún usuario coincide con la búsqueda.' : 'No hay usuarios con un rol que pueda vender en el TPV (por ejemplo, «TPV · Cajero/a»).') :
         h('table.tpv-matrix',
           h('thead', h('tr', h('th.tpv-mx-corner', 'Usuario'), cols.map((x) => h('th.tpv-mx-head', h('button.tpv-mx-colbtn', { type: 'button', title: 'Marcar o quitar a todos en esta caja', onclick: () => toggleCol(x) },
             h('strong', x.name), h('span', x.center_name || 'Todos los centros'), x.active ? null : h('span.chip.sm', 'Desactivada'))))),
-            h('tr.tpv-mx-open', h('th', '🔓 Sin nadie asignado'), cols.map((x) => h('td', sel.get(x.id).size ? h('span.muted.small', `${sel.get(x.id).size} asignado${sel.get(x.id).size === 1 ? '' : 's'}`) : h('span.chip.warn.sm', { title: 'Puede vender cualquiera con permiso en el TPV de ese centro' }, 'Cualquiera'))))),
+            h('tr.tpv-mx-open', h('th', 'Personas en la caja'), cols.map((x) => h('td', sel.get(x.id).size ? h('span.muted.small', `${sel.get(x.id).size} asignado${sel.get(x.id).size === 1 ? '' : 's'}`) : h('span.chip.warn.sm', { title: 'Sin nadie asignado: solo la usa quien configura el TPV' }, 'Nadie'))))),
           h('tbody', rows.map((u) => h('tr', h('th.tpv-mx-user', h('button.tpv-mx-rowbtn', { type: 'button', title: 'Marcar o quitar en todas las cajas que se ven', onclick: () => toggleRow(u) }, h('strong', u.name), h('span', u.email))),
             cols.map((x) => cell(u, x)))))));
       const n = changed().length;
@@ -741,7 +746,7 @@ export async function renderTpv(root) {
       } catch (e) { toastErr(e); }
     };
     const m = modal({ title: '👥 Quién vende en cada caja', size: 'lg', content: h('div.stack',
-      h('p.muted.small', 'Marca en qué cajas vende cada persona: pulsa la casilla, el nombre de la caja (todos en esa caja) o el de la persona (esa persona en todas). Una caja sin nadie asignado la puede usar cualquiera con permiso de vender en su centro; con alguien asignado, solo esas personas la ven y venden en ella (quien configura el TPV las ve todas). «—»: su rol no le deja vender en ese centro.'),
+      h('p.muted.small', 'Marca en qué cajas vende cada persona: pulsa la casilla, el nombre de la caja (todos en esa caja) o el de la persona (esa persona en todas). Cada caja solo la ven y la usan las personas marcadas; a una caja sin nadie marcado solo entra quien configura el TPV. 🔑: configura el TPV y ve todas las cajas de su centro. «—»: su rol no le deja vender en ese centro.'),
       h('div.tpv-mx-tools', q, centers.length > 1 ? cen : null, h('label.check.small', onlyActive, ' Solo cajas activas')),
       box, info),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
@@ -987,7 +992,7 @@ export async function renderTpv(root) {
       h('div.field', h('label', { for: 'tt-footer' }, 'Pie del ticket'), footer),
       t ? h('label.check', active, ' Activo (se puede vender en él)') : null,
       h('h3.tpv-h3', '👥 Usuarios que venden en este terminal'),
-      h('p.muted.small', 'Si no marcas a nadie, puede vender cualquiera con permiso en el TPV. Si marcas a alguien, solo esos (quien configura el TPV puede usar todos). Un usuario puede estar en varios terminales.'),
+      h('p.muted.small', 'Solo las personas marcadas ven este terminal y venden en él; si no marcas a nadie, solo entra quien configura el TPV (que los usa todos). Un usuario puede estar en varios terminales.'),
       usersBox,
       h('h3.tpv-h3', '🖨 Impresora de tickets y cajón'),
       h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox),
