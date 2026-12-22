@@ -3842,8 +3842,33 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   cfg = (await caja.call('GET', '/tpv/config', undefined, co)).body;
   assert.equal(cfg.terminals.find((x) => x.id === tid).can.sell, true);
   assert.equal((await caja.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 0 }, co)).status, 200);
-  assert.equal((await caja.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'bizum', amount: 1.2 }] }, co)).status, 200);
-  assert.equal((await caja.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: sale.body.lines[0].id, qty: 1 }] }, co)).status, 403);
+  const cs = await caja.call('POST', '/tpv/sales', { terminal_id: tid, lines: line, payments: [{ method: 'bizum', amount: 1.2 }] }, co);
+  assert.equal(cs.status, 200);
+  // quien vende también devuelve (configurar el TPV es aparte)
+  const cr = await caja.call('POST', '/tpv/returns', { terminal_id: tid, original_id: cs.body.id, lines: [{ line_id: cs.body.lines[0].id, qty: 1 }], method: 'bizum' }, co);
+  assert.equal(cr.status, 200, JSON.stringify(cr.body)); assert.equal(Number(cr.body.total), -1.2);
+  assert.equal((await caja.call('GET', `/tpv/tickets/find?code=${encodeURIComponent(cs.body.code)}`, undefined, co)).status, 200, 'busca el ticket para devolverlo');
+  // enviar el ticket por correo (SMTP de pruebas)
+  {
+    const { SMTPServer } = require('smtp-server'); const { simpleParser } = require('mailparser');
+    const received = [];
+    const smtp = new SMTPServer({ authOptional: true, disabledCommands: ['STARTTLS'], onData(stream, s2, cb) { simpleParser(stream).then((m) => { received.push(m); cb(); }, cb); } });
+    await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
+    try {
+      await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(smtp.server.address().port), smtp_user: '', smtp_from: 'tpv@test.com', smtp_secure: '0' });
+      assert.equal((await caja.call('POST', `/tpv/tickets/${cs.body.id}/email`, { to: 'no es correo' }, co)).status, 400);
+      const em = await caja.call('POST', `/tpv/tickets/${cs.body.id}/email`, { to: 'Cliente@Ejemplo.org' }, co);
+      assert.equal(em.status, 200, JSON.stringify(em.body));
+      for (let i = 0; i < 50 && !received.length; i++) await new Promise((ok) => setTimeout(ok, 50));
+      assert.equal(received.length, 1);
+      assert.equal(received[0].to.text, 'cliente@ejemplo.org');
+      assert.match(received[0].subject, new RegExp(cs.body.code));
+      assert.match(received[0].html, /class="tk"/); assert.match(received[0].text, /TOTAL/i);
+    } finally {
+      await admin.call('PUT', '/admin/settings', { smtp_host: '' });
+      await new Promise((ok) => smtp.close(ok));
+    }
+  }
   assert.equal((await caja.call('GET', '/tpv/export/tickets.xlsx', undefined, co)).status, 403);
   assert.equal((await caja.call('PUT', '/tpv/sections', { sections: [{ name: 'X' }] }, co)).status, 403);
   assert.equal((await caja.call('PUT', '/tpv/vat', { rates: [21], default: 21 }, co)).status, 403);

@@ -5,8 +5,8 @@
 //
 // Permisos: los de la aplicación «TPV» (clave tpv) en Roles y permisos, por centro del terminal:
 //   Ver       → consultar tickets y cierres de caja
-//   Crear     → vender, abrir y cerrar la caja
-//   Editar    → hacer devoluciones y configurar terminales y secciones
+//   Crear     → vender, devolver, abrir y cerrar la caja (y estar entre los usuarios de la caja)
+//   Editar    → configurar el TPV: terminales, usuarios, secciones, IVA y diseño del ticket
 //   Exportar  → exportar los tickets a Excel
 // Los artículos son una aplicación normal del ERP («Artículos», clave tpv_articulos).
 //
@@ -168,8 +168,8 @@ const TPV_APP = {
   app: { key: 'tpv', name: 'TPV', icon: '🛒', color: '#16a34a', description: 'Venta en mostrador: tickets, devoluciones, caja y exportación para la contabilidad', fields: [] },
 };
 const ROLES = [
-  ['TPV · Cajero/a', 'Vender, abrir y cerrar la caja y consultar los tickets. Ve los artículos.', { tpv: P(1, 1), [ART_APP]: P(1) }],
-  ['TPV · Encargado/a', 'Todo el TPV: vender, devoluciones, terminales, secciones y exportación a Excel; y mantener los artículos.',
+  ['TPV · Cajero/a', 'Vender, hacer devoluciones, abrir y cerrar la caja y consultar los tickets. Ve los artículos.', { tpv: P(1, 1), [ART_APP]: P(1) }],
+  ['TPV · Encargado/a', 'Todo el TPV: vender y devolver, configurar (terminales, usuarios, secciones, IVA, ticket) y exportar a Excel; y mantener los artículos.',
     { tpv: P(1, 1, 1, { export: 1 }), [ART_APP]: P(1, 1, 1, { delete: 1, import: 1, export: 1, view_history: 1 }) }],
 ];
 
@@ -393,7 +393,7 @@ router.get('/config', wrap(async (req, res) => {
   // las suyas (mine) y, para quien configura, también las demás de su centro (solo para configurarlas)
   const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canSee(c, p, req, t)) || canSell(c, req, t) || canAt(c, 'edit', req, t.center_id))
     .map((t) => ({ ...t, printer: printerOf(t), mine: assigned(req, t),
-      can: { sell: canSell(c, req, t), ret: canSee(c, 'edit', req, t), view: canSee(c, 'view', req, t), export: canSee(c, 'export', req, t), config: canAt(c, 'edit', req, t.center_id) } }));
+      can: { sell: canSell(c, req, t), ret: canSell(c, req, t), view: canSee(c, 'view', req, t), export: canSee(c, 'export', req, t), config: canAt(c, 'edit', req, t.center_id) } }));
   const fam = c.art ? await get("SELECT options FROM fields WHERE app_id = ? AND `key` = 'familia'", c.art.id) : null;
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
@@ -401,7 +401,7 @@ router.get('/config', wrap(async (req, res) => {
   res.json({
     terminals: visible,
     terminals_total: terms.filter((t) => t.active).length,
-    can: { config: anyGrant(c, 'edit'), export: anyGrant(c, 'export'), sell: anyGrant(c, 'create'), ret: anyGrant(c, 'edit') },
+    can: { config: anyGrant(c, 'edit'), export: anyGrant(c, 'export'), sell: anyGrant(c, 'create'), ret: anyGrant(c, 'create') },
     config_centers: centers, can_config_without_center: canAt(c, 'edit', req, null),
     company: await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId),
     families: (fo.choices || []).map((n) => ({ name: n, color: (fo.colors || {})[n] || null })),
@@ -666,15 +666,15 @@ router.post('/sales', wrap(async (req, res) => {
 router.post('/returns', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.body.terminal_id);
-  need(c, 'edit', req, t.center_id, 'No tienes permiso para hacer devoluciones en este terminal');
-  if (!assigned(req, t)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»`);
+  // devolver va con vender (permiso de crear y estar entre los usuarios de la caja); configurar es aparte
+  needSell(c, req, t, 'No tienes permiso para hacer devoluciones en este terminal');
   const want = (Array.isArray(req.body.lines) ? req.body.lines : []).map((l) => ({ id: Number(l.line_id), qty: C.r3(l.qty) })).filter((l) => l.qty > 0);
   if (!want.length) throw httpError(400, 'Elige qué líneas y cuántas unidades se devuelven');
   const reason = String(req.body.reason || '').trim().slice(0, 300) || null;
   const out = await tx(async () => {
     const orig = await get("SELECT * FROM tpv_tickets WHERE id = ? AND company_id = ? AND kind = 'sale' FOR UPDATE", Number(req.body.original_id), req.companyId);
     if (!orig) throw httpError(404, 'Ticket no encontrado');
-    if (!canAt(c, 'edit', req, orig.center_id)) throw httpError(403, 'Ese ticket es de un centro en el que no puedes hacer devoluciones');
+    if (!canAt(c, 'create', req, orig.center_id)) throw httpError(403, 'Ese ticket es de un centro en el que no puedes hacer devoluciones');
     await get('SELECT id FROM tpv_terminals WHERE id = ? FOR UPDATE', t.id);
     const s = await openSession(t.id);
     if (!s) throw httpError(409, 'La caja está cerrada: ábrela antes de hacer la devolución');
@@ -746,7 +746,7 @@ router.get('/tickets/find', wrap(async (req, res) => {
   const c = await ctx(req);
   const code = String(req.query.code || '').trim().toUpperCase();
   const t = await get('SELECT id, center_id, terminal_id FROM tpv_tickets WHERE company_id = ? AND code = ?', req.companyId, code);
-  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit']))) throw httpError(404, `No hay ningún ticket ${code}`);
+  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit', 'create']))) throw httpError(404, `No hay ningún ticket ${code}`);
   res.json(await ticketFull(t.id, req.companyId));
 }));
 
@@ -755,6 +755,35 @@ router.get('/tickets/:id', wrap(async (req, res) => {
   const t = await ticketFull(Number(req.params.id), req.companyId);
   if (!t || !(await ticketVisible(c, req, t, ['view', 'edit', 'create']))) throw httpError(404, 'Ticket no encontrado');
   res.json(t);
+}));
+
+// enviar el ticket por correo (el mismo diseño que el impreso)
+router.post('/tickets/:id/email', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await ticketFull(Number(req.params.id), req.companyId);
+  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit', 'create']))) throw httpError(404, 'Ticket no encontrado');
+  const to = String(req.body.to || '').trim().toLowerCase();
+  if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to) || to.length > 200) throw httpError(400, 'Escribe un correo válido (nombre@dominio.es)');
+  const term = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id = ?', t.terminal_id, req.companyId);
+  if (term) { t.footer = term.footer; t.terminal_name = t.terminal_name || term.name; }
+  const width = 42;
+  let body = TK.html(TK.layout((await ticketTemplate(req.companyId)) || TK.DEFAULT_TEMPLATE, t, { width }), { width });
+  // el logo va como imagen adjunta (muchos correos no enseñan imágenes «data:»)
+  const attachments = [];
+  body = body.replace(/src="data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)"/g, (m, mime, b64) => {
+    const cid = `logo${attachments.length}@tpv`;
+    attachments.push({ filename: `logo.${mime.split('/')[1]}`, content: Buffer.from(b64, 'base64'), contentType: mime, cid });
+    return `src="cid:${cid}"`;
+  });
+  const co = await get('SELECT name FROM companies WHERE id = ?', req.companyId);
+  const name = (co && co.name) || 'Ticket';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>${TK.CSS} .tk { font-size: 13px !important; width: auto !important; }</style></head>
+    <body style="background:#f3f4f6;padding:16px"><div style="background:#fff;display:inline-block;padding:16px 20px;border-radius:8px">${body}</div></body></html>`;
+  const text = TK.layout((await ticketTemplate(req.companyId)) || TK.DEFAULT_TEMPLATE, t, { width }).filter((r) => !r.logo).map((r) => r.s || '').join('\n');
+  const { sendMail } = require('./mailer');
+  await sendMail({ to, subject: `${name}: ${t.kind === 'return' ? 'devolución' : 'ticket'} ${t.code}`, text, html, attachments, companyId: req.companyId, userId: req.user.id });
+  await audit(req, { entity: 'tpv', entityId: t.id, action: 'email', summary: `Ticket ${t.code} enviado por correo`, companyId: req.companyId, appId: c.appId });
+  res.json({ ok: true, to });
 }));
 
 // impresora de tickets y cajón portamonedas

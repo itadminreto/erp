@@ -479,13 +479,18 @@ El TPV funciona **como una caja registradora**: se marca el precio con los núme
 **Efectivo** o **Tarjeta**. No hace facturas (se facturan con el otro programa): da un ticket y guarda las ventas
 para pasarlas a la contabilidad con un Excel.
 
-Está en el menú, en **TPV**. Quien está en la caja (rol **TPV · Cajero/a**) vende, abre y cierra la caja. Quien lo lleva
-(**TPV · Encargado/a**) además hace devoluciones, saca el Excel y cambia las secciones y los terminales.
+Está en el menú, en **TPV**. Quien está en la caja (rol **TPV · Cajero/a**) vende, hace devoluciones, abre y cierra la
+caja. Quien lo lleva (**TPV · Encargado/a**) además **configura** el TPV (terminales, quién vende en cada uno, secciones,
+IVA y diseño del ticket) y saca el Excel. En *Roles y permisos* son permisos separados: «Vender, devolver, abrir y
+cerrar la caja» y «Configurar el TPV».
 
 ### Abrir la caja
 
 Al empezar el día, el TPV pide el **fondo de caja**: cuenta el dinero con el que empiezas (el cambio), escríbelo y
-pulsa **Abrir la caja**. El botón ⛶ pone el TPV a pantalla completa, sin el menú.
+pulsa **Abrir la caja**.
+
+El TPV se abre **a pantalla completa**, sin el menú: al primer toque ocupa toda la pantalla (el navegador no deja hacerlo
+antes). El botón **⛶** lo quita y vuelve a enseñar el menú; ese dispositivo lo recuerda hasta que vuelvas a pulsar ⛶.
 
 Si la caja **se quedó abierta otro día** (nadie hizo el cierre), el TPV no deja vender: sale el aviso «La caja se quedó
 abierta el …» y el botón **🔒 Cerrar la caja del …**. Primero se hace el cierre de ese día (contando el cajón) y
@@ -544,6 +549,12 @@ pulsa **Devolver**. No se puede devolver más de lo que se vendió, ni dos veces
 ![Devolución por líneas](img/manual-usuario/u35-tpv-devolucion.png)
 
 La devolución sale como un ticket aparte, en negativo, con su número (`T1R-…`) y el número del ticket de la compra.
+
+### Enviar el ticket por correo
+
+Después de cobrar (y en cualquier ticket de **🧾 Tickets**) está el botón **✉ Correo**: escribe el correo del cliente y
+pulsa **Enviar**. Le llega el ticket tal cual se imprime, con el logo. El correo del cliente no se guarda. Hace falta
+tener configurado el correo de envío de la empresa (Empresas) o el de Ajustes.
 
 ### Consultar los tickets
 

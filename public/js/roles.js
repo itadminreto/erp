@@ -15,7 +15,7 @@ const GROUPS = [
 ];
 /** Aplicaciones con permisos propios: solo estos cuentan y con estos nombres. */
 const APP_PERMS = {
-  tpv: { view: 'Consultar tickets y cajas', create: 'Vender, abrir y cerrar la caja', edit: 'Devoluciones y configurar el TPV', export: 'Exportar a Excel' },
+  tpv: { view: 'Consultar tickets y cajas', create: 'Vender, devolver, abrir y cerrar la caja', edit: 'Configurar el TPV (cajas, usuarios, secciones, IVA, ticket)', export: 'Exportar a Excel' },
 };
 const LEVELS = [
   ['none', 'Sin acceso', 'No ve la aplicación'],

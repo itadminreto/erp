@@ -289,7 +289,7 @@ export async function renderTpv(root) {
       open && t.can.sell ? h('button.btn', { onclick: () => closeDlg() }, '🔒 Cerrar caja') : null,
       cfg.can.export ? h('button.btn', { onclick: () => exportDlg() }, '⬇ Excel') : null,
       cfg.can.config ? h('button.btn.icon', { title: 'Terminales y secciones', 'aria-label': 'Configurar el TPV', onclick: () => settingsDlg() }, '⚙') : null,
-      h('button.btn.icon.desktop-only', { title: 'Pantalla completa', 'aria-label': 'Pantalla completa', onclick: () => toggleFull() }, '⛶'));
+      h('button.btn.icon', { title: 'Pantalla completa (activar o quitar)', 'aria-label': 'Pantalla completa', onclick: () => toggleFull() }, '⛶'));
     if (!S.articles.length) S.mode = 'caja';
     const tab = (mode, label) => h('button.tpv-mode', { type: 'button', class: S.mode === mode ? 'on' : '', 'aria-pressed': S.mode === mode ? 'true' : 'false',
       onclick: () => { S.mode = mode; ls.set('tpvMode', mode); paint(); } }, label);
@@ -557,7 +557,7 @@ export async function renderTpv(root) {
     const m = modal({ title: '✔ Cobrado', size: 'sm',
       content: h('div.tpv-done', h('div.tpv-done-code', `Ticket ${t.code}`),
         cash ? [h('div.tpv-done-lbl', 'Cambio a devolver'), h('div.tpv-done-big', money(cash.change_given))] : [h('div.tpv-done-lbl', `Cobrado con ${t.payments.map((p) => (C.METHODS[p.method] || p.method).toLowerCase()).join(' y ')}`), h('div.tpv-done-big', money(t.total))]),
-      footer: [h('button.btn', { onclick: () => reprint(t) }, '🖨 Imprimir'), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Nuevo ticket')], onClose: focusSearch });
+      footer: [h('button.btn', { onclick: () => reprint(t) }, '🖨 Imprimir'), mailBtn(t), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Nuevo ticket')], onClose: focusSearch });
     setTimeout(() => { const b = m.foot.querySelector('.primary'); if (b) b.focus(); }, 40);
   }
   async function refreshArticles() {
@@ -620,7 +620,7 @@ export async function renderTpv(root) {
           afterTicket(r, ls.get('tpvAutoPrint', true));
           modal({ title: '✔ Devolución hecha', size: 'sm', content: h('div.tpv-done', h('div.tpv-done-code', `Ticket ${r.code} · devolución de ${t.code}`),
             h('div.tpv-done-lbl', `Devolver al cliente (${C.METHODS[meth.value]})`), h('div.tpv-done-big', money(-r.total))),
-          footer: [h('button.btn', { onclick: () => reprint(r) }, '🖨 Imprimir'), h('div.spacer')], onClose: focusSearch });
+          footer: [h('button.btn', { onclick: () => reprint(r) }, '🖨 Imprimir'), mailBtn(r), h('div.spacer')], onClose: focusSearch });
         } catch (e) { okBtn.disabled = false; toastErr(e); }
       }
       clear(detail, h('div.tpv-ret-head', h('strong', `Ticket ${t.code}`), h('span.muted', ` · ${dt(t.issued_at)} · ${money(t.total)} · ${t.user_name || ''}`)),
@@ -659,12 +659,32 @@ export async function renderTpv(root) {
     modal({ title: '🧾 Tickets', size: 'lg', content: h('div.stack', h('div.tpv-filter', day, usable.length > 1 ? h('label.check', all, ' Todos los terminales') : null), box), onClose: focusSearch });
     load();
   }
+  // enviar el ticket por correo al cliente
+  function mailBtn(t) { return h('button.btn', { title: 'Enviar el ticket por correo', onclick: () => mailDlg(t) }, '✉', h('span.lbl', ' Correo')); }
+  function mailDlg(t) {
+    const to = h('input', { type: 'email', id: 'tpv-mailto', autocomplete: 'email', inputmode: 'email', placeholder: 'nombre@correo.es', });
+    const go = async () => {
+      const v = to.value.trim();
+      if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(v)) { to.classList.add('invalid'); to.focus(); return toast('Escribe un correo válido (nombre@dominio.es)', 'error'); }
+      ok.disabled = true;
+      try { await api(`/tpv/tickets/${t.id}/email`, { method: 'POST', body: { to: v }, busy: 'Enviando…' }); m.close(); toast(`✉ Ticket ${t.code} enviado a ${v}`, 'ok'); }
+      catch (e) { ok.disabled = false; toastErr(e); }
+    };
+    const ok = h('button.btn.primary', { onclick: go }, 'Enviar');
+    to.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    to.addEventListener('input', () => to.classList.remove('invalid'));
+    const m = modal({ title: `✉ Enviar el ticket ${t.code}`, size: 'sm',
+      content: h('div.stack', h('div.field', h('label', { for: 'tpv-mailto' }, 'Correo del cliente'), to),
+        h('p.muted.small', 'Le llega el ticket tal cual se imprime. El correo no se guarda.')),
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), ok] });
+    setTimeout(() => to.focus(), 40);
+  }
   async function ticketView(id) {
     let t; try { t = await api('/tpv/tickets/' + id); } catch (e) { return toastErr(e); }
     const paper = h('div.tpv-paper'); paper.innerHTML = `<style>${TICKET_CSS}</style>${ticketHtml(t)}`;
     const termOfT = cfg.terminals.find((x) => x.id === t.terminal_id);
     const m = modal({ title: `Ticket ${t.code}`, size: 'sm', content: paper,
-      footer: [h('button.btn', { onclick: () => reprint(t, true) }, '🖨 Imprimir'), h('div.spacer'),
+      footer: [h('button.btn', { onclick: () => reprint(t, true) }, '🖨 Imprimir'), mailBtn(t), h('div.spacer'),
         t.kind === 'sale' && S.term.can.ret && termOfT && t.lines.some((l) => l.returned < l.qty) && S.session ? h('button.btn.primary', { onclick: () => { m.close(); returnDlg(t); } }, '↩ Devolver líneas') : null] });
   }
 
@@ -1042,14 +1062,28 @@ export async function renderTpv(root) {
     setTimeout(() => name.focus(), 30);
   }
 
+  // pantalla completa: el TPV se abre así (sin menú); en este dispositivo se recuerda si se quita con ⛶.
+  // El navegador solo deja ponerla a pantalla completa tras tocar algo: se hace con el primer toque o tecla.
+  const goFull = () => { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); };
   function toggleFull() {
-    const on = !document.body.classList.contains('tpv-focus');
+    const on = !(document.body.classList.contains('tpv-focus') && document.fullscreenElement);
+    ls.set('tpvFull', on);
     document.body.classList.toggle('tpv-focus', on);
-    if (on && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+    if (on) goFull();
     if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
+  const firstTouch = (e) => {
+    document.removeEventListener('pointerdown', firstTouch, true); document.removeEventListener('keydown', firstTouch, true);
+    if (!root.isConnected || !document.body.classList.contains('tpv-focus')) return;
+    if (e.target && e.target.closest && e.target.closest('[aria-label="Pantalla completa"]')) return; // ese botón ya decide
+    goFull();
+  };
+  if (ls.get('tpvFull', true)) {
+    document.body.classList.add('tpv-focus');
+    document.addEventListener('pointerdown', firstTouch, true); document.addEventListener('keydown', firstTouch, true);
+  }
   // al salir del TPV (otra página) se quita el modo foco
-  const off = () => { if (!location.hash.startsWith('#/app/tpv')) { document.body.classList.remove('tpv-focus'); window.removeEventListener('hashchange', off); document.removeEventListener('keydown', onKeydown); } };
+  const off = () => { if (!location.hash.startsWith('#/app/tpv')) { document.body.classList.remove('tpv-focus'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); document.removeEventListener('pointerdown', firstTouch, true); document.removeEventListener('keydown', firstTouch, true); window.removeEventListener('hashchange', off); document.removeEventListener('keydown', onKeydown); } };
   window.addEventListener('hashchange', off);
 
   // ---------- arranque (al final: todo lo anterior ya está definido)

@@ -500,8 +500,14 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
 - **Caja de otro día**: si la caja abierta es de un día anterior (fecha de Madrid), `needFresh` rechaza ventas y
   devoluciones con 409 (`code: 'stale_session'`) hasta hacer el cierre; `GET /api/tpv/terminals/:id/session` y el panel
   de cajas devuelven `stale` y `opened_date`, y la pantalla enseña solo «🔒 Cerrar la caja del …».
-- **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender, abrir y
-  cerrar la caja; **editar** = devoluciones y configuración (terminales, tipos de IVA y secciones); **exportar** = Excel.
+- **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender,
+  **devolver**, abrir y cerrar la caja (y estar entre los usuarios de la caja); **editar** = configurar el TPV
+  (terminales, usuarios de cada caja, tipos de IVA, secciones y diseño del ticket); **exportar** = Excel.
+- **Ticket por correo** (`POST /api/tpv/tickets/:id/email {to}`): el mismo diseño que el impreso (`tpvticket.js` → HTML,
+  el logo como imagen adjunta `cid:`), por el SMTP de la empresa; queda en la auditoría (`action: 'email'`).
+- **Pantalla completa**: el TPV se abre sin el menú (`body.tpv-focus`) y pide la pantalla completa del navegador al
+  primer toque o tecla (sin gesto del usuario el navegador no la permite). ⛶ la quita; se recuerda en `localStorage`
+  (`tpvFull`).
 
 ## 6. Permisos y seguridad
 
@@ -792,6 +798,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: **devolver va con vender** (permiso crear) y **configurar el TPV** queda aparte (editar); **ticket por correo** (`POST /api/tpv/tickets/:id/email`, botón ✉ Correo); el TPV se abre **a pantalla completa** (⛶ la quita y se recuerda en el dispositivo). 150 pruebas. |
 | 22/12/2026 | d79395c | **Fechas**: el servidor rechaza fechas que no existen (31/02, mes 13: antes se guardaban como `2027-13-15` y la ficha parecía guardada sin la fecha) y horas mal escritas, con el nombre del campo en el error; direcciones web con espacios, también. Campos de **fecha y hora con la hora opcional** (sin hora se guarda `AAAA-MM-DD`; ya no se arrastra la hora anterior ni se pone 00:00); el formulario no envía si hay una fecha marcada en rojo y dice cuál. 150 pruebas. |
 | 22/12/2026 | d6fa34f | TPV: en la registradora lo vendido es **donado** por defecto (salvo secciones «Comprado») y casilla **Valor donación** junto a la descripción (`donation_unit` en `POST /api/tpv/sales`, también en el diálogo de la línea). |
 | 22/12/2026 | a9b272e | TPV: **donado / comprado** en cada línea (`tpv_lines.origin`, `donation_value`), con origen por sección y por artículo (campos «Origen» y «Valor de la donación», migración `migr_tpv_v2`); se puede cambiar en la línea. Excel: columnas nuevas en «Líneas» y hoja **«Donado y comprado»** con el valor de la donación y la diferencia con lo cobrado (regateo). Panel de inicio por origen. 150 pruebas. |
