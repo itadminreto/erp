@@ -636,10 +636,15 @@ router.post('/sales', wrap(async (req, res) => {
     line.total = C.lineTotal(line);
     // origen: el elegido en la línea; si no, el del artículo o el de la sección
     const sec = secs.find((x) => x.name === line.family);
-    line.origin = originOf(l.origin) || (art && originOf(art.origen)) || (sec && originOf(sec.origin)) || null;
-    // valor de la donación: el del artículo (o su precio) por la cantidad; sin artículo, lo cobrado
+    // (en la registradora, sin artículo: donado salvo que la sección sea «comprado»)
+    line.origin = originOf(l.origin) || (art ? originOf(art.origen) || (sec && originOf(sec.origin)) || null : (sec && sec.origin === 'comprado' ? 'comprado' : 'donado'));
+    // valor de la donación: el escrito en la línea (por unidad); si no, el del artículo (o su precio) por la cantidad;
+    // sin artículo, lo cobrado
     if (line.origin === 'donado') {
-      const ref = art ? (art.valor_donacion !== undefined && art.valor_donacion !== null && art.valor_donacion !== '' ? Number(C.parseAmount(art.valor_donacion)) : Number(C.parseAmount(art.precio))) : NaN;
+      const given = !(l.donation_unit === undefined || l.donation_unit === null || l.donation_unit === '');
+      const typed = given ? Number(C.parseAmount(l.donation_unit)) : NaN;
+      if (given && !(typed >= 0 && typed <= 999999)) throw httpError(400, `Valor de la donación no válido en «${description}»`);
+      const ref = !Number.isNaN(typed) ? typed : art ? (art.valor_donacion !== undefined && art.valor_donacion !== null && art.valor_donacion !== '' ? Number(C.parseAmount(art.valor_donacion)) : Number(C.parseAmount(art.precio))) : NaN;
       line.donation_value = Number.isFinite(ref) && ref >= 0 ? C.r2(ref * qty) : line.total;
     } else line.donation_value = null;
     lines.push(line);

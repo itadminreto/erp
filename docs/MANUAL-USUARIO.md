@@ -572,15 +572,25 @@ Cada uno ve solo las cajas de los centros en los que tiene permiso para ver el T
 
 ### Donado o comprado
 
-Cada línea del ticket puede llevar si lo vendido es **🎁 Donado** o **🛍 Comprado**. No hay que hacer nada al vender: lo
-toma de la **sección** (en ⚙ cada sección tiene su origen, por ejemplo «Ropa» donado) o del **artículo** (campos
-**Origen** y **Valor de la donación** en *Artículos*). Si un caso concreto es distinto, toca la línea y cámbialo en
-**Origen**.
+Cada línea del ticket lleva si lo vendido es **🎁 Donado** o **🛍 Comprado**. No hay que hacer nada al vender:
+
+- Con la **registradora**, lo vendido es **donado**, salvo en las secciones marcadas como **compradas** (en ⚙, columna
+  «Origen»). Cada tecla de sección lo indica debajo del nombre.
+- Con **artículos**, lo dice el artículo (campos **Origen** y **Valor de la donación** en *Artículos*) o, si no, su
+  sección.
+
+Si un caso concreto es distinto, toca la línea y cámbialo en **Origen**.
 
 El **valor de la donación** es lo que vale la cosa en la contabilidad. Si se vende por menos (regateo), se cobra lo que
 se acuerde y la diferencia queda apuntada. Por ejemplo, una mesa dada de alta con valor de donación 100 €: se toca, se
 cambia el precio a 90 € y en la línea sale «🎁 Donado · valor 100,00 €». En el Excel aparece cobrado 90 €, valor 100 € y
-diferencia −10 €. Lo donado que se vende sin dar de alta (con la registradora) vale lo que se cobra.
+diferencia −10 €.
+
+En la **registradora**, junto a «Qué es», está la casilla **Valor donación**. Si lo que se vende vale más de lo que se
+cobra, escribe ahí su valor antes de pulsar la sección (por ejemplo, un sofá: «Sofá», valor 50, se teclea 40 y se pulsa
+la sección). Si se deja vacía, el valor es lo que se cobra. También se puede poner o cambiar después tocando la línea.
+
+![Valor de la donación en la registradora](img/manual-usuario/u49-tpv-registradora-valor.png)
 
 ![Donado o comprado](img/manual-usuario/u48-tpv-donado.png)
 

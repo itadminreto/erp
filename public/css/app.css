@@ -2074,3 +2074,6 @@ p.warn { color: var(--warn); }
 /* TPV: donado / comprado en las líneas */
 .tpv-origin { font-size: .78rem; font-weight: 600; } .tpv-origin.don { color: #be185d; } .tpv-origin.buy { color: #0e7490; }
 .tpv-origin-pick { display: flex; gap: 6px; flex-wrap: wrap; } .tpv-origin-pick .btn { flex: 1; }
+.tpv-regtop { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 8px; }
+.tpv-regval { font-size: 1.05rem; min-height: 52px; border-radius: 12px; text-align: right; }
+@media (max-width: 600px) { .tpv-regtop { grid-template-columns: minmax(0, 1fr) 120px; } }

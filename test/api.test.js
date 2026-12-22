@@ -3987,4 +3987,12 @@ test('TPV: donado y comprado; valor de la donación frente a lo cobrado (regateo
   // panel de inicio: por donado / comprado
   const g = (await admin.call('POST', '/tpv/home', { view: 'total', metric: 'net', period: 'today', group_by: 'origin', terminals: [tid] }, co)).body.groups;
   assert.deepEqual(g.map((r) => [r.label, r.value]), [['Donado', 119], ['Comprado', 4]]);
+  // registradora: sin origen en la sección, donado; valor de la donación escrito en la línea (por unidad)
+  const s2 = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [
+    { description: 'Varios', family: 'Otros', qty: 1, price: 3, vat: 21 },
+    { description: 'Sofá', family: 'Otros', qty: 2, price: 40, vat: 21, donation_unit: 50 },
+    { article_id: mesa.body.id, qty: 1, price: 80, donation_unit: '120' }], payments: [{ method: 'tarjeta', amount: 163 }] }, co);
+  assert.equal(s2.status, 200, JSON.stringify(s2.body));
+  assert.deepEqual(s2.body.lines.map((l) => [l.origin, Number(l.donation_value)]), [['donado', 3], ['donado', 100], ['donado', 120]]);
+  assert.equal((await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'X', family: 'Otros', qty: 1, price: 1, vat: 21, donation_unit: 'abc' }], payments: [{ method: 'tarjeta', amount: 1 }] }, co)).status, 400);
 });
