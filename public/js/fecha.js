@@ -60,7 +60,7 @@ function parteDia(s, now) {
 /**
  * Interpreta lo escrito. Devuelve null si no se entiende; { iso: '' } si está vacío;
  * si no, { iso } con «AAAA-MM-DD» (o «AAAA-MM-DDTHH:MM» con conHora).
- * Con conHora y sin hora escrita se usa horaPrevia (la que ya tenía el campo), la hora actual para «hoy»/«ahora», o 00:00.
+ * Con conHora la hora es opcional: sin hora escrita queda solo la fecha («AAAA-MM-DD»); «hoy» y «ahora» ponen la hora actual.
  */
 export function parseFecha(txt, { now = new Date(), conHora = false, horaPrevia = '' } = {}) {
   let s = String(txt ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
@@ -75,6 +75,7 @@ export function parseFecha(txt, { now = new Date(), conHora = false, horaPrevia 
   }
   const d = s ? parteDia(s, now) : isoDia(now);
   if (!d) return null;
-  if (!hora) hora = /^(hoy|h|ahora)$/.test(s) ? horaDe(now) : horaPrevia || '00:00';
-  return { iso: `${d}T${hora}` };
+  if (!hora && /^(hoy|h|ahora)$/.test(s)) hora = horaDe(now);
+  void horaPrevia; // (antes se reutilizaba la hora anterior; ahora, sin hora escrita, no hay hora)
+  return { iso: hora ? `${d}T${hora}` : d };
 }

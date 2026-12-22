@@ -299,7 +299,7 @@ export async function renderHomeDashboard(content, ctx) {
       const f = byKey[k]; const v = row.data[k];
       if (v === '' || v == null) return '';
       if (f.type === 'date') return fmtDate(v);
-      if (f.type === 'datetime') return `${fmtDate(String(v).slice(0, 10))} ${String(v).slice(11, 16)}`;
+      if (f.type === 'datetime') return `${fmtDate(String(v).slice(0, 10))} ${String(v).slice(11, 16)}`.trim();
       if (f.type === 'center') { const c = (meta.company_centers || []).find((x) => String(x.id) === String(v)); return c ? c.code || c.name : v; }
       if (f.type === 'user') { const u = (meta.users || []).find((x) => String(x.id) === String(v)); return u ? u.name : ''; }
       if (Array.isArray(v)) return v.filter((x) => typeof x !== 'object').join(', ');

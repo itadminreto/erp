@@ -17,14 +17,15 @@ const fire = (el) => { el.dispatchEvent(new Event('input', { bubbles: true })); 
 function mejorar(el) {
   if (el.dataset.fecha || el.hasAttribute('data-native')) return;
   const conHora = el.type === 'datetime-local';
-  const inicial = VALUE.get.call(el);
+  // una fecha sin hora en un datetime-local el navegador la deja vacía: se recupera de data-ini
+  const inicial = VALUE.get.call(el) || el.dataset.ini || '';
   el.dataset.fecha = conHora ? 'hora' : 'dia';
   el.type = 'text';
   el.classList.add('date-txt');
   el.setAttribute('inputmode', 'text');
   el.setAttribute('autocomplete', 'off');
-  if (!el.placeholder) el.placeholder = conHora ? 'dd/mm/aaaa hh:mm' : 'dd/mm/aaaa';
-  if (!el.title) el.title = conHora ? 'Escribe la fecha y la hora (15/3 10:30, hoy, ahora…) o elígela en el calendario'
+  if (!el.placeholder) el.placeholder = conHora ? 'dd/mm/aaaa hh:mm (hora opcional)' : 'dd/mm/aaaa';
+  if (!el.title) el.title = conHora ? 'Escribe la fecha y, si quieres, la hora (15/3, 15/3 10:30, hoy, ahora…) o elígela en el calendario'
     : 'Escribe la fecha (15/3/2026, 15/3, hoy, ayer, +7…) o elígela en el calendario. ↑ ↓ cambian el día.';
 
   let iso = ''; // último valor válido
@@ -59,7 +60,7 @@ function mejorar(el) {
       const r = leer(); const base = r && r.iso ? r.iso : isoDia(new Date());
       const d = new Date(+base.slice(0, 4), +base.slice(5, 7) - 1, +base.slice(8, 10));
       if (r && r.iso) d.setDate(d.getDate() + (e.key === 'ArrowUp' ? 1 : -1));
-      const nuevo = isoDia(d) + (conHora ? 'T' + (base.slice(11, 16) || '00:00') : '');
+      const nuevo = isoDia(d) + (conHora && base.slice(11, 16) ? 'T' + base.slice(11, 16) : '');
       if (fuera(nuevo)) return;
       iso = nuevo; pinta(); fire(el);
     }
@@ -108,9 +109,10 @@ function mejorar(el) {
     function mover(n) { ver = new Date(ver.getFullYear(), ver.getMonth() + n, 1); foco = isoDia(ver); pintaMes(); }
     function elegir(dia) {
       if (fuera(dia + (conHora ? 'T23:59' : '')) && fuera(dia)) return;
-      iso = conHora ? `${dia}T${iso.slice(11, 16) || (dia === hoy ? new Date().toTimeString().slice(0, 5) : '00:00')}` : dia;
+      // con hora: se respeta la que tuviera; si no tenía, queda solo la fecha (la hora es opcional) y se puede escribir detrás
+      iso = conHora && iso.slice(11, 16) ? `${dia}T${iso.slice(11, 16)}` : dia;
       pinta(); fire(el); cerrar(); el.focus();
-      if (conHora) { const n = VALUE.get.call(el).length; el.setSelectionRange(n - 5, n); } // queda marcada la hora para cambiarla
+      if (conHora) { const n = VALUE.get.call(el).length; if (iso.length > 10) el.setSelectionRange(n - 5, n); else el.setSelectionRange(n, n); } // la hora, marcada para cambiarla
     }
     function pintaMes(enfocar) {
       if (![...anioSel.options].some((o) => +o.value === ver.getFullYear())) anioSel.add(new Option(ver.getFullYear(), ver.getFullYear()));

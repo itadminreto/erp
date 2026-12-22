@@ -285,7 +285,7 @@ siempre tiene el mismo formato aunque el usuario lo escriba de otra forma:
 | `miles` | Entero (se redondea) | `125000` |
 | `importe` | Número con 2 decimales | `149.9` |
 | `date` | Texto `AAAA-MM-DD` | `"2027-03-15"` |
-| `datetime` | Texto `AAAA-MM-DDTHH:MM` (hora local del usuario) | `"2026-12-17T10:30"` |
+| `datetime` | Texto `AAAA-MM-DDTHH:MM` (hora local del usuario); la hora es opcional: sin hora, `AAAA-MM-DD` | `"2026-12-17T10:30"`, `"2026-12-17"` |
 | `email` | Texto en minúsculas | `"ana@ejemplo.es"` |
 | `phone` | Solo cifras; los internacionales con `+` y prefijo | `"612345678"`, `"+33612345678"` |
 | `url` | Texto; se añade `https://` si falta | `"https://ejemplo.es"` |
@@ -792,6 +792,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | **Fechas**: el servidor rechaza fechas que no existen (31/02, mes 13: antes se guardaban como `2027-13-15` y la ficha parecía guardada sin la fecha) y horas mal escritas, con el nombre del campo en el error; direcciones web con espacios, también. Campos de **fecha y hora con la hora opcional** (sin hora se guarda `AAAA-MM-DD`; ya no se arrastra la hora anterior ni se pone 00:00); el formulario no envía si hay una fecha marcada en rojo y dice cuál. 150 pruebas. |
 | 22/12/2026 | d6fa34f | TPV: en la registradora lo vendido es **donado** por defecto (salvo secciones «Comprado») y casilla **Valor donación** junto a la descripción (`donation_unit` en `POST /api/tpv/sales`, también en el diálogo de la línea). |
 | 22/12/2026 | a9b272e | TPV: **donado / comprado** en cada línea (`tpv_lines.origin`, `donation_value`), con origen por sección y por artículo (campos «Origen» y «Valor de la donación», migración `migr_tpv_v2`); se puede cambiar en la línea. Excel: columnas nuevas en «Líneas» y hoja **«Donado y comprado»** con el valor de la donación y la diferencia con lo cobrado (regateo). Panel de inicio por origen. 150 pruebas. |
 | 22/12/2026 | a3f0c91 | TPV: la asignación a la caja vale **también para el encargado/a** (permiso de editar): configura todas las cajas de su centro pero solo ve, vende y devuelve en las suyas (`mine` en `/api/tpv/config`). Solo el super administrador las usa todas. |

@@ -2120,7 +2120,7 @@ async function buildEmail(req, rec, b, ov = {}) {
     const v = toText(f, data[k], users, groups, centers, links);
     if ((v === '' || v === null || v === undefined) && b.skip_empty !== false) continue;
     const money = (n, dec) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: 'always' })}${/€|eur|importe|precio|coste|valor/i.test(f.label) && f.type === 'decimal' ? ' €' : ''}`;
-    rows.push([f.label, f.type === 'date' ? String(v).split('-').reverse().join('/') : f.type === 'datetime' ? String(v).replace(/^(\d{4})-(\d{2})-(\d{2})T?/, '$3/$2/$1 ')
+    rows.push([f.label, f.type === 'date' ? String(v).split('-').reverse().join('/') : f.type === 'datetime' ? String(v).replace(/^(\d{4})-(\d{2})-(\d{2})T?/, '$3/$2/$1 ').trim()
       : f.type === 'decimal' && v !== '' && !Number.isNaN(Number(v)) ? money(v, 2) : f.type === 'number' && v !== '' && !Number.isNaN(Number(v)) ? money(v, 0) : String(v ?? '')]);
   }
   const color = /^#[0-9a-f]{6}$/i.test(req.appDef.color || '') ? req.appDef.color : '#4f46e5';

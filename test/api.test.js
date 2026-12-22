@@ -828,6 +828,24 @@ test('recados: cita con el cliente (fecha y hora) y filtros por rango de fechas'
   assert.ok((await titles('f_fecha_realizado__empty=1')).includes('Sin cita'));
   assert.ok(!(await titles('f_fecha_realizado__empty=0')).includes('Sin cita'));
   assert.equal((await admin.call('GET', '/apps/recados/records?f_fecha_realizado__from=mañana')).status, 400);
+  // la hora es opcional: sin hora se guarda solo la fecha (y entra en los filtros por fecha)
+  const c = (await admin.call('GET', '/apps/recados/records?q=Cita&size=100')).body.rows.find((r) => r.data.titulo === 'Cita C');
+  assert.equal(c.data.fecha_realizado, '2031-04-01');
+  assert.deepEqual(await titles('f_fecha_realizado__from=2031-04-01&f_fecha_realizado__to=2031-04-01'), ['Cita C']);
+  const ed = await admin.call('PUT', `/apps/recados/records/${a.body.id}`, { data: { fecha_realizado: '15/03/2031' } });
+  assert.equal(ed.status, 200); assert.equal(ed.body.data.fecha_realizado, '2031-03-15');
+  // datos erróneos: no se guarda nada y se dice qué campo está mal
+  for (const [v, re] of [['15/13/2031', /Cita con el cliente: fecha no válida/], ['31/02/2031', /fecha no válida/], ['15/03/2031 10', /hora no válida/],
+    ['2031-03-15T25:00', /hora no válida/], ['mañana a las 10', /fecha no válida/]]) {
+    const bad = await admin.call('PUT', `/apps/recados/records/${a.body.id}`, { data: { fecha_realizado: v, titulo: 'No debe cambiar' } });
+    assert.equal(bad.status, 400, v); assert.match(bad.body.error, re, v);
+  }
+  const still = (await admin.call('GET', `/apps/recados/records/${a.body.id}`)).body.data;
+  assert.equal(still.fecha_realizado, '2031-03-15'); assert.equal(still.titulo, 'Cita A');
+  // fechas que no existen en un campo de fecha (antes se guardaban como «2027-13-15»)
+  const v = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7777KKK', itv_proxima: '15/13/2027' } });
+  assert.equal(v.status, 400); assert.match(v.body.error, /Próxima ITV: fecha no válida/);
+  assert.equal((await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7777KKK', itv_proxima: '29/02/2027' } })).status, 400);
 });
 
 test('informes configurables: el de Recados por defecto, validación, CRUD de super admin y lectura para usuarios', async () => {

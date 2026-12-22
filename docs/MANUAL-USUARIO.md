@@ -198,6 +198,12 @@ el mismo registro mientras lo tenías abierto, también te avisará para que no 
 
 **Ayudas al escribir**: los teléfonos, DNI/NIE, CIF, IBAN y matrículas se comprueban al escribirlos; los importes y
 kilómetros se ven con separador de miles (`125.300`, `18.450,50 €`); los campos de fecha abren un calendario.
+En los campos de **fecha y hora** (por ejemplo, una cita) la **hora es opcional**: si solo pones la fecha, se guarda
+la fecha sin hora.
+
+**Si algo está mal escrito, no se guarda nada**: una fecha que no existe (31/02, mes 13), una hora mal puesta
+(«10» en vez de «10:00»), un DNI o un IBAN con el control mal… El ERP te dice qué campo está mal, te lleva a él y
+el formulario se queda abierto para que lo corrijas. Solo cuando sale «Cambios guardados» está guardado.
 
 **✥ Mover campos** te deja reordenar los campos del formulario a tu gusto (solo para ti).
 

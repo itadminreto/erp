@@ -43,13 +43,22 @@ function condShown(f, data, byKey, depth = 0) {
   return have.some((x) => want.includes(x) || (src.type === 'checkbox' && ['si', 'sí', '1'].includes(x) && want.some((w) => ['si', 'sí', '1'].includes(w))));
 }
 
-function toDateStr(v) {
+// fecha que existe de verdad (ni 31/02 ni mes 13); año entre 1000 y 9999
+function realDate(y, m, d) {
+  y = Number(y); m = Number(m); d = Number(d);
+  if (!(y >= 1000 && y <= 9999 && m >= 1 && m <= 12 && d >= 1)) return null;
+  const f = new Date(Date.UTC(y, m - 1, d));
+  return f.getUTCMonth() === m - 1 && f.getUTCDate() === d ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
+}
+/** Fecha «AAAA-MM-DD» (o null). Con `rest`, devuelve también lo que va detrás de la fecha (la hora). */
+function toDateStr(v, { rest = false } = {}) {
   if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
   const s = String(v).trim();
-  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/); // dd/mm/aaaa
-  if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
+  const out = (d, after) => (!d ? null : rest ? { d, after: after.trim() } : after.trim() && !/^[T ]?\d{1,2}[:.h]\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.test(after.trim()) ? null : d);
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/);
+  if (m) return out(realDate(m[1], m[2], m[3]), m[4]);
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)(.*)$/); // dd/mm/aaaa
+  if (m) return out(realDate(m[3].length === 2 ? '20' + m[3] : m[3], m[2], m[1]), m[4]);
   if (/^\d+(\.\d+)?$/.test(s)) { // número de serie de Excel
     const d = new Date(Math.round((Number(s) - 25569) * 864e5));
     if (!isNaN(d)) return d.toISOString().slice(0, 10);
@@ -91,14 +100,16 @@ function normalize(field, raw, ctx = {}) {
       return field.type === 'miles' ? Math.round(n) : Math.round(n * 100) / 100;
     }
     case 'checkbox': return typeof raw === 'boolean' ? raw : YES.includes(String(raw).trim().toLowerCase());
-    case 'date': { const d = toDateStr(raw); if (!d) throw new Error(`${L}: fecha no válida`); return d; }
+    case 'date': { const d = toDateStr(raw); if (!d) throw new Error(`${L}: fecha no válida («${String(raw).trim().slice(0, 30)}»). Escríbela como dd/mm/aaaa`); return d; }
     case 'datetime': {
+      // fecha y hora «AAAA-MM-DDTHH:MM»; la hora es opcional: sin hora se guarda solo la fecha
       if (raw instanceof Date) return raw.toISOString().slice(0, 16);
-      const s = String(raw).trim();
-      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return s.slice(0, 16);
-      const d = toDateStr(s); if (!d) throw new Error(`${L}: fecha no válida`);
-      const t = s.match(/(\d{1,2}):(\d{2})/);
-      return `${d}T${t ? t[1].padStart(2, '0') + ':' + t[2] : '00:00'}`;
+      const r = toDateStr(raw, { rest: true });
+      if (!r || typeof r !== 'object') throw new Error(`${L}: fecha no válida («${String(raw).trim().slice(0, 30)}»). Escríbela como dd/mm/aaaa y, si quieres, la hora (hh:mm)`);
+      if (!r.after) return r.d;
+      const t = r.after.match(/^[T ]?(\d{1,2})[:.h](\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i);
+      if (!t || Number(t[1]) > 23 || Number(t[2]) > 59) throw new Error(`${L}: hora no válida («${r.after.slice(0, 20)}»). Escríbela como hh:mm o déjala en blanco`);
+      return `${r.d}T${t[1].padStart(2, '0')}:${t[2]}`;
     }
     case 'email': {
       const s = String(raw).trim().toLowerCase();
@@ -192,6 +203,7 @@ function normalize(field, raw, ctx = {}) {
     case 'url': {
       let s = String(raw).trim();
       if (!/^[a-z]+:\/\//i.test(s)) s = 'https://' + s;
+      if (/\s/.test(s) || !/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*[a-z0-9]/i.test(s)) throw new Error(`${L}: dirección web no válida («${String(raw).trim().slice(0, 40)}»)`);
       return s;
     }
     default: return String(raw).trim();

@@ -32,8 +32,10 @@ test('fecha con hora', () => {
   assert.equal(iso('mañana 8h', o), '2026-12-20T08:00');
   assert.equal(iso('10:30', o), '2026-12-19T10:30');
   assert.equal(iso('2026-03-15T10:30', o), '2026-03-15T10:30');
-  assert.equal(iso('15/3', { ...o, horaPrevia: '12:00' }), '2026-03-15T12:00');
-  assert.equal(iso('15/3', o), '2026-03-15T00:00');
+  // la hora es opcional: sin hora queda solo la fecha (no se arrastra la que tenía ni se pone 00:00)
+  assert.equal(iso('15/3', { ...o, horaPrevia: '12:00' }), '2026-03-15');
+  assert.equal(iso('15/3', o), '2026-03-15');
+  assert.equal(parseFecha('15/03/2026 10', { now, ...o }), null);
   assert.equal(parseFecha('15/3 25:00', { now, ...o }), null);
 });
 

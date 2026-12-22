@@ -340,6 +340,7 @@ export function promptDlg(title, fields, { ok = 'Guardar' } = {}) {
         : f.type === 'color' ? h('input', { type: 'color', value: f.value || '#64748b' })
         : h('input', { type: f.type || 'text', ...(INPUT[f.type] || {}), value: f.type === 'iban' && f.value ? String(f.value).replace(/(.{4})/g, '$1 ').trim() : (f.value ?? ''), placeholder: f.placeholder || (INPUT[f.type] || {}).placeholder || '' });
       inp.dataset.kind = f.type || 'text';
+      if (f.type === 'datetime' && f.value) inp.dataset.ini = f.value; // fecha sin hora: el navegador la vaciaría
       inp.id = 'pf-' + Math.random().toString(36).slice(2, 9);
       if (f.max_length && ['INPUT', 'TEXTAREA'].includes(inp.tagName) && inp.type !== 'checkbox') inp.maxLength = f.max_length;
       if (f.type === 'ip') ipMask(inp);
@@ -395,7 +396,7 @@ export function dropdown(button, items) {
 }
 
 export const fmtDate = (s) => { if (!s) return ''; const [y, m, d] = String(s).slice(0, 10).split('-'); return d ? `${d}/${m}/${y}` : s; };
-export const fmtDateTime = (s) => { if (!s) return ''; const d = new Date(String(s).replace(' ', 'T') + (String(s).includes('Z') || String(s).includes('T') ? '' : 'Z')); return isNaN(d) ? s : d.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }); };
+export const fmtDateTime = (s) => { if (!s) return ''; if (/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return String(s).split('-').reverse().join('/'); /* fecha sin hora */ const d = new Date(String(s).replace(' ', 'T') + (String(s).includes('Z') || String(s).includes('T') ? '' : 'Z')); return isNaN(d) ? s : d.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }); };
 export const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export async function download(path, fallbackName) {
   try {

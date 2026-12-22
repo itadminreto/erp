@@ -2960,7 +2960,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           }
           break;
         }
-        case 'datetime': input = h('input', { type: 'datetime-local', value: v || '', disabled: dis }); break;
+        case 'datetime': input = h('input', { type: 'datetime-local', value: v || '', 'data-ini': v || '', disabled: dis }); break; // (sin hora, el navegador lo vaciaría: data-ini)
         case 'email': input = h('input', { type: 'email', value: v || '', disabled: dis }); break;
 
         case 'url': input = h('input', { type: 'url', value: v || '', placeholder: 'https://', disabled: dis });
@@ -3625,6 +3625,15 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       const saveBtn = h('button.btn.primary', { onclick: async () => {
         saveBtn.disabled = true;
         try {
+          // fecha mal escrita (marcada en rojo): no se envía y se dice cuál es
+          for (const f of meta.fields) {
+            const i = inputs[f.key];
+            if (!i || !['date', 'datetime'].includes(f.type) || i.disabled) continue;
+            i.dispatchEvent(new Event('blur'));
+            if (i.getAttribute('aria-invalid') === 'true') {
+              throw new Error(`${f.label}: fecha no válida («${String(i.value).slice(0, 30)}»). Escríbela como dd/mm/aaaa${f.type === 'datetime' ? ' y, si quieres, la hora (hh:mm)' : ''}`);
+            }
+          }
           const body = collect();
           // cambio de centro con traspasos: se confirma y se envía la solicitud al centro de destino
           let transferTo = null, transferNote = '';
