@@ -570,6 +570,22 @@ Para cambiarlos o añadir otros: **✎ Personalizar inicio** › **＋ Añadir p
 
 Cada uno ve solo las cajas de los centros en los que tiene permiso para ver el TPV.
 
+### Donado o comprado
+
+Cada línea del ticket puede llevar si lo vendido es **🎁 Donado** o **🛍 Comprado**. No hay que hacer nada al vender: lo
+toma de la **sección** (en ⚙ cada sección tiene su origen, por ejemplo «Ropa» donado) o del **artículo** (campos
+**Origen** y **Valor de la donación** en *Artículos*). Si un caso concreto es distinto, toca la línea y cámbialo en
+**Origen**.
+
+El **valor de la donación** es lo que vale la cosa en la contabilidad. Si se vende por menos (regateo), se cobra lo que
+se acuerde y la diferencia queda apuntada. Por ejemplo, una mesa dada de alta con valor de donación 100 €: se toca, se
+cambia el precio a 90 € y en la línea sale «🎁 Donado · valor 100,00 €». En el Excel aparece cobrado 90 €, valor 100 € y
+diferencia −10 €. Lo donado que se vende sin dar de alta (con la registradora) vale lo que se cobra.
+
+![Donado o comprado](img/manual-usuario/u48-tpv-donado.png)
+
+El ticket del cliente no cambia: solo lleva lo cobrado.
+
 ### Cerrar la caja
 
 Al acabar, pulsa **🔒 Cerrar caja**. Verás las ventas, las devoluciones, lo cobrado en efectivo y con tarjeta y el
@@ -581,14 +597,17 @@ si no cuadra, explica por qué en las notas. Al cerrar se imprime el **cierre de
 ### Sacar las ventas a Excel
 
 **⬇ Excel** descarga en un Excel los tickets de las fechas que elijas (desde y hasta), para hacer el asiento en la
-contabilidad. Tiene cuatro hojas:
+contabilidad. Tiene cinco hojas:
 
 - **Por terminal e IVA**: para cada terminal, lo vendido, lo devuelto y el total de cada **tipo de IVA**, con su base
   imponible y su cuota; un subtotal por terminal y, si hay varios, el total de todos por tipo de IVA.
 - **Por día y terminal**: número de ventas, primer y último ticket, devoluciones, total, lo cobrado en efectivo y con
   tarjeta (y Bizum u otros), y la base y el IVA de cada tipo.
 - **Tickets**: un renglón por ticket, con la hora, la forma de pago y quién lo atendió.
-- **Líneas**: cada cosa vendida o devuelta, con su terminal, descripción, sección, cantidad, precio e IVA.
+- **Líneas**: cada cosa vendida o devuelta, con su terminal, descripción, sección, cantidad, precio e IVA, y su
+  **origen** (donado o comprado), el **valor de la donación** y la **diferencia** con lo cobrado.
+- **Donado y comprado**: para cada terminal, tipo de IVA y origen, las unidades, lo cobrado, la base y la cuota y, en lo
+  donado, el valor de las donaciones y la diferencia; al final, el total de lo donado y de lo comprado.
 
 ![Exportar a Excel](img/manual-usuario/u38-tpv-exportar.png)
 

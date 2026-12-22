@@ -24,7 +24,7 @@ const TPV_VIEWS = { total: 'Totales (con desglose y comparación)', cajas: 'Esta
 const TPV_METRICS = { net: 'Ventas netas (ventas − devoluciones)', sales: 'Ventas (sin restar devoluciones)', returns: 'Devoluciones', count: 'Número de tickets', avg: 'Ticket medio',
   base: 'Base imponible (sin IVA)', tax: 'Cuota de IVA', units: 'Unidades vendidas' };
 const TPV_GROUPS = { '': 'Sin desglose', terminal: 'Por caja (terminal)', center: 'Por centro', user: 'Por usuario (quién cobra)', method: 'Por forma de pago', vat: 'Por tipo de IVA',
-  family: 'Por sección o familia', article: 'Por artículo (los más vendidos)', day: 'Por día', hour: 'Por hora del día' };
+  family: 'Por sección o familia', origin: 'Donado o comprado', article: 'Por artículo (los más vendidos)', day: 'Por día', hour: 'Por hora del día' };
 const TPV_NO_PAY = ['base', 'tax', 'units']; // no se pueden repartir por forma de pago
 /** Un panel de totales antiguo hecho sobre la app TPV (contaba registros, siempre 0) pasa a ser un panel del TPV. */
 const asTpv = (w) => (w.type === 'kpi' && w.app === 'tpv' ? { ...w, type: 'tpv', view: 'total', metric: w.metric === 'count' ? 'count' : 'net', group_by: w.group_by === '_center' ? 'center' : '', period: w.period || 'today' } : w);

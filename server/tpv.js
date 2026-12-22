@@ -56,6 +56,9 @@ function fingerprint({ nif, code, date, type, tax, total, prev, ts }) {
 
 /** Secciones de la registradora (teclas de departamento): nombre y color. El IVA se elige en cada venta. */
 const DEFAULT_SECTIONS = [{ name: 'Otros', color: '#64748b' }];
+/** Origen de lo vendido. */
+const ORIGINS = { donado: 'Donado', comprado: 'Comprado' };
+const originOf = (v) => { const k = String(v || '').trim().toLowerCase(); return ORIGINS[k] ? k : null; };
 /** Tipos de IVA que se pueden elegir al vender (dados de alta en ⚙) y el que sale marcado. */
 const DEFAULT_VAT = { rates: [21, 10], default: 21 };
 const SECTION_COLORS = ['#64748b', '#2563eb', '#16a34a', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626'];
@@ -121,6 +124,9 @@ async function ensureTables(pool) {
     orig_line_id INT NULL,
     KEY ix_tpv_lines (ticket_id), KEY ix_tpv_lines_orig (orig_line_id)
   )`);
+  // origen de lo vendido (donado / comprado) y valor por el que está apuntada la donación (del total de la línea)
+  await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS origin VARCHAR(10) NULL');
+  await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS donation_value DECIMAL(12,2) NULL');
   await q(`CREATE TABLE IF NOT EXISTS tpv_payments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     ticket_id INT NOT NULL, method VARCHAR(20) NOT NULL,
@@ -144,6 +150,10 @@ const ARTICULOS = {
         help: 'Agrupa los botones del TPV. Las familias y su color se cambian en Apps y campos.' },
       { key: 'precio', label: 'Precio de venta (IVA incluido)', type: 'importe', required: 1, width: 'sm' },
       { key: 'iva', label: 'IVA %', type: 'select', width: 'sm', options: { choices: ['21', '10', '4', '0'], default: '21' } },
+      { key: 'origen', label: 'Origen', type: 'select', width: 'sm', options: { choices: ['Donado', 'Comprado'], colors: { Donado: '#db2777', Comprado: '#0891b2' } },
+        help: 'Donado o comprado. Si se deja vacío, el de la sección.' },
+      { key: 'valor_donacion', label: 'Valor de la donación', type: 'importe', width: 'sm',
+        help: 'Valor por el que está apuntada la donación en la contabilidad. Si se deja vacío, se toma el precio de venta. Si se vende por menos (regateo), el Excel saca la diferencia.' },
       { key: 'activo', label: 'A la venta', type: 'checkbox', width: 'sm', options: { default: true } },
       { key: 'foto', label: 'Foto', type: 'image', width: 'sm', show_in_list: 0 },
       { key: 'color', label: 'Color del botón (si no tiene foto)', type: 'color', width: 'sm', show_in_list: 0 },
@@ -294,8 +304,9 @@ async function saveTicket(req, { term, session, kind, lines, payments, original 
   await run('UPDATE tpv_chain SET last_hash = ?, last_ticket_id = ? WHERE company_id = ?', hash, id, req.companyId);
   let n = 0;
   for (const l of lines) {
-    await run(`INSERT INTO tpv_lines (ticket_id, line_no, article_id, code, description, family, qty, price, discount, vat, total, orig_line_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, id, ++n, l.article_id || null, l.code || null, l.description, l.family || null, l.qty, l.price, l.discount || 0, l.vat, l.total, l.orig_line_id || null);
+    await run(`INSERT INTO tpv_lines (ticket_id, line_no, article_id, code, description, family, qty, price, discount, vat, total, orig_line_id, origin, donation_value)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, ++n, l.article_id || null, l.code || null, l.description, l.family || null, l.qty, l.price, l.discount || 0, l.vat, l.total, l.orig_line_id || null,
+    l.origin || null, l.donation_value ?? null);
     // existencias: se restan al vender y se suman al devolver (solo si el artículo las controla)
     if (l.article_id) {
       await run(`UPDATE records SET data = JSON_SET(data, '$.stock', CAST(COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(data, '$.stock')), 'null') AS DECIMAL(12,3)), 0) - ? AS DOUBLE)),
@@ -415,7 +426,8 @@ router.get('/articles', wrap(async (req, res) => {
     if (d.activo === false || d.activo === 0 || d.activo === '0') continue;
     const foto = Array.isArray(d.foto) && d.foto[0] && d.foto[0].id ? `/api/apps/${ART_APP}/records/${r.id}/files/${d.foto[0].id}` : null;
     out.push({ id: r.id, name: String(d.nombre || '').trim() || `Artículo ${r.id}`, code: String(d.codigo || '').trim(), family: d.familia || '', price: C.r2(d.precio),
-      vat: Number(d.iva ?? 21) || 0, color: d.color || null, photo: foto, stock: d.control_stock ? Number(d.stock) || 0 : null });
+      vat: Number(d.iva ?? 21) || 0, color: d.color || null, photo: foto, stock: d.control_stock ? Number(d.stock) || 0 : null,
+      origin: originOf(d.origen), donation_value: d.valor_donacion === undefined || d.valor_donacion === null || d.valor_donacion === '' ? null : C.r2(d.valor_donacion) });
   }
   out.sort((a, b) => a.name.localeCompare(b.name, 'es'));
   res.json(out);
@@ -513,7 +525,8 @@ router.put('/sections', wrap(async (req, res) => {
     if (!name) continue;
     if (seen.has(name.toLowerCase())) throw httpError(400, `La sección «${name}» está repetida`);
     const color = /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? x.color : SECTION_COLORS[i % SECTION_COLORS.length];
-    seen.add(name.toLowerCase()); out.push({ name, color });
+    const origin = originOf(x.origin);
+    seen.add(name.toLowerCase()); out.push(origin ? { name, color, origin } : { name, color });
   }
   if (!out.length) throw httpError(400, 'Tiene que haber al menos una sección');
   if (out.length > 24) throw httpError(400, 'Como mucho 24 secciones');
@@ -599,6 +612,7 @@ router.post('/sales', wrap(async (req, res) => {
   if (!raw.length) throw httpError(400, 'El ticket no tiene líneas');
   if (raw.length > 300) throw httpError(400, 'Demasiadas líneas en un ticket');
   const vc = await vatConfig(req.companyId);
+  const secs = await sections(req.companyId);
   const lines = [];
   for (const l of raw) {
     let art = null;
@@ -620,6 +634,14 @@ router.post('/sales', wrap(async (req, res) => {
     const line = { article_id: art ? art.id : null, code: art ? String(art.codigo || '').slice(0, 60) || null : null, family: art ? String(art.familia || '').slice(0, 100) || null : String(l.family || '').trim().slice(0, 100) || null,
       description, qty, price: Math.round(price * 10000) / 10000, discount, vat };
     line.total = C.lineTotal(line);
+    // origen: el elegido en la línea; si no, el del artículo o el de la sección
+    const sec = secs.find((x) => x.name === line.family);
+    line.origin = originOf(l.origin) || (art && originOf(art.origen)) || (sec && originOf(sec.origin)) || null;
+    // valor de la donación: el del artículo (o su precio) por la cantidad; sin artículo, lo cobrado
+    if (line.origin === 'donado') {
+      const ref = art ? (art.valor_donacion !== undefined && art.valor_donacion !== null && art.valor_donacion !== '' ? Number(C.parseAmount(art.valor_donacion)) : Number(C.parseAmount(art.precio))) : NaN;
+      line.donation_value = Number.isFinite(ref) && ref >= 0 ? C.r2(ref * qty) : line.total;
+    } else line.donation_value = null;
     lines.push(line);
   }
   const total = C.totals(lines).total;
@@ -663,7 +685,10 @@ router.post('/returns', wrap(async (req, res) => {
       if (w.qty > left + 1e-9) throw httpError(400, `De «${o.description}» solo quedan ${C.qtyText(left)} por devolver`);
       // si se devuelve todo lo que queda, el importe es exactamente lo que queda (sin diferencias de redondeo)
       const totalBack = Math.abs(w.qty - left) < 1e-9 ? C.r2(Number(o.total) - done.total) : C.lineTotal({ qty: w.qty, price: o.price, discount: o.discount });
-      lines.push({ article_id: o.article_id, code: o.code, family: o.family, description: o.description, qty: -w.qty, price: Number(o.price), discount: Number(o.discount), vat: Number(o.vat), total: -totalBack, orig_line_id: o.id });
+      // el valor de la donación vuelve en proporción a lo devuelto
+      const dv = o.donation_value === null || o.donation_value === undefined ? null : -C.r2(Number(o.donation_value) * w.qty / Number(o.qty));
+      lines.push({ article_id: o.article_id, code: o.code, family: o.family, description: o.description, qty: -w.qty, price: Number(o.price), discount: Number(o.discount), vat: Number(o.vat), total: -totalBack, orig_line_id: o.id,
+        origin: o.origin || null, donation_value: dv });
     }
     const total = C.totals(lines).total;
     const opays = await all('SELECT method FROM tpv_payments WHERE ticket_id = ? ORDER BY amount DESC', orig.id);
@@ -910,11 +935,37 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
   }
   // líneas
   const ws3 = sheet('Líneas', [['Fecha', 'fecha', 12], ['Terminal', 'term', 16], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Descripción', 'desc', 34], ['Sección', 'fam', 16], ['Código', 'cod', 14],
-    ['Cantidad', 'qty', 10], ['Precio', 'price', 12, 1], ['Dto. %', 'disc', 8], ['Importe', 'total', 12, 1], ['IVA %', 'vat', 8]]);
+    ['Cantidad', 'qty', 10], ['Precio', 'price', 12, 1], ['Dto. %', 'disc', 8], ['Importe', 'total', 12, 1], ['IVA %', 'vat', 8],
+    ['Origen', 'origin', 11], ['Valor de la donación', 'dv', 14, 1], ['Diferencia', 'diff', 12, 1]]);
   for (const l of lines) {
     const t = byId[l.ticket_id];
     ws3.addRow({ fecha: fmtD(t.issued_date), term: termName(t.terminal_id), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', desc: l.description, fam: l.family || '', cod: l.code || '',
-      qty: Number(l.qty), price: Number(l.price), disc: Number(l.discount) || null, total: Number(l.total), vat: Number(l.vat) });
+      qty: Number(l.qty), price: Number(l.price), disc: Number(l.discount) || null, total: Number(l.total), vat: Number(l.vat),
+      origin: ORIGINS[l.origin] || '', dv: l.donation_value === null ? null : Number(l.donation_value), diff: l.donation_value === null ? null : C.r2(Number(l.total) - Number(l.donation_value)) });
+  }
+  // donado / comprado por terminal e IVA: lo cobrado, su base y cuota y, en lo donado, el valor de la donación y la diferencia
+  const og = new Map();
+  for (const l of lines) {
+    const t = byId[l.ticket_id]; const o = l.origin || '';
+    const key = `${termName(t.terminal_id)}|${t.terminal_id}|${o === 'donado' ? 0 : o === 'comprado' ? 1 : 2}|${-Number(l.vat)}`;
+    const g = og.get(key) || { term: termName(t.terminal_id), centro: termCenter(t.terminal_id), origin: ORIGINS[o] || 'Sin indicar', rate: Number(l.vat), n: 0, total: 0, base: 0, iva: 0, dv: null, diff: null };
+    const tot = Number(l.total); const b = C.r2(tot / (1 + Number(l.vat) / 100));
+    g.n = C.r3(g.n + Number(l.qty)); g.total = C.r2(g.total + tot); g.base = C.r2(g.base + b); g.iva = C.r2(g.total - g.base);
+    if (l.donation_value !== null) { g.dv = C.r2((g.dv || 0) + Number(l.donation_value)); g.diff = C.r2(g.total - g.dv); }
+    og.set(key, g);
+  }
+  const ws4 = sheet('Donado y comprado', [['Terminal', 'term', 20], ['Centro', 'centro', 18], ['Origen', 'origin', 12], ['IVA %', 'rate', 8], ['Unidades', 'n', 10],
+    ['Cobrado', 'total', 13, 1], ['Base imponible', 'base', 14, 1], ['Cuota IVA', 'iva', 12, 1], ['Valor de la donación', 'dv', 16, 1], ['Diferencia', 'diff', 13, 1]]);
+  const oRows = [...og.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true })).map(([, g]) => g);
+  for (const g of oRows) ws4.addRow(g);
+  if (oRows.length) {
+    ws4.addRow({});
+    for (const [o, label] of [['Donado', 'TOTAL DONADO'], ['Comprado', 'TOTAL COMPRADO'], ['Sin indicar', 'TOTAL SIN INDICAR']]) {
+      const rs = oRows.filter((g) => g.origin === o); if (!rs.length) continue;
+      const tot = { term: label, n: 0, total: 0, base: 0, iva: 0 };
+      for (const g of rs) { for (const k of ['total', 'base', 'iva']) tot[k] = C.r2(tot[k] + g[k]); tot.n = C.r3(tot.n + g.n); if (g.dv !== null) { tot.dv = C.r2((tot.dv || 0) + g.dv); tot.diff = C.r2(tot.total - tot.dv); } }
+      ws4.addRow(tot).font = { bold: true };
+    }
   }
   await audit(req, { entity: 'tpv', action: 'export', summary: `Exportación del TPV a Excel (${fmtD(d.from)} – ${fmtD(d.to)}, ${d.tickets.length} tickets)`, companyId: req.companyId, appId: c.appId });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -929,8 +980,8 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
 // usuario puede ver (permiso Ver del TPV en el centro de cada terminal).
 const HOME_VIEWS = ['total', 'cajas', 'tickets'];
 const HOME_METRICS = ['net', 'sales', 'returns', 'count', 'avg', 'base', 'tax', 'units'];
-const HOME_GROUPS = ['', 'terminal', 'center', 'user', 'method', 'vat', 'family', 'article', 'day', 'hour'];
-const GROUP_LEVEL = { terminal: 'ticket', center: 'ticket', user: 'ticket', day: 'ticket', hour: 'ticket', method: 'pay', vat: 'line', family: 'line', article: 'line' };
+const HOME_GROUPS = ['', 'terminal', 'center', 'user', 'method', 'vat', 'family', 'origin', 'article', 'day', 'hour'];
+const GROUP_LEVEL = { terminal: 'ticket', center: 'ticket', user: 'ticket', day: 'ticket', hour: 'ticket', method: 'pay', vat: 'line', family: 'line', origin: 'line', article: 'line' };
 /** Paneles del TPV que salen por defecto en el inicio de quien tiene acceso (si el super admin no ha puesto otros). */
 const HOME_DEFAULT = [
   { type: 'tpv', app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal', size: 'sm', title: 'Ventas de hoy por caja' },
@@ -1033,7 +1084,7 @@ router.post('/home', wrap(async (req, res) => {
     const gl = GROUP_LEVEL[w.group_by];
     const off = Number(isoMadrid().slice(-6, -3)) * 60;
     const col = { terminal: 't.terminal_id', center: 't.center_id', user: 't.user_id', day: 't.issued_date', hour: `HOUR(DATE_ADD(t.issued_at, INTERVAL ${off} MINUTE))`,
-      method: 'p.method', vat: 'l.vat', family: 'l.family', article: 'l.description' }[w.group_by];
+      method: 'p.method', vat: 'l.vat', family: 'l.family', origin: 'l.origin', article: 'l.description' }[w.group_by];
     const n = w.size === 'lg' ? 31 : w.group_by === 'day' ? 14 : 10;
     const order = w.group_by === 'hour' ? 'k ASC' : w.group_by === 'day' ? 'k DESC' : 'v DESC';
     let rows = await all(`SELECT ${col} k, ${metricExpr(w.metric, gl)} v, MAX(t.user_name) un FROM ${FROM_LEVEL[gl]}
@@ -1052,6 +1103,7 @@ router.post('/home', wrap(async (req, res) => {
         case 'method': return C.METHODS[k] || k;
         case 'vat': return `IVA ${Number(k).toLocaleString('es-ES')} %`;
         case 'family': return k || 'Sin sección';
+        case 'origin': return ORIGINS[k] || 'Sin indicar';
         default: return k || '(sin nombre)';
       }
     };
@@ -1060,4 +1112,7 @@ router.post('/home', wrap(async (req, res) => {
   res.json(out);
 }));
 
-module.exports = { router, ensureTables, install, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };
+/** Campos «Origen» y «Valor de la donación» en Artículos (instalaciones anteriores). */
+async function addDonationFields() { await require('./structure').importStructure(ARTICULOS); }
+
+module.exports = { router, ensureTables, install, addDonationFields, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };

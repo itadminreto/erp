@@ -426,8 +426,14 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   El servidor solo acepta los tipos dados de alta (o los de los artículos: 21, 10, 4, 0); una línea sin IVA lleva el
   marcado.
 - **Artículos** (opcional): app «Artículos» (`tpv_articulos`), con nombre, código de barras, familia, precio **IVA
-  incluido**, tipo de IVA, activo, foto, color y, si se quiere, control de stock. Con control de stock, cada venta lo baja
+  incluido**, tipo de IVA, **origen** (Donado / Comprado) y **valor de la donación** (migración `migr_tpv_v2`), activo, foto,
+  color y, si se quiere, control de stock. Con control de stock, cada venta lo baja
   y cada devolución lo sube (`JSON_SET` sobre `records.data`).
+- **Donado / comprado**: cada línea guarda `origin` (`donado`, `comprado` o nada) y `donation_value` (valor de la donación
+  de toda la línea). El origen se toma, por este orden, de la línea (el cajero lo puede cambiar), del artículo o de la
+  sección (`origin` en `tpv_secciones_<empresa>`). En lo donado, el valor es el «Valor de la donación» del artículo (o su
+  precio) por la cantidad; sin artículo, lo cobrado. Las devoluciones copian el origen y devuelven el valor en proporción.
+  El panel de inicio puede agrupar por origen (`group_by: 'origin'`).
 - **No es una factura**: el TPV da tickets; las facturas se hacen con otro programa. No se envía nada a la AEAT.
 - **Terminales**: cada punto de venta tiene su **serie** (`T1`, `BAR`…); sus devoluciones usan la serie seguida de `R`
   (`T1R`). La numeración es por serie y año, sin huecos (`tpv_counters`, con bloqueo de fila): `T1-2026-000001`.
@@ -456,7 +462,9 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   - «Por día y terminal»: nº de ventas, primer y último ticket, nº de devoluciones, ventas, devoluciones, total, cobrado por
     forma de pago y base e IVA por tipo (con fila de total si hay varios días).
   - «Tickets»: un renglón por ticket. «Líneas»: un renglón por línea (terminal, descripción, sección, código, cantidad, precio,
-    descuento, importe, IVA).
+    descuento, importe, IVA, origen, valor de la donación y diferencia).
+  - «Donado y comprado»: por terminal, origen y tipo de IVA, unidades, cobrado, base, cuota, valor de la donación y
+    diferencia (cobrado − valor), con los totales de lo donado y lo comprado.
 - **Diseño del ticket** (`server/tpvticket.js`, ajuste `tpv_ticket_<empresa>`; sin él, `DEFAULT_TEMPLATE`): lista de
   bloques `logo`, `text` (con `{empresa}`, `{nif}`, `{direccion}`, `{telefono}`, `{email}`, `{terminal}`, `{centro}`,
   `{usuario}`, `{ticket}`, `{fecha}`, `{hora}`, `{total}`; un renglón cuyos datos están todos vacíos no sale), `title`,
@@ -737,7 +745,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **149 pruebas** a fecha 21/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **150 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -782,6 +790,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: **donado / comprado** en cada línea (`tpv_lines.origin`, `donation_value`), con origen por sección y por artículo (campos «Origen» y «Valor de la donación», migración `migr_tpv_v2`); se puede cambiar en la línea. Excel: columnas nuevas en «Líneas» y hoja **«Donado y comprado»** con el valor de la donación y la diferencia con lo cobrado (regateo). Panel de inicio por origen. 150 pruebas. |
 | 22/12/2026 | a3f0c91 | TPV: la asignación a la caja vale **también para el encargado/a** (permiso de editar): configura todas las cajas de su centro pero solo ve, vende y devuelve en las suyas (`mine` en `/api/tpv/config`). Solo el super administrador las usa todas. |
 | 22/12/2026 | 6421dc5 | TPV: **cada caja solo la ven y la usan las personas asignadas** (antes, una caja sin nadie asignado la podía usar cualquier cajero/a); sin nadie, solo quien configura el TPV. Aviso «No tienes ninguna caja asignada». En el cuadro «Quién vende en cada caja», 🔑 marca a quien configura (ve todas). |
 | 22/12/2026 | e4a697d | TPV: el **importe se teclea en euros** (12 → 12,00 €; 0 delante o la tecla «,» para céntimos); la tecla «00» pasa a ser «,». Una **caja abierta de otro día** obliga a cerrarla antes de vender (`needFresh`, 409 `stale_session`). Cajas con usuarios asignados: **solo ellos las ven** (`canSee`); cuadro **«👥 Quién vende en cada caja»** (`PUT /api/tpv/terminal-users`). **Roles y permisos** rediseñado (nuevo `public/js/roles.js`): niveles por aplicación, detalle agrupado, duplicar y cuadro roles × aplicaciones; `GET /api/admin/roles` devuelve los usuarios de cada rol. |
@@ -856,7 +865,7 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 21/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 22/12/2026 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
 
 #### Tabla `api_keys`
@@ -1496,6 +1505,8 @@ TPV: líneas de cada ticket (cantidad negativa en las devoluciones; `orig_line_i
 | `vat` | decimal(5,2) | no |  |  |
 | `total` | decimal(12,2) | no |  |  |
 | `orig_line_id` | int(11) | sí | MUL |  |
+| `origin` | varchar(10) | sí |  |  |
+| `donation_value` | decimal(12,2) | sí |  |  |
 
 #### Tabla `tpv_payments`
 

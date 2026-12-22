@@ -231,7 +231,7 @@ export async function renderTpv(root) {
     const price = regAmount();
     if (!(price > 0)) { toast('Primero escribe el precio con los números', 'error'); return; }
     const desc = regDesc.value.trim();
-    S.cart.push({ article_id: null, description: desc || sec.name, family: sec.name, qty: R.qty, price: r2(price), discount: 0, vat: R.vat });
+    S.cart.push({ article_id: null, description: desc || sec.name, family: sec.name, qty: R.qty, price: r2(price), discount: 0, vat: R.vat, origin: sec.origin || null });
     S.sel = S.cart.length - 1; R.raw = ''; R.qty = 1; R.vat = vatCfg().default; regDesc.value = '';
     saveCart(); paintTicket(); paintDisp(); paintVat();
   }
@@ -245,7 +245,8 @@ export async function renderTpv(root) {
   function paintSections() {
     const list = sections();
     clear(sectBox, list.map((sec) => h('button.tpv-sect', { type: 'button', style: { '--sc': sec.color || '#64748b' }, onclick: () => addReg(sec) },
-      h('span.tpv-sect-name', sec.name), list.length === 1 ? h('span.tpv-sect-hint', 'Añadir al ticket') : null)));
+      h('span.tpv-sect-name', sec.name), sec.origin === 'donado' ? h('span.tpv-sect-hint', '🎁 Donado') : sec.origin === 'comprado' ? h('span.tpv-sect-hint', '🛍 Comprado') : null,
+      list.length === 1 ? h('span.tpv-sect-hint', 'Añadir al ticket') : null)));
     sectBox.classList.toggle('one', list.length === 1);
   }
   // teclado físico en la registradora (y lector de códigos de barras, que teclea los números y pulsa Intro)
@@ -366,7 +367,13 @@ export async function renderTpv(root) {
   function add(a) {
     const i = S.cart.findIndex((l) => l.article_id === a.id && l.price === a.price && !l.discount);
     if (i >= 0) { S.cart[i].qty = C.r3(S.cart[i].qty + 1); S.sel = i; }
-    else { S.cart.push({ article_id: a.id, description: a.name, family: a.family, qty: 1, price: a.price, discount: 0, vat: a.vat }); S.sel = S.cart.length - 1; }
+    else {
+      // origen: el del artículo o el de su sección; valor de la donación por unidad: el del artículo o su precio
+      const sec = sections().find((x) => x.name === a.family);
+      const origin = a.origin || (sec && sec.origin) || null;
+      S.cart.push({ article_id: a.id, description: a.name, family: a.family, qty: 1, price: a.price, discount: 0, vat: a.vat, origin, ref: origin === 'donado' ? (a.donation_value ?? a.price) : null });
+      S.sel = S.cart.length - 1;
+    }
     if (a.stock !== null && a.stock <= 0) toast(`«${a.name}» figura sin existencias`, '');
     saveCart(); paintTicket();
   }
@@ -377,7 +384,8 @@ export async function renderTpv(root) {
       return h('div.tpv-line', { role: 'listitem', class: i === S.sel ? 'sel' : '', tabindex: 0, onclick: () => lineDlg(i), onkeydown: (e) => { if (e.key === 'Enter') lineDlg(i); } },
         h('div.tpv-line-main', h('div.tpv-line-desc', l.description),
           h('div.tpv-line-sub', `${qtyText(l.qty)} × ${money(l.price)}`, l.discount ? h('span.tpv-disc', ` −${qtyText(l.discount)} %`) : null, !l.article_id && l.family && l.family !== l.description ? h('span.muted', ` · ${l.family}`) : null,
-            h('span', { class: Number(l.vat) !== vatCfg().default ? 'tpv-linevat' : 'muted' }, ` · IVA ${qtyText(l.vat)} %`))),
+            h('span', { class: Number(l.vat) !== vatCfg().default ? 'tpv-linevat' : 'muted' }, ` · IVA ${qtyText(l.vat)} %`),
+            originTag(l, tot))),
         h('div.tpv-line-qty', h('button.btn.icon.sm', { 'aria-label': `Una menos de ${l.description}`, onclick: step(-1) }, '−'), h('span', qtyText(l.qty)),
           h('button.btn.icon.sm', { 'aria-label': `Una más de ${l.description}`, onclick: step(1) }, '+')),
         h('div.tpv-line-tot', money(tot)));
@@ -389,6 +397,14 @@ export async function renderTpv(root) {
     const sel = linesBox.querySelector('.sel'); if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
 
+  /** Marca de donado / comprado en la línea (y, si se vende por debajo del valor de la donación, ese valor). */
+  function originTag(l, tot) {
+    if (l.origin === 'donado') {
+      const val = l.ref !== null && l.ref !== undefined ? r2(l.ref * l.qty) : null;
+      return h('span.tpv-origin.don', { title: 'Donado' }, ' 🎁 Donado', val !== null && Math.abs(val - tot) > 0.004 ? ` · valor ${money(val)}` : '');
+    }
+    return l.origin === 'comprado' ? h('span.tpv-origin.buy', ' 🛍 Comprado') : null;
+  }
   function lineDlg(i) {
     const l = S.cart[i]; S.sel = i;
     const qty = amountInput({ id: 'tl-qty', value: qtyText(l.qty) });
@@ -399,6 +415,11 @@ export async function renderTpv(root) {
     const sect = h('select', { id: 'tl-sect' }, secs.map((x) => h('option', { value: x.name, selected: x.name === l.family }, x.name)));
     const rates = [...new Set([...vatCfg().rates, Number(l.vat)])];
     const vat = h('select', { id: 'tl-vat' }, rates.map((r) => h('option', { value: r, selected: r === Number(l.vat) }, `${qtyText(r)} %`)));
+    let origin = l.origin || '';
+    const oBox = h('div.tpv-origin-pick', { role: 'radiogroup', 'aria-label': 'Origen' });
+    const paintO = () => clear(oBox, [['donado', '🎁 Donado'], ['comprado', '🛍 Comprado'], ['', 'Sin indicar']].map(([v, lbl]) =>
+      h('button.btn', { type: 'button', role: 'radio', 'aria-checked': String(origin === v), class: origin === v ? 'primary' : '', onclick: () => { origin = v; paintO(); } }, lbl)));
+    paintO();
     const preview = h('div.tpv-preview');
     const upd = () => { const tmp = { qty: num(qty), price: num(price), discount: num(disc) || 0 }; preview.textContent = Number.isFinite(tmp.qty) && Number.isFinite(tmp.price) ? `Importe: ${money(C.lineTotal(tmp))}` : ''; };
     [qty, price, disc].forEach((x) => x.addEventListener('input', upd)); upd();
@@ -407,7 +428,9 @@ export async function renderTpv(root) {
       if (!(q > 0)) return toast('La cantidad tiene que ser mayor que 0', 'error');
       if (!(p >= 0)) return toast('Precio no válido', 'error');
       if (!(d >= 0 && d <= 100)) return toast('El descuento va de 0 a 100 %', 'error');
-      Object.assign(l, { qty: C.r3(q), price: r2(p), discount: r2(d) });
+      Object.assign(l, { qty: C.r3(q), price: r2(p), discount: r2(d), origin: origin || null });
+      if (l.origin === 'donado' && l.article_id && (l.ref === null || l.ref === undefined)) { const a = S.articles.find((x) => x.id === l.article_id); l.ref = a ? a.donation_value ?? a.price : null; }
+      if (l.origin !== 'donado') l.ref = null;
       if (!l.article_id) { const x = secs.find((y) => y.name === sect.value) || secs[0]; if (l.description === l.family) l.description = x.name; l.family = x.name; l.vat = Number(vat.value); l.description = desc.value.trim() || l.description; }
       saveCart(); paintTicket(); m.close();
     };
@@ -417,6 +440,8 @@ export async function renderTpv(root) {
         h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-qty' }, 'Cantidad'), qty), h('div.field', h('label', { for: 'tl-price' }, 'Precio (IVA incl.)'), price)),
         h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-disc' }, 'Descuento %'), disc), !l.article_id ? h('div.field', h('label', { for: 'tl-vat' }, 'IVA'), vat) : h('div')),
         !l.article_id && secs.length > 1 ? h('div.field', h('label', { for: 'tl-sect' }, 'Sección'), sect) : null,
+        h('div.field', h('label', 'Origen'), oBox,
+          l.article_id && l.ref !== null && l.ref !== undefined ? h('div.help', `Valor de la donación: ${money(l.ref)} la unidad. Si se vende por menos, el Excel saca la diferencia.`) : null),
         preview),
       footer: [h('button.btn.danger', { onclick: () => { S.cart.splice(i, 1); S.sel = -1; saveCart(); paintTicket(); m.close(); } }, '🗑 Quitar línea'), h('div.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Aceptar')],
@@ -428,7 +453,7 @@ export async function renderTpv(root) {
   // ---------- cobro
   /** Venta: guarda el ticket, lo imprime si toca y enseña el cambio. */
   async function sell(payments, print) {
-    const t = await api('/tpv/sales', { method: 'POST', body: { terminal_id: S.term.id, lines: S.cart.map(({ article_id, description, family, qty, price, discount, vat }) => ({ article_id, description, family: article_id ? undefined : family, qty, price, discount, vat: article_id ? undefined : vat })), payments } });
+    const t = await api('/tpv/sales', { method: 'POST', body: { terminal_id: S.term.id, lines: S.cart.map(({ article_id, description, family, qty, price, discount, vat, origin }) => ({ article_id, description, family: article_id ? undefined : family, qty, price, discount, vat: article_id ? undefined : vat, origin: origin || '' })), payments } });
     S.cart = []; S.sel = -1; S.last = t; saveCart(); paintTicket();
     afterTicket(t, print);
     doneDlg(t);
@@ -909,8 +934,9 @@ export async function renderTpv(root) {
     const addRow = (x = {}) => {
       const name = h('input', { value: x.name || '', maxlength: 40, 'aria-label': 'Nombre de la sección', placeholder: 'Por ejemplo: Ropa' });
       const color = h('input', { type: 'color', value: x.color || COLORS[rows.children.length % COLORS.length], 'aria-label': 'Color' });
-      const tr = h('tr', h('td', name), h('td', color), h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
-      tr.read = () => ({ name: name.value.trim(), color: color.value });
+      const origin = h('select', { 'aria-label': 'Origen de lo que se vende en la sección' }, [['', 'Sin indicar'], ['donado', '🎁 Donado'], ['comprado', '🛍 Comprado']].map(([v, l]) => h('option', { value: v, selected: (x.origin || '') === v }, l)));
+      const tr = h('tr', h('td', name), h('td', color), h('td', origin), h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
+      tr.read = () => ({ name: name.value.trim(), color: color.value, origin: origin.value });
       rows.append(tr);
     };
     sections().forEach(addRow);
@@ -920,7 +946,8 @@ export async function renderTpv(root) {
     return h('div.stack',
       h('h3.tpv-h3', 'Secciones de la registradora'),
       h('p.muted.small', 'Son las teclas grandes con las que se apunta lo que se vende (como los departamentos de una caja registradora). Con una sola («Otros»), se ve un único botón «Añadir al ticket».'),
-      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'Color'), h('th'))), rows),
+      h('p.muted.small', '«Origen»: si lo que se vende en la sección es donado o comprado. Sale en el Excel (hoja «Donado y comprado») y se puede cambiar en cada línea del ticket.'),
+      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'Color'), h('th', 'Origen'), h('th'))), rows),
       h('div.row', h('button.btn', { type: 'button', onclick: () => addRow() }, '＋ Añadir sección'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar secciones')));
   }
   function terminalDlg(t, after) {

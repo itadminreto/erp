@@ -3741,7 +3741,7 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   const x = await admin.call('GET', '/tpv/export/tickets.xlsx', undefined, co);
   assert.equal(x.status, 200);
   const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body);
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Por terminal e IVA', 'Por día y terminal', 'Tickets', 'Líneas']);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Por terminal e IVA', 'Por día y terminal', 'Tickets', 'Líneas', 'Donado y comprado']);
   // por terminal y tipo de IVA: 21 % (ventas 15,80, devolución −10,80), 10 % (2,40), 4 % (6,00) y el subtotal del terminal
   const pti = wb.getWorksheet('Por terminal e IVA');
   const ptiRows = []; pti.eachRow((r, i) => { if (i > 1) ptiRows.push(r.values.slice(1)); });
@@ -3943,4 +3943,48 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.ok((await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).users.includes(cp.body.id), 'copia los terminales');
   assert.equal((await sellOn(caja3)).status, 200, 'vende como el usuario copiado');
   assert.equal((await sellOn(caja)).status, 403);
+});
+
+test('TPV: donado y comprado; valor de la donación frente a lo cobrado (regateo) en el Excel', async () => {
+  const co = { company: ids.company };
+  const mesa = await admin.call('POST', '/apps/tpv_articulos/records', { center_id: null, data: { nombre: 'Mesa', precio: 100, iva: '21', familia: 'Hogar', activo: true, origen: 'Donado', valor_donacion: 100 } }, co);
+  assert.equal(mesa.status, 201, JSON.stringify(mesa.body));
+  const silla = await admin.call('POST', '/apps/tpv_articulos/records', { center_id: null, data: { nombre: 'Silla', precio: 20, iva: '21', familia: 'Hogar', activo: true, origen: 'Donado' } }, co);
+  const term = await admin.call('POST', '/tpv/terminals', { name: 'Rastro', serie: 'TD', center_id: null }, co); const tid = term.body.id;
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 0 }, co)).status, 200);
+  const arts = (await admin.call('GET', `/tpv/articles?terminal=${tid}`, undefined, co)).body;
+  assert.deepEqual(['origin', 'donation_value'].map((k) => arts.find((a) => a.id === mesa.body.id)[k]), ['donado', 100]);
+  // sección «Ropa» donada; «Comercio» comprada
+  assert.equal((await admin.call('PUT', '/tpv/sections', { sections: [{ name: 'Ropa', origin: 'donado' }, { name: 'Comercio', origin: 'comprado' }, { name: 'Otros', origin: 'raro' }] }, co)).status, 200);
+  const secs = (await admin.call('GET', '/tpv/config', undefined, co)).body.sections;
+  assert.deepEqual(secs.map((x) => x.origin || null), ['donado', 'comprado', null]);
+  // mesa valorada en 100 € vendida en 90 € (regateo), 2 sillas sin valor apuntado (valen su precio), ropa donada, comercio y una línea cambiada a mano
+  const sale = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [
+    { article_id: mesa.body.id, qty: 1, price: 90 }, { article_id: silla.body.id, qty: 2, price: 15 },
+    { description: 'Abrigo', family: 'Ropa', qty: 1, price: 8, vat: 21 }, { description: 'Café', family: 'Comercio', qty: 1, price: 4, vat: 10 },
+    { description: 'Lámpara', family: 'Comercio', qty: 1, price: 6, vat: 21, origin: 'donado' }], payments: [{ method: 'efectivo', amount: 138 }] }, co);
+  assert.equal(sale.status, 200, JSON.stringify(sale.body));
+  const L = sale.body.lines.map((l) => [l.description, l.origin, l.donation_value === null ? null : Number(l.donation_value)]);
+  assert.deepEqual(L, [['Mesa', 'donado', 100], ['Silla', 'donado', 40], ['Abrigo', 'donado', 8], ['Café', 'comprado', null], ['Lámpara', 'donado', 6]]);
+  // devolución de una silla: el valor de la donación vuelve en proporción
+  const sl = sale.body.lines.find((l) => l.description === 'Silla');
+  const ret = await admin.call('POST', '/tpv/returns', { terminal_id: tid, original_id: sale.body.id, lines: [{ line_id: sl.id, qty: 1 }], method: 'efectivo' }, co);
+  assert.equal(ret.status, 200, JSON.stringify(ret.body));
+  assert.deepEqual([ret.body.lines[0].origin, Number(ret.body.lines[0].donation_value)], ['donado', -20]);
+  // Excel: columnas en «Líneas» y hoja «Donado y comprado» con la diferencia (cobrado − valor de la donación)
+  const x = await admin.call('GET', `/tpv/export/tickets.xlsx?terminal=${tid}`, undefined, co);
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body);
+  const wl = wb.getWorksheet('Líneas'); const hl = wl.getRow(1).values;
+  const mesaRow = wl.getRow(2).values;
+  assert.deepEqual([mesaRow[hl.indexOf('Descripción')], mesaRow[hl.indexOf('Origen')], mesaRow[hl.indexOf('Importe')], mesaRow[hl.indexOf('Valor de la donación')], mesaRow[hl.indexOf('Diferencia')]], ['Mesa', 'Donado', 90, 100, -10]);
+  const wo = wb.getWorksheet('Donado y comprado'); const ho = wo.getRow(1).values; const rows = [];
+  wo.eachRow((r, i) => { if (i > 1) rows.push(r.values); });
+  const pick = (r) => [r[ho.indexOf('Terminal')], r[ho.indexOf('Origen')], r[ho.indexOf('IVA %')], r[ho.indexOf('Cobrado')], r[ho.indexOf('Valor de la donación')], r[ho.indexOf('Diferencia')]];
+  // donado 21 %: mesa 90 + 2 sillas 30 − 1 silla 15 + abrigo 8 + lámpara 6 = 119; valor 100 + 40 − 20 + 8 + 6 = 134; diferencia −15
+  assert.deepEqual(rows.filter((r) => r[ho.indexOf('Terminal')] === 'Rastro').map(pick), [['Rastro', 'Donado', 21, 119, 134, -15], ['Rastro', 'Comprado', 10, 4, undefined, undefined]]);
+  const totDon = rows.find((r) => r[ho.indexOf('Terminal')] === 'TOTAL DONADO');
+  assert.deepEqual([totDon[ho.indexOf('Cobrado')], totDon[ho.indexOf('Valor de la donación')], totDon[ho.indexOf('Diferencia')]], [119, 134, -15]);
+  // panel de inicio: por donado / comprado
+  const g = (await admin.call('POST', '/tpv/home', { view: 'total', metric: 'net', period: 'today', group_by: 'origin', terminals: [tid] }, co)).body.groups;
+  assert.deepEqual(g.map((r) => [r.label, r.value]), [['Donado', 119], ['Comprado', 4]]);
 });

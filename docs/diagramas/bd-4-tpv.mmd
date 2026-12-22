@@ -51,6 +51,8 @@ erDiagram
     decimal price "IVA incluido"
     decimal vat
     int orig_line_id FK
+    string origin "donado o comprado"
+    decimal donation_value "valor de la donacion"
   }
   tpv_payments {
     int id PK

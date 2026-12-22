@@ -2071,3 +2071,6 @@ p.warn { color: var(--warn); }
 @container (max-width: 940px) { .rl-app-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-auto-flow: row dense; row-gap: 8px; } .rl-seg { grid-column: 2 / -1; justify-self: start; } .rl-detail { padding-left: 14px; } }
 @media (max-width: 860px) { .rl-layout { grid-template-columns: 1fr; } .rl-list { position: static; max-height: 260px; } .rl-detail { padding-left: 14px; } }
 @container (max-width: 520px) { .rl-seg { grid-column: 1 / -1; display: flex; width: 100%; } .rl-seg-b { flex: 1; text-align: center; padding: 6px 4px; font-size: .78rem; } .rl-card { padding: 12px; } .rl-app-main { padding: 10px; } }
+/* TPV: donado / comprado en las líneas */
+.tpv-origin { font-size: .78rem; font-weight: 600; } .tpv-origin.don { color: #be185d; } .tpv-origin.buy { color: #0e7490; }
+.tpv-origin-pick { display: flex; gap: 6px; flex-wrap: wrap; } .tpv-origin-pick .btn { flex: 1; }

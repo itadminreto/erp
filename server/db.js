@@ -988,6 +988,11 @@ async function init() {
     await require('./tpv').install();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v1', '1')");
   }
+  // TPV: campos «Origen» y «Valor de la donación» en Artículos (donado / comprado). Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_tpv_v2'")).length) {
+    await require('./tpv').addDonationFields();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v2', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
