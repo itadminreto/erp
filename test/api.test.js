@@ -4082,3 +4082,90 @@ test('TPV: el ticket con datos del centro (dirección, teléfono) y de otras app
     await admin.call('PUT', '/tpv/ticket-template', { template: null }, co);
   }
 });
+
+test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de dos empresas en un puesto', async () => {
+  const co = { company: ids.company };
+  const coopId = (await admin.call('POST', '/admin/companies', { name: 'Cooperativa del rastro' })).body.id;
+  const cc = { company: coopId };
+  // la cooperativa compra y vende: sin donaciones
+  const op = await admin.call('PUT', '/tpv/options', { donations: false, color: '#0d9488' }, cc);
+  assert.equal(op.status, 200); assert.equal(op.body.donations, false);
+  let ccfg = (await admin.call('GET', '/tpv/config', undefined, cc)).body;
+  assert.equal(ccfg.donations, false); assert.equal(ccfg.color, '#0d9488');
+  assert.equal((await admin.call('GET', '/tpv/config', undefined, co)).body.donations, true, 'la otra empresa sigue con donaciones');
+  const tB = (await admin.call('POST', '/tpv/terminals', { name: 'Rastro coop', serie: 'RC' }, cc)).body.id;
+  const tA = (await admin.call('POST', '/tpv/terminals', { name: 'Rastro asoc', serie: 'RA' }, co)).body.id;
+  // artículo con precio de compra (opcional) y otro sin él
+  const a1 = await admin.call('POST', '/apps/tpv_articulos/records', { data: { nombre: 'Aceite 1 l', precio: 6.05, iva: '21', precio_compra: 3 } }, cc);
+  assert.equal(a1.status, 201, JSON.stringify(a1.body));
+  const a2 = (await admin.call('POST', '/apps/tpv_articulos/records', { data: { nombre: 'Jabón', precio: 2.42, iva: '21' } }, cc)).body.id;
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tB}/open`, { opening_cash: 20 }, cc)).status, 200);
+  const sale = await admin.call('POST', '/tpv/sales', { terminal_id: tB, lines: [{ article_id: a1.body.id, qty: 2, price: 6.05 }, { article_id: a2, qty: 1, price: 2.42 }, { description: 'Varios', qty: 1, price: 5, origin: 'donado', donation_unit: 9 }],
+    payments: [{ method: 'efectivo', amount: 19.52 }] }, cc);
+  assert.equal(sale.status, 200, JSON.stringify(sale.body));
+  const ls = (await db.all('SELECT origin, donation_value, cost FROM tpv_lines WHERE ticket_id = ? ORDER BY line_no', sale.body.id));
+  assert.deepEqual(ls.map((l) => l.origin), ['comprado', 'comprado', 'comprado'], 'sin donaciones: todo es comprado');
+  assert.ok(ls.every((l) => l.donation_value === null));
+  assert.deepEqual(ls.map((l) => (l.cost === null ? null : Number(l.cost))), [3, null, null]);
+  // Excel: coste y margen (aceite: 2 × 5,00 sin IVA − 2 × 3 = 4,00), sin la hoja de donaciones
+  const x = await admin.call('GET', '/tpv/export/tickets.xlsx', undefined, cc);
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(x.body);
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['Por terminal e IVA', 'Por día y terminal', 'Tickets', 'Líneas', 'Coste y margen']);
+  const lh = wb.getWorksheet('Líneas').getRow(1).values.slice(1);
+  assert.ok(!lh.includes('Origen') && lh.includes('Margen'), lh.join('|'));
+  const cmRows = []; wb.getWorksheet('Coste y margen').eachRow((r, i) => { if (i > 1) cmRows.push(r.values.slice(1)); });
+  const tot = cmRows.find((r) => r[0] === 'TOTAL');
+  assert.deepEqual([tot[4], tot[5], tot[6], tot[7]], [10, 6, 4, 40]); // vendido sin IVA, coste, margen, %
+  assert.equal(tot[8], 6.13); // jabón (2,00) y «Varios» (4,13) sin precio de compra
+  // devolver el aceite resta su coste
+  const r1 = await admin.call('POST', '/tpv/returns', { terminal_id: tB, original_id: sale.body.id, lines: [{ line_id: sale.body.lines[0].id, qty: 1 }] }, cc);
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.equal(Number((await db.get('SELECT cost FROM tpv_lines WHERE ticket_id = ?', r1.body.id)).cost), 3);
+
+  // emparejar la caja de la asociación con la de la cooperativa (el mismo puesto)
+  const cand = (await admin.call('GET', `/tpv/pair-candidates?terminal=${tA}`, undefined, co)).body;
+  assert.ok(cand.some((t) => t.id === tB && t.company_id === coopId), 'ofrece la caja de la otra empresa');
+  assert.ok(!cand.some((t) => t.id === tA), 'no la propia');
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tA}`, { pair_id: tA }, co)).status, 403, 'no consigo misma');
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tA}`, { pair_id: tB }, co)).status, 200);
+  const pa = (await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((t) => t.id === tA).pair;
+  assert.deepEqual([pa.id, pa.company_id, pa.company_name, pa.color, pa.usable], [tB, coopId, 'Cooperativa del rastro', '#0d9488', true]);
+  ccfg = (await admin.call('GET', '/tpv/config', undefined, cc)).body;
+  assert.equal(ccfg.terminals.find((t) => t.id === tB).pair.id, tA, 'emparejadas en los dos sentidos');
+
+  // cajero/a solo de la asociación: no ve la caja de la cooperativa ni puede cerrarla
+  const cajero = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'TPV · Cajero/a');
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Caja rastro', email: 'caja.rastro@test.com', password: 'cajapass123', assignments: [{ company_id: ids.company, role_id: cajero.id }] })).status, 201);
+  const uid = (await db.get('SELECT id FROM users WHERE email = ?', 'caja.rastro@test.com')).id;
+  assert.equal((await admin.call('PUT', '/tpv/terminal-users', { terminals: [{ id: tA, users: [uid] }] }, co)).status, 200);
+  const cj = client(); assert.equal((await cj.login('caja.rastro@test.com', 'cajapass123')).status, 200);
+  assert.equal((await cj.call('GET', '/tpv/config', undefined, co)).body.terminals.find((t) => t.id === tA).pair.usable, false);
+
+  // cierre del puesto: un cajón con el dinero de las dos empresas
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tA}/open`, { opening_cash: 30 }, co)).status, 200);
+  assert.equal((await admin.call('POST', '/tpv/sales', { terminal_id: tA, lines: [{ description: 'Mesa', qty: 1, price: 40 }], payments: [{ method: 'efectivo', amount: 40 }] }, co)).status, 200);
+  const sA = (await admin.call('GET', `/tpv/terminals/${tA}/session`, undefined, co)).body;
+  const sB = (await admin.call('GET', `/tpv/terminals/${tB}/session`, undefined, cc)).body;
+  assert.equal(sA.summary.expected_cash, 70); // 30 + 40
+  const expB = sB.summary.expected_cash; // 20 + 19,52 − 6,05
+  assert.equal(expB, 33.47);
+  const den = await cj.call('POST', `/tpv/sessions/${sA.id}/close`, { counted_cash: 100, joint: true }, co);
+  assert.equal(den.status, 403);
+  assert.equal((await admin.call('POST', `/tpv/sessions/${sA.id}/close`, { counted_cash: 0, joint: true, difference_to: 'pair' }, co)).status, 400, 'no puede quedar en negativo');
+  const cl = await admin.call('POST', `/tpv/sessions/${sA.id}/close`, { counted_cash: C2(70 + expB - 1), joint: true, difference_to: 'pair', notes: 'Falta un euro' }, co);
+  assert.equal(cl.status, 200, JSON.stringify(cl.body));
+  assert.equal(cl.body.summary.difference, 0); assert.equal(cl.body.summary.counted_cash, 70);
+  assert.equal(cl.body.pair.summary.difference, -1); assert.equal(cl.body.pair.summary.counted_cash, C2(expB - 1));
+  assert.equal(cl.body.pair.company_name, 'Cooperativa del rastro');
+  assert.match(cl.body.pair.notes, /Falta un euro · Cierre conjunto del puesto/);
+  assert.equal((await admin.call('GET', `/tpv/terminals/${tB}/session`, undefined, cc)).body, null, 'la de la cooperativa también cerrada');
+  // con la otra ya cerrada no hay cierre conjunto
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tA}/open`, { opening_cash: 0 }, co)).status, 200);
+  const sA2 = (await admin.call('GET', `/tpv/terminals/${tA}/session`, undefined, co)).body;
+  assert.equal((await admin.call('POST', `/tpv/sessions/${sA2.id}/close`, { counted_cash: 0, joint: true }, co)).status, 409);
+  assert.equal((await admin.call('POST', `/tpv/sessions/${sA2.id}/close`, { counted_cash: 0 }, co)).status, 200);
+  // desemparejar quita el enlace en las dos
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tA}`, { pair_id: null }, co)).status, 200);
+  assert.equal((await admin.call('GET', '/tpv/config', undefined, cc)).body.terminals.find((t) => t.id === tB).pair, null);
+});
+function C2(v) { return Math.round(v * 100) / 100; }

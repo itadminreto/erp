@@ -613,6 +613,37 @@ la sección). Si se deja vacía, el valor es lo que se cobra. También se puede 
 
 El ticket del cliente no cambia: solo lleva lo cobrado.
 
+**Empresa que no vende donaciones.** Una empresa que compra y vende (por ejemplo, una cooperativa) quita en **⚙** la
+casilla **Vende donaciones**. En su TPV todo lo vendido es **comprado**: no salen el origen, la casilla «Valor donación»
+ni la hoja «Donado y comprado» del Excel.
+
+### Precio de compra y margen
+
+En *Artículos*, el campo **Precio de compra (sin IVA)** es **opcional**: lo que costó la unidad. Si se rellena, el Excel
+saca el **coste** y el **margen** de lo vendido (lo vendido sin IVA menos el precio de compra) en la hoja **Coste y
+margen**, por terminal y sección. Lo que no tiene precio de compra sale aparte, sin margen. Las devoluciones restan.
+
+### Dos empresas en un mismo puesto
+
+En un rastro o una tienda se puede vender unas veces por una empresa y otras por otra (por ejemplo, la asociación y la
+cooperativa). **Un ticket es siempre de una sola empresa** (su NIF, su numeración, su IVA y su contabilidad): si un
+cliente compra cosas de las dos, se le hacen dos tickets.
+
+Para prepararlo (quien lleva el TPV, con acceso a las dos empresas):
+
+1. Crea una caja en cada empresa (por ejemplo, «Mercadillo» en las dos) y pon en las dos a las personas que venden allí.
+   Esas personas tienen que tener acceso a las dos empresas.
+2. En **⚙ › Cambiar** de una de ellas, en **⇄ Otra empresa en el mismo puesto**, elige la caja de la otra empresa y
+   guarda. Quedan **emparejadas** las dos.
+3. En **⚙**, cada empresa puede tener su **color**: así se distingue con cuál se vende.
+
+En el TPV sale arriba **Vendiendo como** con un botón por empresa. La de color relleno es con la que se vende ahora;
+tocando la otra se cambia al momento. La pantalla lleva una franja con el color de la empresa. Cada empresa tiene su
+caja abierta, su ticket en curso (si se deja uno a medias, el botón de esa empresa lo indica con un número), su
+numeración, su ticket impreso y su Excel.
+
+![Dos empresas en un puesto](img/manual-usuario/u51-tpv-dos-empresas.png)
+
 ### Cerrar la caja
 
 Al acabar, pulsa **🔒 Cerrar caja**. Verás las ventas, las devoluciones, lo cobrado en efectivo y con tarjeta y el
@@ -621,10 +652,18 @@ si no cuadra, explica por qué en las notas. Al cerrar se imprime el **cierre de
 
 ![Cierre de caja](img/manual-usuario/u37-tpv-cierre.png)
 
+**Cerrar el puesto entero (dos empresas, un solo cajón).** Si la caja está emparejada con la de otra empresa y las dos
+están abiertas, al cerrar sale marcada **Cerrar también la caja de …**. Se ve el efectivo de cada empresa y el que
+debería haber en el cajón. Se cuenta el cajón **una sola vez** y se escribe el total. A cada empresa se le apunta su
+fondo y su efectivo cobrado; si hay **descuadre**, eliges en qué empresa se apunta. Se cierran las dos y se imprime el
+cierre de cada una. Si se quita la marca, se cierra solo la caja de la empresa en la que estás.
+
+![Cierre del puesto](img/manual-usuario/u52-tpv-cierre-puesto.png)
+
 ### Sacar las ventas a Excel
 
 **⬇ Excel** descarga en un Excel los tickets de las fechas que elijas (desde y hasta), para hacer el asiento en la
-contabilidad. Tiene cinco hojas:
+contabilidad. Tiene estas hojas:
 
 - **Por terminal e IVA**: para cada terminal, lo vendido, lo devuelto y el total de cada **tipo de IVA**, con su base
   imponible y su cuota; un subtotal por terminal y, si hay varios, el total de todos por tipo de IVA.
@@ -634,7 +673,9 @@ contabilidad. Tiene cinco hojas:
 - **Líneas**: cada cosa vendida o devuelta, con su terminal, descripción, sección, cantidad, precio e IVA, y su
   **origen** (donado o comprado), el **valor de la donación** y la **diferencia** con lo cobrado.
 - **Donado y comprado**: para cada terminal, tipo de IVA y origen, las unidades, lo cobrado, la base y la cuota y, en lo
-  donado, el valor de las donaciones y la diferencia; al final, el total de lo donado y de lo comprado.
+  donado, el valor de las donaciones y la diferencia; al final, el total de lo donado y de lo comprado. Solo si la
+  empresa vende donaciones.
+- **Coste y margen**: si algún artículo vendido tiene precio de compra (ver «Precio de compra y margen»).
 
 ![Exportar a Excel](img/manual-usuario/u38-tpv-exportar.png)
 

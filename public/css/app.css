@@ -2075,5 +2075,14 @@ p.warn { color: var(--warn); }
 .tpv-origin { font-size: .78rem; font-weight: 600; } .tpv-origin.don { color: #be185d; } .tpv-origin.buy { color: #0e7490; }
 .tpv-origin-pick { display: flex; gap: 6px; flex-wrap: wrap; } .tpv-origin-pick .btn { flex: 1; }
 .tpv-regtop { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 8px; }
+.tpv-regtop:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+/* caja emparejada de otra empresa: «Vendiendo como» y el color de la empresa con la que se vende */
+.tpv.tpv-paired { border-top: 6px solid var(--tpv-co); padding-top: 6px; background: color-mix(in srgb, var(--tpv-co) 6%, transparent); border-radius: 10px; }
+.tpv-cosw { display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; background: var(--surface-2, #f1f5f9); }
+.tpv-cosw-lbl { font-size: .8rem; color: var(--muted, #64748b); padding: 0 6px; }
+.tpv-cosw-btn { border: 2px solid var(--cc); background: transparent; color: var(--cc); font-weight: 600; border-radius: 999px; padding: 6px 14px; cursor: pointer; min-height: 38px; position: relative; }
+.tpv-cosw-btn.on { background: var(--cc); color: #fff; cursor: default; }
+.tpv-cosw-n { display: inline-block; margin-left: 6px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: #dc2626; color: #fff; font-size: .75rem; line-height: 20px; }
+.tpv-joint-chk { font-weight: 600; }
 .tpv-regval { font-size: 1.05rem; min-height: 52px; border-radius: 12px; text-align: right; }
 @media (max-width: 600px) { .tpv-regtop { grid-template-columns: minmax(0, 1fr) 120px; } }

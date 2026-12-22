@@ -9,6 +9,7 @@ erDiagram
   tpv_tickets ||--o{ tpv_lines : "lineas"
   tpv_tickets ||--o{ tpv_payments : "cobros"
   tpv_tickets |o--o{ tpv_tickets : "devolucion de"
+  tpv_terminals |o--o| tpv_terminals : "emparejada (otra empresa, mismo puesto)"
   tpv_lines |o--o{ tpv_lines : "linea devuelta"
   records |o--o{ tpv_lines : "articulo"
   companies ||--|| tpv_chain : "ultima huella"
@@ -19,6 +20,7 @@ erDiagram
     string serie "T1 (devoluciones T1R)"
     bool active
     json printer "impresora y cajon"
+    int pair_id FK "caja de otra empresa en el mismo puesto"
   }
   tpv_terminal_users {
     int terminal_id PK
@@ -53,6 +55,7 @@ erDiagram
     int orig_line_id FK
     string origin "donado o comprado"
     decimal donation_value "valor de la donacion"
+    decimal cost "precio de compra sin IVA (unidad)"
   }
   tpv_payments {
     int id PK

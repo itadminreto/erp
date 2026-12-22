@@ -2,11 +2,23 @@
 // opcional), con los artículos dados de alta en otra pestaña y el lector de códigos de barras; cobro (efectivo con
 // cambio, tarjeta, Bizum o mixto), ticket de 80 mm, devoluciones por línea, cierre de caja y exportación a Excel.
 // El servidor (server/tpv.js) recalcula y guarda todo; aquí solo se enseña.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, state, download } from './core.js';
+import { api as coreApi, h, clear, toast, toastErr, modal, confirmDlg, state } from './core.js';
 import C from './tpv-calc.js';
 import T from './tpv-ticket.js';
 
 const { money, qtyText, r2 } = C;
+// Empresa con la que se vende en el TPV: la activa o, al cambiar a la caja emparejada de otra empresa (el mismo puesto),
+// esa otra (TCO). Mientras el TPV está en pantalla, todas sus peticiones van con ella.
+let TCO = null; let TROOT = null; let GEN = 0;
+const api = (path, o = {}) => coreApi(path, TCO && TROOT && TROOT.isConnected ? { company: TCO, ...o } : o);
+async function download(path, fallbackName) {
+  const res = await api(path, { raw: true });
+  const blob = await res.blob();
+  const name = ((res.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ls = { get: (k, d = null) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } } };
@@ -97,8 +109,8 @@ async function serialSend(r) {
   try { await w.write(fromB64(r.bytes)); } finally { w.releaseLock(); }
 }
 /** Orden a la impresora o al cajón: la de red la manda el servidor; la USB/serie, este navegador. */
-async function hw(path, body = {}) {
-  const r = await api(path, { method: 'POST', body, busy: false });
+async function hw(path, body = {}, company) {
+  const r = await api(path, { method: 'POST', body, busy: false, ...(company ? { company } : {}) });
   if (r && r.sent === 'serial') await serialSend(r);
   return r;
 }
@@ -115,11 +127,14 @@ function closingHtml(s, term, company) {
 }
 
 // ------------------------------------------------------------------------------------------------ pantalla
-export async function renderTpv(root) {
+export async function renderTpv(root, { company = null } = {}) {
+  TROOT = root; TCO = company && Number(company) !== Number(state.companyId) ? Number(company) : null;
+  const gen = ++GEN; // al volver a pintar el TPV, lo de la pantalla anterior (teclado) deja de valer
   let cfg;
   try { cfg = await api('/tpv/config'); } catch (e) { clear(root, h('div.empty', e.message)); return; }
   TPL = cfg.ticket_template;
-  const coKey = state.companyId || 0;
+  const coKey = TCO || state.companyId || 0;
+  const dons = cfg.donations !== false; // la empresa vende donaciones (donado/comprado)
   const S = { term: null, session: null, articles: [], family: '', q: '', cart: [], sel: -1, last: null, mode: ls.get('tpvMode', 'caja') };
   const sections = () => (cfg.sections && cfg.sections.length ? cfg.sections : [{ name: 'Otros', color: '#64748b' }]);
   const vatCfg = () => (cfg.vat && cfg.vat.rates && cfg.vat.rates.length ? cfg.vat : { rates: [21, 10], default: 21 });
@@ -235,8 +250,8 @@ export async function renderTpv(root) {
     if (!(price > 0)) { toast('Primero escribe el precio con los números', 'error'); return; }
     const desc = regDesc.value.trim();
     // en la registradora lo vendido es donado salvo que la sección diga «comprado»
-    const origin = sec.origin === 'comprado' ? 'comprado' : 'donado';
-    const v = regVal.value.trim() ? num(regVal) : null;
+    const origin = !dons || sec.origin === 'comprado' ? 'comprado' : 'donado';
+    const v = dons && regVal.value.trim() ? num(regVal) : null;
     if (v !== null && !(v >= 0)) { toast('El valor de la donación no es válido', 'error'); return; }
     S.cart.push({ article_id: null, description: desc || sec.name, family: sec.name, qty: R.qty, price: r2(price), discount: 0, vat: R.vat, origin, ref: origin === 'donado' && v !== null ? r2(v / R.qty) : null });
     S.sel = S.cart.length - 1; R.raw = ''; R.qty = 1; R.vat = vatCfg().default; regDesc.value = ''; regVal.value = '';
@@ -252,13 +267,13 @@ export async function renderTpv(root) {
   function paintSections() {
     const list = sections();
     clear(sectBox, list.map((sec) => h('button.tpv-sect', { type: 'button', style: { '--sc': sec.color || '#64748b' }, onclick: () => addReg(sec) },
-      h('span.tpv-sect-name', sec.name), sec.origin === 'comprado' ? h('span.tpv-sect-hint', '🛍 Comprado') : h('span.tpv-sect-hint', '🎁 Donado'),
+      h('span.tpv-sect-name', sec.name), !dons ? null : sec.origin === 'comprado' ? h('span.tpv-sect-hint', '🛍 Comprado') : h('span.tpv-sect-hint', '🎁 Donado'),
       list.length === 1 ? h('span.tpv-sect-hint', 'Añadir al ticket') : null)));
     sectBox.classList.toggle('one', list.length === 1);
   }
   // teclado físico en la registradora (y lector de códigos de barras, que teclea los números y pulsa Intro)
   function onKeydown(e) {
-    if (!root.isConnected) { document.removeEventListener('keydown', onKeydown); return; }
+    if (!root.isConnected || gen !== GEN) { document.removeEventListener('keydown', onKeydown); return; }
     if (S.mode !== 'caja' || !S.session || document.querySelector('.modal-bg') || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target.tagName || '').toLowerCase();
     if ((tag === 'input' || tag === 'textarea' || tag === 'select') && e.target !== regDesc) return;
@@ -281,8 +296,16 @@ export async function renderTpv(root) {
     const stale = open && S.session.stale;
     const staleDay = stale ? S.session.opened_date.split('-').reverse().join('/') : '';
     const status = stale ? h('span.chip.tpv-stale', `● Abierta desde el ${staleDay}: hay que cerrarla`) : open ? h('span.chip.tpv-open', { title: `Abierta por ${S.session.opened_by_name || ''}` }, `● Caja abierta desde las ${hm(S.session.opened_at)}`) : h('span.chip.tpv-closed', '● Caja cerrada');
+    // caja emparejada de otra empresa (el mismo puesto): «Vendiendo como» con un botón por empresa
+    const pr0 = t.pair && t.pair.usable ? t.pair : null;
+    const pending = pr0 ? (ls.get(`tpvCart:${pr0.company_id}:${pr0.id}`, []) || []).length : 0;
+    const coSw = pr0 ? h('div.tpv-cosw', { role: 'group', 'aria-label': 'Vendiendo como' }, h('span.tpv-cosw-lbl', 'Vendiendo como'),
+      h('button.tpv-cosw-btn.on', { type: 'button', 'aria-pressed': 'true', style: { '--cc': cfg.color } }, cfg.company.name),
+      h('button.tpv-cosw-btn', { type: 'button', 'aria-pressed': 'false', style: { '--cc': pr0.color }, title: `Vender por ${pr0.company_name} (caja «${pr0.name}»)`,
+        onclick: () => { ls.set(`tpvTerminal:${pr0.company_id}`, pr0.id); renderTpv(root, { company: pr0.company_id }); } },
+      pr0.company_name, pending ? h('span.tpv-cosw-n', { title: 'Ticket sin cobrar en esa empresa' }, String(pending)) : null)) : null;
     const bar = h('div.tpv-bar',
-      h('span.tpv-logo', { 'aria-hidden': 'true' }, '🛒'), termSel, status, h('div.spacer'),
+      h('span.tpv-logo', { 'aria-hidden': 'true' }, '🛒'), termSel, status, coSw, h('div.spacer'),
       t.can.ret ? h('button.btn', { onclick: () => returnDlg() }, '↩ Devolución') : null,
       t.can.view ? h('button.btn', { onclick: () => ticketsDlg() }, '🧾 Tickets') : null,
       open && t.can.sell && direct() ? h('button.btn', { title: 'Abrir el cajón sin venta (queda apuntado)', onclick: openDrawer }, '🗄 Cajón') : null,
@@ -296,15 +319,16 @@ export async function renderTpv(root) {
     const modes = S.articles.length ? h('div.tpv-modes', tab('caja', '🔢 Registradora'), tab('arts', '🏷 Artículos')) : null;
     const left = S.mode === 'arts'
       ? h('section.tpv-cat', { 'aria-label': 'Artículos' }, modes, h('div.tpv-searchrow', searchInp), famBar, grid)
-      : h('section.tpv-reg', { 'aria-label': 'Registradora' }, modes, h('div.tpv-regtop', regDesc, regVal), regDisp, vatBox, h('div.tpv-regmain', keypad(key), sectBox));
+      : h('section.tpv-reg', { 'aria-label': 'Registradora' }, modes, h('div.tpv-regtop', regDesc, dons ? regVal : null), regDisp, vatBox, h('div.tpv-regmain', keypad(key), sectBox));
     const ticket = h('section.tpv-ticket', { 'aria-label': 'Ticket' },
       h('div.tpv-ticket-head', h('h2', 'Ticket'), h('div.spacer'), lastBtn), linesBox, totBox,
       h('div.tpv-paybtns', cashBtn, cardBtn), h('div.tpv-ticket-foot', clearBtn, h('div.spacer'), otherBtn));
     const body = h('div.tpv-body', left, ticket);
-    if (!t.can.sell) clear(root, h('div.tpv', bar, h('div.card.empty.tpv-empty', h('p', 'Puedes consultar este terminal, pero no vender en él.'))));
-    else if (!open) clear(root, h('div.tpv', bar, openCard()));
-    else if (stale) clear(root, h('div.tpv', bar, staleCard(staleDay)));
-    else clear(root, h('div.tpv', bar, body));
+    const tpvCls = pr0 ? { class: 'tpv-paired', style: { '--tpv-co': cfg.color } } : {};
+    if (!t.can.sell) clear(root, h('div.tpv', tpvCls, bar, h('div.card.empty.tpv-empty', h('p', 'Puedes consultar este terminal, pero no vender en él.'))));
+    else if (!open) clear(root, h('div.tpv', tpvCls, bar, openCard()));
+    else if (stale) clear(root, h('div.tpv', tpvCls, bar, staleCard(staleDay)));
+    else clear(root, h('div.tpv', tpvCls, bar, body));
     if (t.can.sell && open && !stale) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); paintVat(); } paintTicket(); focusSearch(); }
   }
   const focusSearch = () => { if (S.mode === 'arts' && matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-bg')) searchInp.focus(); };
@@ -406,6 +430,7 @@ export async function renderTpv(root) {
 
   /** Marca de donado / comprado en la línea (y, si se vende por debajo del valor de la donación, ese valor). */
   function originTag(l, tot) {
+    if (!dons) return null;
     if (l.origin === 'donado') {
       const val = l.ref !== null && l.ref !== undefined ? r2(l.ref * l.qty) : null;
       return h('span.tpv-origin.don', { title: 'Donado' }, ' 🎁 Donado', val !== null && Math.abs(val - tot) > 0.004 ? ` · valor ${money(val)}` : '');
@@ -445,7 +470,7 @@ export async function renderTpv(root) {
       if (!(d >= 0 && d <= 100)) return toast('El descuento va de 0 a 100 %', 'error');
       const v = val.value.trim() ? num(val) : null;
       if (origin === 'donado' && v !== null && !(v >= 0)) return toast('El valor de la donación no es válido', 'error');
-      Object.assign(l, { qty: C.r3(q), price: r2(p), discount: r2(d), origin: origin || null });
+      Object.assign(l, { qty: C.r3(q), price: r2(p), discount: r2(d), origin: dons ? origin || null : 'comprado' });
       l.ref = l.origin !== 'donado' ? null : v !== null ? r2(v) : artRef;
       if (!l.article_id) { const x = secs.find((y) => y.name === sect.value) || secs[0]; if (l.description === l.family) l.description = x.name; l.family = x.name; l.vat = Number(vat.value); l.description = desc.value.trim() || l.description; }
       saveCart(); paintTicket(); m.close();
@@ -456,7 +481,7 @@ export async function renderTpv(root) {
         h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-qty' }, 'Cantidad'), qty), h('div.field', h('label', { for: 'tl-price' }, 'Precio (IVA incl.)'), price)),
         h('div.tpv-form-row', h('div.field', h('label', { for: 'tl-disc' }, 'Descuento %'), disc), !l.article_id ? h('div.field', h('label', { for: 'tl-vat' }, 'IVA'), vat) : h('div')),
         !l.article_id && secs.length > 1 ? h('div.field', h('label', { for: 'tl-sect' }, 'Sección'), sect) : null,
-        h('div.field', h('label', 'Origen'), oBox), valBox,
+        dons ? [h('div.field', h('label', 'Origen'), oBox), valBox] : null,
         preview),
       footer: [h('button.btn.danger', { onclick: () => { S.cart.splice(i, 1); S.sel = -1; saveCart(); paintTicket(); m.close(); } }, '🗑 Quitar línea'), h('div.spacer'),
         h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Aceptar')],
@@ -694,31 +719,59 @@ export async function renderTpv(root) {
     if (!s) return loadTerminal();
     if (S.cart.length && !(await confirmDlg('Hay un ticket sin cobrar. ¿Cerrar la caja igualmente? El ticket se queda guardado para la próxima apertura.', { ok: 'Cerrar igualmente' }))) return;
     const m0 = s.summary;
+    // puesto con la caja de otra empresa abierta: se puede cerrar todo de una vez (un solo cajón)
+    const pr0 = S.term.pair && S.term.pair.usable ? S.term.pair : null;
+    const ps = pr0 ? await api(`/tpv/terminals/${pr0.id}/session`, { company: pr0.company_id, busy: false }).catch(() => null) : null;
+    const joint = h('input', { type: 'checkbox', id: 'tz-joint', checked: !!ps });
+    const diffTo = h('select', { id: 'tz-diffto' }, h('option', { value: 'this' }, cfg.company.name), pr0 ? h('option', { value: 'pair' }, pr0.company_name) : null);
+    const expected = () => (ps && joint.checked ? r2(m0.expected_cash + ps.summary.expected_cash) : m0.expected_cash);
     const counted = amountInput({ id: 'tz-count', placeholder: money(m0.expected_cash, false) });
     const diff = h('div.tpv-change', { 'aria-live': 'polite' });
     const notes = h('textarea', { id: 'tz-notes', rows: 2, placeholder: 'Si hay descuadre, explica por qué (opcional)' });
-    const upd = () => { const v = num(counted); const d = r2(v - m0.expected_cash); diff.className = 'tpv-change' + (counted.value.trim() && d ? ' bad' : ''); diff.textContent = !counted.value.trim() ? '' : !Number.isFinite(v) ? 'Importe no válido' : d ? `Descuadre: ${money(d)}` : '✔ Cuadra'; };
-    counted.addEventListener('input', upd);
     const kv = (a, b, cls = '') => h('div.tpv-kv', { class: cls }, h('span', a), h('strong', b));
+    const jointBox = h('div.stack.tpv-joint');
+    const diffBox = h('div.field', h('label', { for: 'tz-diffto' }, 'El descuadre se apunta en'), diffTo);
+    const upd = () => {
+      const v = num(counted); const d = r2(v - expected());
+      diff.className = 'tpv-change' + (counted.value.trim() && d ? ' bad' : '');
+      diff.textContent = !counted.value.trim() ? '' : !Number.isFinite(v) ? 'Importe no válido' : d ? `Descuadre: ${money(d)}` : '✔ Cuadra';
+      diffBox.hidden = !(ps && joint.checked && counted.value.trim() && Number.isFinite(v) && d);
+    };
+    const paintJ = () => {
+      counted.placeholder = money(expected(), false);
+      clear(jointBox, ps && joint.checked ? [
+        kv(`Efectivo de ${pr0.company_name}`, money(ps.summary.expected_cash)), h('div.muted.small', `Caja «${pr0.name}»: ventas ${ps.summary.sales} · ${money(ps.summary.sales_total)} · fondo ${money(ps.summary.opening_cash)}`),
+        kv('Efectivo que debería haber en el cajón', money(expected()), 'tot')] : null);
+      upd();
+    };
+    joint.addEventListener('change', paintJ);
+    counted.addEventListener('input', upd);
     const go = async () => {
       const v = num(counted);
       if (!(v >= 0)) { counted.focus(); return toast('Cuenta el efectivo del cajón y escríbelo', 'error'); }
+      const both = !!(ps && joint.checked);
       try {
-        const r = await api(`/tpv/sessions/${s.id}/close`, { method: 'POST', body: { counted_cash: v, notes: notes.value } });
-        m.close(); toast('Caja cerrada', 'ok');
-        if (direct()) hw(`/tpv/sessions/${r.id}/print`).catch((e) => toast(e.message, 'error'));
-        else printHtml(closingHtml(r, S.term, cfg.company), 'Cierre de caja');
+        const r = await api(`/tpv/sessions/${s.id}/close`, { method: 'POST', body: { counted_cash: v, notes: notes.value, ...(both ? { joint: true, difference_to: diffTo.value } : {}) } });
+        m.close(); toast(both ? 'Cerradas las cajas de las dos empresas' : 'Caja cerrada', 'ok');
+        if (direct()) {
+          hw(`/tpv/sessions/${r.id}/print`).catch((e) => toast(e.message, 'error'));
+          if (r.pair) hw(`/tpv/sessions/${r.pair.id}/print`, {}, r.pair.company_id).catch((e) => toast(e.message, 'error'));
+        } else {
+          printHtml(closingHtml(r, S.term, cfg.company) + (r.pair ? '<div style="break-before:page;height:24px"></div>' + closingHtml(r.pair, { name: r.pair.terminal_name }, { name: r.pair.company_name }) : ''), 'Cierre de caja');
+        }
         await loadTerminal();
       } catch (e) { toastErr(e); }
     };
     const m = modal({ title: s.stale ? `🔒 Cerrar la caja del ${s.opened_date.split('-').reverse().join('/')}` : '🔒 Cerrar la caja', size: 'sm', content: h('div.stack.tpv-close',
       kv('Ventas', `${m0.sales} · ${money(m0.sales_total)}`), kv('Devoluciones', `${m0.returns} · ${money(m0.returns_total)}`), kv('Total', money(m0.total), 'tot'),
       h('div.tpv-sep'), Object.entries(m0.methods).filter(([, v]) => v).map(([k, v]) => kv(`${METHOD_ICON[k]} ${C.METHODS[k]}`, money(v))),
-      h('div.tpv-sep'), kv('Fondo inicial', money(m0.opening_cash)), kv('Efectivo que debería haber', money(m0.expected_cash), 'tot'),
+      h('div.tpv-sep'), kv('Fondo inicial', money(m0.opening_cash)), kv(ps ? `Efectivo de ${cfg.company.name}` : 'Efectivo que debería haber', money(m0.expected_cash), 'tot'),
+      ps ? h('label.check.tpv-joint-chk', joint, ` Cerrar también la caja de ${pr0.company_name} (el dinero está en el mismo cajón)`) : null, jointBox,
       direct() ? h('button.btn', { type: 'button', onclick: openDrawer }, '🗄 Abrir el cajón para contar') : null,
-      h('div.field', h('label', { for: 'tz-count' }, 'Efectivo contado en el cajón'), h('div.tpv-cashrow', counted, h('span', '€'))), diff,
+      h('div.field', h('label', { for: 'tz-count' }, 'Efectivo contado en el cajón'), h('div.tpv-cashrow', counted, h('span', '€'))), diff, diffBox,
       h('div.field', h('label', { for: 'tz-notes' }, 'Notas'), notes)),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: go }, 'Cerrar la caja e imprimir')], onClose: focusSearch });
+    paintJ();
     setTimeout(() => counted.focus(), 40);
   }
 
@@ -736,16 +789,17 @@ export async function renderTpv(root) {
     modal({ title: '⬇ Exportar a Excel', size: 'md', content: h('div.stack',
       h('div.tpv-filter', h('label', 'Desde ', from), h('label', 'Hasta ', to), terms.length > 1 ? which : null),
       h('button.btn.primary.tpv-big', { onclick: get }, '⬇ Descargar Excel'),
-      h('p.muted.small', 'El Excel lleva cuatro hojas: «Por terminal e IVA» (lo vendido y devuelto en cada terminal por tipo de IVA, con su base y su cuota, y los totales), «Por día y terminal» (número de tickets, ventas, devoluciones, total, lo cobrado en efectivo, tarjeta… y la base y el IVA de cada tipo), «Tickets» (uno por renglón) y «Líneas» (cada cosa vendida o devuelta, con su terminal, descripción, sección e IVA). Con él se hace el asiento.')) });
+      h('p.muted.small', 'El Excel lleva cuatro hojas: «Por terminal e IVA» (lo vendido y devuelto en cada terminal por tipo de IVA, con su base y su cuota, y los totales), «Por día y terminal» (número de tickets, ventas, devoluciones, total, lo cobrado en efectivo, tarjeta… y la base y el IVA de cada tipo), «Tickets» (uno por renglón) y «Líneas» (cada cosa vendida o devuelta, con su terminal, descripción, sección e IVA). Si la empresa vende donaciones, «Donado y comprado»; si los artículos tienen precio de compra, «Coste y margen». Con él se hace el asiento.')) });
   }
 
   // ---------- configuración
   function settingsDlg() {
     const box = h('div.stack');
     const paintS = () => clear(box,
+      optionsForm(),
       h('h3.tpv-h3', 'Terminales (puntos de venta)'),
       h('table.tpv-table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Centro'), h('th', 'Serie'), h('th', 'Usuarios'), h('th', 'Estado'), h('th'))),
-        h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
+        h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name, x.pair ? h('div.muted.small', { title: 'Caja emparejada: el mismo puesto, otra empresa' }, `⇄ ${x.pair.company_name} · ${x.pair.name}`) : null), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
           h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.chip.warn.sm', { title: 'Sin nadie asignado: nadie puede vender en ella' }, 'Nadie')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
       h('div.row', h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
         cfg.terminals.some((x) => x.can.config) ? h('button.btn', { onclick: () => usersMatrix(reload) }, '👥 Quién vende en cada caja') : null),
@@ -954,6 +1008,20 @@ export async function renderTpv(root) {
       h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
     paint();
   }
+  /** Opciones de la empresa: si vende donaciones (una empresa que compra y vende, no) y su color en el TPV. */
+  function optionsForm() {
+    const don = h('input', { type: 'checkbox', id: 'tpv-opt-don', checked: dons });
+    const color = h('input', { type: 'color', id: 'tpv-opt-color', value: cfg.color || '#4f46e5', 'aria-label': 'Color de la empresa en el TPV' });
+    const save = async () => {
+      try { const r = await api('/tpv/options', { method: 'PUT', body: { donations: don.checked, color: color.value } }); cfg.donations = r.donations; cfg.color = r.color; toast('Opciones guardadas', 'ok'); } catch (e) { toastErr(e); }
+    };
+    return h('div.stack',
+      h('h3.tpv-h3', `🏢 ${cfg.company.name || 'Esta empresa'} en el TPV`),
+      h('label.check', don, ' Vende donaciones (lo vendido es donado o comprado, con el valor de la donación)'),
+      h('p.muted.small', 'Quítalo en una empresa que compra y vende (por ejemplo, una cooperativa): todo lo que vende es comprado y no salen el origen ni el valor de la donación. Si los artículos tienen «Precio de compra», el Excel saca el coste y el margen.'),
+      h('div.row', h('label', { for: 'tpv-opt-color' }, 'Color en el TPV '), color, h('span.muted.small', 'Para distinguirla cuando en un puesto se vende por dos empresas.'), h('div.spacer'),
+        h('button.btn.primary', { onclick: save }, 'Guardar')));
+  }
   function vatForm() {
     const rows = h('tbody');
     const addRow = (r = '', isDef = false) => {
@@ -985,7 +1053,7 @@ export async function renderTpv(root) {
       const name = h('input', { value: x.name || '', maxlength: 40, 'aria-label': 'Nombre de la sección', placeholder: 'Por ejemplo: Ropa' });
       const color = h('input', { type: 'color', value: x.color || COLORS[rows.children.length % COLORS.length], 'aria-label': 'Color' });
       const origin = h('select', { 'aria-label': 'Origen de lo que se vende en la sección' }, [['donado', '🎁 Donado'], ['comprado', '🛍 Comprado']].map(([v, l]) => h('option', { value: v, selected: (x.origin === 'comprado' ? 'comprado' : 'donado') === v }, l)));
-      const tr = h('tr', h('td', name), h('td', color), h('td', origin), h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
+      const tr = h('tr', h('td', name), h('td', color), dons ? h('td', origin) : null, h('td', h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Quitar la sección', onclick: () => tr.remove() }, '✕')));
       tr.read = () => ({ name: name.value.trim(), color: color.value, origin: origin.value });
       rows.append(tr);
     };
@@ -996,8 +1064,8 @@ export async function renderTpv(root) {
     return h('div.stack',
       h('h3.tpv-h3', 'Secciones de la registradora'),
       h('p.muted.small', 'Son las teclas grandes con las que se apunta lo que se vende (como los departamentos de una caja registradora). Con una sola («Otros»), se ve un único botón «Añadir al ticket».'),
-      h('p.muted.small', '«Origen»: lo que se vende con la registradora es donado, salvo en las secciones marcadas como compradas. Sale en el Excel (hoja «Donado y comprado») y se puede cambiar en cada línea del ticket.'),
-      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'Color'), h('th', 'Origen'), h('th'))), rows),
+      dons ? h('p.muted.small', '«Origen»: lo que se vende con la registradora es donado, salvo en las secciones marcadas como compradas. Sale en el Excel (hoja «Donado y comprado») y se puede cambiar en cada línea del ticket.') : null,
+      h('table.tpv-table.tpv-sectable', h('thead', h('tr', h('th', 'Sección'), h('th', 'Color'), dons ? h('th', 'Origen') : null, h('th'))), rows),
       h('div.row', h('button.btn', { type: 'button', onclick: () => addRow() }, '＋ Añadir sección'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar secciones')));
   }
   function terminalDlg(t, after) {
@@ -1008,6 +1076,19 @@ export async function renderTpv(root) {
       cfg.config_centers.map((c) => h('option', { value: c.id, selected: t && t.center_id === c.id }, c.name)));
     const footer = h('textarea', { id: 'tt-footer', rows: 2, maxlength: 500, placeholder: 'Gracias por su compra · Horario…' }); footer.value = t ? t.footer || '' : '';
     const active = h('input', { type: 'checkbox', id: 'tt-active', checked: t ? !!t.active : true });
+    // caja de otra empresa en el mismo puesto (se cambia de empresa con un toque y se cierra con un solo cajón)
+    const pairSel = h('select', { id: 'tt-pair' }, h('option', { value: '' }, '— Ninguna —'),
+      t && t.pair ? h('option', { value: t.pair.id, selected: true }, `${t.pair.company_name} · ${t.pair.name}`) : null);
+    const pairBox = h('div.stack', h('h3.tpv-h3', '⇄ Otra empresa en el mismo puesto'),
+      h('p.muted.small', 'Si en este puesto se vende a veces por otra empresa, empareja esta caja con la de esa empresa (créala antes allí). En el TPV se cambia de empresa con un toque, cada una con sus tickets, y la caja se puede cerrar de una vez contando el cajón una sola vez.'),
+      h('div.field', h('label', { for: 'tt-pair' }, 'Caja de la otra empresa'), pairSel));
+    if (t) {
+      api(`/tpv/pair-candidates?terminal=${t.id}`, { busy: false }).then((list) => {
+        clear(pairSel, h('option', { value: '' }, '— Ninguna —'), list.map((x) => h('option', { value: x.id, selected: t.pair && t.pair.id === x.id },
+          `${x.company_name} · ${x.name}${x.center_name ? ' (' + x.center_name + ')' : ''}${x.pair_id && x.pair_id !== t.id ? ' · ya emparejada con otra' : ''}`)));
+        if (!list.length) pairBox.hidden = !t.pair;
+      }).catch(() => { pairBox.hidden = !t.pair; });
+    }
     // usuarios que venden en este terminal (ninguno marcado = todos los que tienen permiso)
     const chosen = new Set(t ? t.users || [] : []);
     const usersBox = h('div.tpv-users', h('span.muted.small', 'Cargando usuarios…'));
@@ -1057,7 +1138,7 @@ export async function renderTpv(root) {
     mode.addEventListener('change', paintMode); paintMode();
     const save = async () => {
       try {
-        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked, printer: printerBody(), users: [...chosen] } });
+        if (t) await api(`/tpv/terminals/${t.id}`, { method: 'PUT', body: { name: name.value, footer: footer.value, active: active.checked, printer: printerBody(), users: [...chosen], pair_id: pairSel.value ? Number(pairSel.value) : null } });
         else await api('/tpv/terminals', { method: 'POST', body: { name: name.value, serie: serie.value, center_id: center.value || null, footer: footer.value, printer: printerBody(), users: [...chosen] } });
         m.close(); toast('Terminal guardado', 'ok'); after && after();
       } catch (e) { toastErr(e); }
@@ -1072,7 +1153,8 @@ export async function renderTpv(root) {
       h('p.muted.small', 'Solo las personas marcadas ven este terminal y venden en él (también quien configura el TPV: si quieres usarlo, márcate). Un usuario puede estar en varios terminales.'),
       usersBox,
       h('h3.tpv-h3', '🖨 Impresora de tickets y cajón'),
-      h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox),
+      h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox,
+      t ? pairBox : null),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
     setTimeout(() => name.focus(), 30);
   }

@@ -436,6 +436,23 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   diálogo de la línea, por unidad) o, si no viene, el «Valor de la donación» del artículo (o su precio), por la cantidad;
   sin artículo, lo cobrado. Las devoluciones copian el origen y devuelven el valor en proporción.
   El panel de inicio puede agrupar por origen (`group_by: 'origin'`).
+- **Opciones de la empresa** (ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`, en `config.donations` y
+  `config.color`): `donations` (por defecto sí). Sin donaciones, toda línea se guarda como `comprado` sin
+  `donation_value`, la pantalla quita el origen y el valor de la donación y el Excel quita sus columnas y la hoja «Donado
+  y comprado» (salvo que haya líneas donadas en las fechas). `color`: el de la empresa en el TPV (cajas emparejadas).
+- **Precio de compra y margen**: campo opcional `precio_compra` (sin IVA) en «Artículos». Al vender se copia en
+  `tpv_lines.cost` (por unidad; las devoluciones lo copian). El Excel añade en «Líneas» base, coste y margen y la hoja
+  **«Coste y margen»** por terminal y sección (margen = base − coste × cantidad; lo que no tiene precio de compra, aparte).
+- **Cajas emparejadas** (dos empresas en un puesto): `tpv_terminals.pair_id` apunta a la caja de otra empresa, en los dos
+  sentidos. Se empareja con `PUT /api/tpv/terminals/:id` (`pair_id`, `null` para quitarlo); hace falta poder configurar
+  el TPV en el centro de las dos cajas (`GET /api/tpv/pair-candidates?terminal=` lista las posibles). `config.terminals[].pair`
+  da la caja, su empresa, su color y `usable` (quien pide tiene esa empresa, el permiso de vender en su centro y está
+  asignado: `pairOf`). La pantalla cambia de empresa con «Vendiendo como»: las peticiones del TPV van entonces con la
+  cabecera `X-Company-Id` de la otra empresa (`TCO` en `public/js/tpv.js`); cada empresa guarda su ticket en curso.
+  **Cierre del puesto**: `POST /api/tpv/sessions/:id/close` con `joint: true` cierra también la caja emparejada abierta
+  (409 si ya está cerrada; 403 sin permiso en ella). Del total contado, a cada empresa le toca su efectivo esperado y el
+  descuadre va a la de `difference_to` (`this` o `pair`; 400 si alguna quedaría en negativo). Devuelve las dos cajas
+  (`pair`) y cada una imprime su cierre.
 - **No es una factura**: el TPV da tickets; las facturas se hacen con otro programa. No se envía nada a la AEAT.
 - **Terminales**: cada punto de venta tiene su **serie** (`T1`, `BAR`…); sus devoluciones usan la serie seguida de `R`
   (`T1R`). La numeración es por serie y año, sin huecos (`tpv_counters`, con bloqueo de fila): `T1-2026-000001`.
@@ -758,7 +775,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **151 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **152 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -803,6 +820,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV para **dos empresas en un puesto**: opción por empresa **«Vende donaciones»** (sin ella todo es comprado; ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`), **precio de compra** opcional en Artículos (`tpv_lines.cost`) con hoja **«Coste y margen»** en el Excel, **cajas emparejadas** de dos empresas (`tpv_terminals.pair_id`, `GET /api/tpv/pair-candidates`) con cambio de empresa «Vendiendo como» y **cierre del puesto** con un solo cajón (`joint`, `difference_to`). Arreglo: al volver a pintar el TPV ya no queda activo el teclado de la pantalla anterior. 152 pruebas. |
 | 22/12/2026 | f46cc3c | TPV: el ticket puede llevar **datos del centro** de cada caja (dirección, código, cualquier campo de los centros como el teléfono), campos de la empresa y **campos de otras apps** (el registro de ese centro): `{centro_direccion}`, `{centro.<campo>}`, `{empresa.<campo>}`, `{app.<app>.<campo>}`; selector «Otro dato» en el diseñador, solo con las apps que se ven. 151 pruebas. |
 | 22/12/2026 | 9772378 | TPV: **devolver va con vender** (permiso crear) y **configurar el TPV** queda aparte (editar); **ticket por correo** (`POST /api/tpv/tickets/:id/email`, botón ✉ Correo); el TPV se abre **a pantalla completa** (⛶ la quita y se recuerda en el dispositivo). 150 pruebas. |
 | 22/12/2026 | d79395c | **Fechas**: el servidor rechaza fechas que no existen (31/02, mes 13: antes se guardaban como `2027-13-15` y la ficha parecía guardada sin la fecha) y horas mal escritas, con el nombre del campo en el error; direcciones web con espacios, también. Campos de **fecha y hora con la hora opcional** (sin hora se guarda `AAAA-MM-DD`; ya no se arrastra la hora anterior ni se pone 00:00); el formulario no envía si hay una fecha marcada en rojo y dice cuál. 150 pruebas. |
@@ -1524,6 +1542,7 @@ TPV: líneas de cada ticket (cantidad negativa en las devoluciones; `orig_line_i
 | `orig_line_id` | int(11) | sí | MUL |  |
 | `origin` | varchar(10) | sí |  |  |
 | `donation_value` | decimal(12,2) | sí |  |  |
+| `cost` | decimal(12,4) | sí |  |  |
 
 #### Tabla `tpv_payments`
 
@@ -1573,6 +1592,7 @@ TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones 
 | `active` | tinyint(1) | no |  | 1 |
 | `created_at` | datetime | no |  | current_timestamp() |
 | `printer` | text | sí |  |  |
+| `pair_id` | int(11) | sí |  |  |
 
 #### Tabla `tpv_terminal_users`
 

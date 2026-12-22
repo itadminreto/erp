@@ -127,6 +127,10 @@ async function ensureTables(pool) {
   // origen de lo vendido (donado / comprado) y valor por el que está apuntada la donación (del total de la línea)
   await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS origin VARCHAR(10) NULL');
   await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS donation_value DECIMAL(12,2) NULL');
+  // precio de compra (sin IVA, la unidad) del artículo al venderlo: para sacar el coste y el margen (opcional)
+  await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS cost DECIMAL(12,4) NULL');
+  // caja «emparejada» de otra empresa: el mismo puesto (un cajón) en el que se vende por las dos empresas
+  await q('ALTER TABLE tpv_terminals ADD COLUMN IF NOT EXISTS pair_id INT NULL');
   await q(`CREATE TABLE IF NOT EXISTS tpv_payments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     ticket_id INT NOT NULL, method VARCHAR(20) NOT NULL,
@@ -154,6 +158,8 @@ const ARTICULOS = {
         help: 'Donado o comprado. Si se deja vacío, el de la sección.' },
       { key: 'valor_donacion', label: 'Valor de la donación', type: 'importe', width: 'sm',
         help: 'Valor por el que está apuntada la donación en la contabilidad. Si se deja vacío, se toma el precio de venta. Si se vende por menos (regateo), el Excel saca la diferencia.' },
+      { key: 'precio_compra', label: 'Precio de compra (sin IVA)', type: 'importe', width: 'sm',
+        help: 'Opcional. Lo que costó la unidad, sin IVA. Si lo pones, el Excel del TPV saca el coste y el margen de lo vendido.' },
       { key: 'activo', label: 'A la venta', type: 'checkbox', width: 'sm', options: { default: true } },
       { key: 'foto', label: 'Foto', type: 'image', width: 'sm', show_in_list: 0 },
       { key: 'color', label: 'Color del botón (si no tiene foto)', type: 'color', width: 'sm', show_in_list: 0 },
@@ -231,6 +237,27 @@ async function terminalUsers(companyId) {
 }
 /** Vender, abrir/cerrar la caja y el cajón: permiso de crear y estar entre los usuarios del terminal. */
 const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id) && assigned(req, t);
+/** Permisos del TPV de quien pide en otra empresa suya (caja emparejada); null si no tiene esa empresa. */
+async function ctxFor(req, c, companyId) {
+  if (!(req.companies || []).some((x) => x.id === Number(companyId))) return null;
+  return { appId: c.appId, grants: await grantsFor(req.user, Number(companyId), c.appId) };
+}
+/**
+ * La caja emparejada (de otra empresa, en el mismo puesto) de un terminal, con su empresa, su color y si quien pide puede
+ * vender en ella (tiene esa empresa, el permiso de vender en su centro y está entre sus usuarios). null si no hay.
+ */
+async function pairOf(req, c, t) {
+  if (!t.pair_id) return null;
+  const p = await get(`SELECT t.*, co.name company_name, ce.name center_name FROM tpv_terminals t JOIN companies co ON co.id = t.company_id AND co.deleted_at IS NULL
+    LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.id = ? AND t.company_id <> ?`, t.pair_id, t.company_id);
+  if (!p) return null;
+  p.users = (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', p.id)).map((r) => r.user_id);
+  const pc = await ctxFor(req, c, p.company_id);
+  p.sell = !!(pc && p.active && canSell(pc, req, p));
+  p.color = (await tpvOptions(p.company_id)).color;
+  return p;
+}
+const pairInfo = (p) => p && { id: p.id, name: p.name, center_name: p.center_name || null, company_id: p.company_id, company_name: p.company_name, color: p.color, usable: p.sell };
 function needSell(c, req, t, msg) {
   if (canSell(c, req, t)) return;
   if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»: pide a quien lleva el TPV que te asigne`);
@@ -240,6 +267,16 @@ async function sections(companyId) {
   const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_secciones_${companyId}`);
   const v = parse(r && r.value, null);
   return Array.isArray(v) && v.length ? v : DEFAULT_SECTIONS;
+}
+/**
+ * Opciones del TPV de la empresa: si vende donaciones (donado/comprado y valor de la donación; una empresa que compra
+ * y vende, como una cooperativa, no) y el color con el que se distingue en el TPV (cajas de dos empresas en un puesto).
+ */
+const CO_COLORS = ['#4f46e5', '#0d9488', '#d97706', '#db2777', '#2563eb', '#16a34a', '#9333ea', '#dc2626'];
+async function tpvOptions(companyId) {
+  const r = await get('SELECT value FROM settings WHERE `key` = ?', `tpv_opciones_${companyId}`);
+  const v = parse(r && r.value, {}) || {};
+  return { donations: v.donations !== false, color: /^#[0-9a-f]{6}$/i.test(v.color || '') ? v.color : CO_COLORS[(Number(companyId) - 1) % CO_COLORS.length] };
 }
 /** Diseño del ticket de la empresa (o el de serie). */
 async function ticketTemplate(companyId) {
@@ -304,9 +341,9 @@ async function saveTicket(req, { term, session, kind, lines, payments, original 
   await run('UPDATE tpv_chain SET last_hash = ?, last_ticket_id = ? WHERE company_id = ?', hash, id, req.companyId);
   let n = 0;
   for (const l of lines) {
-    await run(`INSERT INTO tpv_lines (ticket_id, line_no, article_id, code, description, family, qty, price, discount, vat, total, orig_line_id, origin, donation_value)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, ++n, l.article_id || null, l.code || null, l.description, l.family || null, l.qty, l.price, l.discount || 0, l.vat, l.total, l.orig_line_id || null,
-    l.origin || null, l.donation_value ?? null);
+    await run(`INSERT INTO tpv_lines (ticket_id, line_no, article_id, code, description, family, qty, price, discount, vat, total, orig_line_id, origin, donation_value, cost)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, ++n, l.article_id || null, l.code || null, l.description, l.family || null, l.qty, l.price, l.discount || 0, l.vat, l.total, l.orig_line_id || null,
+    l.origin || null, l.donation_value ?? null, l.cost ?? null);
     // existencias: se restan al vender y se suman al devolver (solo si el artículo las controla)
     if (l.article_id) {
       await run(`UPDATE records SET data = JSON_SET(data, '$.stock', CAST(COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(data, '$.stock')), 'null') AS DECIMAL(12,3)), 0) - ? AS DOUBLE)),
@@ -469,7 +506,10 @@ router.get('/config', wrap(async (req, res) => {
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
     .filter((ce) => canAt(c, 'edit', req, ce.id));
+  for (const t of visible) t.pair = pairInfo(await pairOf(req, c, t));
+  const opts = await tpvOptions(req.companyId);
   res.json({
+    donations: opts.donations, color: opts.color,
     terminals: visible,
     terminals_total: terms.filter((t) => t.active).length,
     can: { config: anyGrant(c, 'edit'), export: anyGrant(c, 'export'), sell: anyGrant(c, 'create'), ret: anyGrant(c, 'create') },
@@ -581,8 +621,29 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   const footer = req.body.footer !== undefined ? String(req.body.footer || '').slice(0, 500) || null : t.footer;
   const active = req.body.active !== undefined ? (req.body.active ? 1 : 0) : t.active;
   const printer = req.body.printer !== undefined ? printerFromBody(req.body.printer) : printerOf(t);
-  await run('UPDATE tpv_terminals SET name = ?, footer = ?, active = ?, printer = ? WHERE id = ?', name, footer, active, JSON.stringify(printer), t.id);
-  if (req.body.users !== undefined) await saveUsers(req, t.id, req.body.users);
+  // emparejar con la caja de otra empresa (el mismo puesto): hay que poder configurarla también
+  let pair;
+  if (req.body.pair_id !== undefined && Number(req.body.pair_id || 0) !== Number(t.pair_id || 0)) {
+    if (req.body.pair_id) {
+      const p = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id <> ? AND active = 1', Number(req.body.pair_id), req.companyId);
+      const pc = p && await ctxFor(req, c, p.company_id);
+      if (!p || !pc || !canAt(pc, 'edit', req, p.center_id)) throw httpError(403, 'No puedes emparejar con esa caja: tiene que ser de otra empresa tuya en la que configures el TPV');
+      pair = p;
+    } else pair = null;
+  }
+  await tx(async () => {
+    await run('UPDATE tpv_terminals SET name = ?, footer = ?, active = ?, printer = ? WHERE id = ?', name, footer, active, JSON.stringify(printer), t.id);
+    if (pair !== undefined) {
+      const ids = [t.id, t.pair_id, pair && pair.id, pair && pair.pair_id].filter(Boolean);
+      await run(`UPDATE tpv_terminals SET pair_id = NULL WHERE id IN (${IN(ids)}) OR pair_id IN (${IN(ids)})`, ...ids, ...ids);
+      if (pair) { await run('UPDATE tpv_terminals SET pair_id = ? WHERE id = ?', pair.id, t.id); await run('UPDATE tpv_terminals SET pair_id = ? WHERE id = ?', t.id, pair.id); }
+    }
+    if (req.body.users !== undefined) await saveUsers(req, t.id, req.body.users);
+  });
+  if (pair !== undefined) {
+    await audit(req, { entity: 'tpv', entityId: t.id, action: 'update', summary: pair ? `Caja «${name}» emparejada con «${pair.name}» de otra empresa (mismo puesto)` : `Caja «${name}» ya no está emparejada`, companyId: req.companyId, appId: c.appId });
+    if (pair) await audit(req, { entity: 'tpv', entityId: pair.id, action: 'update', summary: `Caja «${pair.name}» emparejada con «${name}» de otra empresa (mismo puesto)`, companyId: pair.company_id, appId: c.appId });
+  }
   await audit(req, { entity: 'tpv', entityId: t.id, action: 'update', summary: `Terminal de TPV «${name}»${active ? '' : ' (desactivado)'}`, companyId: req.companyId, appId: c.appId });
   res.json({ ok: true });
 }));
@@ -604,6 +665,35 @@ router.put('/sections', wrap(async (req, res) => {
   if (out.length > 24) throw httpError(400, 'Como mucho 24 secciones');
   await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_secciones_${req.companyId}`, JSON.stringify(out));
   await audit(req, { entity: 'tpv', action: 'update', summary: `Secciones del TPV: ${out.map((x) => x.name).join(', ')}`, companyId: req.companyId, appId: c.appId });
+  res.json(out);
+}));
+
+/** Opciones de la empresa en el TPV: si vende donaciones y su color. */
+router.put('/options', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes cambiar las opciones del TPV');
+  const cur = await tpvOptions(req.companyId);
+  const out = { donations: req.body.donations === undefined ? cur.donations : !!req.body.donations,
+    color: /^#[0-9a-f]{6}$/i.test(String(req.body.color || '')) ? req.body.color : cur.color };
+  await run('REPLACE INTO settings (`key`, value) VALUES (?, ?)', `tpv_opciones_${req.companyId}`, JSON.stringify(out));
+  await audit(req, { entity: 'tpv', action: 'update', summary: `Opciones del TPV: ${out.donations ? 'vende donaciones (donado/comprado)' : 'no vende donaciones (todo es comprado)'}`, companyId: req.companyId, appId: c.appId });
+  res.json(out);
+}));
+
+/** Cajas de las otras empresas de quien configura (en las que puede configurar) con las que emparejar un terminal. */
+router.get('/pair-candidates', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.query.terminal);
+  need(c, 'edit', req, t.center_id);
+  const out = [];
+  for (const co of req.companies || []) {
+    if (co.id === req.companyId) continue;
+    const pc = await ctxFor(req, c, co.id);
+    for (const x of await all(`SELECT t.id, t.name, t.center_id, t.pair_id, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id
+      WHERE t.company_id = ? AND t.active = 1 ORDER BY t.name`, co.id)) {
+      if (canAt(pc, 'edit', req, x.center_id)) out.push({ ...x, company_id: co.id, company_name: co.name });
+    }
+  }
   res.json(out);
 }));
 
@@ -657,13 +747,40 @@ router.post('/sessions/:id/close', wrap(async (req, res) => {
   if (s.closed_at) throw httpError(409, 'Esta caja ya está cerrada');
   const counted = C.r2(req.body.counted_cash);
   if (!Number.isFinite(counted) || counted < 0) throw httpError(400, 'Escribe el efectivo contado');
+  const notes = String(req.body.notes || '').trim();
+  const close = async (sx, sum, cnt, note) => {
+    sum.counted_cash = cnt; sum.difference = C.r2(cnt - sum.expected_cash);
+    const r = await run(`UPDATE tpv_sessions SET closed_by = ?, closed_by_name = ?, closed_at = ?, expected_cash = ?, counted_cash = ?, notes = ?, summary = ?
+      WHERE id = ? AND closed_at IS NULL`, req.user.id, req.user.name, sqlDate(Date.now()), sum.expected_cash, cnt, note.slice(0, 1000) || null, JSON.stringify(sum), sx.id);
+    if (!r.changes) throw httpError(409, 'Esta caja ya está cerrada');
+  };
   const sum = await sessionSummary(s);
-  sum.counted_cash = counted; sum.difference = C.r2(counted - sum.expected_cash);
-  const r = await run(`UPDATE tpv_sessions SET closed_by = ?, closed_by_name = ?, closed_at = ?, expected_cash = ?, counted_cash = ?, notes = ?, summary = ?
-    WHERE id = ? AND closed_at IS NULL`, req.user.id, req.user.name, sqlDate(Date.now()), sum.expected_cash, counted, String(req.body.notes || '').slice(0, 1000) || null, JSON.stringify(sum), s.id);
-  if (!r.changes) throw httpError(409, 'Esta caja ya está cerrada');
-  await audit(req, { entity: 'tpv', entityId: s.id, action: 'close', summary: `Cierre de caja en «${t.name}»: ${C.money(sum.total)}; descuadre ${C.money(sum.difference)}`, companyId: req.companyId, appId: c.appId });
-  res.json({ ...(await get('SELECT * FROM tpv_sessions WHERE id = ?', s.id)), summary: sum, terminal_name: t.name, center_id: t.center_id });
+  if (!req.body.joint) {
+    await close(s, sum, counted, notes);
+    await audit(req, { entity: 'tpv', entityId: s.id, action: 'close', summary: `Cierre de caja en «${t.name}»: ${C.money(sum.total)}; descuadre ${C.money(sum.difference)}`, companyId: req.companyId, appId: c.appId });
+    return res.json({ ...(await get('SELECT * FROM tpv_sessions WHERE id = ?', s.id)), summary: sum, terminal_name: t.name, center_id: t.center_id });
+  }
+  // cierre del puesto: un solo cajón con el dinero de las dos empresas. A cada una le toca su fondo y su efectivo
+  // cobrado; el descuadre se apunta en la que se elija.
+  const p = await pairOf(req, c, t);
+  if (!p || !p.sell) throw httpError(403, 'No puedes cerrar la caja emparejada de la otra empresa');
+  const ps = await openSession(p.id);
+  if (!ps) throw httpError(409, `La caja «${p.name}» (${p.company_name}) ya está cerrada: cierra esta sola`);
+  const psum = await sessionSummary(ps);
+  const diff = C.r2(counted - sum.expected_cash - psum.expected_cash);
+  const toPair = req.body.difference_to === 'pair';
+  const mine = C.r2(sum.expected_cash + (toPair ? 0 : diff)); const theirs = C.r2(psum.expected_cash + (toPair ? diff : 0));
+  if (mine < 0 || theirs < 0) throw httpError(400, 'Falta más dinero del que tiene esa empresa en el cajón: apunta el descuadre en la otra');
+  const co = await get('SELECT name FROM companies WHERE id = ?', req.companyId);
+  const both = `Cierre conjunto del puesto: «${t.name}» (${co.name}) y «${p.name}» (${p.company_name}). Contado en el cajón: ${C.money(counted)}; descuadre ${C.money(diff)}, apuntado en ${toPair ? p.company_name : co.name}.`;
+  await tx(async () => {
+    await close(s, sum, mine, [notes, both].filter(Boolean).join(' · '));
+    await close(ps, psum, theirs, [notes, both].filter(Boolean).join(' · '));
+  });
+  await audit(req, { entity: 'tpv', entityId: s.id, action: 'close', summary: `Cierre de caja en «${t.name}»: ${C.money(sum.total)}; descuadre ${C.money(sum.difference)}. ${both}`.slice(0, 1000), companyId: req.companyId, appId: c.appId });
+  await audit(req, { entity: 'tpv', entityId: ps.id, action: 'close', summary: `Cierre de caja en «${p.name}»: ${C.money(psum.total)}; descuadre ${C.money(psum.difference)}. ${both}`.slice(0, 1000), companyId: p.company_id, appId: c.appId });
+  res.json({ ...(await get('SELECT * FROM tpv_sessions WHERE id = ?', s.id)), summary: sum, terminal_name: t.name, center_id: t.center_id,
+    pair: { ...(await get('SELECT * FROM tpv_sessions WHERE id = ?', ps.id)), summary: psum, terminal_name: p.name, terminal_id: p.id, company_id: p.company_id, company_name: p.company_name } });
 }));
 
 router.get('/sessions', wrap(async (req, res) => {
@@ -685,6 +802,7 @@ router.post('/sales', wrap(async (req, res) => {
   if (raw.length > 300) throw httpError(400, 'Demasiadas líneas en un ticket');
   const vc = await vatConfig(req.companyId);
   const secs = await sections(req.companyId);
+  const opts = await tpvOptions(req.companyId);
   const lines = [];
   for (const l of raw) {
     let art = null;
@@ -710,6 +828,10 @@ router.post('/sales', wrap(async (req, res) => {
     const sec = secs.find((x) => x.name === line.family);
     // (en la registradora, sin artículo: donado salvo que la sección sea «comprado»)
     line.origin = originOf(l.origin) || (art ? originOf(art.origen) || (sec && originOf(sec.origin)) || null : (sec && sec.origin === 'comprado' ? 'comprado' : 'donado'));
+    if (!opts.donations) line.origin = 'comprado'; // empresa que no vende donaciones: todo es comprado
+    // precio de compra del artículo (sin IVA, la unidad), si lo tiene: coste y margen en el Excel
+    const pc = art && art.precio_compra !== undefined && art.precio_compra !== null && art.precio_compra !== '' ? Number(C.parseAmount(art.precio_compra)) : NaN;
+    line.cost = Number.isFinite(pc) && pc >= 0 ? Math.round(pc * 10000) / 10000 : null;
     // valor de la donación: el escrito en la línea (por unidad); si no, el del artículo (o su precio) por la cantidad;
     // sin artículo, lo cobrado
     if (line.origin === 'donado') {
@@ -765,7 +887,7 @@ router.post('/returns', wrap(async (req, res) => {
       // el valor de la donación vuelve en proporción a lo devuelto
       const dv = o.donation_value === null || o.donation_value === undefined ? null : -C.r2(Number(o.donation_value) * w.qty / Number(o.qty));
       lines.push({ article_id: o.article_id, code: o.code, family: o.family, description: o.description, qty: -w.qty, price: Number(o.price), discount: Number(o.discount), vat: Number(o.vat), total: -totalBack, orig_line_id: o.id,
-        origin: o.origin || null, donation_value: dv });
+        origin: o.origin || null, donation_value: dv, cost: o.cost === null || o.cost === undefined ? null : Number(o.cost) });
     }
     const total = C.totals(lines).total;
     const opays = await all('SELECT method FROM tpv_payments WHERE ticket_id = ? ORDER BY amount DESC', orig.id);
@@ -1055,14 +1177,43 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
       pago: t.pays.map((p) => C.METHODS[p.method] || p.method).join(' + '), user: t.user_name || '', reason: t.reason || '' });
   }
   // líneas
+  // donaciones: solo si la empresa las vende (o hay alguna en las fechas); coste y margen: si algo tiene precio de compra
+  const don = (await tpvOptions(req.companyId)).donations || lines.some((l) => l.origin === 'donado');
+  const hasCost = lines.some((l) => l.cost !== null);
+  const baseOf = (l) => C.r2(Number(l.total) / (1 + Number(l.vat) / 100));
+  const costOf = (l) => (l.cost === null ? null : C.r2(Number(l.cost) * Number(l.qty)));
   const ws3 = sheet('Líneas', [['Fecha', 'fecha', 12], ['Terminal', 'term', 16], ['Ticket', 'code', 18], ['Tipo', 'tipo', 12], ['Descripción', 'desc', 34], ['Sección', 'fam', 16], ['Código', 'cod', 14],
     ['Cantidad', 'qty', 10], ['Precio', 'price', 12, 1], ['Dto. %', 'disc', 8], ['Importe', 'total', 12, 1], ['IVA %', 'vat', 8],
-    ['Origen', 'origin', 11], ['Valor de la donación', 'dv', 14, 1], ['Diferencia', 'diff', 12, 1]]);
+    ...(don ? [['Origen', 'origin', 11], ['Valor de la donación', 'dv', 14, 1], ['Diferencia', 'diff', 12, 1]] : []),
+    ...(hasCost ? [['Base (sin IVA)', 'base', 13, 1], ['Coste (compra)', 'cost', 13, 1], ['Margen', 'margin', 12, 1]] : [])]);
   for (const l of lines) {
-    const t = byId[l.ticket_id];
+    const t = byId[l.ticket_id]; const cost = costOf(l);
     ws3.addRow({ fecha: fmtD(t.issued_date), term: termName(t.terminal_id), code: t.code, tipo: t.kind === 'sale' ? 'Venta' : 'Devolución', desc: l.description, fam: l.family || '', cod: l.code || '',
       qty: Number(l.qty), price: Number(l.price), disc: Number(l.discount) || null, total: Number(l.total), vat: Number(l.vat),
-      origin: ORIGINS[l.origin] || '', dv: l.donation_value === null ? null : Number(l.donation_value), diff: l.donation_value === null ? null : C.r2(Number(l.total) - Number(l.donation_value)) });
+      origin: ORIGINS[l.origin] || '', dv: l.donation_value === null ? null : Number(l.donation_value), diff: l.donation_value === null ? null : C.r2(Number(l.total) - Number(l.donation_value)),
+      base: baseOf(l), cost, margin: cost === null ? null : C.r2(baseOf(l) - cost) });
+  }
+  // coste y margen por terminal y sección (de lo que tiene precio de compra; lo demás, aparte)
+  if (hasCost) {
+    const cm = new Map();
+    for (const l of lines) {
+      const t = byId[l.ticket_id];
+      const key = `${termName(t.terminal_id)}|${t.terminal_id}|${l.family || ''}`;
+      const g = cm.get(key) || { term: termName(t.terminal_id), centro: termCenter(t.terminal_id), fam: l.family || '', n: 0, base: 0, cost: 0, margin: 0, nocost: 0 };
+      if (l.cost === null) g.nocost = C.r2(g.nocost + baseOf(l));
+      else { g.n = C.r3(g.n + Number(l.qty)); g.base = C.r2(g.base + baseOf(l)); g.cost = C.r2(g.cost + costOf(l)); g.margin = C.r2(g.base - g.cost); }
+      cm.set(key, g);
+    }
+    const ws5 = sheet('Coste y margen', [['Terminal', 'term', 20], ['Centro', 'centro', 18], ['Sección', 'fam', 16], ['Unidades', 'n', 10], ['Vendido sin IVA', 'base', 15, 1],
+      ['Coste (compra)', 'cost', 14, 1], ['Margen', 'margin', 13, 1], ['Margen %', 'pct', 10], ['Vendido sin precio de compra (sin IVA)', 'nocost', 20, 1]]);
+    const rows = [...cm.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true })).map(([, g]) => g);
+    const pct = (g) => (g.base ? C.r2((g.margin / g.base) * 100) : null);
+    for (const g of rows) ws5.addRow({ ...g, pct: pct(g) });
+    const tot = { term: 'TOTAL', n: 0, base: 0, cost: 0, margin: 0, nocost: 0 };
+    for (const g of rows) { for (const k of ['base', 'cost', 'margin', 'nocost']) tot[k] = C.r2(tot[k] + g[k]); tot.n = C.r3(tot.n + g.n); }
+    ws5.addRow({ ...tot, pct: pct(tot) }).font = { bold: true };
+    ws5.addRow({});
+    ws5.addRow({ term: 'El margen es lo vendido sin IVA menos el precio de compra (sin IVA) de lo que lo tiene. Las devoluciones restan.' });
   }
   // donado / comprado por terminal e IVA: lo cobrado, su base y cuota y, en lo donado, el valor de la donación y la diferencia
   const og = new Map();
@@ -1075,11 +1226,11 @@ router.get('/export/tickets.xlsx', wrap(async (req, res) => {
     if (l.donation_value !== null) { g.dv = C.r2((g.dv || 0) + Number(l.donation_value)); g.diff = C.r2(g.total - g.dv); }
     og.set(key, g);
   }
-  const ws4 = sheet('Donado y comprado', [['Terminal', 'term', 20], ['Centro', 'centro', 18], ['Origen', 'origin', 12], ['IVA %', 'rate', 8], ['Unidades', 'n', 10],
+  const ws4 = don && sheet('Donado y comprado', [['Terminal', 'term', 20], ['Centro', 'centro', 18], ['Origen', 'origin', 12], ['IVA %', 'rate', 8], ['Unidades', 'n', 10],
     ['Cobrado', 'total', 13, 1], ['Base imponible', 'base', 14, 1], ['Cuota IVA', 'iva', 12, 1], ['Valor de la donación', 'dv', 16, 1], ['Diferencia', 'diff', 13, 1]]);
   const oRows = [...og.entries()].sort((a, b) => a[0].localeCompare(b[0], 'es', { numeric: true })).map(([, g]) => g);
-  for (const g of oRows) ws4.addRow(g);
-  if (oRows.length) {
+  if (ws4) for (const g of oRows) ws4.addRow(g);
+  if (ws4 && oRows.length) {
     ws4.addRow({});
     for (const [o, label] of [['Donado', 'TOTAL DONADO'], ['Comprado', 'TOTAL COMPRADO'], ['Sin indicar', 'TOTAL SIN INDICAR']]) {
       const rs = oRows.filter((g) => g.origin === o); if (!rs.length) continue;
