@@ -187,6 +187,7 @@ erp/
 | records.js | Listado, formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
 | admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
+| roles.js | «Roles y permisos» (`#/admin/roles`): lista de roles y editor con un nivel por aplicación (Sin acceso · Consultar · Trabajar · Completo; lo demás sale «Trabajar +»/«Consultar +»), detalle permiso a permiso agrupado, duplicar, y pestaña «Cuadro de permisos» (roles × aplicaciones). Usa la misma API (`/api/admin/roles`, que ahora devuelve `users` = usuarios activos con el rol) |
 | home.js, dossier.js, filters.js, search.js | Inicio configurable (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
 | notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
 | reports.js, tpl.js, print.js | Informes, diseñador de plantillas e impresión |
@@ -197,7 +198,7 @@ erp/
 | dates.js, fecha.js | Campos de fecha en formato español en cualquier navegador: cada `input` de tipo `date` o `datetime-local` se convierte al pintarse en un campo de texto `dd/mm/aaaa` con calendario propio (lunes a domingo). Su `.value` sigue siendo `AAAA-MM-DD` (o `AAAA-MM-DDTHH:MM`) y dispara los mismos eventos. `fecha.js` interpreta lo escrito («hoy», «ayer», «15/3», «15/3/26», «+7»…; probado en `test/fecha.test.mjs`). Un campo concreto se deja con el del navegador con `data-native` |
 | drafts.js | Borradores de altas: lo escrito en un «Nuevo» que se cierra sin guardar se guarda en `localStorage` (`erp-borrador:<usuario>:<empresa>:<app>:<padre>`) y se ofrece al volver a pulsar «Nuevo». Caducan a los 7 días y se borran al guardar, al descartarlos y al cerrar sesión. No guarda contraseñas, firmas, imágenes, archivos ni QR |
 | shortcuts.js | Atajos de teclado (N nuevo, F buscador del listado, Ctrl+S guardar la ficha, ? ayuda). Los elementos con `data-kbd="<tecla>"` dentro de `main` se activan con esa tecla |
-| tpv.js | Pantalla del TPV (`#/app/tpv`), pensada como una **caja registradora**: descripción opcional, importe tecleado en céntimos (1250 → 12,50 €) con teclado en pantalla o físico, × para la cantidad, botones de **IVA** (el marcado, 21 %, vuelve tras cada línea), teclas de **sección** y botones grandes **Efectivo** / **Tarjeta**. Pestaña «Artículos» (catálogo con familias) si hay artículos dados de alta; el lector de códigos de barras funciona en las dos. Líneas con cantidad/precio/descuento/sección, cobro en efectivo con cambio (teclado en pantalla), Bizum o mixto, ticket de 80 mm, devoluciones por líneas, tickets del día, cierre de caja, exportación a Excel y ajustes (terminales con su impresora y cajón, IVA y secciones). Con impresora de red o USB/serie: botón «🗄 Cajón», apertura del cajón al cobrar en efectivo y envío por Web Serial (`navigator.serial`) cuando la impresora va al ordenador. El ticket en curso se guarda en `localStorage` (`tpvCart:<empresa>:<terminal>`) |
+| tpv.js | Pantalla del TPV (`#/app/tpv`), pensada como una **caja registradora**: descripción opcional, importe tecleado en euros (12 → 12,00 €; con 0 delante o con la coma, céntimos: 050 → 0,50 €, 12,5 → 12,50 €; `typedAmount`/`typeKey`) con teclado en pantalla o físico, × para la cantidad, botones de **IVA** (el marcado, 21 %, vuelve tras cada línea), teclas de **sección** y botones grandes **Efectivo** / **Tarjeta**. Pestaña «Artículos» (catálogo con familias) si hay artículos dados de alta; el lector de códigos de barras funciona en las dos. Líneas con cantidad/precio/descuento/sección, cobro en efectivo con cambio (teclado en pantalla), Bizum o mixto, ticket de 80 mm, devoluciones por líneas, tickets del día, cierre de caja, exportación a Excel y ajustes (terminales con su impresora y cajón, IVA y secciones). Con impresora de red o USB/serie: botón «🗄 Cajón», apertura del cajón al cobrar en efectivo y envío por Web Serial (`navigator.serial`) cuando la impresora va al ordenador. El ticket en curso se guarda en `localStorage` (`tpvCart:<empresa>:<terminal>`) |
 | qr-page.js, share-page.js | Páginas públicas, sin sesión |
 
 ## 5. Base de datos
@@ -478,8 +479,14 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   auditoría con acción `drawer`), `POST /api/tpv/terminals/:id/test` (prueba con la configuración aún sin guardar;
   permiso de editar) y `POST /api/tpv/sessions/:id/print` (cierre). Abrir el cajón pide el permiso de crear (vender).
 - **Usuarios de cada terminal** (`tpv_terminal_users`): si un terminal tiene usuarios, solo ellos pueden vender, abrir y
-  cerrar la caja y abrir el cajón en él (`needSell`); quien tiene el permiso de editar en ese centro, siempre. Sin
+  cerrar la caja y abrir el cajón en él (`needSell`), y solo ellos lo **ven** (`canSee`/`ticketVisible`: configuración,
+  tickets, búsqueda, impresión, cierres y panel de inicio); quien tiene el permiso de editar en ese centro, siempre. Sin
   usuarios, vale el permiso de crear. `GET /api/tpv/users` lista los usuarios con un rol que puede vender en el TPV.
+  `PUT /api/tpv/terminal-users` (`{terminals:[{id, users}]}`, permiso de editar en cada terminal) guarda de una vez el
+  cuadro «👥 Quién vende en cada caja» (personas × cajas), con una sola línea de auditoría.
+- **Caja de otro día**: si la caja abierta es de un día anterior (fecha de Madrid), `needFresh` rechaza ventas y
+  devoluciones con 409 (`code: 'stale_session'`) hasta hacer el cierre; `GET /api/tpv/terminals/:id/session` y el panel
+  de cajas devuelven `stale` y `opened_date`, y la pantalla enseña solo «🔒 Cerrar la caja del …».
 - **Permisos** (sobre la app «TPV», por centro del terminal): **ver** = tickets y cierres; **crear** = vender, abrir y
   cerrar la caja; **editar** = devoluciones y configuración (terminales, tipos de IVA y secciones); **exportar** = Excel.
 
@@ -772,6 +779,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: el **importe se teclea en euros** (12 → 12,00 €; 0 delante o la tecla «,» para céntimos); la tecla «00» pasa a ser «,». Una **caja abierta de otro día** obliga a cerrarla antes de vender (`needFresh`, 409 `stale_session`). Cajas con usuarios asignados: **solo ellos las ven** (`canSee`); cuadro **«👥 Quién vende en cada caja»** (`PUT /api/tpv/terminal-users`). **Roles y permisos** rediseñado (nuevo `public/js/roles.js`): niveles por aplicación, detalle agrupado, duplicar y cuadro roles × aplicaciones; `GET /api/admin/roles` devuelve los usuarios de cada rol. |
 | 21/12/2026 | 7596ad9 | **TPV en el inicio**: panel «🛒 Ventas del TPV» (`POST /api/tpv/home`) con totales por caja, centro, usuario, forma de pago, IVA, sección, artículo, día u hora; estado de las cajas; últimos tickets; filtro por cajas y centro; paneles por defecto del TPV. Los paneles de totales/listas ya no ofrecen la app TPV (no tiene registros); los antiguos se ven como panel del TPV. Nuevo `server/periods.js`. |
 | 21/12/2026 | 2c73eeb | **Avisos en el escritorio a elección del usuario**: menú de la cuenta › «🔔 Avisos en el escritorio» (activar con el permiso del navegador, elegir chat y/o campana, desactivar todos, probar; estado bloqueado con ayuda). Preferencia por usuario y navegador en `localStorage` (`live.js`). |
 | 21/12/2026 | 7e9d59e | TPV: **diseño del ticket editable** (⚙ › ✏️ Diseñar el ticket): plantilla por bloques de la empresa (ajuste `tpv_ticket_<empresa>`, módulo `tpvticket.js`, `/js/tpv-ticket.js`) con **logotipo** (1 bit para la impresora, `GS v 0`), textos con datos, orden de las partes, vista previa igual a la impresora y prueba de impresión. Rutas `PUT /api/tpv/ticket-template` y `POST /api/tpv/ticket-template/test`. |

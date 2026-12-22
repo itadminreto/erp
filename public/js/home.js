@@ -247,7 +247,7 @@ export async function renderHomeDashboard(content, ctx) {
       return clear(box, h('div.row', { style: { alignItems: 'baseline' } }, h('h2', { style: { flex: 1 } }, `🛒 ${title}`), h('span.chip', scope)),
         r.cajas.length ? h('div.table-wrap', h('table.tbl.tpv-home', h('thead', h('tr', h('th', 'Caja'), h('th.num', 'Caja abierta'), h('th.num', 'Efectivo'), h('th.num', 'Hoy'))),
           h('tbody', r.cajas.map((x) => h('tr', { tabindex: 0, style: { cursor: 'pointer' }, title: `Abrir el TPV en ${x.name}`, onclick: () => open(x.id), onkeydown: (e) => { if (e.key === 'Enter') open(x.id); } },
-            h('td', h('strong', x.name), ' ', x.open ? h('span.chip.ok.sm', `Abierta ${hm(x.opened_at)}`) : h('span.chip.sm', 'Cerrada'),
+            h('td', h('strong', x.name), ' ', x.stale ? h('span.chip.danger.sm', `Abierta desde el ${dm(x.opened_at).slice(0, 5)}: sin cerrar`) : x.open ? h('span.chip.ok.sm', `Abierta ${hm(x.opened_at)}`) : h('span.chip.sm', 'Cerrada'),
               h('div.muted.small', [x.center_name, x.open ? x.opened_by : x.last_closed_at ? `cerró ${x.last_closed_by || ''} ${dm(x.last_closed_at)}${x.last_diff ? ` · descuadre ${money(x.last_diff)}` : ''}` : 'sin abrir todavía'].filter(Boolean).join(' · '))),
             h('td.num', x.open ? h('span', money(x.session_total), h('div.muted.small', `${x.session_sales} ticket${x.session_sales === 1 ? '' : 's'}`)) : '—'),
             h('td.num', x.open ? money(x.expected_cash) : '—'),

@@ -481,14 +481,19 @@ Está en el menú, en **TPV**. Quien está en la caja (rol **TPV · Cajero/a**) 
 Al empezar el día, el TPV pide el **fondo de caja**: cuenta el dinero con el que empiezas (el cambio), escríbelo y
 pulsa **Abrir la caja**. El botón ⛶ pone el TPV a pantalla completa, sin el menú.
 
+Si la caja **se quedó abierta otro día** (nadie hizo el cierre), el TPV no deja vender: sale el aviso «La caja se quedó
+abierta el …» y el botón **🔒 Cerrar la caja del …**. Primero se hace el cierre de ese día (contando el cajón) y
+después se abre la de hoy con su fondo.
+
 ### Vender
 
 ![La registradora](img/manual-usuario/u31-tpv-venta.png)
 
 1. Si quieres, escribe arriba **qué es** (pantalón, libro…). Si no escribes nada, en el ticket sale el nombre de la
    sección.
-2. **Marca el precio con los números**, como en una calculadora de caja: **1 2 5 0** son **12,50 €** (las dos últimas
-   cifras son los céntimos; **5 00** son 5,00 €). Lo ves en grande en la pantalla verde.
+2. **Marca el precio con los números**, en euros: **1 2** son **12,00 €**. Para poner céntimos, **empieza por 0**
+   (**0 5 0** son 0,50 €; **0 1 2 5 0** son 12,50 €) o pulsa la **coma** (**1 2 , 5** son 12,50 €). Lo ves en grande
+   en la pantalla verde. Con el teclado del ordenador, la coma o el punto hacen lo mismo.
 3. **Mira el IVA**: sale marcado el **21 %**. Si lo que vendes va al **10 %**, pulsa **10 %** antes de seguir (sale un
    aviso naranja «Esta línea va al 10 %»).
 4. **Pulsa la sección** (Otros, Ropa, Libros…). La línea pasa al ticket de la derecha. Si solo hay una sección, el botón
@@ -598,8 +603,17 @@ En **⚙** se cambian:
 - Los **terminales** (puntos de venta): nombre, pie del ticket, **usuarios** e impresora (ver más abajo).
 
 En cada terminal se marcan los **usuarios que venden en él**. Si no se marca a nadie, puede vender cualquiera con
-permiso en el TPV; si se marca a alguien, solo esos (quien configura el TPV puede usar todos). Un usuario puede estar en
-varios terminales: al entrar en el TPV elige en cuál trabaja.
+permiso en el TPV en ese centro; si se marca a alguien, solo esas personas **ven** la caja (sus tickets y sus cierres) y
+venden en ella. Quien configura el TPV las ve y usa todas. Un usuario puede estar en varios terminales: al entrar en el
+TPV elige en cuál trabaja.
+
+Con muchas cajas es más cómodo **⚙ › 👥 Quién vende en cada caja**: un cuadro con las personas en filas y las cajas en
+columnas. Se pulsa la casilla para poner o quitar a alguien; pulsando el nombre de la caja se pone o se quita a todos en
+esa caja, y pulsando el de la persona, a esa persona en todas. Se puede buscar a alguien, ver solo un centro o solo las
+cajas activas. La fila **Sin nadie asignado** dice qué cajas puede usar cualquiera. Una raya (—) es que su rol no le
+deja vender en el centro de esa caja. Al **Guardar** se cambian todas a la vez.
+
+![Quién vende en cada caja](img/manual-usuario/u47-tpv-cajas-personas.png)
 
 ![Usuarios del terminal](img/manual-usuario/u42-tpv-usuarios.png)
 

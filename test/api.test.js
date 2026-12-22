@@ -3787,6 +3787,17 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.deepEqual(vc.body, { rates: [21, 10, 5], default: 10 });
   assert.equal((await sellCard({ vat: 5 })).body.lines[0].vat, 5);
   assert.equal((await sellCard({})).body.lines[0].vat, 10, 'ahora el marcado es el 10');
+  // caja que se quedó abierta de otro día: no se vende ni se devuelve hasta cerrarla
+  const sesId = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body.id;
+  const realOpen = (await db.get('SELECT opened_at FROM tpv_sessions WHERE id = ?', sesId)).opened_at;
+  await db.run('UPDATE tpv_sessions SET opened_at = opened_at - INTERVAL 2 DAY WHERE id = ?', sesId);
+  const stale = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body;
+  assert.equal(stale.stale, true);
+  const blocked = await sellCard({});
+  assert.equal(blocked.status, 409); assert.match(blocked.body.error, /sigue abierta desde el .*ciérrala/);
+  assert.equal((await admin.call('POST', '/tpv/home', { view: 'cajas' }, co)).body.cajas[0].stale, true);
+  await db.run('UPDATE tpv_sessions SET opened_at = ? WHERE id = ?', realOpen, sesId);
+  assert.equal((await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body.stale, false);
   // cierre: efectivo esperado = fondo + venta en efectivo − devolución en efectivo
   const ses = (await admin.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).body;
   assert.equal(ses.summary.expected_cash, 57.4);
@@ -3881,11 +3892,16 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com')] }, co)).status, 200);
   const sellOn = (who) => who.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Varios', qty: 1, price: 1 }], payments: [{ method: 'tarjeta', amount: 1 }] }, co);
   const no = await sellOn(caja); assert.equal(no.status, 403); assert.match(no.body.error, /usuarios del terminal/);
-  assert.equal((await caja.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).can.sell, false);
+  assert.ok(!(await caja.call('GET', '/tpv/config', undefined, co)).body.terminals.some((x) => x.id === tid), 'una caja con personas asignadas no la ve quien no está');
   assert.equal((await sellOn(caja2)).status, 200);
   assert.equal((await sellOn(admin)).status, 200, 'quien configura puede usar todos');
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com'), idOf('caja@test.com')] }, co)).status, 200);
   assert.equal((await sellOn(caja)).status, 200, 'un usuario en varios terminales / varios usuarios por terminal');
+  // cuadro personas × cajas: guarda varias cajas a la vez; un cajero no puede
+  assert.equal((await caja.call('PUT', '/tpv/terminal-users', { terminals: [{ id: tid, users: [] }] }, co)).status, 403);
+  assert.equal((await admin.call('PUT', '/tpv/terminal-users', { terminals: [{ id: tid, users: [idOf('caja@test.com')] }] }, co)).status, 200);
+  assert.equal((await sellOn(caja2)).status, 403, 'caja2 ya no está en la caja');
+  assert.equal((await admin.call('PUT', '/tpv/terminal-users', { terminals: [{ id: tid, users: [idOf('caja2@test.com'), idOf('caja@test.com')] }] }, co)).status, 200);
   assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).users.sort(), [idOf('caja2@test.com'), idOf('caja@test.com')].sort());
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [] }, co)).status, 200);
   assert.equal((await sellOn(caja)).status, 200, 'sin usuarios: todos los que tienen permiso');

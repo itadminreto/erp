@@ -446,7 +446,10 @@ router.post('/users/:id/restore', wrap(async (req, res) => {
 router.get('/roles', wrap(async (req, res) => {
   const roles = await all(`SELECT * FROM roles ${req.query.trash === '1' ? '' : 'WHERE deleted_at IS NULL'} ORDER BY name`);
   const perms = await all('SELECT * FROM role_permissions');
-  res.json({ perms: PERMS, roles: roles.map((r) => ({ ...r, permissions: perms.filter((p) => p.role_id === r.id) })) });
+  // cuántas personas tienen cada rol (en alguna empresa o centro)
+  const users = Object.fromEntries((await all(`SELECT a.role_id, COUNT(DISTINCT a.user_id) n FROM user_assignments a JOIN users u ON u.id = a.user_id
+    WHERE u.deleted_at IS NULL AND u.active = 1 GROUP BY a.role_id`)).map((x) => [x.role_id, Number(x.n)]));
+  res.json({ perms: PERMS, roles: roles.map((r) => ({ ...r, users: users[r.id] || 0, permissions: perms.filter((p) => p.role_id === r.id) })) });
 }));
 async function saveRole(req, before) {
   const b = req.body || {};

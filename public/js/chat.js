@@ -1,5 +1,5 @@
 // Comunicaciones: chat interno. Conversaciones directas y grupos; con quién se puede hablar lo decide
-// cada rol (Roles y políticas → Comunicaciones). Los mensajes llegan al momento (o, sin conexión en tiempo real,
+// cada rol (Roles y permisos → Comunicaciones). Los mensajes llegan al momento (o, sin conexión en tiempo real,
 // cada pocos segundos). Admite adjuntos (fotos, PDF…) y enlaces a registros escribiendo «#app/número».
 import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, state, announce, debounce, imageViewer, prepareImage, searchHint } from './core.js';
 

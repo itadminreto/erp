@@ -1,6 +1,6 @@
 'use strict';
 // Comunicaciones: chat interno entre usuarios.
-// Quién puede hablar con quién se decide por rol (Roles y políticas):
+// Quién puede hablar con quién se decide por rol (Roles y permisos):
 //   chat_enabled  — el rol puede usar el chat
 //   chat_scope    — 'center' (sus centros), 'company' (sus empresas) o 'all' (cualquier empresa)
 //   chat_roles    — a qué roles puede escribir (JSON con ids; 0 = super administradores; vacío = a todos)

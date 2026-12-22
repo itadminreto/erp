@@ -18,6 +18,28 @@ const dt = (utc) => new Date(String(utc).replace(' ', 'T') + 'Z').toLocaleString
 const initials = (s) => String(s).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const amountInput = (attrs = {}) => h('input.tpv-amount', { type: 'text', inputmode: 'decimal', autocomplete: 'off', ...attrs });
 const num = (el) => C.parseAmount(el.value);
+/**
+ * Importe tecleado en la registradora: en euros enteros (12 → 12,00 €). Para poner céntimos se empieza por 0
+ * (050 → 0,50 €; 01250 → 12,50 €) o se usa la coma (12,5 → 12,50 €).
+ */
+export function typedAmount(raw) {
+  if (!raw) return 0;
+  if (raw.includes(',')) { const [e, d = ''] = raw.split(','); return Number(e || '0') + Number((d + '00').slice(0, 2)) / 100; }
+  return raw[0] === '0' ? Number(raw) / 100 : Number(raw);
+}
+/** Añade una tecla a lo tecleado (cifra, «00», coma, borrar, C). `max`: cifras de la parte entera. */
+export function typeKey(raw, k, max = 20) {
+  if (k === 'back') return raw.slice(0, -1);
+  if (k === 'C') return '';
+  if (k === ',') return raw.includes(',') || (raw[0] === '0' && raw.length > 1) ? raw : (raw || '0') + ',';
+  if (k === '00' || /^\d$/.test(k)) {
+    if (raw.includes(',')) { const d = raw.split(',')[1]; return d.length >= 2 ? raw : raw + k.slice(0, 2 - d.length); }
+    if (raw.length >= max) return raw;
+    if (k === '00' && !raw) return '0';
+    return raw + k;
+  }
+  return raw;
+}
 
 // ------------------------------------------------------------------------------------------------ ticket impreso (80 mm)
 let TPL = null; let TWIDTH = 48; // diseño del ticket de la empresa (null = el de serie) y letras por renglón del terminal
@@ -166,7 +188,7 @@ export async function renderTpv(root) {
     hw(`/tpv/terminals/${S.term.id}/drawer`).then(() => toast('Cajón abierto', 'ok')).catch((e) => toast(e.message, 'error'));
   }
 
-  // registradora: importe tecleado como en una caja (250 → 2,50 €), × para la cantidad, tecla de sección para apuntarlo
+  // registradora: importe en euros (25 → 25,00 €; con 0 delante o coma, céntimos), × para la cantidad, tecla de sección para apuntarlo
   const R = { raw: '', qty: 1, vat: vatCfg().default };
   const regDesc = h('input.tpv-regdesc', { id: 'tpv-desc', maxlength: 200, autocomplete: 'off', placeholder: 'Qué es (opcional): pantalón, libro, lámpara…', 'aria-label': 'Descripción (opcional)',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); enter(); } } });
@@ -180,26 +202,25 @@ export async function renderTpv(root) {
       onclick: () => { R.vat = r; paintVat(); } }, `${qtyText(r)} %`)),
     R.vat !== vc.default ? h('span.tpv-vat-warn', `Esta línea va al ${qtyText(R.vat)} %`) : null);
   }
-  const regAmount = () => (R.raw.length <= 7 ? Number(R.raw || '0') / 100 : NaN);
+  const isCode = () => /^\d{8,}$/.test(R.raw); // código de barras (8 cifras o más)
+  const regAmount = () => (isCode() ? NaN : typedAmount(R.raw));
   function paintDisp() {
     clear(regDisp, R.qty !== 1 ? h('span.tpv-disp-qty', `${R.qty} ×`) : null,
-      R.raw.length > 7 ? h('span.tpv-disp-code', `Código ${R.raw}`) : h('span.tpv-disp-amt', money(regAmount())));
+      isCode() ? h('span.tpv-disp-code', `Código ${R.raw}`) : h('span.tpv-disp-amt', money(regAmount())));
   }
   function key(k) {
-    if (k === '00' || /^\d$/.test(k)) { if (R.raw.length < 20) R.raw = (R.raw + k).replace(/^0+(?=\d)/, ''); if (R.raw === '0' || R.raw === '00') R.raw = ''; }
-    else if (k === 'back') R.raw = R.raw.slice(0, -1);
-    else if (k === 'C') { R.raw = ''; R.qty = 1; }
+    if (k === 'C') { R.raw = ''; R.qty = 1; }
     else if (k === 'x') {
-      const q = Number(R.raw || '0');
+      const q = /^[1-9]\d*$/.test(R.raw) ? Number(R.raw) : 0;
       if (!(q >= 1 && q <= 999)) { toast('Para varias unidades: escribe cuántas, pulsa × y luego el precio de una', ''); return; }
       R.qty = q; R.raw = '';
-    }
+    } else R.raw = typeKey(R.raw, k);
     paintDisp();
   }
   const keypad = (onKey, withX = true) => h('div.tpv-keypad', { class: withX ? '' : 'nox' },
-    (withX ? ['7', '8', '9', 'C', '4', '5', '6', 'x', '1', '2', '3', 'back', '0', '00'] : ['7', '8', '9', 'C', '4', '5', '6', 'back', '1', '2', '3', '00', '0']).map((k) => h('button.tpv-key', {
-      type: 'button', class: { C: 'k-c', x: 'k-x', back: 'k-back', 0: 'k-0', '00': 'k-00' }[k] || '',
-      'aria-label': { C: 'Borrar el importe', x: 'Por (cantidad)', back: 'Borrar la última cifra' }[k] || k, onclick: () => onKey(k) },
+    (withX ? ['7', '8', '9', 'C', '4', '5', '6', 'x', '1', '2', '3', 'back', '0', ','] : ['7', '8', '9', 'C', '4', '5', '6', 'back', '1', '2', '3', ',', '0']).map((k) => h('button.tpv-key', {
+      type: 'button', class: { C: 'k-c', x: 'k-x', back: 'k-back', 0: 'k-0', ',': 'k-00' }[k] || '',
+      'aria-label': { C: 'Borrar el importe', x: 'Por (cantidad)', back: 'Borrar la última cifra', ',': 'Coma decimal' }[k] || k, onclick: () => onKey(k) },
     { C: 'C', x: '×', back: '⌫' }[k] || k)));
   function addReg(sec) {
     const price = regAmount();
@@ -213,7 +234,7 @@ export async function renderTpv(root) {
   function enter() {
     const art = R.raw && S.articles.find((a) => a.code && a.code === R.raw);
     if (art) { for (let i = 0; i < R.qty; i++) add(art); R.raw = ''; R.qty = 1; paintDisp(); return; }
-    if (R.raw.length > 7) { toast(`No hay ningún artículo con el código ${R.raw}`, 'error'); R.raw = ''; paintDisp(); return; }
+    if (isCode()) { toast(`No hay ningún artículo con el código ${R.raw}`, 'error'); R.raw = ''; paintDisp(); return; }
     addReg(sections()[0]);
   }
   function paintSections() {
@@ -231,6 +252,7 @@ export async function renderTpv(root) {
     if (e.target === regDesc && !/^[0-9]$/.test(e.key) && e.key !== 'Enter') return;
     if (e.target === regDesc && /^[0-9]$/.test(e.key)) return; // en la descripción, los números se escriben
     if (/^[0-9]$/.test(e.key)) { e.preventDefault(); key(e.key); }
+    else if (e.key === ',' || e.key === '.' || e.key === 'Decimal') { e.preventDefault(); key(','); }
     else if (e.key === 'Backspace') { e.preventDefault(); key('back'); }
     else if (e.key === 'Escape' || e.key === 'Delete') { e.preventDefault(); key('C'); }
     else if (e.key === '*' || e.key === 'x' || e.key === 'X') { e.preventDefault(); key('x'); }
@@ -243,7 +265,9 @@ export async function renderTpv(root) {
     const termSel = usable.length > 1 ? h('select.tpv-term', { 'aria-label': 'Terminal', onchange: (e) => { S.term = usable.find((x) => x.id === Number(e.target.value)); loadTerminal(); } },
       usable.map((x) => h('option', { value: x.id, selected: x.id === t.id }, x.name + (x.center_name ? ' · ' + x.center_name : '')))) : h('strong.tpv-term-name', t.name + (t.center_name ? ' · ' + t.center_name : ''));
     const open = !!S.session;
-    const status = open ? h('span.chip.tpv-open', { title: `Abierta por ${S.session.opened_by_name || ''}` }, `● Caja abierta desde las ${hm(S.session.opened_at)}`) : h('span.chip.tpv-closed', '● Caja cerrada');
+    const stale = open && S.session.stale;
+    const staleDay = stale ? S.session.opened_date.split('-').reverse().join('/') : '';
+    const status = stale ? h('span.chip.tpv-stale', `● Abierta desde el ${staleDay}: hay que cerrarla`) : open ? h('span.chip.tpv-open', { title: `Abierta por ${S.session.opened_by_name || ''}` }, `● Caja abierta desde las ${hm(S.session.opened_at)}`) : h('span.chip.tpv-closed', '● Caja cerrada');
     const bar = h('div.tpv-bar',
       h('span.tpv-logo', { 'aria-hidden': 'true' }, '🛒'), termSel, status, h('div.spacer'),
       t.can.ret ? h('button.btn', { onclick: () => returnDlg() }, '↩ Devolución') : null,
@@ -266,11 +290,21 @@ export async function renderTpv(root) {
     const body = h('div.tpv-body', left, ticket);
     if (!t.can.sell) clear(root, h('div.tpv', bar, h('div.card.empty.tpv-empty', h('p', 'Puedes consultar este terminal, pero no vender en él.'))));
     else if (!open) clear(root, h('div.tpv', bar, openCard()));
+    else if (stale) clear(root, h('div.tpv', bar, staleCard(staleDay)));
     else clear(root, h('div.tpv', bar, body));
-    if (t.can.sell && open) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); paintVat(); } paintTicket(); focusSearch(); }
+    if (t.can.sell && open && !stale) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); paintVat(); } paintTicket(); focusSearch(); }
   }
   const focusSearch = () => { if (S.mode === 'arts' && matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-bg')) searchInp.focus(); };
 
+
+  /** Caja que se quedó abierta de otro día: no se vende hasta cerrarla (el cierre cuenta lo de ese día). */
+  function staleCard(day) {
+    const go = h('button.btn.primary.tpv-big', { onclick: () => closeDlg() }, `🔒 Cerrar la caja del ${day}`);
+    setTimeout(() => go.focus(), 50);
+    return h('div.card.tpv-opencard.tpv-stalecard', h('div.tpv-open-ico', { 'aria-hidden': 'true' }, '⚠️'), h('h2', `La caja se quedó abierta el ${day}`),
+      h('p', 'Antes de vender hoy hay que hacer el cierre de ese día: cuenta el dinero del cajón y escríbelo. Después abres la caja de hoy con su fondo.'),
+      h('p.muted.small', `La abrió ${S.session.opened_by_name || '—'} a las ${hm(S.session.opened_at)}. Ventas de esa caja: ${S.session.summary.sales} · ${money(S.session.summary.total)}.`), go);
+  }
 
   function openCard() {
     const cash = amountInput({ id: 'tpv-open-cash', value: '0,00', 'aria-label': 'Fondo de caja' });
@@ -413,8 +447,8 @@ export async function renderTpv(root) {
       h('span.tpv-method-ico', { 'aria-hidden': 'true' }, METHOD_ICON[k]), C.METHODS[k])));
     const quick = h('div.tpv-quick');
     const gKey = (k) => {
-      if (k === '00' || /^\d$/.test(k)) { if (G.length < 7) G = (G + k).replace(/^0+(?=\d)/, ''); } else if (k === 'back') G = G.slice(0, -1); else if (k === 'C') G = '';
-      given.value = G ? money(Number(G) / 100, false) : ''; paintM();
+      G = typeKey(G, k, 6);
+      given.value = G ? money(typedAmount(G), false) : ''; paintM();
     };
     given.addEventListener('input', () => { G = ''; });
     const cashBox = h('div.tpv-cashbox', h('label', { for: 'tc-given' }, '¿Cuánto te da?'), h('div.tpv-cashrow', given, h('span', '€')), quick, changeEl,
@@ -612,7 +646,7 @@ export async function renderTpv(root) {
         await loadTerminal();
       } catch (e) { toastErr(e); }
     };
-    const m = modal({ title: '🔒 Cerrar la caja', size: 'sm', content: h('div.stack.tpv-close',
+    const m = modal({ title: s.stale ? `🔒 Cerrar la caja del ${s.opened_date.split('-').reverse().join('/')}` : '🔒 Cerrar la caja', size: 'sm', content: h('div.stack.tpv-close',
       kv('Ventas', `${m0.sales} · ${money(m0.sales_total)}`), kv('Devoluciones', `${m0.returns} · ${money(m0.returns_total)}`), kv('Total', money(m0.total), 'tot'),
       h('div.tpv-sep'), Object.entries(m0.methods).filter(([, v]) => v).map(([k, v]) => kv(`${METHOD_ICON[k]} ${C.METHODS[k]}`, money(v))),
       h('div.tpv-sep'), kv('Fondo inicial', money(m0.opening_cash)), kv('Efectivo que debería haber', money(m0.expected_cash), 'tot'),
@@ -648,7 +682,8 @@ export async function renderTpv(root) {
       h('table.tpv-table', h('thead', h('tr', h('th', 'Nombre'), h('th', 'Centro'), h('th', 'Serie'), h('th', 'Usuarios'), h('th', 'Estado'), h('th'))),
         h('tbody', cfg.terminals.map((x) => h('tr', h('td', x.name), h('td', x.center_name || 'Todos'), h('td', h('code', x.serie), h('span.muted.small', ` · devoluciones ${x.serie}R`)),
           h('td', (x.users || []).length ? `${x.users.length} ${x.users.length === 1 ? 'usuario' : 'usuarios'}` : h('span.muted', 'Todos')), h('td', x.active ? 'Activo' : 'Desactivado'), h('td', x.can.config ? h('button.btn.sm', { onclick: () => terminalDlg(x, reload) }, 'Cambiar') : null))))),
-      h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
+      h('div.row', h('button.btn', { onclick: () => terminalDlg(null, reload) }, '＋ Nuevo terminal'),
+        cfg.terminals.some((x) => x.can.config) ? h('button.btn', { onclick: () => usersMatrix(reload) }, '👥 Quién vende en cada caja') : null),
       h('h3.tpv-h3', '🧾 Diseño del ticket'),
       h('p.muted.small', cfg.ticket_template ? 'El ticket lleva un diseño propio de la empresa.' : 'El ticket lleva el diseño de serie. Puedes cambiarlo: poner el logotipo, textos, quitar o mover partes…'),
       h('div', h('button.btn', { onclick: () => ticketDesigner() }, '✏️ Diseñar el ticket')),
@@ -658,6 +693,61 @@ export async function renderTpv(root) {
     paintS();
     modal({ title: '⚙ TPV: terminales, ticket, IVA y secciones', size: 'lg', content: box, onClose: () => renderTpv(root) });
   }
+  // ---------- quién vende en cada caja: cuadro usuarios × cajas (para muchos terminales)
+  async function usersMatrix(after) {
+    let sellers = [];
+    try { sellers = await api('/tpv/users'); } catch (e) { return toastErr(e); }
+    const terms = cfg.terminals.filter((x) => x.can.config);
+    const sel = new Map(terms.map((x) => [x.id, new Set(x.users || [])]));
+    const orig = new Map(terms.map((x) => [x.id, [...(x.users || [])].sort().join(',')]));
+    const centers = [...new Map(terms.map((x) => [x.center_id || 0, x.center_name || 'Todos los centros'])).entries()];
+    const q = h('input', { type: 'search', placeholder: 'Buscar usuario…', 'aria-label': 'Buscar usuario' });
+    const cen = h('select', { 'aria-label': 'Centro' }, h('option', { value: '' }, 'Todos los centros'), centers.map(([id, n]) => h('option', { value: id }, n)));
+    const onlyActive = h('input', { type: 'checkbox', checked: true });
+    const box = h('div.tpv-matrix-wrap');
+    const info = h('p.muted.small');
+    // puede vender en la caja: su rol le deja vender en el centro de la caja (o en todos)
+    const may = (u, x) => u.centers.includes(null) || (!!x.center_id && u.centers.includes(x.center_id));
+    const changed = () => terms.filter((x) => [...sel.get(x.id)].sort().join(',') !== orig.get(x.id));
+    function paint() {
+      const cols = terms.filter((x) => (!onlyActive.checked || x.active) && (!cen.value || String(x.center_id || 0) === cen.value));
+      const words = q.value.trim().toLowerCase();
+      const rows = sellers.filter((u) => !words || `${u.name} ${u.email}`.toLowerCase().includes(words));
+      const cell = (u, x) => {
+        if (!may(u, x)) return h('td.tpv-mx-no', { title: `${u.name} no tiene permiso de vender en el centro de ${x.name}` }, '—');
+        const on = sel.get(x.id).has(u.id);
+        return h('td.tpv-mx-cell', h('button.tpv-mx-btn', { type: 'button', class: on ? 'on' : '', 'aria-pressed': on ? 'true' : 'false', 'aria-label': `${u.name} vende en ${x.name}`,
+          onclick: () => { if (on) sel.get(x.id).delete(u.id); else sel.get(x.id).add(u.id); paint(); } }, on ? '✓' : ''));
+      };
+      const toggleCol = (x) => { const s0 = sel.get(x.id); const all = rows.filter((u) => may(u, x)); const every = all.length && all.every((u) => s0.has(u.id)); all.forEach((u) => (every ? s0.delete(u.id) : s0.add(u.id))); paint(); };
+      const toggleRow = (u) => { const cs = cols.filter((x) => may(u, x)); const every = cs.length && cs.every((x) => sel.get(x.id).has(u.id)); cs.forEach((x) => (every ? sel.get(x.id).delete(u.id) : sel.get(x.id).add(u.id))); paint(); };
+      clear(box, !cols.length ? h('p.muted', 'No hay cajas con este filtro.') : !rows.length ? h('p.muted', sellers.length ? 'Ningún usuario coincide con la búsqueda.' : 'No hay usuarios con un rol que pueda vender en el TPV (por ejemplo, «TPV · Cajero/a»).') :
+        h('table.tpv-matrix',
+          h('thead', h('tr', h('th.tpv-mx-corner', 'Usuario'), cols.map((x) => h('th.tpv-mx-head', h('button.tpv-mx-colbtn', { type: 'button', title: 'Marcar o quitar a todos en esta caja', onclick: () => toggleCol(x) },
+            h('strong', x.name), h('span', x.center_name || 'Todos los centros'), x.active ? null : h('span.chip.sm', 'Desactivada'))))),
+            h('tr.tpv-mx-open', h('th', '🔓 Sin nadie asignado'), cols.map((x) => h('td', sel.get(x.id).size ? h('span.muted.small', `${sel.get(x.id).size} asignado${sel.get(x.id).size === 1 ? '' : 's'}`) : h('span.chip.warn.sm', { title: 'Puede vender cualquiera con permiso en el TPV de ese centro' }, 'Cualquiera'))))),
+          h('tbody', rows.map((u) => h('tr', h('th.tpv-mx-user', h('button.tpv-mx-rowbtn', { type: 'button', title: 'Marcar o quitar en todas las cajas que se ven', onclick: () => toggleRow(u) }, h('strong', u.name), h('span', u.email))),
+            cols.map((x) => cell(u, x)))))));
+      const n = changed().length;
+      info.textContent = n ? `${n} caja${n === 1 ? '' : 's'} con cambios sin guardar` : 'Sin cambios';
+    }
+    q.addEventListener('input', paint); cen.addEventListener('change', paint); onlyActive.addEventListener('change', paint);
+    const save = async () => {
+      const list = changed();
+      if (!list.length) { m.close(); return; }
+      try {
+        await api('/tpv/terminal-users', { method: 'PUT', body: { terminals: list.map((x) => ({ id: x.id, users: [...sel.get(x.id)] })) } });
+        m.close(); toast('Guardado: quién vende en cada caja', 'ok'); after && after();
+      } catch (e) { toastErr(e); }
+    };
+    const m = modal({ title: '👥 Quién vende en cada caja', size: 'lg', content: h('div.stack',
+      h('p.muted.small', 'Marca en qué cajas vende cada persona: pulsa la casilla, el nombre de la caja (todos en esa caja) o el de la persona (esa persona en todas). Una caja sin nadie asignado la puede usar cualquiera con permiso de vender en su centro; con alguien asignado, solo esas personas la ven y venden en ella (quien configura el TPV las ve todas). «—»: su rol no le deja vender en ese centro.'),
+      h('div.tpv-mx-tools', q, centers.length > 1 ? cen : null, h('label.check.small', onlyActive, ' Solo cajas activas')),
+      box, info),
+    footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
+    paint();
+  }
+
   // ---------- diseño del ticket (plantilla por bloques, con vista previa igual que la impresora)
   /** Imagen → versiones de 1 bit para la impresora (576 y 384 puntos de ancho) y una vista previa en blanco y negro. */
   async function rasterize(src, size, threshold) {

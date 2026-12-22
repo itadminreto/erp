@@ -3,7 +3,7 @@
 // dados de alta; devoluciones sobre las líneas de un ticket, apertura y cierre de caja, y exportación a Excel por fechas
 // (para hacer el asiento del día en la contabilidad). El TPV no hace facturas: se facturan con otro programa.
 //
-// Permisos: los de la aplicación «TPV» (clave tpv) en Roles y políticas, por centro del terminal:
+// Permisos: los de la aplicación «TPV» (clave tpv) en Roles y permisos, por centro del terminal:
 //   Ver       → consultar tickets y cierres de caja
 //   Crear     → vender, abrir y cerrar la caja
 //   Editar    → hacer devoluciones y configurar terminales y secciones
@@ -191,6 +191,18 @@ async function ctx(req) {
 }
 const canAt = (c, perm, req, centerId) => can(c.grants, perm, req.user, { center_id: centerId ?? null });
 const anyGrant = (c, perm) => (c.grants[perm] || []).length > 0;
+/**
+ * Ver o usar un terminal con un permiso: el del centro del terminal y, si el terminal tiene usuarios asignados, ser uno
+ * de ellos (quien lo configura, con permiso de editar en ese centro, los ve todos). Sin usuarios asignados: cualquiera
+ * con el permiso.
+ */
+const assigned = (req, t) => !(t.users || []).length || t.users.includes(req.user.id);
+const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && (assigned(req, t) || canAt(c, 'edit', req, t.center_id));
+/** ¿Puede ver este ticket (por el centro y los usuarios de su terminal)? */
+async function ticketVisible(c, req, t, perms) {
+  const term = { center_id: t.center_id, users: (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.terminal_id)).map((r) => r.user_id) };
+  return perms.some((p) => canSee(c, p, req, term));
+}
 function need(c, perm, req, centerId, msg) { if (!canAt(c, perm, req, centerId)) throw httpError(403, msg || 'No tienes permiso para esto en el TPV de este centro'); }
 
 async function terminal(c, req, id) {
@@ -243,6 +255,16 @@ async function output(t, bytes) {
   throw httpError(400, 'Este terminal imprime con el navegador (sin órdenes para la impresora ni el cajón)');
 }
 const openSession = (terminalId) => get('SELECT * FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NULL ORDER BY id DESC LIMIT 1', terminalId);
+/** Día (hora de Madrid) en que se abrió una caja. */
+const openedDate = (s) => localDate(new Date(String(s.opened_at).replace(' ', 'T') + (String(s.opened_at).length <= 19 ? 'Z' : '')));
+/** Caja que se quedó abierta de un día anterior: hay que cerrarla antes de seguir (el cierre es el de ese día). */
+const isStale = (s) => !!s && openedDate(s) < localDate();
+function needFresh(s) {
+  if (isStale(s)) {
+    const d = openedDate(s).split('-').reverse().join('/');
+    throw Object.assign(httpError(409, `La caja sigue abierta desde el ${d}: ciérrala (cuenta el cajón) antes de seguir vendiendo`), { code: 'stale_session' });
+  }
+}
 
 /** Siguiente número de la serie en el año (bloquea la fila hasta terminar la transacción). */
 async function nextNumber(companyId, serie, year) {
@@ -358,8 +380,8 @@ router.get('/config', wrap(async (req, res) => {
     WHERE t.company_id = ? ORDER BY t.active DESC, t.name`, req.companyId);
   const tu = await terminalUsers(req.companyId);
   terms.forEach((t) => { t.users = tu[t.id] || []; });
-  const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canAt(c, p, req, t.center_id)) || canSell(c, req, t))
-    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canSell(c, req, t), ret: canAt(c, 'edit', req, t.center_id), view: canAt(c, 'view', req, t.center_id), export: canAt(c, 'export', req, t.center_id), config: canAt(c, 'edit', req, t.center_id) } }));
+  const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canSee(c, p, req, t)) || canSell(c, req, t))
+    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canSell(c, req, t), ret: canAt(c, 'edit', req, t.center_id), view: canSee(c, 'view', req, t), export: canSee(c, 'export', req, t), config: canAt(c, 'edit', req, t.center_id) } }));
   const fam = c.art ? await get("SELECT options FROM fields WHERE app_id = ? AND `key` = 'familia'", c.art.id) : null;
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
@@ -427,6 +449,23 @@ router.get('/users', wrap(async (req, res) => {
   res.json([...map.values()]);
 }));
 
+/** Cuadro «usuarios × cajas»: guarda de una vez quién vende en cada terminal ({ terminals: [{ id, users: [...] }] }). */
+router.put('/terminal-users', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const list = Array.isArray(req.body && req.body.terminals) ? req.body.terminals.slice(0, 500) : null;
+  if (!list) throw httpError(400, 'Faltan los terminales');
+  const done = [];
+  await tx(async () => {
+    for (const x of list) {
+      const t = await terminal(c, req, x.id);
+      need(c, 'edit', req, t.center_id, `No puedes configurar el terminal «${t.name}»`);
+      await saveUsers(req, t.id, Array.isArray(x.users) ? x.users : []);
+      done.push(`${t.name}: ${(x.users || []).length ? `${x.users.length} usuario${x.users.length === 1 ? '' : 's'}` : 'cualquiera'}`);
+    }
+  });
+  if (done.length) await audit(req, { entity: 'tpv', entityId: null, action: 'update', summary: `Usuarios de las cajas · ${done.join(' · ')}`.slice(0, 1000), companyId: req.companyId, appId: c.appId });
+  res.json({ ok: true, changed: done.length });
+}));
 router.post('/terminals', wrap(async (req, res) => {
   const c = await ctx(req);
   const centerId = req.body.center_id ? Number(req.body.center_id) : null;
@@ -500,9 +539,9 @@ router.put('/vat', wrap(async (req, res) => {
 router.get('/terminals/:id/session', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.params.id);
-  if (!['view', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(403, 'No tienes acceso a este terminal');
+  if (!['view', 'create'].some((p) => canSee(c, p, req, t))) throw httpError(403, 'No tienes acceso a este terminal');
   const s = await openSession(t.id);
-  res.json(s ? { ...s, summary: await sessionSummary(s) } : null);
+  res.json(s ? { ...s, summary: await sessionSummary(s), stale: isStale(s), opened_date: openedDate(s) } : null);
 }));
 
 router.post('/terminals/:id/open', wrap(async (req, res) => {
@@ -543,7 +582,7 @@ router.post('/sessions/:id/close', wrap(async (req, res) => {
 router.get('/sessions', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.query.terminal);
-  need(c, 'view', req, t.center_id);
+  if (!canSee(c, 'view', req, t)) throw httpError(403, 'No tienes permiso para esto en el TPV de este centro');
   const rows = await all('SELECT * FROM tpv_sessions WHERE terminal_id = ? ORDER BY id DESC LIMIT 60', t.id);
   res.json(rows.map((s) => ({ ...s, summary: parse(s.summary, null) })));
 }));
@@ -587,6 +626,7 @@ router.post('/sales', wrap(async (req, res) => {
     await get('SELECT id FROM tpv_terminals WHERE id = ? FOR UPDATE', t.id);
     const s = await openSession(t.id);
     if (!s) throw httpError(409, 'La caja está cerrada: ábrela antes de vender');
+    needFresh(s);
     return saveTicket(req, { term: t, session: s, kind: 'sale', lines, payments });
   });
   await audit(req, { entity: 'tpv', entityId: out.id, action: 'sale', summary: `Ticket ${out.code}: ${C.money(out.total)}`, companyId: req.companyId, appId: c.appId });
@@ -608,6 +648,7 @@ router.post('/returns', wrap(async (req, res) => {
     await get('SELECT id FROM tpv_terminals WHERE id = ? FOR UPDATE', t.id);
     const s = await openSession(t.id);
     if (!s) throw httpError(409, 'La caja está cerrada: ábrela antes de hacer la devolución');
+    needFresh(s);
     const olines = Object.fromEntries((await all('SELECT * FROM tpv_lines WHERE ticket_id = ?', orig.id)).map((l) => [l.id, l]));
     const ret = await returnedOf(orig.id);
     const lines = [];
@@ -641,7 +682,9 @@ function rangeOf(q) {
 /** Terminales de la consulta según el permiso: uno concreto o todos los que se pueden ver. */
 async function termsFor(c, req, perm) {
   const terms = await all('SELECT * FROM tpv_terminals WHERE company_id = ?', req.companyId);
-  let list = terms.filter((t) => canAt(c, perm, req, t.center_id));
+  const tu = await terminalUsers(req.companyId);
+  terms.forEach((t) => { t.users = tu[t.id] || []; });
+  let list = terms.filter((t) => canSee(c, perm, req, t));
   if (req.query.terminal) list = list.filter((t) => t.id === Number(req.query.terminal));
   if (req.query.center) list = list.filter((t) => t.center_id === Number(req.query.center));
   return list;
@@ -669,15 +712,15 @@ router.get('/tickets', wrap(async (req, res) => {
 router.get('/tickets/find', wrap(async (req, res) => {
   const c = await ctx(req);
   const code = String(req.query.code || '').trim().toUpperCase();
-  const t = await get('SELECT id, center_id FROM tpv_tickets WHERE company_id = ? AND code = ?', req.companyId, code);
-  if (!t || !['view', 'edit'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, `No hay ningún ticket ${code}`);
+  const t = await get('SELECT id, center_id, terminal_id FROM tpv_tickets WHERE company_id = ? AND code = ?', req.companyId, code);
+  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit']))) throw httpError(404, `No hay ningún ticket ${code}`);
   res.json(await ticketFull(t.id, req.companyId));
 }));
 
 router.get('/tickets/:id', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await ticketFull(Number(req.params.id), req.companyId);
-  if (!t || !['view', 'edit', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, 'Ticket no encontrado');
+  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit', 'create']))) throw httpError(404, 'Ticket no encontrado');
   res.json(t);
 }));
 
@@ -686,11 +729,11 @@ router.get('/tickets/:id', wrap(async (req, res) => {
 router.post('/tickets/:id/print', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await ticketFull(Number(req.params.id), req.companyId);
-  if (!t || !['view', 'edit', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(404, 'Ticket no encontrado');
+  if (!t || !(await ticketVisible(c, req, t, ['view', 'edit', 'create']))) throw httpError(404, 'Ticket no encontrado');
   const term = await terminal(c, req, req.body.terminal_id || t.terminal_id);
   const drawer = !!req.body.drawer;
   if (drawer) needSell(c, req, term, 'No puedes abrir el cajón de este terminal');
-  else if (!['view', 'create'].some((p) => canAt(c, p, req, term.center_id))) throw httpError(403, 'No puedes imprimir en este terminal');
+  else if (!['view', 'create'].some((p) => canSee(c, p, req, term))) throw httpError(403, 'No puedes imprimir en este terminal');
   const print = req.body.print !== false;
   if (!print && !drawer) return res.json({ ok: true });
   t.footer = term.footer; t.terminal_name = t.terminal_name || term.name;
@@ -750,7 +793,7 @@ router.post('/sessions/:id/print', wrap(async (req, res) => {
   const s = await get('SELECT s.* FROM tpv_sessions s JOIN tpv_terminals t ON t.id = s.terminal_id WHERE s.id = ? AND t.company_id = ?', Number(req.params.id), req.companyId);
   if (!s) throw httpError(404, 'Caja no encontrada');
   const t = await terminal(c, req, s.terminal_id);
-  if (!['view', 'create'].some((p) => canAt(c, p, req, t.center_id))) throw httpError(403, 'No puedes imprimir en este terminal');
+  if (!['view', 'create'].some((p) => canSee(c, p, req, t))) throw httpError(403, 'No puedes imprimir en este terminal');
   s.summary = parse(s.summary, null) || await sessionSummary(s);
   const company = await get('SELECT name FROM companies WHERE id = ?', req.companyId);
   res.json(await output(t, ESC.closingBytes(s, t, company || {}, printerOf(t))));
@@ -925,7 +968,9 @@ router.post('/home', wrap(async (req, res) => {
   const w = cleanHome(req.body || {});
   const { periodRange, shiftedRange, PERIOD_STEP, PERIOD_PREV_LABEL } = require('./periods');
   const all0 = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.company_id = ? ORDER BY t.name`, req.companyId);
-  const visible = all0.filter((t) => canAt(c, 'view', req, t.center_id));
+  const tu = await terminalUsers(req.companyId);
+  all0.forEach((t) => { t.users = tu[t.id] || []; });
+  const visible = all0.filter((t) => canSee(c, 'view', req, t));
   if (!visible.length) throw httpError(403, 'No puedes ver las ventas de ningún terminal');
   let terms = visible;
   if (w.terminals.length) terms = terms.filter((t) => w.terminals.includes(t.id));
@@ -945,7 +990,7 @@ router.post('/home', wrap(async (req, res) => {
       const s = await openSession(t.id);
       const sum = s ? await sessionSummary(s) : null;
       const last = s ? null : await get('SELECT closed_at, closed_by_name, counted_cash, expected_cash FROM tpv_sessions WHERE terminal_id = ? AND closed_at IS NOT NULL ORDER BY id DESC LIMIT 1', t.id);
-      cajas.push({ id: t.id, name: t.name, center_name: t.center_name, open: !!s, opened_at: s && s.opened_at, opened_by: s && s.opened_by_name,
+      cajas.push({ id: t.id, name: t.name, center_name: t.center_name, open: !!s, stale: isStale(s), opened_at: s && s.opened_at, opened_by: s && s.opened_by_name,
         session_total: sum ? sum.total : 0, session_sales: sum ? sum.sales : 0, expected_cash: sum ? sum.expected_cash : null, methods: sum ? sum.methods : null,
         today_total: byT[t.id] ? C.r2(byT[t.id].v) : 0, today_count: byT[t.id] ? Number(byT[t.id].n) : 0,
         last_closed_at: last && last.closed_at, last_closed_by: last && last.closed_by_name,

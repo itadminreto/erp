@@ -316,11 +316,31 @@ y sus **terminales del TPV**. Solo hay que escribir el nombre, el email y la con
 
 ### 9.4 Roles
 
-Menú **🛡️ Roles y políticas**. Vienen hechos los roles habituales (Admin centro, Editor, Consulta) y los del programa
-de fichas (Acogida, Sanitario, Jurídico, Consulta, Medicación). Cada tarjeta dice qué puede hacer; se pueden cambiar
-o crear otros con **＋ Nuevo rol**:
+Menú **🛡️ Roles y permisos**. Vienen hechos los roles habituales (Admin centro, Editor, Consulta), los del programa
+de fichas (Acogida, Sanitario, Jurídico, Consulta, Medicación) y los del TPV (Cajero/a, Encargado/a). Se pueden
+cambiar o crear otros con **＋ Nuevo rol** (o **⧉ Duplicar** uno parecido y cambiarle algo).
+
+A la izquierda está la lista de roles, con cuántas aplicaciones y cuántos usuarios tiene cada uno. A la derecha, el rol
+elegido: su nombre, si es **administrador de centro** o usa **Comunicaciones**, y una fila por aplicación con cuatro
+niveles:
+
+| Nivel | Qué puede hacer |
+|---|---|
+| **Sin acceso** | No ve la aplicación |
+| **Consultar** | Solo ver |
+| **Trabajar** | Ver, crear y editar (no borrar) |
+| **Completo** | Todo: también borrar, papelera, importar, exportar, contraseñas… |
+
+**Detalle ▾** abre los permisos uno a uno, agrupados (registros, papelera, datos, contraseñas…), y la opción **Solo sus
+registros**. Si se marca algo que no es uno de los cuatro niveles, la fila sale como **Trabajar +** o **Consultar +**
+(ese nivel y algo más). Los cambios no se guardan hasta pulsar **Guardar** en la barra de abajo:
 
 ![Roles](img/manual/w13-roles.png)
+
+La pestaña **▦ Cuadro de permisos** pone todos los roles frente a todas las aplicaciones, para ver de un vistazo quién
+puede qué. Pulsando una casilla se abre ese rol en esa aplicación:
+
+![Cuadro de permisos](img/manual/w13b-roles-cuadro.png)
 
 Con todo esto, el Inicio ya muestra la empresa y los paneles de sus aplicaciones:
 

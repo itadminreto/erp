@@ -409,7 +409,7 @@ function drawNav() {
     !state.me.is_superadmin && state.me.center_admin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administración'), link('#/seguridad', '🔒', 'Seguridad')] : null,
     state.me.is_superadmin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Super admin'), link('#/seguridad', '🔒', 'Seguridad'),
       link('#/admin/companies', '🏢', 'Empresas'), link('#/admin/centers', '📍', 'Centros'), link('#/admin/groups', '🧑‍🤝‍🧑', 'Grupos de trabajo'), link('#/admin/casas', '🏠', 'Casas'), link('#/admin/users', '👥', 'Usuarios'),
-      link('#/admin/roles', '🛡️', 'Roles y políticas'), link('#/admin/apps', '🧩', 'Apps y campos'), link('#/admin/catalog', '📚', 'Listas maestras'), link('#/admin/audit', '🕘', 'Auditoría'), link('#/admin/settings', '⚙️', 'Ajustes')] : null);
+      link('#/admin/roles', '🛡️', 'Roles y permisos'), link('#/admin/apps', '🧩', 'Apps y campos'), link('#/admin/catalog', '📚', 'Listas maestras'), link('#/admin/audit', '🕘', 'Auditoría'), link('#/admin/settings', '⚙️', 'Ajustes')] : null);
 }
 
 let firstRoute = true;
