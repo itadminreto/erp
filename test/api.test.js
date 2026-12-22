@@ -3916,7 +3916,22 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   assert.deepEqual((await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid).users.sort(), [idOf('caja2@test.com'), idOf('caja@test.com')].sort());
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [] }, co)).status, 200);
   assert.equal((await sellOn(caja)).status, 403, 'sin nadie asignado: solo quien configura');
-  assert.equal((await sellOn(admin)).status, 200, 'quien configura usa la caja sin asignar');
+  assert.equal((await sellOn(admin)).status, 200, 'el super administrador usa todas');
+  // encargado/a (configura el TPV): configura todas las cajas, pero solo ve y vende en las suyas
+  const encRole = roles.find((r) => r.name === 'TPV · Encargado/a');
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Encargada', email: 'enc@test.com', password: 'cajapass123', assignments: [{ company_id: ids.company, role_id: encRole.id }] })).status, 201);
+  const enc = client(); assert.equal((await enc.login('enc@test.com', 'cajapass123')).status, 200);
+  let ec = (await enc.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid);
+  assert.ok(ec && ec.can.config && !ec.mine && !ec.can.sell && !ec.can.view, 'la ve para configurarla, no para usarla');
+  assert.equal((await sellOn(enc)).status, 403, 'encargada sin asignar no vende');
+  assert.equal((await enc.call('GET', `/tpv/terminals/${tid}/session`, undefined, co)).status, 403);
+  assert.ok(!(await enc.call('GET', '/tpv/tickets', undefined, co)).body.some((x) => x.terminal_id === tid), 'ni ve sus tickets');
+  const encId = (await enc.call('GET', '/tpv/users', undefined, co)).body.find((u) => u.email === 'enc@test.com').id;
+  assert.equal((await enc.call('PUT', '/tpv/terminal-users', { terminals: [{ id: tid, users: [encId] }] }, co)).status, 200, 'se asigna ella misma');
+  ec = (await enc.call('GET', '/tpv/config', undefined, co)).body.terminals.find((x) => x.id === tid);
+  assert.ok(ec.mine && ec.can.sell && ec.can.ret);
+  assert.equal((await sellOn(enc)).status, 200);
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [] }, co)).status, 200);
   // copiar un usuario al dar de alta: accesos (los manda el formulario), grupos de trabajo y terminales del TPV
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tid}`, { users: [idOf('caja2@test.com')] }, co)).status, 200);
   const src = (await admin.call('GET', '/admin/users')).body.find((u) => u.email === 'caja2@test.com');

@@ -480,9 +480,11 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   permiso de editar) y `POST /api/tpv/sessions/:id/print` (cierre). Abrir el cajón pide el permiso de crear (vender).
 - **Usuarios de cada terminal** (`tpv_terminal_users`): solo los usuarios asignados pueden vender, abrir y cerrar la
   caja y abrir el cajón en él (`needSell`), y solo ellos lo **ven** (`canSee`/`ticketVisible`: configuración, tickets,
-  búsqueda, impresión, cierres y panel de inicio); quien tiene el permiso de editar en ese centro, siempre. Un terminal
-  sin usuarios solo lo usa quien lo configura. `GET /api/tpv/config` devuelve `terminals_total` (activos de la empresa)
-  para avisar «No tienes ninguna caja asignada». `GET /api/tpv/users` lista los usuarios con un rol que puede vender en el TPV (`centers`) y los centros en los que lo configuran (`manages`).
+  búsqueda, impresión, cierres, devoluciones y panel de inicio). Vale también para quien tiene el permiso de editar
+  (encargado/a): configura todas las cajas de su centro, pero solo usa las suyas. Solo el super administrador las usa
+  todas sin estar asignado. `GET /api/tpv/config` devuelve las suyas con `mine: true` y, a quien configura, también las
+  demás de su centro con `mine: false` (solo para configurarlas), y `terminals_total` (activos de la empresa) para avisar
+  «No tienes ninguna caja asignada». `GET /api/tpv/users` lista los usuarios con un rol que puede vender en el TPV (`centers`) y los centros en los que lo configuran (`manages`).
   `PUT /api/tpv/terminal-users` (`{terminals:[{id, users}]}`, permiso de editar en cada terminal) guarda de una vez el
   cuadro «👥 Quién vende en cada caja» (personas × cajas), con una sola línea de auditoría.
 - **Caja de otro día**: si la caja abierta es de un día anterior (fecha de Madrid), `needFresh` rechaza ventas y
@@ -780,6 +782,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: la asignación a la caja vale **también para el encargado/a** (permiso de editar): configura todas las cajas de su centro pero solo ve, vende y devuelve en las suyas (`mine` en `/api/tpv/config`). Solo el super administrador las usa todas. |
 | 22/12/2026 | 6421dc5 | TPV: **cada caja solo la ven y la usan las personas asignadas** (antes, una caja sin nadie asignado la podía usar cualquier cajero/a); sin nadie, solo quien configura el TPV. Aviso «No tienes ninguna caja asignada». En el cuadro «Quién vende en cada caja», 🔑 marca a quien configura (ve todas). |
 | 22/12/2026 | e4a697d | TPV: el **importe se teclea en euros** (12 → 12,00 €; 0 delante o la tecla «,» para céntimos); la tecla «00» pasa a ser «,». Una **caja abierta de otro día** obliga a cerrarla antes de vender (`needFresh`, 409 `stale_session`). Cajas con usuarios asignados: **solo ellos las ven** (`canSee`); cuadro **«👥 Quién vende en cada caja»** (`PUT /api/tpv/terminal-users`). **Roles y permisos** rediseñado (nuevo `public/js/roles.js`): niveles por aplicación, detalle agrupado, duplicar y cuadro roles × aplicaciones; `GET /api/admin/roles` devuelve los usuarios de cada rol. |
 | 21/12/2026 | 7596ad9 | **TPV en el inicio**: panel «🛒 Ventas del TPV» (`POST /api/tpv/home`) con totales por caja, centro, usuario, forma de pago, IVA, sección, artículo, día u hora; estado de las cajas; últimos tickets; filtro por cajas y centro; paneles por defecto del TPV. Los paneles de totales/listas ya no ofrecen la app TPV (no tiene registros); los antiguos se ven como panel del TPV. Nuevo `server/periods.js`. |

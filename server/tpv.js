@@ -192,12 +192,12 @@ async function ctx(req) {
 const canAt = (c, perm, req, centerId) => can(c.grants, perm, req.user, { center_id: centerId ?? null });
 const anyGrant = (c, perm) => (c.grants[perm] || []).length > 0;
 /**
- * Ver o usar un terminal con un permiso: el del centro del terminal y, si el terminal tiene usuarios asignados, ser uno
- * de ellos (quien lo configura, con permiso de editar en ese centro, los ve todos). Sin usuarios asignados: solo quien
- * lo configura (una caja nueva no la ve nadie más hasta asignarle personas).
+ * Ver o usar un terminal: el permiso en el centro del terminal y estar entre sus usuarios asignados (también quien
+ * configura el TPV: configura todas las cajas de su centro, pero solo ve y vende en las suyas). El super administrador
+ * las ve todas.
  */
-const assigned = (req, t) => (t.users || []).includes(req.user.id);
-const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && (assigned(req, t) || canAt(c, 'edit', req, t.center_id));
+const assigned = (req, t) => !!req.user.is_superadmin || (t.users || []).includes(req.user.id);
+const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && assigned(req, t);
 /** ¿Puede ver este ticket (por el centro y los usuarios de su terminal)? */
 async function ticketVisible(c, req, t, perms) {
   const term = { center_id: t.center_id, users: (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.terminal_id)).map((r) => r.user_id) };
@@ -219,8 +219,8 @@ async function terminalUsers(companyId) {
   }
   return out;
 }
-/** Vender, abrir/cerrar la caja y el cajón: permiso de crear y estar entre los usuarios del terminal (o configurarlo). */
-const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id) && (assigned(req, t) || canAt(c, 'edit', req, t.center_id));
+/** Vender, abrir/cerrar la caja y el cajón: permiso de crear y estar entre los usuarios del terminal. */
+const canSell = (c, req, t) => canAt(c, 'create', req, t.center_id) && assigned(req, t);
 function needSell(c, req, t, msg) {
   if (canSell(c, req, t)) return;
   if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»: pide a quien lleva el TPV que te asigne`);
@@ -379,8 +379,10 @@ router.get('/config', wrap(async (req, res) => {
     WHERE t.company_id = ? ORDER BY t.active DESC, t.name`, req.companyId);
   const tu = await terminalUsers(req.companyId);
   terms.forEach((t) => { t.users = tu[t.id] || []; });
-  const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canSee(c, p, req, t)) || canSell(c, req, t))
-    .map((t) => ({ ...t, printer: printerOf(t), can: { sell: canSell(c, req, t), ret: canAt(c, 'edit', req, t.center_id), view: canSee(c, 'view', req, t), export: canSee(c, 'export', req, t), config: canAt(c, 'edit', req, t.center_id) } }));
+  // las suyas (mine) y, para quien configura, también las demás de su centro (solo para configurarlas)
+  const visible = terms.filter((t) => ['view', 'edit', 'export'].some((p) => canSee(c, p, req, t)) || canSell(c, req, t) || canAt(c, 'edit', req, t.center_id))
+    .map((t) => ({ ...t, printer: printerOf(t), mine: assigned(req, t),
+      can: { sell: canSell(c, req, t), ret: canSee(c, 'edit', req, t), view: canSee(c, 'view', req, t), export: canSee(c, 'export', req, t), config: canAt(c, 'edit', req, t.center_id) } }));
   const fam = c.art ? await get("SELECT options FROM fields WHERE app_id = ? AND `key` = 'familia'", c.art.id) : null;
   const fo = parse(fam && fam.options, {});
   const centers = (await all('SELECT id, name FROM centers WHERE company_id = ? AND deleted_at IS NULL AND active = 1 ORDER BY name', req.companyId))
@@ -638,6 +640,7 @@ router.post('/returns', wrap(async (req, res) => {
   const c = await ctx(req);
   const t = await terminal(c, req, req.body.terminal_id);
   need(c, 'edit', req, t.center_id, 'No tienes permiso para hacer devoluciones en este terminal');
+  if (!assigned(req, t)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»`);
   const want = (Array.isArray(req.body.lines) ? req.body.lines : []).map((l) => ({ id: Number(l.line_id), qty: C.r3(l.qty) })).filter((l) => l.qty > 0);
   if (!want.length) throw httpError(400, 'Elige qué líneas y cuántas unidades se devuelven');
   const reason = String(req.body.reason || '').trim().slice(0, 300) || null;

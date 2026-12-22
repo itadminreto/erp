@@ -603,16 +603,17 @@ En **⚙** se cambian:
 - Los **terminales** (puntos de venta): nombre, pie del ticket, **usuarios** e impresora (ver más abajo).
 
 En cada terminal se marcan los **usuarios que venden en él**. Solo esas personas **ven** la caja (sus tickets y sus
-cierres) y venden en ella; las demás ni siquiera la ven. Una caja sin nadie marcado solo la usa quien configura el TPV,
-que las ve y usa todas. Quien no tiene ninguna caja asignada ve el aviso «No tienes ninguna caja asignada». Un usuario puede estar en varios terminales: al entrar en el
+cierres) y venden en ella; las demás ni siquiera la ven. Vale también para el **encargado/a**: puede configurar todas
+las cajas de su centro, pero solo vende, devuelve y ve los tickets de las suyas (si quiere usar otra, se marca en ella).
+Solo el super administrador las ve todas. Quien no tiene ninguna caja asignada ve el aviso «No tienes ninguna caja
+asignada». Un usuario puede estar en varios terminales: al entrar en el
 TPV elige en cuál trabaja.
 
 Con muchas cajas es más cómodo **⚙ › 👥 Quién vende en cada caja**: un cuadro con las personas en filas y las cajas en
 columnas. Se pulsa la casilla para poner o quitar a alguien; pulsando el nombre de la caja se pone o se quita a todos en
 esa caja, y pulsando el de la persona, a esa persona en todas. Se puede buscar a alguien, ver solo un centro o solo las
-cajas activas. La fila de arriba dice cuántas personas tiene cada caja (**Nadie** si no tiene a nadie). La llave 🔑
-marca a quien configura el TPV: ve y usa todas las cajas de su centro sin marcarlo. Una raya (—) es que su rol no le deja
-vender en el centro de esa caja. Al **Guardar** se cambian todas a la vez.
+cajas activas. La fila de arriba dice cuántas personas tiene cada caja (**Nadie** si no tiene a nadie: no se puede vender en ella).
+Una raya (—) es que su rol no le deja vender en el centro de esa caja. Al **Guardar** se cambian todas a la vez.
 
 ![Quién vende en cada caja](img/manual-usuario/u47-tpv-cajas-personas.png)
 
