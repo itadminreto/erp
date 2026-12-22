@@ -792,7 +792,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 22/12/2026 | (pendiente) | TPV: en la registradora lo vendido es **donado** por defecto (salvo secciones «Comprado») y casilla **Valor donación** junto a la descripción (`donation_unit` en `POST /api/tpv/sales`, también en el diálogo de la línea). |
+| 22/12/2026 | d6fa34f | TPV: en la registradora lo vendido es **donado** por defecto (salvo secciones «Comprado») y casilla **Valor donación** junto a la descripción (`donation_unit` en `POST /api/tpv/sales`, también en el diálogo de la línea). |
 | 22/12/2026 | a9b272e | TPV: **donado / comprado** en cada línea (`tpv_lines.origin`, `donation_value`), con origen por sección y por artículo (campos «Origen» y «Valor de la donación», migración `migr_tpv_v2`); se puede cambiar en la línea. Excel: columnas nuevas en «Líneas» y hoja **«Donado y comprado»** con el valor de la donación y la diferencia con lo cobrado (regateo). Panel de inicio por origen. 150 pruebas. |
 | 22/12/2026 | a3f0c91 | TPV: la asignación a la caja vale **también para el encargado/a** (permiso de editar): configura todas las cajas de su centro pero solo ve, vende y devuelve en las suyas (`mine` en `/api/tpv/config`). Solo el super administrador las usa todas. |
 | 22/12/2026 | 6421dc5 | TPV: **cada caja solo la ven y la usan las personas asignadas** (antes, una caja sin nadie asignado la podía usar cualquier cajero/a); sin nadie, solo quien configura el TPV. Aviso «No tienes ninguna caja asignada». En el cuadro «Quién vende en cada caja», 🔑 marca a quien configura (ve todas). |
