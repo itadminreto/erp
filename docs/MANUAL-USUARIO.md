@@ -682,6 +682,13 @@ El ticket está hecho de **bloques** que se ponen uno debajo de otro: a la izqui
 - **Texto**: lo que quieras (por ejemplo, el horario, «Cambios con el ticket en 15 días» o la web), centrado o no, en
   negrita o con letra grande. Con los botones `{empresa}`, `{nif}`, `{direccion}`, `{telefono}`, `{usuario}`, `{fecha}`…
   se ponen esos datos. Un renglón con un dato que no está puesto (por ejemplo, «Tel. {telefono}» sin teléfono) no sale.
+- **Datos del centro y de otras apps**: en **Otro dato** eliges, por ejemplo, la **dirección del centro**
+  (`{centro_direccion}`), el **teléfono del centro** (`{centro.telefono}`, o cualquier otro campo de los centros), un
+  campo de la empresa o un campo de otra aplicación (de ella se toma el registro de **ese centro**). Cada caja saca
+  los de su centro: con un solo diseño, cada tienda imprime su dirección y su teléfono. Solo salen las aplicaciones que
+  tú puedes ver. Los datos del centro se rellenan en Administración › Centros.
+
+![Datos del centro en el ticket](img/manual-usuario/u50-tpv-ticket-datos.png)
 - **Título**, **número, fecha, terminal y quién atiende**, **líneas** (con o sin el IVA y la sección de cada una),
   **total** (puede ir en letra grande), **forma de pago y cambio**, **desglose del IVA**, **pie del terminal**,
   **rayas** y **líneas en blanco**.

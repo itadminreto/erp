@@ -860,9 +860,20 @@ export async function renderTpv(root) {
     const wSel = h('select', { 'aria-label': 'Papel de la vista previa', onchange: () => paintPrev() },
       [[48, '80 mm · 48 letras'], [42, '80 mm · 42 letras'], [32, '58 mm · 32 letras']].map(([v, l]) => h('option', { value: v, selected: v === TWIDTH }, l)));
     const list = h('div.tkd-list', { role: 'list' }); const props = h('div.tkd-props'); const prev = h('div.tkd-prev');
+    // datos de otras partes (centro, empresa, otras apps): sus valores en el centro de esta caja, para la vista previa
+    const varCache = {}; let fetching = false;
+    const usedKeys = () => { const s = new Set(); for (const b of tpl.blocks) if (b.type === 'text') for (const m of String(b.text || '').matchAll(/\{((?:centro|empresa|app)\.[\w.]+|centro_direccion|centro_codigo)\}/gi)) s.add(m[1].toLowerCase()); return [...s]; };
+    const loadVars = async () => {
+      const miss = usedKeys().filter((k) => !(k in varCache));
+      if (!miss.length || fetching) return;
+      fetching = true;
+      try { Object.assign(varCache, await api('/tpv/ticket-vars', { method: 'POST', body: { terminal_id: S.term && S.term.id, keys: miss } })); } catch { /* sin valor en la vista previa */ }
+      miss.forEach((k) => { if (!(k in varCache)) varCache[k] = ''; });
+      fetching = false; paintPrev();
+    };
     const sampleT = () => ({ ...T.sample(cfg.company || {}), terminal_name: (S.term && S.term.name) || 'Mostrador', center_name: (S.term && S.term.center_name) || '',
-      footer: (S.term && S.term.footer) || 'Gracias por su compra' });
-    const paintPrev = () => { const width = Number(wSel.value); prev.innerHTML = `<style>${T.CSS}</style>${T.html(T.layout(tpl, sampleT(), { width }), { width })}`; };
+      footer: (S.term && S.term.footer) || 'Gracias por su compra', vars: varCache });
+    const paintPrev = () => { const width = Number(wSel.value); prev.innerHTML = `<style>${T.CSS}</style>${T.html(T.layout(tpl, sampleT(), { width }), { width })}`; loadVars(); };
     const summary = (b) => ({ text: (b.text || '').split('\n')[0] || '(vacío)', logo: b.img ? ({ s: 'pequeño', m: 'mediano', l: 'grande' }[b.size] || '') : 'sin imagen', hr: (b.char || '-').repeat(8), blank: `${b.n || 1}` }[b.type] || '');
     const move = (i, d) => (e) => { e.stopPropagation(); const j = i + d; if (j < 0 || j >= tpl.blocks.length) return; [tpl.blocks[i], tpl.blocks[j]] = [tpl.blocks[j], tpl.blocks[i]]; sel = j; paint(); };
     const del = (i) => (e) => { e.stopPropagation(); tpl.blocks.splice(i, 1); sel = Math.min(sel, tpl.blocks.length - 1); paint(); };
@@ -884,7 +895,11 @@ export async function renderTpv(root) {
         const ins = (k) => { const p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + `{${k}}` + ta.value.slice(ta.selectionEnd ?? p); b.text = ta.value; ta.focus(); changed(); };
         body.push(field('Texto (puede tener varios renglones)', ta),
           h('div.tkd-fields', h('span.muted.small', 'Poner un dato: '), Object.entries(T.FIELDS).map(([k, l]) => h('button.btn.sm.ghost', { type: 'button', title: l, onclick: () => ins(k) }, `{${k}}`))),
-          h('p.muted.small', 'Un renglón con un dato que no está puesto (por ejemplo, «Tel. {telefono}» sin teléfono) no sale.'),
+          (cfg.ticket_fields || []).length ? h('div.field', h('label', { for: 'tkd-more' }, 'Otro dato (del centro, de la empresa o de otra app)'),
+            h('select', { id: 'tkd-more', onchange: (e) => { if (e.target.value) ins(e.target.value); e.target.value = ''; } },
+              h('option', { value: '' }, 'Elige un dato para ponerlo en el texto…'),
+              cfg.ticket_fields.map((g) => h('optgroup', { label: g.group }, g.items.map((it) => h('option', { value: it.key }, `${it.label}  {${it.key}}`)))))) : null,
+          h('p.muted.small', 'Los datos del centro y de otras apps salen con los del centro de cada caja (de una app, su registro de ese centro). Un renglón con un dato que no está puesto (por ejemplo, «Tel. {centro.telefono}» en un centro sin teléfono) no sale. La vista previa usa el centro de la caja elegida.'),
           h('div.row', field('Alineación', alignSel(b)), check(b, 'bold', 'Negrita'), check(b, 'big', 'Letra grande')));
       } else if (b.type === 'logo') {
         const pv = h('div.tkd-logo', b.preview ? h('img', { src: b.preview, alt: 'Logotipo en blanco y negro' }) : h('span.muted.small', 'Sin imagen'));

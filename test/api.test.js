@@ -4039,3 +4039,46 @@ test('TPV: donado y comprado; valor de la donación frente a lo cobrado (regateo
   assert.deepEqual(s2.body.lines.map((l) => [l.origin, Number(l.donation_value)]), [['donado', 3], ['donado', 100], ['donado', 120]]);
   assert.equal((await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'X', family: 'Otros', qty: 1, price: 1, vat: 21, donation_unit: 'abc' }], payments: [{ method: 'tarjeta', amount: 1 }] }, co)).status, 400);
 });
+
+test('TPV: el ticket con datos del centro (dirección, teléfono) y de otras apps', async () => {
+  const co = { company: ids.company };
+  const tf = await admin.call('POST', '/admin/entity-fields/centers', { label: 'Teléfono de la tienda', type: 'text' });
+  assert.equal(tf.status, 201); const tk = tf.body.key;
+  assert.equal((await admin.call('PUT', `/admin/centers/${ids.c1}`, { address: 'C/ Mayor 1, Santander', extra: { [tk]: '942 000 111' } })).status, 200);
+  const veh = await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '5555LLL', marca: 'Ford' } }, co);
+  assert.equal(veh.status, 201, JSON.stringify(veh.body));
+  const term = await admin.call('POST', '/tpv/terminals', { name: 'Tienda centro', serie: 'TC', center_id: ids.c1 }, co); const tid = term.body.id;
+  // el diseñador ofrece los datos del centro, de la empresa y de las otras apps
+  const cfg = (await admin.call('GET', '/tpv/config', undefined, co)).body;
+  const keys = cfg.ticket_fields.flatMap((g) => g.items.map((i) => i.key));
+  for (const k of ['centro_direccion', `centro.${tk}`, 'app.vehiculos.matricula']) assert.ok(keys.includes(k), k);
+  assert.ok(!keys.some((k) => /^app\.tpv(_articulos)?\./.test(k)), 'sin las apps del propio TPV');
+  assert.equal((await admin.call('PUT', '/tpv/ticket-template', { template: { blocks: [{ type: 'text', text: '{app.noexiste.x}' }] } }, co)).status, 400);
+  // quien configura el TPV sin acceso a Vehículos: ni se le ofrece ni puede guardarlo
+  const enc = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'TPV · Encargado/a');
+  assert.equal((await admin.call('POST', '/admin/users', { name: 'Encargada', email: 'enc.tk@test.com', password: 'cajapass123', assignments: [{ company_id: ids.company, role_id: enc.id }] })).status, 201);
+  const ec = client(); assert.equal((await ec.login('enc.tk@test.com', 'cajapass123')).status, 200);
+  const ek = (await ec.call('GET', '/tpv/config', undefined, co)).body.ticket_fields.flatMap((g) => g.items.map((i) => i.key));
+  assert.ok(ek.includes('centro_direccion') && !ek.some((k) => k.startsWith('app.vehiculos.')), 'no ofrece apps que no ve');
+  const den = await ec.call('PUT', '/tpv/ticket-template', { template: { blocks: [{ type: 'text', text: '{app.vehiculos.matricula}' }] } }, co);
+  assert.equal(den.status, 403); assert.match(den.body.error, /Vehículos/);
+  const tpl = { blocks: [{ type: 'text', text: '{centro}\n{centro_direccion}\nTel. {centro.' + tk + '}\nFurgoneta {app.vehiculos.matricula}\nFax {centro.fax}', align: 'center' }, { type: 'total' }] };
+  assert.equal((await admin.call('PUT', '/tpv/ticket-template', { template: tpl }, co)).status, 200);
+  try {
+    const pv = await admin.call('POST', '/tpv/ticket-vars', { terminal_id: tid, keys: ['centro_direccion', `centro.${tk}`, 'app.vehiculos.matricula', 'mal; drop'] }, co);
+    assert.deepEqual(pv.body, { centro_direccion: 'C/ Mayor 1, Santander', [`centro.${tk}`]: '942 000 111', 'app.vehiculos.matricula': '5555LLL' });
+    assert.equal((await admin.call('POST', `/tpv/terminals/${tid}/open`, { opening_cash: 0 }, co)).status, 200);
+    const s = await admin.call('POST', '/tpv/sales', { terminal_id: tid, lines: [{ description: 'Libro', family: 'Otros', qty: 1, price: 3, vat: 4 }], payments: [{ method: 'tarjeta', amount: 3 }] }, co);
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+    const TK = require('../server/tpvticket');
+    const txt = TK.layout(tpl, s.body, { width: 42 }).map((r) => (r.s || '').trim()).join('\n');
+    assert.match(txt, /C\/ Mayor 1, Santander/); assert.match(txt, /Tel\. 942 000 111/); assert.match(txt, /Furgoneta 5555LLL/);
+    assert.doesNotMatch(txt, /Dato|Fax|\{/, 'los datos que no hay no salen (ni el renglón)');
+    // un centro sin teléfono: el renglón no sale
+    const t2 = await admin.call('POST', '/tpv/terminals', { name: 'Sin centro', serie: 'TZ', center_id: null }, co);
+    const pv2 = await admin.call('POST', '/tpv/ticket-vars', { terminal_id: t2.body.id, keys: [`centro.${tk}`] }, co);
+    assert.deepEqual(pv2.body, { [`centro.${tk}`]: '' });
+  } finally {
+    await admin.call('PUT', '/tpv/ticket-template', { template: null }, co);
+  }
+});

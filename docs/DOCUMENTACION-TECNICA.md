@@ -469,7 +469,12 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
     diferencia (cobrado − valor), con los totales de lo donado y lo comprado.
 - **Diseño del ticket** (`server/tpvticket.js`, ajuste `tpv_ticket_<empresa>`; sin él, `DEFAULT_TEMPLATE`): lista de
   bloques `logo`, `text` (con `{empresa}`, `{nif}`, `{direccion}`, `{telefono}`, `{email}`, `{terminal}`, `{centro}`,
-  `{usuario}`, `{ticket}`, `{fecha}`, `{hora}`, `{total}`; un renglón cuyos datos están todos vacíos no sale), `title`,
+  `{usuario}`, `{ticket}`, `{fecha}`, `{hora}`, `{total}`; un renglón cuyos datos están todos vacíos no sale; y datos de
+  otras partes del ERP: `{centro_direccion}`, `{centro_codigo}`, `{centro.<campo dinámico>}`, `{empresa.<campo
+  dinámico>}` y `{app.<app>.<campo>}`, el registro de esa app del centro del ticket o, si no hay, el de la empresa sin
+  centro. Los calcula el servidor (`ticketVars`) y van en `t.vars` del ticket; `POST /api/tpv/ticket-vars` los da para
+  la vista previa; `config.ticket_fields` los lista para el diseñador, solo de las apps que ve quien diseña, y al
+  guardar se rechazan los de apps que no ve), `title`,
   `info`, `lines`, `total`, `payments`, `taxes`, `footer`, `hr` y `blank` (máximo 40). `layout()` los convierte en
   renglones del ancho del papel (48, 42 o 32 letras; la letra grande es de doble ancho y alto); `escpos.js` los imprime
   (logo con `GS v 0`) y `html()` los pinta para el diálogo de imprimir y la vista previa. El logo se guarda como imagen
@@ -753,7 +758,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **150 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **151 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -798,6 +803,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: el ticket puede llevar **datos del centro** de cada caja (dirección, código, cualquier campo de los centros como el teléfono), campos de la empresa y **campos de otras apps** (el registro de ese centro): `{centro_direccion}`, `{centro.<campo>}`, `{empresa.<campo>}`, `{app.<app>.<campo>}`; selector «Otro dato» en el diseñador, solo con las apps que se ven. 151 pruebas. |
 | 22/12/2026 | 9772378 | TPV: **devolver va con vender** (permiso crear) y **configurar el TPV** queda aparte (editar); **ticket por correo** (`POST /api/tpv/tickets/:id/email`, botón ✉ Correo); el TPV se abre **a pantalla completa** (⛶ la quita y se recuerda en el dispositivo). 150 pruebas. |
 | 22/12/2026 | d79395c | **Fechas**: el servidor rechaza fechas que no existen (31/02, mes 13: antes se guardaban como `2027-13-15` y la ficha parecía guardada sin la fecha) y horas mal escritas, con el nombre del campo en el error; direcciones web con espacios, también. Campos de **fecha y hora con la hora opcional** (sin hora se guarda `AAAA-MM-DD`; ya no se arrastra la hora anterior ni se pone 00:00); el formulario no envía si hay una fecha marcada en rojo y dice cuál. 150 pruebas. |
 | 22/12/2026 | d6fa34f | TPV: en la registradora lo vendido es **donado** por defecto (salvo secciones «Comprado») y casilla **Valor donación** junto a la descripción (`donation_unit` en `POST /api/tpv/sales`, también en el diálogo de la línea). |

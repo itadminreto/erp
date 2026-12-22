@@ -342,6 +342,76 @@ async function returnedOf(ticketId) {
   return Object.fromEntries(rows.map((r) => [r.id, { qty: Number(r.qty), total: Number(r.total) }]));
 }
 
+// ---------- datos de otras partes del ERP en el ticket: {centro_direccion}, {centro.telefono}, {empresa.iban},
+// {app.<app>.<campo>} (el registro de esa app del centro del ticket; si no hay, el de la empresa sin centro)
+const VAR_RE = /\{((?:centro|empresa|app)\.[\w.]+|centro_direccion|centro_codigo)\}/gi;
+const NO_TEXT = ['file', 'image', 'signature', 'password', 'qr'];
+/** Datos de ese tipo que usa una plantilla (en sus textos). */
+function varKeys(tpl) {
+  const out = new Set();
+  for (const b of (tpl && tpl.blocks) || []) if (b.type === 'text') for (const m of String(b.text || '').matchAll(VAR_RE)) out.add(m[1].toLowerCase());
+  return [...out];
+}
+/** Valores (en texto) de esos datos para un centro de la empresa. */
+async function ticketVars(companyId, centerId, keys) {
+  const vals = {};
+  if (!keys || !keys.length) return vals;
+  const { appFields, parseField, toText } = require('./fields');
+  const ex = (r) => parse(r && r.extra, {}) || {};
+  const ce = centerId ? await get('SELECT code, name, address, extra FROM centers WHERE id = ? AND company_id = ?', centerId, companyId) : null;
+  const co = await get('SELECT extra FROM companies WHERE id = ?', companyId);
+  let users = null; const usersById = async () => (users = users || Object.fromEntries((await all('SELECT id, name FROM users')).map((u) => [u.id, u])));
+  const centersById = Object.fromEntries((await all('SELECT id, name FROM centers WHERE company_id = ?', companyId)).map((x) => [x.id, x]));
+  const txt = async (f, v) => {
+    if (v === undefined || v === null || v === '' || NO_TEXT.includes(f.type)) return '';
+    if (f.type === 'date') return String(v).slice(0, 10).split('-').reverse().join('/');
+    if (f.type === 'datetime') return `${String(v).slice(0, 10).split('-').reverse().join('/')} ${String(v).slice(11, 16)}`.trim();
+    const s = toText(f, v, f.type === 'user' ? await usersById() : {}, {}, centersById);
+    return s === null || s === undefined || typeof s === 'object' ? '' : String(s);
+  };
+  const ef = {}; const entFields = async (ent) => (ef[ent] = ef[ent] || (await all('SELECT * FROM entity_fields WHERE entity = ? AND active = 1', ent)).map(parseField));
+  const apps = {};
+  for (const k of keys) {
+    vals[k] = '';
+    if (k === 'centro_direccion') { vals[k] = (ce && ce.address) || ''; continue; }
+    if (k === 'centro_codigo') { vals[k] = (ce && ce.code) || ''; continue; }
+    const [kind, a, b] = k.split('.');
+    if (kind === 'centro' || kind === 'empresa') {
+      const f = (await entFields(kind === 'centro' ? 'centers' : 'companies')).find((x) => x.key.toLowerCase() === a);
+      if (f) vals[k] = await txt(f, ex(kind === 'centro' ? ce : co)[f.key]);
+    } else if (kind === 'app' && a && b) {
+      if (!(a in apps)) {
+        const app = await get('SELECT id FROM apps WHERE `key` = ?', a);
+        let rec = null;
+        if (app) {
+          const q = (cond, ...p) => get(`SELECT data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND ${cond} ORDER BY updated_at DESC, id DESC LIMIT 1`, app.id, companyId, ...p);
+          rec = (centerId ? await q('center_id = ?', centerId) : null) || await q('center_id IS NULL');
+        }
+        apps[a] = app ? { fields: await appFields(app.id), data: rec ? parse(rec.data, {}) : {} } : null;
+      }
+      const A = apps[a]; const f = A && A.fields.find((x) => x.key.toLowerCase() === b);
+      if (f) vals[k] = await txt(f, A.data[f.key]);
+    }
+  }
+  return vals;
+}
+/** Datos que se pueden poner en el ticket, agrupados (para el diseñador). */
+async function ticketFieldList(companyId, user) {
+  const { appFields, parseField } = require('./fields');
+  const ents = async (ent) => (await all('SELECT * FROM entity_fields WHERE entity = ? AND active = 1 ORDER BY sort, id', ent)).map(parseField).filter((f) => !NO_TEXT.includes(f.type));
+  const groups = [{ group: 'Centro', items: [{ key: 'centro', label: 'Nombre del centro' }, { key: 'centro_direccion', label: 'Dirección del centro' }, { key: 'centro_codigo', label: 'Código del centro' },
+    ...(await ents('centers')).map((f) => ({ key: `centro.${f.key}`, label: `${f.label} (centro)` }))] }];
+  const ce = await ents('companies');
+  if (ce.length) groups.push({ group: 'Empresa', items: ce.map((f) => ({ key: `empresa.${f.key}`, label: `${f.label} (empresa)` })) });
+  // solo las apps que puede ver quien diseña el ticket (no se sacan en el ticket datos que no ve)
+  for (const a of await all("SELECT id, `key`, name FROM apps WHERE active = 1 AND parent_app_id IS NULL AND `key` NOT IN ('tpv', ?) ORDER BY name", ART_APP)) {
+    if (!(await grantsFor(user, companyId, a.id)).view.length) continue;
+    const fs = (await appFields(a.id)).filter((f) => !NO_TEXT.includes(f.type));
+    if (fs.length) groups.push({ group: `App «${a.name}» (el registro del centro)`, items: fs.map((f) => ({ key: `app.${a.key}.${f.key}`, label: f.label })) });
+  }
+  return groups;
+}
+
 async function ticketFull(id, companyId) {
   const t = await get(`SELECT t.*, tm.name terminal_name, tm.footer, c.name center_name, o.code original_code, o.issued_at original_issued_at
     FROM tpv_tickets t JOIN tpv_terminals tm ON tm.id = t.terminal_id LEFT JOIN centers c ON c.id = t.center_id LEFT JOIN tpv_tickets o ON o.id = t.original_id
@@ -356,6 +426,7 @@ async function ticketFull(id, companyId) {
     t.returns = await all('SELECT id, code, issued_at, total FROM tpv_tickets WHERE original_id = ? ORDER BY id', id);
   }
   t.company = await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', companyId);
+  t.vars = await ticketVars(companyId, t.center_id, varKeys(await ticketTemplate(companyId)));
   return t;
 }
 
@@ -408,6 +479,7 @@ router.get('/config', wrap(async (req, res) => {
     sections: await sections(req.companyId),
     vat: await vatConfig(req.companyId),
     ticket_template: await ticketTemplate(req.companyId), // null = el de serie
+    ticket_fields: anyGrant(c, 'edit') ? await ticketFieldList(req.companyId, req.user) : undefined, // datos para el diseñador
     company_id: req.companyId,
     articles_app: c.art ? ART_APP : null,
   });
@@ -814,9 +886,23 @@ router.put('/ticket-template', wrap(async (req, res) => {
     return res.json({ template: null });
   }
   const tpl = TK.normalize(req.body.template);
+  // datos de otras apps: solo de las que puede ver quien guarda el diseño
+  for (const k of varKeys(tpl).filter((x) => x.startsWith('app.'))) {
+    const app = await get('SELECT id, name FROM apps WHERE `key` = ?', k.split('.')[1]);
+    if (!app) throw httpError(400, `El dato {${k}} es de una aplicación que no existe`);
+    if (!(await grantsFor(req.user, req.companyId, app.id)).view.length) throw httpError(403, `No puedes poner en el ticket datos de «${app.name}»: no tienes acceso a esa aplicación`);
+  }
   await run('INSERT INTO settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)', key, JSON.stringify(tpl));
   await audit(req, { entity: 'tpv', action: 'update', summary: `Diseño del ticket del TPV (${tpl.blocks.length} bloques${tpl.blocks.some((b) => b.type === 'logo') ? ', con logotipo' : ''})`, companyId: req.companyId, appId: c.appId });
   res.json({ template: tpl });
+}));
+/** Valores de datos del ticket (centro, empresa, otras apps) para la vista previa del diseñador. */
+router.post('/ticket-vars', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!anyGrant(c, 'edit')) throw httpError(403, 'No puedes configurar el TPV');
+  const t = req.body.terminal_id ? await terminal(c, req, req.body.terminal_id) : null;
+  const keys = (Array.isArray(req.body.keys) ? req.body.keys : []).map((k) => String(k).toLowerCase()).filter((k) => /^((centro|empresa|app)\.[\w.]+|centro_direccion|centro_codigo)$/.test(k)).slice(0, 50);
+  res.json(await ticketVars(req.companyId, t ? t.center_id : null, keys));
 }));
 /** Ticket de ejemplo con un diseño (aún sin guardar) por la impresora del terminal. */
 router.post('/ticket-template/test', wrap(async (req, res) => {
@@ -825,7 +911,8 @@ router.post('/ticket-template/test', wrap(async (req, res) => {
   need(c, 'edit', req, t.center_id);
   const tpl = req.body.template ? TK.normalize(req.body.template) : await ticketTemplate(req.companyId);
   const company = await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId);
-  const sample = { ...TK.sample(company || {}), terminal_name: t.name, footer: t.footer || '' };
+  const sample = { ...TK.sample(company || {}), terminal_name: t.name, footer: t.footer || '', center_name: (await get('SELECT name FROM centers WHERE id = ?', t.center_id) || {}).name || '',
+    vars: await ticketVars(req.companyId, t.center_id, varKeys(tpl)) };
   res.json(await output(t, ESC.ticketBytes(sample, printerOf(t), { template: tpl })));
 }));
 

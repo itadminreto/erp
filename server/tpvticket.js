@@ -16,7 +16,7 @@ const TYPES = {
 /** Datos que se pueden poner en los textos. */
 const FIELDS = {
   empresa: 'Nombre de la empresa', nif: 'NIF', direccion: 'Dirección', telefono: 'Teléfono', email: 'Correo', terminal: 'Terminal',
-  centro: 'Centro', usuario: 'Quién atiende', ticket: 'Nº del ticket', fecha: 'Fecha', hora: 'Hora', total: 'Total',
+  centro: 'Centro', centro_direccion: 'Dirección del centro', usuario: 'Quién atiende', ticket: 'Nº del ticket', fecha: 'Fecha', hora: 'Hora', total: 'Total',
 };
 const DEFAULT_TEMPLATE = {
   blocks: [
@@ -117,14 +117,18 @@ function values(t) {
     empresa: co.name || '', nif: co.cif || '', direccion: co.address || '', telefono: co.phone || '', email: co.email || '',
     terminal: t.terminal_name || '', centro: t.center_name || '', usuario: t.user_name || '', ticket: t.code || '',
     fecha: t.issued_at ? dateOf(t.issued_at) : '', hora: t.issued_at ? timeOf(t.issued_at) : '', total: `${C.money(t.total, false)} €`,
+    centro_direccion: '', centro_codigo: '',
+    // datos de otras partes del ERP: {centro.telefono}, {empresa.iban}, {app.tiendas.horario}… (los calcula el servidor)
+    ...Object.fromEntries(Object.entries(t.vars || {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')])),
   };
 }
 /** Sustituye {dato}. Un renglón con datos que están todos vacíos no sale (p. ej. «Tel. {telefono}» sin teléfono). */
 function fill(text, vals) {
   return String(text).split('\n').flatMap((line) => {
-    const keys = [...line.matchAll(/\{(\w+)\}/g)].map((m) => m[1].toLowerCase()).filter((k) => k in vals);
+    const keys = [...line.matchAll(/\{([\w.]+)\}/g)].map((m) => m[1].toLowerCase()).filter((k) => k in vals || /^(centro|empresa|app)\./.test(k));
     if (keys.length && keys.every((k) => !vals[k])) return [];
-    return [line.replace(/\{(\w+)\}/g, (m, k) => (k.toLowerCase() in vals ? vals[k.toLowerCase()] : m))];
+    // un dato de otra parte que no se ha podido leer sale vacío (no «{…}»)
+    return [line.replace(/\{([\w.]+)\}/g, (m, k) => (k.toLowerCase() in vals ? vals[k.toLowerCase()] : /^(centro|empresa|app)\./i.test(k) ? '' : m))];
   }).join('\n');
 }
 
