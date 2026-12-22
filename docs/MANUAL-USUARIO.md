@@ -638,7 +638,9 @@ Para prepararlo (quien lleva el TPV, con acceso a las dos empresas):
 3. En **⚙**, cada empresa puede tener su **color**: así se distingue con cuál se vende.
 
 En el TPV sale arriba **Vendiendo como** con un botón por empresa. La de color relleno es con la que se vende ahora;
-tocando la otra se cambia al momento. La pantalla lleva una franja con el color de la empresa. Cada empresa tiene su
+tocando la otra se cambia al momento y sale un momento en grande **«Ahora vendes como …»** con su logotipo. Cada botón
+lleva el **logotipo** de su empresa (el de Administración › Empresas; si no tiene, sus iniciales en su color), y encima
+del ticket se ve siempre de qué empresa es. La pantalla lleva una franja con el color de la empresa. Cada empresa tiene su
 caja abierta, su ticket en curso (si se deja uno a medias, el botón de esa empresa lo indica con un número), su
 numeración, su ticket impreso y su Excel.
 

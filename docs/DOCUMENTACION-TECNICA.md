@@ -440,7 +440,8 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   `config.color`): `donations` (por defecto sí). Sin donaciones, toda línea se guarda como `comprado` sin
   `donation_value`, la pantalla quita el origen y el valor de la donación y el Excel quita sus columnas y la hoja «Donado
   y comprado» (salvo que haya líneas donadas en las fechas). `color`: el de la empresa en el TPV (cajas emparejadas).
-- **Precio de compra y margen**: campo opcional `precio_compra` (sin IVA) en «Artículos». Al vender se copia en
+- **Precio de compra y margen**: campo opcional `precio_compra` (sin IVA) en «Artículos» (en instalaciones anteriores lo
+  añade una vez la migración `migr_tpv_v3`, `addCostField`, detrás del precio de venta y también en el diseño del formulario). Al vender se copia en
   `tpv_lines.cost` (por unidad; las devoluciones lo copian). El Excel añade en «Líneas» base, coste y margen y la hoja
   **«Coste y margen»** por terminal y sección (margen = base − coste × cantidad; lo que no tiene precio de compra, aparte).
 - **Cajas emparejadas** (dos empresas en un puesto): `tpv_terminals.pair_id` apunta a la caja de otra empresa, en los dos
@@ -448,7 +449,9 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   el TPV en el centro de las dos cajas (`GET /api/tpv/pair-candidates?terminal=` lista las posibles). `config.terminals[].pair`
   da la caja, su empresa, su color y `usable` (quien pide tiene esa empresa, el permiso de vender en su centro y está
   asignado: `pairOf`). La pantalla cambia de empresa con «Vendiendo como»: las peticiones del TPV van entonces con la
-  cabecera `X-Company-Id` de la otra empresa (`TCO` en `public/js/tpv.js`); cada empresa guarda su ticket en curso.
+  cabecera `X-Company-Id` de la otra empresa (`TCO` en `public/js/tpv.js`); cada empresa guarda su ticket en curso. Los
+  botones, la cabecera del ticket y el aviso al cambiar llevan el logotipo de la empresa (`/api/companies/:id/logo`;
+  `has_logo` en `config.company` y en `pair`) o sus iniciales en su color.
   **Cierre del puesto**: `POST /api/tpv/sessions/:id/close` con `joint: true` cierra también la caja emparejada abierta
   (409 si ya está cerrada; 403 sin permiso en ella). Del total contado, a cada empresa le toca su efectivo esperado y el
   descuadre va a la de `difference_to` (`this` o `pair`; 400 si alguna quedaría en negativo). Devuelve las dos cajas
@@ -820,6 +823,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 22/12/2026 | (pendiente) | TPV: el campo **«Precio de compra (sin IVA)»** llega también a las instalaciones que ya existían (migración `migr_tpv_v3`, detrás del precio de venta). **Logotipo de la empresa** en «Vendiendo como», encima del ticket y en un aviso grande al cambiar de empresa. |
 | 22/12/2026 | 16b55f2 | TPV para **dos empresas en un puesto**: opción por empresa **«Vende donaciones»** (sin ella todo es comprado; ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`), **precio de compra** opcional en Artículos (`tpv_lines.cost`) con hoja **«Coste y margen»** en el Excel, **cajas emparejadas** de dos empresas (`tpv_terminals.pair_id`, `GET /api/tpv/pair-candidates`) con cambio de empresa «Vendiendo como» y **cierre del puesto** con un solo cajón (`joint`, `difference_to`). Arreglo: al volver a pintar el TPV ya no queda activo el teclado de la pantalla anterior. 152 pruebas. |
 | 22/12/2026 | f46cc3c | TPV: el ticket puede llevar **datos del centro** de cada caja (dirección, código, cualquier campo de los centros como el teléfono), campos de la empresa y **campos de otras apps** (el registro de ese centro): `{centro_direccion}`, `{centro.<campo>}`, `{empresa.<campo>}`, `{app.<app>.<campo>}`; selector «Otro dato» en el diseñador, solo con las apps que se ven. 151 pruebas. |
 | 22/12/2026 | 9772378 | TPV: **devolver va con vender** (permiso crear) y **configurar el TPV** queda aparte (editar); **ticket por correo** (`POST /api/tpv/tickets/:id/email`, botón ✉ Correo); el TPV se abre **a pantalla completa** (⛶ la quita y se recuerda en el dispositivo). 150 pruebas. |

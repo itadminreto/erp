@@ -127,7 +127,12 @@ function closingHtml(s, term, company) {
 }
 
 // ------------------------------------------------------------------------------------------------ pantalla
-export async function renderTpv(root, { company = null } = {}) {
+/** Logo de la empresa (o sus iniciales sobre su color, si no tiene). */
+const coBadge = (id, name, hasLogo, color, cls = '') => (hasLogo
+  ? h('img.tpv-co-logo', { class: cls, src: `/api/companies/${id}/logo`, alt: '', 'aria-hidden': 'true' })
+  : h('span.tpv-co-ini', { class: cls, style: { background: color }, 'aria-hidden': 'true' }, initials(name || '?')));
+
+export async function renderTpv(root, { company = null, flash = false } = {}) {
   TROOT = root; TCO = company && Number(company) !== Number(state.companyId) ? Number(company) : null;
   const gen = ++GEN; // al volver a pintar el TPV, lo de la pantalla anterior (teclado) deja de valer
   let cfg;
@@ -300,10 +305,10 @@ export async function renderTpv(root, { company = null } = {}) {
     const pr0 = t.pair && t.pair.usable ? t.pair : null;
     const pending = pr0 ? (ls.get(`tpvCart:${pr0.company_id}:${pr0.id}`, []) || []).length : 0;
     const coSw = pr0 ? h('div.tpv-cosw', { role: 'group', 'aria-label': 'Vendiendo como' }, h('span.tpv-cosw-lbl', 'Vendiendo como'),
-      h('button.tpv-cosw-btn.on', { type: 'button', 'aria-pressed': 'true', style: { '--cc': cfg.color } }, cfg.company.name),
+      h('button.tpv-cosw-btn.on', { type: 'button', 'aria-pressed': 'true', style: { '--cc': cfg.color } }, coBadge(cfg.company.id, cfg.company.name, cfg.company.has_logo, cfg.color), cfg.company.name),
       h('button.tpv-cosw-btn', { type: 'button', 'aria-pressed': 'false', style: { '--cc': pr0.color }, title: `Vender por ${pr0.company_name} (caja «${pr0.name}»)`,
-        onclick: () => { ls.set(`tpvTerminal:${pr0.company_id}`, pr0.id); renderTpv(root, { company: pr0.company_id }); } },
-      pr0.company_name, pending ? h('span.tpv-cosw-n', { title: 'Ticket sin cobrar en esa empresa' }, String(pending)) : null)) : null;
+        onclick: () => { ls.set(`tpvTerminal:${pr0.company_id}`, pr0.id); renderTpv(root, { company: pr0.company_id, flash: true }); } },
+      coBadge(pr0.company_id, pr0.company_name, pr0.has_logo, pr0.color), pr0.company_name, pending ? h('span.tpv-cosw-n', { title: 'Ticket sin cobrar en esa empresa' }, String(pending)) : null)) : null;
     const bar = h('div.tpv-bar',
       h('span.tpv-logo', { 'aria-hidden': 'true' }, '🛒'), termSel, status, coSw, h('div.spacer'),
       t.can.ret ? h('button.btn', { onclick: () => returnDlg() }, '↩ Devolución') : null,
@@ -321,7 +326,8 @@ export async function renderTpv(root, { company = null } = {}) {
       ? h('section.tpv-cat', { 'aria-label': 'Artículos' }, modes, h('div.tpv-searchrow', searchInp), famBar, grid)
       : h('section.tpv-reg', { 'aria-label': 'Registradora' }, modes, h('div.tpv-regtop', regDesc, dons ? regVal : null), regDisp, vatBox, h('div.tpv-regmain', keypad(key), sectBox));
     const ticket = h('section.tpv-ticket', { 'aria-label': 'Ticket' },
-      h('div.tpv-ticket-head', h('h2', 'Ticket'), h('div.spacer'), lastBtn), linesBox, totBox,
+      h('div.tpv-ticket-head', h('h2', 'Ticket'), pr0 ? h('span.tpv-ticket-co', { style: { '--cc': cfg.color }, title: `Este ticket es de ${cfg.company.name}` },
+        coBadge(cfg.company.id, cfg.company.name, cfg.company.has_logo, cfg.color), cfg.company.name) : null, h('div.spacer'), lastBtn), linesBox, totBox,
       h('div.tpv-paybtns', cashBtn, cardBtn), h('div.tpv-ticket-foot', clearBtn, h('div.spacer'), otherBtn));
     const body = h('div.tpv-body', left, ticket);
     const tpvCls = pr0 ? { class: 'tpv-paired', style: { '--tpv-co': cfg.color } } : {};
@@ -329,6 +335,13 @@ export async function renderTpv(root, { company = null } = {}) {
     else if (!open) clear(root, h('div.tpv', tpvCls, bar, openCard()));
     else if (stale) clear(root, h('div.tpv', tpvCls, bar, staleCard(staleDay)));
     else clear(root, h('div.tpv', tpvCls, bar, body));
+    // al cambiar de empresa: aviso grande con su logo, para no equivocarse
+    if (flash && pr0) {
+      flash = false;
+      const fl = h('div.tpv-coflash', { role: 'status', style: { '--cc': cfg.color } },
+        h('div.tpv-coflash-box', coBadge(cfg.company.id, cfg.company.name, cfg.company.has_logo, cfg.color, 'big'), h('div', h('small', 'Ahora vendes como'), h('strong', cfg.company.name))));
+      root.append(fl); setTimeout(() => fl.classList.add('out'), 1100); setTimeout(() => fl.remove(), 1500);
+    }
     if (t.can.sell && open && !stale) { if (S.mode === 'arts') { paintFams(); paintGrid(); } else { paintSections(); paintDisp(); paintVat(); } paintTicket(); focusSearch(); }
   }
   const focusSearch = () => { if (S.mode === 'arts' && matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-bg')) searchInp.focus(); };

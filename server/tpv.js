@@ -248,7 +248,7 @@ async function ctxFor(req, c, companyId) {
  */
 async function pairOf(req, c, t) {
   if (!t.pair_id) return null;
-  const p = await get(`SELECT t.*, co.name company_name, ce.name center_name FROM tpv_terminals t JOIN companies co ON co.id = t.company_id AND co.deleted_at IS NULL
+  const p = await get(`SELECT t.*, co.name company_name, (co.logo IS NOT NULL) has_logo, ce.name center_name FROM tpv_terminals t JOIN companies co ON co.id = t.company_id AND co.deleted_at IS NULL
     LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.id = ? AND t.company_id <> ?`, t.pair_id, t.company_id);
   if (!p) return null;
   p.users = (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', p.id)).map((r) => r.user_id);
@@ -257,7 +257,7 @@ async function pairOf(req, c, t) {
   p.color = (await tpvOptions(p.company_id)).color;
   return p;
 }
-const pairInfo = (p) => p && { id: p.id, name: p.name, center_name: p.center_name || null, company_id: p.company_id, company_name: p.company_name, color: p.color, usable: p.sell };
+const pairInfo = (p) => p && { id: p.id, name: p.name, center_name: p.center_name || null, company_id: p.company_id, company_name: p.company_name, has_logo: !!p.has_logo, color: p.color, usable: p.sell };
 function needSell(c, req, t, msg) {
   if (canSell(c, req, t)) return;
   if (canAt(c, 'create', req, t.center_id)) throw httpError(403, `No estás entre los usuarios de la caja «${t.name}»: pide a quien lleva el TPV que te asigne`);
@@ -514,7 +514,7 @@ router.get('/config', wrap(async (req, res) => {
     terminals_total: terms.filter((t) => t.active).length,
     can: { config: anyGrant(c, 'edit'), export: anyGrant(c, 'export'), sell: anyGrant(c, 'create'), ret: anyGrant(c, 'create') },
     config_centers: centers, can_config_without_center: canAt(c, 'edit', req, null),
-    company: await get('SELECT name, cif, address, phone, email FROM companies WHERE id = ?', req.companyId),
+    company: await get('SELECT id, name, cif, address, phone, email, (logo IS NOT NULL) has_logo FROM companies WHERE id = ?', req.companyId),
     families: (fo.choices || []).map((n) => ({ name: n, color: (fo.colors || {})[n] || null })),
     sections: await sections(req.companyId),
     vat: await vatConfig(req.companyId),
@@ -1386,5 +1386,21 @@ router.post('/home', wrap(async (req, res) => {
 
 /** Campos «Origen» y «Valor de la donación» en Artículos (instalaciones anteriores). */
 async function addDonationFields() { await require('./structure').importStructure(ARTICULOS); }
+/** Instalaciones anteriores: añade «Precio de compra» a Artículos y lo coloca detrás del precio de venta (también en el diseño del formulario). */
+async function addCostField() {
+  await require('./structure').importStructure(ARTICULOS);
+  const app = await get('SELECT id, form_layout FROM apps WHERE `key` = ?', ART_APP);
+  if (!app) return;
+  const precio = await get("SELECT sort FROM fields WHERE app_id = ? AND `key` = 'precio'", app.id);
+  if (precio) {
+    await run("UPDATE fields SET sort = sort + 1 WHERE app_id = ? AND sort > ? AND `key` <> 'precio_compra'", app.id, precio.sort);
+    await run("UPDATE fields SET sort = ? WHERE app_id = ? AND `key` = 'precio_compra'", precio.sort + 1, app.id);
+  }
+  const lay = parse(app.form_layout, null);
+  if (lay && Array.isArray(lay.items) && !lay.items.includes('precio_compra')) {
+    const i = lay.items.indexOf('precio');
+    if (i >= 0) { lay.items.splice(i + 1, 0, 'precio_compra'); await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify(lay), app.id); }
+  }
+}
 
-module.exports = { router, ensureTables, install, addDonationFields, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };
+module.exports = { router, ensureTables, install, addDonationFields, addCostField, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };

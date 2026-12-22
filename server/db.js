@@ -993,6 +993,11 @@ async function init() {
     await require('./tpv').addDonationFields();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v2', '1')");
   }
+  // TPV: campo «Precio de compra (sin IVA)» en Artículos (coste y margen), detrás del precio de venta. Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_tpv_v3'")).length) {
+    await require('./tpv').addCostField();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v3', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
