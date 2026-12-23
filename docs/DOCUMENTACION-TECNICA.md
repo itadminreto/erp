@@ -609,7 +609,9 @@ Qué comprueba el servidor en cada cambio de datos:
     de los vehículos (próxima ITV, vencimiento del seguro y de la tarjeta de transporte) y de sus documentos
     («Documento que vence»). Al guardar se dice a quién ha llegado. Todos los avisos (por evento y por fecha) llegan solo
     a quien **puede ver ese registro** según sus roles (`canSeeRecord` en `server/notify.js`: centro, «solo los suyos» y
-    casas; en un subapartado, los permisos de la app padre), y `GET /api/apps/_due` (Vencimientos, calendario y panel
+    casas; en un subapartado, los permisos de la app padre), también los roles y usuarios puestos a mano en el aviso;
+    los ya enviados a quien no puede verlos se quitaron una vez al actualizar (`migr_notif_perm_v1`,
+    `purgeNotificationsWithoutAccess` en `server/db.js`), y `GET /api/apps/_due` (Vencimientos, calendario y panel
     de inicio) filtra con los mismos permisos (`sqlFilter`);
   - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
   - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
@@ -834,6 +836,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
 | 23/12/2026 | 328072d | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
 | 23/12/2026 | ba39e61 | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |
 | 22/12/2026 | ccd63cc | TPV: el campo **«Precio de compra (sin IVA)»** llega también a las instalaciones que ya existían (migración `migr_tpv_v3`, detrás del precio de venta). **Logotipo de la empresa** en «Vendiendo como», encima del ticket y en un aviso grande al cambiar de empresa. |

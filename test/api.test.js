@@ -1380,6 +1380,23 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   assert.ok(mcN.some((x) => /7777 MIO/.test(x.title)), 'aviso de su vehículo');
   assert.ok(!mcN.some((x) => /8888 ITV/.test(x.title)), 'ni aviso del de otro');
   assert.ok((await av1.call('GET', '/notifications')).body.items.some((x) => /7777 MIO/.test(x.title)), 'quien ve todo el centro, sí');
+  // un aviso puesto a un rol (o a una persona) que no tiene la app Vehículos: no le llega (aunque sea de la misma sede)
+  const lkRole = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'Solo recados');
+  const lkId = (await db.get('SELECT id FROM users WHERE email = ?', 'lk@test.com')).id;
+  const rq = await admin.call('POST', `/admin/apps/${veh.id}/rules`, { name: 'ITV para todos', event: 'date', date_field: 'itv_proxima', days_before: 30, to_center: true, roles: [lkRole.id], users: [lkId] });
+  assert.equal(rq.status, 201, JSON.stringify(rq.body));
+  const lk0 = client(); await lk0.login('lk@test.com', 'lkpass1234');
+  await admin.call('POST', '/admin/date-rules/run');
+  assert.ok(!(await lk0.call('GET', '/notifications')).body.items.some((x) => x.kind === 'date'), 'sin Vehículos, ningún aviso de vehículos');
+  assert.ok((await av1.call('GET', '/notifications')).body.items.some((x) => /^ITV para todos/.test(x.title)), 'a quien tiene Vehículos, sí');
+  assert.equal((await lk0.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.length, 0, 'ni vencimientos');
+  // los que ya le habían llegado antes se quitan al actualizar
+  await db.run("INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title) VALUES (?,?,?,?, 'date', 'Próxima ITV: 8888 ITV')", lkId, ids.company, veh.id, v.id);
+  await db.run("INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title) VALUES (?,?,?,?, 'date', 'Próxima ITV: 8888 ITV')", (await db.get('SELECT id FROM users WHERE email = ?', 'av1@test.com')).id, ids.company, veh.id, v.id);
+  assert.ok(await db.purgeNotificationsWithoutAccess() >= 1);
+  assert.ok(!(await lk0.call('GET', '/notifications')).body.items.some((x) => x.kind === 'date'));
+  assert.ok((await av1.call('GET', '/notifications')).body.items.filter((x) => /^Próxima ITV: 8888 ITV/.test(x.title)).length >= 3, 'a quien puede verlo no se le quita');
+  await admin.call('DELETE', `/admin/rules/${rq.body.id}`);
   // inicio configurable
   assert.equal((await av1.call('GET', '/apps/_home')).body.widgets, null, 'por defecto');
   const put = await av1.call('PUT', '/apps/_home', { widgets: [{ type: 'kpi', app: 'vehiculos', metric: 'sum', field: 'valor_compra', title: 'Coste flota', unit: '€', group_by: '_center', evil: 'x' }, { type: 'due', days: 9999 }, { type: 'nope' }] });

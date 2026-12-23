@@ -998,6 +998,12 @@ async function init() {
     await require('./tpv').addCostField();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_tpv_v3', '1')");
   }
+  // Avisos ya enviados a quien no puede ver ese registro (p. ej. ITV de un vehículo a quien no tiene la app Vehículos,
+  // por estar puesto su rol en el aviso): se quitan de su campana. Desde ahora ya no se envían (canSeeRecord). Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_notif_perm_v1'")).length) {
+    await purgeNotificationsWithoutAccess();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_notif_perm_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
@@ -1154,4 +1160,21 @@ const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_member
 
 const close = () => pool.end();
 
-module.exports = { recadosLayout, pool, all, get, run, tx, init, close, sqlDate, DATA_DIR, DB_NAME, BACKUP_TABLES, nextNumber, assignMissingNumbers, syncCounters };
+/** Quita de la campana los avisos de registros que su destinatario no puede ver según sus roles. Devuelve cuántos. */
+async function purgeNotificationsWithoutAccess() {
+  const { canSeeRecord } = require('./notify');
+  const rows = await pool.query(`SELECT n.id, n.user_id, n.company_id, n.app_id, n.record_id FROM notifications n
+    JOIN users u ON u.id = n.user_id AND u.is_superadmin = 0
+    JOIN records r ON r.id = n.record_id WHERE n.app_id IS NOT NULL AND n.company_id IS NOT NULL`);
+  const ok = new Map(); const del = [];
+  for (const n of rows) {
+    const k = `${n.user_id}:${n.record_id}`;
+    if (!ok.has(k)) ok.set(k, (await canSeeRecord([n.user_id], n.app_id, n.company_id, n.record_id)).length > 0);
+    if (!ok.get(k)) del.push(n.id);
+  }
+  for (let i = 0; i < del.length; i += 500) await pool.query(`DELETE FROM notifications WHERE id IN (${del.slice(i, i + 500).join(',')})`);
+  if (del.length) console.log(`Avisos quitados a quien no puede ver su registro: ${del.length}`);
+  return del.length;
+}
+
+module.exports = { recadosLayout, purgeNotificationsWithoutAccess, pool, all, get, run, tx, init, close, sqlDate, DATA_DIR, DB_NAME, BACKUP_TABLES, nextNumber, assignMissingNumbers, syncCounters };

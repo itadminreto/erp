@@ -487,6 +487,7 @@ export async function renderAppsAdmin(root, onChange) {
           h('label.check', toCenter, `Usuarios del centro del registro con acceso a ${a.parent_app_id ? 'la app' : a.name}`),
           roles.length ? fld('Y a estos roles (Ctrl+clic para varios)', roleSel) : null,
           fld('Y a estos usuarios', userSel),
+          h('p.muted.small', `Solo llega a quien puede ver ese registro según sus roles (acceso a ${a.parent_app_id ? 'la app' : a.name}, su centro o casa y «solo los suyos»): un rol o un usuario sin ese acceso no lo recibe.`),
           h('label.check', email, 'Enviar también por correo (necesita el correo saliente configurado en Ajustes)'),
           h('label.check', active, 'Activo'),
           h('p.muted.small', 'Quien hace el cambio no recibe el aviso (salvo que esté en «Y a estos usuarios»). Al guardar, se le dice a cuántos se ha avisado. En una modificación solo avisa cuando la condición pasa a cumplirse.')),

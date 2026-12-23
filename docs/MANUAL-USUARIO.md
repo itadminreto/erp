@@ -393,7 +393,9 @@ faltan. También se pueden ver en **Calendario**.
 Cada persona ve **solo los vencimientos de lo que puede ver según sus roles**: los vehículos de sus centros (o de sus
 casas) y, si su rol tiene «solo los suyos», solo los que ha dado de alta. Quien tiene acceso a todo (por ejemplo, el
 super administrador o un rol para toda la empresa) los ve todos. Los **avisos de la campana** (ITV que vence, multa…)
-siguen la misma regla: no llegan a quien no podría abrir ese vehículo o documento.
+siguen la misma regla: no llegan a quien no podría abrir ese vehículo o documento. Por ejemplo, quien solo tiene acceso
+al TPV y a Recados **no recibe ningún aviso de vehículos**, aunque sea de la misma sede o su rol esté puesto en el aviso.
+Los avisos de este tipo que ya le hubieran llegado antes se quitan solos al actualizar el ERP.
 
 ![Vencimientos](img/manual-usuario/u19-vencimientos.png)
 
