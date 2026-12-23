@@ -838,7 +838,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 23/12/2026 | (pendiente) | Se deshace el cambio 8f74be1 (comprobación de «Depende de» en las listas maestras): vuelve a funcionar como antes. 152 pruebas. |
+| 23/12/2026 | 3a663b5 | Se deshace el cambio 8f74be1 (comprobación de «Depende de» en las listas maestras): vuelve a funcionar como antes. 152 pruebas. |
 | 23/12/2026 | 2923879 | TPV: eliminar una caja **con todos sus tickets** solo lo puede hacer el super administrador (cajas de prueba o creadas por error); el resto solo puede eliminarla guardando sus tickets. 152 pruebas. |
 | 23/12/2026 | 6db04d3 | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
 | 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
