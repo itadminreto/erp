@@ -21,6 +21,7 @@ erDiagram
     bool active
     json printer "impresora y cajon"
     int pair_id FK "caja de otra empresa en el mismo puesto"
+    datetime deleted_at "eliminada guardando sus tickets"
   }
   tpv_terminal_users {
     int terminal_id PK

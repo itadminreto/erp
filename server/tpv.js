@@ -131,6 +131,8 @@ async function ensureTables(pool) {
   await q('ALTER TABLE tpv_lines ADD COLUMN IF NOT EXISTS cost DECIMAL(12,4) NULL');
   // caja «emparejada» de otra empresa: el mismo puesto (un cajón) en el que se vende por las dos empresas
   await q('ALTER TABLE tpv_terminals ADD COLUMN IF NOT EXISTS pair_id INT NULL');
+  // caja eliminada guardando sus tickets: ya no se usa ni se configura, pero sus tickets siguen en las consultas y el Excel
+  await q('ALTER TABLE tpv_terminals ADD COLUMN IF NOT EXISTS deleted_at DATETIME NULL');
   await q(`CREATE TABLE IF NOT EXISTS tpv_payments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     ticket_id INT NOT NULL, method VARCHAR(20) NOT NULL,
@@ -213,16 +215,18 @@ const anyGrant = (c, perm) => (c.grants[perm] || []).length > 0;
  * las ve todas.
  */
 const assigned = (req, t) => !!req.user.is_superadmin || (t.users || []).includes(req.user.id);
-const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && assigned(req, t);
+// (de una caja eliminada que guardó sus tickets, los ve quien tiene el permiso en su centro: ya no tiene usuarios)
+const canSee = (c, perm, req, t) => canAt(c, perm, req, t.center_id) && (!!t.deleted_at || assigned(req, t));
 /** ¿Puede ver este ticket (por el centro y los usuarios de su terminal)? */
 async function ticketVisible(c, req, t, perms) {
-  const term = { center_id: t.center_id, users: (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.terminal_id)).map((r) => r.user_id) };
+  const del = await get('SELECT deleted_at FROM tpv_terminals WHERE id = ?', t.terminal_id);
+  const term = { center_id: t.center_id, deleted_at: del ? del.deleted_at : null, users: (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.terminal_id)).map((r) => r.user_id) };
   return perms.some((p) => canSee(c, p, req, term));
 }
 function need(c, perm, req, centerId, msg) { if (!canAt(c, perm, req, centerId)) throw httpError(403, msg || 'No tienes permiso para esto en el TPV de este centro'); }
 
 async function terminal(c, req, id) {
-  const t = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id = ?', Number(id), req.companyId);
+  const t = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id = ? AND deleted_at IS NULL', Number(id), req.companyId);
   if (!t) throw httpError(404, 'Terminal no encontrado');
   t.users = (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', t.id)).map((r) => r.user_id);
   return t;
@@ -249,7 +253,7 @@ async function ctxFor(req, c, companyId) {
 async function pairOf(req, c, t) {
   if (!t.pair_id) return null;
   const p = await get(`SELECT t.*, co.name company_name, (co.logo IS NOT NULL) has_logo, ce.name center_name FROM tpv_terminals t JOIN companies co ON co.id = t.company_id AND co.deleted_at IS NULL
-    LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.id = ? AND t.company_id <> ?`, t.pair_id, t.company_id);
+    LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.id = ? AND t.company_id <> ? AND t.deleted_at IS NULL`, t.pair_id, t.company_id);
   if (!p) return null;
   p.users = (await all('SELECT user_id FROM tpv_terminal_users WHERE terminal_id = ?', p.id)).map((r) => r.user_id);
   const pc = await ctxFor(req, c, p.company_id);
@@ -495,7 +499,7 @@ router.get('/config', wrap(async (req, res) => {
   const c = await ctx(req);
   if (!['view', 'create', 'edit', 'export'].some((p) => anyGrant(c, p))) throw httpError(403, 'No tienes acceso al TPV');
   const terms = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id
-    WHERE t.company_id = ? ORDER BY t.active DESC, t.name`, req.companyId);
+    WHERE t.company_id = ? AND t.deleted_at IS NULL ORDER BY t.active DESC, t.name`, req.companyId);
   const tu = await terminalUsers(req.companyId);
   terms.forEach((t) => { t.users = tu[t.id] || []; });
   // las suyas (mine) y, para quien configura, también las demás de su centro (solo para configurarlas)
@@ -625,7 +629,7 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   let pair;
   if (req.body.pair_id !== undefined && Number(req.body.pair_id || 0) !== Number(t.pair_id || 0)) {
     if (req.body.pair_id) {
-      const p = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id <> ? AND active = 1', Number(req.body.pair_id), req.companyId);
+      const p = await get('SELECT * FROM tpv_terminals WHERE id = ? AND company_id <> ? AND active = 1 AND deleted_at IS NULL', Number(req.body.pair_id), req.companyId);
       const pc = p && await ctxFor(req, c, p.company_id);
       if (!p || !pc || !canAt(pc, 'edit', req, p.center_id)) throw httpError(403, 'No puedes emparejar con esa caja: tiene que ser de otra empresa tuya en la que configures el TPV');
       pair = p;
@@ -646,6 +650,55 @@ router.put('/terminals/:id', wrap(async (req, res) => {
   }
   await audit(req, { entity: 'tpv', entityId: t.id, action: 'update', summary: `Terminal de TPV «${name}»${active ? '' : ' (desactivado)'}`, companyId: req.companyId, appId: c.appId });
   res.json({ ok: true });
+}));
+
+/** Lo que tiene una caja (para preguntar qué hacer con ello al eliminarla). */
+router.get('/terminals/:id/usage', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.params.id);
+  need(c, 'edit', req, t.center_id);
+  const n = await get("SELECT COUNT(*) n, SUM(kind = 'return') r, MIN(issued_date) first, MAX(issued_date) last FROM tpv_tickets WHERE terminal_id = ?", t.id);
+  res.json({ tickets: Number(n.n) || 0, returns: Number(n.r) || 0, first: n.first, last: n.last,
+    sessions: Number((await get('SELECT COUNT(*) n FROM tpv_sessions WHERE terminal_id = ?', t.id)).n) || 0, open: !!(await openSession(t.id)) });
+}));
+
+/**
+ * Eliminar una caja: ?tickets=keep la quita guardando sus tickets, cierres y cobros (siguen en las consultas y el Excel;
+ * su serie queda reservada); ?tickets=delete la borra con todo lo suyo. Tiene que estar cerrada.
+ */
+router.delete('/terminals/:id', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const t = await terminal(c, req, req.params.id);
+  need(c, 'edit', req, t.center_id, 'No puedes eliminar este terminal');
+  const mode = req.query.tickets;
+  if (!['keep', 'delete'].includes(mode)) throw httpError(400, 'Di si se guardan o se borran los tickets de la caja');
+  if (await openSession(t.id)) throw httpError(409, 'La caja está abierta: ciérrala antes de eliminarla');
+  const n = Number((await get('SELECT COUNT(*) n FROM tpv_tickets WHERE terminal_id = ?', t.id)).n) || 0;
+  if (mode === 'delete') {
+    const ext = await get('SELECT o.code FROM tpv_tickets x JOIN tpv_tickets o ON o.id = x.original_id WHERE o.terminal_id = ? AND x.terminal_id <> ? LIMIT 1', t.id, t.id);
+    if (ext) throw httpError(409, `Otra caja ha hecho devoluciones de tickets de esta (por ejemplo, del ${ext.code}): elimínala guardando sus tickets`);
+    await tx(async () => {
+      await run('DELETE p FROM tpv_payments p JOIN tpv_tickets k ON k.id = p.ticket_id WHERE k.terminal_id = ?', t.id);
+      await run('DELETE l FROM tpv_lines l JOIN tpv_tickets k ON k.id = l.ticket_id WHERE k.terminal_id = ?', t.id);
+      await run('DELETE FROM tpv_tickets WHERE terminal_id = ?', t.id);
+      await run('DELETE FROM tpv_sessions WHERE terminal_id = ?', t.id);
+      await run('DELETE FROM tpv_counters WHERE company_id = ? AND serie IN (?, ?)', req.companyId, t.serie, t.serie + 'R');
+      await run('UPDATE tpv_terminals SET pair_id = NULL WHERE pair_id = ?', t.id);
+      await run('DELETE FROM tpv_terminal_users WHERE terminal_id = ?', t.id);
+      await run('DELETE FROM tpv_terminals WHERE id = ?', t.id);
+      // la huella encadenada sigue desde el último ticket que queda
+      const last = await get('SELECT id, hash FROM tpv_tickets WHERE company_id = ? ORDER BY id DESC LIMIT 1', req.companyId);
+      await run('UPDATE tpv_chain SET last_hash = ?, last_ticket_id = ? WHERE company_id = ?', last ? last.hash : null, last ? last.id : null, req.companyId);
+    });
+  } else {
+    await tx(async () => {
+      await run('UPDATE tpv_terminals SET deleted_at = UTC_TIMESTAMP(), active = 0, pair_id = NULL WHERE id = ?', t.id);
+      await run('UPDATE tpv_terminals SET pair_id = NULL WHERE pair_id = ?', t.id);
+    });
+  }
+  await audit(req, { entity: 'tpv', entityId: t.id, action: 'delete', companyId: req.companyId, appId: c.appId,
+    summary: mode === 'delete' ? `Caja «${t.name}» (serie ${t.serie}) eliminada con sus ${n} tickets, cierres y cobros` : `Caja «${t.name}» (serie ${t.serie}) eliminada; se guardan sus ${n} tickets` });
+  res.json({ ok: true, mode, tickets: n });
 }));
 
 router.put('/sections', wrap(async (req, res) => {
@@ -690,7 +743,7 @@ router.get('/pair-candidates', wrap(async (req, res) => {
     if (co.id === req.companyId) continue;
     const pc = await ctxFor(req, c, co.id);
     for (const x of await all(`SELECT t.id, t.name, t.center_id, t.pair_id, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id
-      WHERE t.company_id = ? AND t.active = 1 ORDER BY t.name`, co.id)) {
+      WHERE t.company_id = ? AND t.active = 1 AND t.deleted_at IS NULL ORDER BY t.name`, co.id)) {
       if (canAt(pc, 'edit', req, x.center_id)) out.push({ ...x, company_id: co.id, company_name: co.name });
     }
   }

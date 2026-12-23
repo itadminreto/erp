@@ -2084,6 +2084,8 @@ p.warn { color: var(--warn); }
 .tpv-cosw-btn.on { background: var(--cc); color: #fff; cursor: default; }
 .tpv-cosw-n { display: inline-block; margin-left: 6px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: #dc2626; color: #fff; font-size: .75rem; line-height: 20px; }
 .tpv-joint-chk { font-weight: 600; }
+.tpv-del-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; white-space: normal; padding: 12px 14px; height: auto; }
+.tpv-del-opt .small { font-weight: 400; opacity: .92; }
 .tpv-cosw-btn { display: inline-flex; align-items: center; gap: 6px; }
 .tpv-co-logo { height: 24px; max-width: 64px; object-fit: contain; background: #fff; border-radius: 6px; padding: 1px 3px; }
 .tpv-co-ini { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: .7rem; font-weight: 700; box-shadow: 0 0 0 2px #fff; }

@@ -453,6 +453,13 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   cabecera `X-Company-Id` de la otra empresa (`TCO` en `public/js/tpv.js`); cada empresa guarda su ticket en curso. Los
   botones, la cabecera del ticket y el aviso al cambiar llevan el logotipo de la empresa (`/api/companies/:id/logo`;
   `has_logo` en `config.company` y en `pair`) o sus iniciales en su color.
+- **Eliminar una caja**: `GET /api/tpv/terminals/:id/usage` (tickets, devoluciones, fechas, cierres, si está abierta) y
+  `DELETE /api/tpv/terminals/:id?tickets=keep|delete` (permiso de configurar en su centro; 409 si está abierta).
+  `keep` pone `tpv_terminals.deleted_at` (y `active = 0`, sin pareja): deja de salir en la configuración y en el TPV,
+  pero sus tickets siguen en las consultas, los paneles y el Excel (los ve quien tiene el permiso en su centro, ya que
+  no tiene usuarios) y su serie queda reservada. `delete` borra caja, tickets, líneas, cobros, cierres y contadores de
+  su serie y vuelve a poner la última huella de `tpv_chain` en el último ticket que queda (409 si otra caja devolvió
+  tickets de esta). Queda en la auditoría.
   **Cierre del puesto**: `POST /api/tpv/sessions/:id/close` con `joint: true` cierra también la caja emparejada abierta
   (409 si ya está cerrada; 403 sin permiso en ella). Del total contado, a cada empresa le toca su efectivo esperado y el
   descuadre va a la de `difference_to` (`this` o `pair`; 400 si alguna quedaría en negativo). Devuelve las dos cajas
@@ -600,7 +607,10 @@ Qué comprueba el servidor en cada cambio de datos:
     el aviso va a los super admin y, si quien la añade es el único, a él mismo, y se le explica en pantalla. Esto vale
     para todos los avisos por evento enviados «a los usuarios del centro», y también para los avisos por fecha
     de los vehículos (próxima ITV, vencimiento del seguro y de la tarjeta de transporte) y de sus documentos
-    («Documento que vence»). Al guardar se dice a quién ha llegado;
+    («Documento que vence»). Al guardar se dice a quién ha llegado. Todos los avisos (por evento y por fecha) llegan solo
+    a quien **puede ver ese registro** según sus roles (`canSeeRecord` en `server/notify.js`: centro, «solo los suyos» y
+    casas; en un subapartado, los permisos de la app padre), y `GET /api/apps/_due` (Vencimientos, calendario y panel
+    de inicio) filtra con los mismos permisos (`sqlFilter`);
   - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
   - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
     cuenta desde la fecha de notificación si viene en el documento; si no, desde hoy (y se avisa de que se revise);
@@ -824,6 +834,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
 | 23/12/2026 | ba39e61 | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |
 | 22/12/2026 | ccd63cc | TPV: el campo **«Precio de compra (sin IVA)»** llega también a las instalaciones que ya existían (migración `migr_tpv_v3`, detrás del precio de venta). **Logotipo de la empresa** en «Vendiendo como», encima del ticket y en un aviso grande al cambiar de empresa. |
 | 22/12/2026 | 16b55f2 | TPV para **dos empresas en un puesto**: opción por empresa **«Vende donaciones»** (sin ella todo es comprado; ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`), **precio de compra** opcional en Artículos (`tpv_lines.cost`) con hoja **«Coste y margen»** en el Excel, **cajas emparejadas** de dos empresas (`tpv_terminals.pair_id`, `GET /api/tpv/pair-candidates`) con cambio de empresa «Vendiendo como» y **cierre del puesto** con un solo cajón (`joint`, `difference_to`). Arreglo: al volver a pintar el TPV ya no queda activo el teclado de la pantalla anterior. 152 pruebas. |
@@ -906,7 +917,7 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 22/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 23/12/2026 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
 
 #### Tabla `api_keys`
@@ -1599,6 +1610,7 @@ TPV: terminales (puntos de venta) con su serie de numeración (las devoluciones 
 | `created_at` | datetime | no |  | current_timestamp() |
 | `printer` | text | sí |  |  |
 | `pair_id` | int(11) | sí |  |  |
+| `deleted_at` | datetime | sí |  |  |
 
 #### Tabla `tpv_terminal_users`
 

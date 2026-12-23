@@ -390,6 +390,11 @@ abierto en alguna pestaña; dentro del ERP la campana y Comunicaciones funcionan
 Todas las fechas que vencen en los próximos 90 días (ITV, seguros, revisiones…), ordenadas y con los días que
 faltan. También se pueden ver en **Calendario**.
 
+Cada persona ve **solo los vencimientos de lo que puede ver según sus roles**: los vehículos de sus centros (o de sus
+casas) y, si su rol tiene «solo los suyos», solo los que ha dado de alta. Quien tiene acceso a todo (por ejemplo, el
+super administrador o un rol para toda la empresa) los ve todos. Los **avisos de la campana** (ITV que vence, multa…)
+siguen la misma regla: no llegan a quien no podría abrir ese vehículo o documento.
+
 ![Vencimientos](img/manual-usuario/u19-vencimientos.png)
 
 Pulsa **✔ Hecho** cuando se haya resuelto (ITV pasada, seguro renovado…): deja de salir y de avisar. También
@@ -703,6 +708,20 @@ columnas. Se pulsa la casilla para poner o quitar a alguien; pulsando el nombre 
 esa caja, y pulsando el de la persona, a esa persona en todas. Se puede buscar a alguien, ver solo un centro o solo las
 cajas activas. La fila de arriba dice cuántas personas tiene cada caja (**Nadie** si no tiene a nadie: no se puede vender en ella).
 Una raya (—) es que su rol no le deja vender en el centro de esa caja. Al **Guardar** se cambian todas a la vez.
+
+**Eliminar una caja**: en **⚙ › Cambiar** (el terminal) › **🗑 Eliminar la caja**. Tiene que estar **cerrada**. Si tiene
+tickets, pregunta qué hacer con ellos:
+
+- **Eliminar la caja y guardar sus tickets** (lo recomendado): la caja deja de salir en el TPV y en la configuración,
+  pero sus tickets, cierres y cobros siguen en **Tickets**, en los paneles y en el Excel. Su serie no se puede volver a
+  usar, para que no se repitan números de ticket.
+- **Eliminar la caja y todos sus tickets**: se borran también sus tickets, cierres y cobros, y su serie queda libre.
+  Pide confirmarlo otra vez y **no se puede deshacer**. Las existencias de los artículos no cambian. No se puede si
+  otra caja ha hecho devoluciones de tickets de esta: en ese caso, elimínala guardando los tickets.
+
+Si solo quieres dejar de usarla un tiempo, mejor quita **Activo** en vez de eliminarla.
+
+![Eliminar una caja](img/manual-usuario/u53-tpv-eliminar-caja.png)
 
 ![Quién vende en cada caja](img/manual-usuario/u47-tpv-cajas-personas.png)
 

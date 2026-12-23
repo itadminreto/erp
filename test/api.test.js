@@ -1365,6 +1365,21 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   assert.ok(due1.some((x) => /8888 ITV · Póliza 2027/.test(x.title)));
   assert.ok(!due1.some((x) => /8889 BAJ/.test(x.title)));
   assert.ok(!(await av2.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items.some((x) => /8888 ITV/.test(x.title)));
+  // con «solo los suyos» en Vehículos: ni el aviso ni el vencimiento de un vehículo que no es suyo (aunque sea de su centro);
+  // los del suyo, sí
+  const vehRole = (await admin.call('POST', '/admin/roles', { name: 'Solo mis vehículos', permissions: [{ app_id: veh.id, can_view: 1, can_create: 1, can_edit: 1, only_own: 1 }] })).body;
+  await admin.call('POST', '/admin/users', { name: 'Mis Coches', email: 'misco@test.com', password: 'miscopass1', assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: vehRole.id }] });
+  const mc = client(); await mc.login('misco@test.com', 'miscopass1');
+  const mine = (await mc.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7777 MIO', estado: 'Activo', itv_proxima: d(8) } })).body;
+  assert.ok(mine.id);
+  await admin.call('POST', '/admin/date-rules/run');
+  const mcDue = (await mc.call('GET', `/apps/_due?from=${d(-1)}&to=${d(60)}`)).body.items;
+  assert.ok(mcDue.some((x) => x.title === '7777 MIO'), 've el vencimiento de su vehículo');
+  assert.ok(!mcDue.some((x) => /8888 ITV/.test(x.title)), 'no el de otro vehículo del centro');
+  const mcN = (await mc.call('GET', '/notifications')).body.items.filter((x) => x.kind === 'date');
+  assert.ok(mcN.some((x) => /7777 MIO/.test(x.title)), 'aviso de su vehículo');
+  assert.ok(!mcN.some((x) => /8888 ITV/.test(x.title)), 'ni aviso del de otro');
+  assert.ok((await av1.call('GET', '/notifications')).body.items.some((x) => /7777 MIO/.test(x.title)), 'quien ve todo el centro, sí');
   // inicio configurable
   assert.equal((await av1.call('GET', '/apps/_home')).body.widgets, null, 'por defecto');
   const put = await av1.call('PUT', '/apps/_home', { widgets: [{ type: 'kpi', app: 'vehiculos', metric: 'sum', field: 'valor_compra', title: 'Coste flota', unit: '€', group_by: '_center', evil: 'x' }, { type: 'due', days: 9999 }, { type: 'nope' }] });
@@ -4172,5 +4187,33 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   // desemparejar quita el enlace en las dos
   assert.equal((await admin.call('PUT', `/tpv/terminals/${tA}`, { pair_id: null }, co)).status, 200);
   assert.equal((await admin.call('GET', '/tpv/config', undefined, cc)).body.terminals.find((t) => t.id === tB).pair, null);
+
+  // eliminar una caja: preguntando si se guardan sus tickets o se borran
+  assert.equal((await admin.call('PUT', `/tpv/terminals/${tA}`, { pair_id: tB }, co)).status, 200);
+  const us = (await admin.call('GET', `/tpv/terminals/${tA}/usage`, undefined, co)).body;
+  assert.equal(us.tickets, 1); assert.equal(us.open, false); assert.ok(us.sessions >= 2);
+  assert.equal((await cj.call('DELETE', `/tpv/terminals/${tA}?tickets=keep`, undefined, co)).status, 403, 'cajero/a no');
+  assert.equal((await admin.call('DELETE', `/tpv/terminals/${tA}`, undefined, co)).status, 400, 'hay que decir qué se hace con los tickets');
+  const tOpen = (await admin.call('POST', '/tpv/terminals', { name: 'Abierta', serie: 'AB' }, co)).body.id;
+  await admin.call('POST', `/tpv/terminals/${tOpen}/open`, { opening_cash: 0 }, co);
+  assert.equal((await admin.call('DELETE', `/tpv/terminals/${tOpen}?tickets=delete`, undefined, co)).status, 409, 'abierta no');
+  // guardando los tickets: la caja desaparece, pero sus tickets siguen en las consultas; su serie no se reutiliza
+  const dk = await admin.call('DELETE', `/tpv/terminals/${tA}?tickets=keep`, undefined, co);
+  assert.equal(dk.status, 200, JSON.stringify(dk.body)); assert.equal(dk.body.tickets, 1);
+  assert.ok(!(await admin.call('GET', '/tpv/config', undefined, co)).body.terminals.some((t) => t.id === tA));
+  assert.equal((await admin.call('GET', '/tpv/config', undefined, cc)).body.terminals.find((t) => t.id === tB).pair, null, 'se deshace el emparejamiento');
+  assert.equal((await admin.call('GET', '/tpv/tickets', undefined, co)).body.filter((x) => x.terminal_id === tA).length, 1, 'sus tickets siguen');
+  assert.equal((await admin.call('POST', `/tpv/terminals/${tA}/open`, { opening_cash: 0 }, co)).status, 404);
+  assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Otra RA', serie: 'RA' }, co)).status, 409, 'serie reservada');
+  // borrando todo: la caja de la cooperativa con su venta, su devolución y sus cierres
+  const nB = Number((await db.get('SELECT COUNT(*) n FROM tpv_tickets WHERE terminal_id = ?', tB)).n);
+  assert.ok(nB >= 2);
+  const dd = await admin.call('DELETE', `/tpv/terminals/${tB}?tickets=delete`, undefined, cc);
+  assert.equal(dd.status, 200, JSON.stringify(dd.body)); assert.equal(dd.body.tickets, nB);
+  for (const t of ['tpv_tickets', 'tpv_sessions', 'tpv_terminals']) assert.equal(Number((await db.get(`SELECT COUNT(*) n FROM ${t} WHERE ${t === 'tpv_terminals' ? 'id' : 'terminal_id'} = ?`, tB)).n), 0, t);
+  assert.equal(Number((await db.get('SELECT COUNT(*) n FROM tpv_lines WHERE ticket_id = ?', sale.body.id)).n), 0);
+  assert.equal((await db.get('SELECT last_hash FROM tpv_chain WHERE company_id = ?', coopId)).last_hash, null, 'la cadena sigue desde lo que queda');
+  // y la cooperativa puede volver a usar la serie
+  assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Rastro coop 2', serie: 'RC' }, cc)).status, 200);
 });
 function C2(v) { return Math.round(v * 100) / 100; }

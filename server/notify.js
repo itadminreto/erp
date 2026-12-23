@@ -52,6 +52,28 @@ async function usersWith(appId, companyId, centerId, perm = 'view') {
   return rows.map((r) => r.user_id);
 }
 
+/**
+ * De unos usuarios, los que pueden ver ese registro según sus roles: el centro, «solo los suyos» y las casas
+ * (en un subapartado, los permisos de su app padre y la casa del registro padre). El super administrador, siempre.
+ */
+async function canSeeRecord(ids, appId, companyId, recId) {
+  ids = [...new Set(ids.map(Number).filter(Boolean))];
+  if (!ids.length) return [];
+  const { grantsFor, can, permAppId } = require('./auth');
+  const rec = await get(`SELECT r.id, r.center_id, r.created_by, r.data, r.parent_id, p.data parent_data FROM records r
+    LEFT JOIN records p ON p.id = r.parent_id WHERE r.id = ?`, recId);
+  if (!rec) return [];
+  const app = await get('SELECT id, parent_app_id, own_perms FROM apps WHERE id = ?', appId);
+  const permApp = app ? permAppId(app) : appId;
+  const users = await all(`SELECT id, is_superadmin FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND active = 1 AND deleted_at IS NULL`, ...ids);
+  const out = [];
+  for (const u of users) {
+    const user = { ...u, is_superadmin: !!u.is_superadmin };
+    if (user.is_superadmin || can(await grantsFor(user, companyId, permApp), 'view', user, rec)) out.push(u.id);
+  }
+  return ids.filter((id) => out.includes(id));
+}
+
 /** ¿Cumple la condición de la regla? (campo = valor, sin distinguir mayúsculas ni tildes). */
 const matches = (rule, data) => !rule.cond_field || plain(data[rule.cond_field]) === plain(rule.cond_value);
 
@@ -67,7 +89,8 @@ async function fireRules(req, event, rec, data, before = null) {
   for (const rule of rules) {
     if (!matches(rule, data)) continue;
     if (event === 'update' && before && rule.cond_field && matches(rule, before)) continue;
-    const ids = await recipients(rule, req.companyId, rec.center_id);
+    // solo a quien puede ver ese registro (centro, «solo los suyos», casas)
+    const ids = await canSeeRecord(await recipients(rule, req.companyId, rec.center_id), rule.app_id, req.companyId, rec.id);
     // quien lo hace ya lo sabe, salvo que esté puesto a mano en el aviso
     const explicit = parse(rule.users, []).map(Number);
     let to = [...new Set(ids)].filter((id) => id !== req.user.id || explicit.includes(id));
@@ -207,7 +230,8 @@ async function runDateRules(now = new Date()) {
       const stage = left === 0 ? 'day' : 'pre';
       const ins = await run('INSERT IGNORE INTO notify_sent (rule_id, record_id, due, stage) VALUES (?,?,?,?)', rule.id, r.id, r.due, stage);
       if (!ins.changes) continue;
-      let to = await recipients(rule, r.company_id, r.center_id);
+      // solo a quien puede ver ese vehículo o documento según sus roles (centro, «solo los suyos», casas)
+      let to = await canSeeRecord(await recipients(rule, r.company_id, r.center_id), rule.app_id, r.company_id, r.id);
       // vehículos (ITV, seguro, tarjeta de transporte) y sus documentos (multas…) de una sede sin usuarios:
       // el aviso no se pierde, va a los super admin
       let noCenter = false;
@@ -239,4 +263,4 @@ function startDateScheduler() {
   timer = setInterval(tick, 60 * 60e3); timer.unref();
 }
 
-module.exports = { notify, usersWith, fireRules, runDateRules, startDateScheduler, dateRules, dueRecords, ymd, daysBetween };
+module.exports = { notify, usersWith, canSeeRecord, fireRules, runDateRules, startDateScheduler, dateRules, dueRecords, ymd, daysBetween };

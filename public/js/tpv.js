@@ -1168,8 +1168,33 @@ export async function renderTpv(root, { company = null, flash = false } = {}) {
       h('h3.tpv-h3', '🖨 Impresora de tickets y cajón'),
       h('div.field', h('label', { for: 'tp-mode' }, 'Impresora'), mode), brBox, netBox, serBox, escBox,
       t ? pairBox : null),
-    footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
+    footer: [t ? h('button.btn.danger', { onclick: () => deleteTerminalDlg(t, () => { m.close(); after && after(); }) }, '🗑 Eliminar la caja') : null,
+      h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: save }, 'Guardar')] });
     setTimeout(() => name.focus(), 30);
+  }
+
+  /** Eliminar una caja: pregunta si se guardan sus tickets (siguen en las consultas y el Excel) o se borra todo. */
+  async function deleteTerminalDlg(t, done) {
+    let u; try { u = await api(`/tpv/terminals/${t.id}/usage`); } catch (e) { return toastErr(e); }
+    if (u.open) return toast(`La caja «${t.name}» está abierta: ciérrala antes de eliminarla`, 'error');
+    const go = async (mode) => {
+      if (mode === 'delete' && u.tickets && !(await confirmDlg(`Se borrarán para siempre los ${u.tickets} tickets de «${t.name}», sus cierres y sus cobros. Saldrán de las consultas y del Excel. Esto no se puede deshacer. ¿Seguro?`, { ok: 'Borrar todo', danger: true }))) return;
+      try {
+        const r = await api(`/tpv/terminals/${t.id}?tickets=${mode}`, { method: 'DELETE' });
+        m.close(); toast(mode === 'keep' && r.tickets ? `Caja eliminada; se guardan sus ${r.tickets} tickets` : 'Caja eliminada', 'ok'); done && done();
+      } catch (e) { toastErr(e); }
+    };
+    const fmt = (d) => String(d || '').slice(0, 10).split('-').reverse().join('/');
+    const m = modal({ title: `🗑 Eliminar la caja «${t.name}»`, size: 'sm', content: h('div.stack.tpv-del',
+      u.tickets ? [
+        h('p', `Tiene ${u.tickets} ${u.tickets === 1 ? 'ticket' : 'tickets'}${u.returns ? ` (${u.returns} de ${u.returns === 1 ? 'ellos devolución' : 'ellos devoluciones'})` : ''}, ${u.first === u.last ? `del ${fmt(u.first)}` : `del ${fmt(u.first)} al ${fmt(u.last)}`}, y ${u.sessions} ${u.sessions === 1 ? 'cierre' : 'cierres'} de caja. ¿Qué hacemos con ellos?`),
+        h('button.btn.primary.tpv-del-opt', { id: 'tpv-del-keep', onclick: () => go('keep') }, h('strong', '📦 Eliminar la caja y guardar sus tickets'),
+          h('span.small', 'Recomendado. La caja ya no sale en el TPV, pero sus tickets, cierres y cobros siguen en las consultas y en el Excel. Su serie no se puede volver a usar.')),
+        h('button.btn.danger.tpv-del-opt', { id: 'tpv-del-all', onclick: () => go('delete') }, h('strong', '🗑 Eliminar la caja y todos sus tickets'),
+          h('span.small', 'Se borran también sus tickets, cierres y cobros. No se puede deshacer. Las existencias de los artículos no se tocan.'))]
+        : [h('p', 'No tiene ningún ticket. Se eliminará la caja.'),
+          h('button.btn.danger', { id: 'tpv-del-all', onclick: () => go('delete') }, '🗑 Eliminar la caja')]),
+    footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar')] });
   }
 
   // pantalla completa: el TPV se abre así (sin menú); en este dispositivo se recuerda si se quita con ⛶.
