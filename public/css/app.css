@@ -2212,3 +2212,23 @@ p.warn { color: var(--warn); }
   .ws-form .ws-f-done .pills, .ws-form .ws-f-plan .pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ws-form .ws-f-done .pill, .ws-form .ws-f-plan .pill { padding: 7px 8px; font-size: .82rem; }
 }
+
+/* ---------- datos enviados desde el código QR (p. ej. los km), pendientes de confirmar ---------- */
+.qri-banner { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: var(--surface-2); }
+.qri-banner.pending { background: var(--warn-bg); border-color: var(--warn); }
+.qri-banner .row { display: flex; align-items: center; gap: 10px; }
+.qri-banner .grow { flex: 1; min-width: 0; }
+.qri-ico { font-size: 1.4rem; }
+.qri-done { margin-top: 6px; } .qri-done summary { cursor: pointer; color: var(--muted); }
+.qri-done > div { margin-top: 4px; }
+.qri-list { gap: 12px; }
+.qri-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.qri-note { margin: 0; padding: 6px 10px; border-left: 3px solid var(--border); background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.qri-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.qri-table th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 4px 6px; }
+.qri-table td { padding: 6px; border-top: 1px solid var(--border); vertical-align: top; }
+.qri-sent { display: flex; flex-direction: column; gap: 4px; }
+.qri-sent input { max-width: 180px; }
+.qri-table tr.warn td { background: var(--warn-bg); }
+.qri-warn { color: var(--warn); font-weight: 600; font-size: .85rem; margin-top: 4px; }
+.qri-btns { justify-content: flex-end; gap: 8px; }

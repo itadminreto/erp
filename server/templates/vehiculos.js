@@ -38,6 +38,9 @@ const fields = [
   f('ubicacion', 'Ubicación', 'select', 'sm', sel(UBICACIONES)),
   f('fecha_asignacion', 'Asignado al centro desde', 'date', 'sm'),
   f('km', 'Kilómetros', 'miles', 'sm'),
+  // pegatina del vehículo: al escanearla se ve la próxima revisión y se pueden enviar los km (los confirma el taller)
+  f('qr', 'Código QR (pegatina)', 'qr', 'md', { options: { inputs: ['km'], public_fields: ['matricula', 'marca', 'modelo'] },
+    help: 'Imprime la pegatina y ponla en el vehículo: al escanearla se ve la próxima revisión y se pueden enviar los km (los confirma el taller).' }),
   f('conductor', 'Conductor habitual', 'user', 'md'),
   // Compra
   f('procedencia', 'Procedencia / proveedor', 'text', 'md'), f('fecha_compra', 'Fecha de compra', 'date', 'sm'),
@@ -62,7 +65,7 @@ const fields = [
 ];
 const sections = [
   ['Identificación', ['matricula', 'marca', 'modelo', 'tipo', 'bastidor', 'titular', 'fecha_matriculacion', 'tara', 'pma', 'combustible', 'potencia_kw', 'cilindrada', 'plazas']],
-  ['Estado y ubicación', ['estado', 'centro_trabajo', 'ubicacion', 'fecha_asignacion', 'km', 'conductor']],
+  ['Estado y ubicación', ['estado', 'centro_trabajo', 'ubicacion', 'fecha_asignacion', 'km', 'qr', 'conductor']],
   ['Compra', ['procedencia', 'fecha_compra', 'valor_compra', 'fecha_alta']],
   ['Seguro', ['seguro_compania', 'seguro_poliza', 'seguro_importe', 'seguro_alta', 'seguro_vencimiento', 'seguro_baja', 'seguro_motivo_baja']],
   ['Tarjeta de transporte', ['tarjeta_transporte', 'tarjeta_ambito', 'tarjeta_alta', 'tarjeta_vencimiento', 'tarjeta_baja', 'tarjeta_motivo_baja']],

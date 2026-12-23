@@ -3,6 +3,7 @@ import { api, h, clear, toast, toastErr, fmtDateTime, announce, modal, state } f
 import { row as transferRow } from './transfers.js';
 import { systemNotice } from './live.js';
 import { dueGroups, dueWhen, openDue, markDone } from './home.js';
+import { reviewQrInputs } from './qrinputs.js';
 
 /** Abre el registro del aviso (y lo marca como leído). Si ya no existe, lo dice en vez de intentar abrirlo. */
 async function openNotif(n, after) {
@@ -22,7 +23,7 @@ async function openNotif(n, after) {
     location.hash = '#/app/' + n.link_app;
   }
 }
-const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅' };
+const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅', qr: '📲' };
 /**
  * Fila de un aviso. `after(msg, id)` se llama tras cada acción para refrescar (sin recargar la página entera)
  * y anunciar lo hecho.
@@ -34,11 +35,15 @@ function notifRow(n, after, { full = false } = {}) {
     h('div',
       h('a', { href: '#/app/' + (n.link_app || ''), onclick: (e) => { e.preventDefault(); openNotif(n, after); } }, h('strong', n.title), n.read_at ? null : h('span.sr-only', ' (sin leer)')),
       n.done ? h('span.chip.ok', { style: { marginLeft: '6px' } }, '✔ Hecho') : null,
+      n.kind === 'qr' && n.qr_pending === 0 && !n.gone ? h('span.chip.ok', { style: { marginLeft: '6px' } }, '✔ Revisado') : null,
       n.gone ? h('span.chip', { style: { marginLeft: '6px' }, title: 'El registro se borró o está en la papelera' }, 'Borrado') : null,
       n.no_access ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Ya no tienes acceso (p. ej. se traspasó a otro centro)' }, 'Sin acceso') : null,
       n.body ? h('div.small', n.body) : null,
       h('div.who', fmtDateTime(n.created_at), n.app_name ? ` · ${n.app_name}` : '')),
     h('div.btn-group', { style: { flexWrap: 'nowrap' } },
+      // dato enviado desde el código QR (p. ej. los km): se acepta o se rechaza desde aquí
+      n.kind === 'qr' && n.qr_pending > 0 && n.link_app && n.record_id ? h('button.btn.sm.primary', { title: 'Revisar y aceptar o rechazar los datos enviados', 'aria-label': `Revisar: ${n.title}`,
+        onclick: () => reviewQrInputs(n.link_app, n.record_id, n.title.replace(/^[^:]*:\s*/, ''), () => after && after('Datos revisados', n.id)) }, `📲 Revisar${n.qr_pending > 1 ? ` (${n.qr_pending})` : ''}`) : null,
       // vencimiento: se finaliza desde aquí (deja de salir y de avisar para todos)
       n.due_item ? h('button.btn.sm', { title: 'Marcar el vencimiento como hecho', 'aria-label': `Marcar como hecho: ${n.title}`, onclick: () => markDone(n.due_item, async () => {
         await api(`/notifications/${n.id}/read`, { method: 'POST' }).catch(() => {}); after && after('Vencimiento marcado como hecho', n.id);

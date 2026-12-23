@@ -36,6 +36,7 @@ declare -A DESC=(
   [record_transfers]='Traspasos de registros entre centros o empresas (pendiente, aceptado, rechazado).'
   [client_ops]='Altas hechas sin conexión ya aplicadas (para no duplicarlas si se reenvían).'
   [qr_tokens]='Códigos QR de los registros.'
+  [qr_inputs]='Datos enviados al escanear un código QR (p. ej. los km del vehículo), en JSON. `status`: pending, accepted (con lo aplicado en `applied`) o rejected.'
   [share_links]='Enlaces de un solo uso para enviar una contraseña.'
   [notify_rules]='Reglas de aviso (por evento o por fecha).'
   [notify_sent]='Avisos por fecha ya enviados (para no repetirlos).'

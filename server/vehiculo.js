@@ -324,4 +324,31 @@ async function ensureVehiculos() {
   return setupVehicleApp(a.id);
 }
 
-module.exports = { parseVehicleDoc, parseDate, fixVin, isVin, vinCheck, wmiMaker, tipoFromCategory, fuelIn, plateIn, codedPairs, setupVehicleApp, ensureVehiculos, COMBUSTIBLES };
+/**
+ * La app «Vehículos» (si existe y aún no tiene un campo «Código QR»): añade «Código QR (pegatina)» detrás de los
+ * kilómetros. Quien lo escanea ve la matrícula, la marca, el modelo y la próxima revisión, y puede enviar los km.
+ */
+async function ensureVehicleQr() {
+  const { get, run } = require('./db');
+  const a = await get("SELECT id, form_layout FROM apps WHERE `key` = 'vehiculos' AND parent_app_id IS NULL");
+  if (!a || await get("SELECT id FROM fields WHERE app_id = ? AND type = 'qr'", a.id)) return false;
+  const km = await get("SELECT `key` FROM fields WHERE app_id = ? AND active = 1 AND type IN ('miles', 'number') AND (`key` = 'km' OR label LIKE 'Kil%metro%') ORDER BY `key` = 'km' DESC LIMIT 1", a.id);
+  if (!km) return false;
+  let key = 'qr'; let n = 2;
+  while (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ?', a.id, key)) key = `qr_${n++}`;
+  const pub = [];
+  for (const k of ['matricula', 'marca', 'modelo']) if (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ? AND active = 1', a.id, k)) pub.push(k);
+  const sort = (await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', a.id)).m ?? -1;
+  await run('INSERT INTO fields (app_id, `key`, label, type, width, show_in_list, required, unique_value, height, options, help, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    a.id, key, 'Código QR (pegatina)', 'qr', 'md', 0, 0, 0, 1, JSON.stringify({ inputs: [km.key], public_fields: pub }),
+    'Imprime la pegatina y ponla en el vehículo: al escanearla se ve la próxima revisión y se pueden enviar los km (los confirma el taller).', sort + 1);
+  let lay = null; try { lay = a.form_layout ? JSON.parse(a.form_layout) : null; } catch { lay = null; }
+  if (lay && Array.isArray(lay.items) && !lay.items.includes(key)) {
+    const at = lay.items.indexOf(km.key);
+    lay.items.splice(at >= 0 ? at + 1 : lay.items.length, 0, key);
+    await run('UPDATE apps SET form_layout = ? WHERE id = ?', JSON.stringify(lay), a.id);
+  }
+  return true;
+}
+
+module.exports = { ensureVehicleQr, parseVehicleDoc, parseDate, fixVin, isVin, vinCheck, wmiMaker, tipoFromCategory, fuelIn, plateIn, codedPairs, setupVehicleApp, ensureVehiculos, COMBUSTIBLES };

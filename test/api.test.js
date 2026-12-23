@@ -2324,6 +2324,54 @@ test('código QR: se genera solo, con código si está protegido, y el cliente v
   await admin.call('PUT', `/admin/fields/${fr.body.id}`, { active: false });
 });
 
+test('código QR del vehículo: ver la próxima revisión, enviar los km y que los confirme quien edita (aviso de campana)', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const veh = apps.find((a) => a.key === 'vehiculos');
+  const qf = veh.fields.find((f) => f.type === 'qr');
+  assert.ok(qf, 'Vehículos trae el campo «Código QR (pegatina)»'); assert.deepEqual(qf.options.inputs, ['km']);
+  const v = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '4321QRZ', km: '12.500' } })).body;
+  await admin.call('POST', '/apps/vehiculos_revisiones/records', { parent_id: v.id, data: { fecha: '2026-01-10', km: '12.000', descripcion: 'Aceite', fecha_proxima: '2099-01-10', km_proxima: '30.000', piezas_proxima: ['Filtro de aire'] } });
+  const q = (await admin.call('GET', `/apps/vehiculos/records/${v.id}/qr/${qf.key}?plan=1`)).body;
+  assert.deepEqual(q.inputs, ['Kilómetros']); assert.equal(q.plan.next_km, 30000);
+  const token = q.url.split('/').pop();
+  const pub = (sub, body) => fetch(`${base}/api/public/qr/${token}${sub}`, body ? { method: 'POST', headers: { 'X-Requested-With': 'erp', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then(async (x) => ({ status: x.status, body: await x.json() }));
+  const g = (await pub('')).body;
+  assert.equal(g.title, '4321QRZ'); assert.deepEqual(g.inputs.map((x) => [x.key, x.km]), [['km', true]]);
+  assert.equal(g.plan.next_km, 30000); assert.equal(g.plan.next_date, '2099-01-10'); assert.equal(g.plan.km, 12500); assert.deepEqual(g.plan.todo, ['Filtro de aire']);
+  // envíos: mal escritos no; bien, quedan pendientes (el vehículo no cambia) y llega el aviso a quien edita en su centro
+  assert.equal((await pub('/report', { values: { km: 'mucho' } })).status, 400);
+  assert.equal((await pub('/report', { values: {} })).status, 400);
+  assert.equal((await pub('/report', { values: { km: '15.300' }, name: 'Juan', note: 'Hace ruido' })).status, 201);
+  assert.equal((await pub('/report', { values: { km: '15.300' } })).body.duplicate, true, 'el mismo dato pendiente no se repite');
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`)).body.data.km, 12500);
+  const ana = client(); await ana.login('ana@test.com', 'anapass123');
+  const n = (await ana.call('GET', '/notifications?kind=qr')).body.items.find((x) => x.record_id === v.id);
+  assert.ok(n, 'aviso de campana'); assert.match(n.title, /Dato por confirmar: 4321QRZ/); assert.match(n.body, /Kilómetros: 15\.300 .*Juan.*Hace ruido/); assert.equal(n.qr_pending, 1);
+  // quien edita lo revisa: lo acepta corrigiéndolo → se guarda en el vehículo (con auditoría)
+  const list = (await ana.call('GET', `/apps/vehiculos/records/${v.id}/qr-inputs`)).body;
+  assert.equal(list.can_edit, true); assert.equal(list.items[0].items[0].current, 12500); assert.equal(list.items[0].items[0].value, 15300);
+  const acc = await ana.call('POST', `/apps/vehiculos/records/${v.id}/qr-inputs/${list.items[0].id}/accept`, { values: { km: '15.350' } });
+  assert.equal(acc.status, 200); assert.equal(acc.body.pending, 0);
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`)).body.data.km, 15350);
+  assert.equal((await ana.call('POST', `/apps/vehiculos/records/${v.id}/qr-inputs/${list.items[0].id}/reject`, {})).status, 404, 'ya no está pendiente');
+  const n2 = (await ana.call('GET', '/notifications?kind=qr')).body.items.find((x) => x.record_id === v.id);
+  assert.ok(n2.read_at, 'sin pendientes, el aviso queda leído'); assert.equal(n2.qr_pending, 0);
+  const au = (await admin.call('GET', `/apps/vehiculos/records/${v.id}/history`)).body;
+  assert.ok(JSON.stringify(au).includes('Dato enviado desde el QR, confirmado por Ana'));
+  // menos km que ahora: se avisa y se puede rechazar (no cambia nada)
+  await pub('/report', { values: { km: '9.000' } });
+  const l2 = (await ana.call('GET', `/apps/vehiculos/records/${v.id}/qr-inputs`)).body.items.find((x) => x.status === 'pending');
+  assert.match(l2.items[0].warn, /menos que lo que hay ahora/);
+  // solo quien puede editar ese vehículo
+  const veh2 = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c2, data: { matricula: '4322QRZ' } })).body;
+  assert.ok([403, 404].includes((await ana.call('GET', `/apps/vehiculos/records/${veh2.id}/qr-inputs`)).status));
+  assert.equal((await ana.call('POST', `/apps/vehiculos/records/${v.id}/qr-inputs/${l2.id}/reject`, { note: 'Error al escribir' })).status, 200);
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`)).body.data.km, 15350);
+  // la página pública con el formulario y la plantilla de un campo QR sin datos que enviar no admite envíos
+  assert.equal((await fetch(`${base}/qr/${token}`)).status, 200);
+  await db.run('DELETE FROM qr_inputs'); await db.run('DELETE FROM security_blocks');
+});
+
 // (al final: sustituye los datos de la base de pruebas)
 test('llevar a otro servidor: directo con código y por archivo con clave; estructura o todos los datos', async () => {
   const zlib = require('zlib');

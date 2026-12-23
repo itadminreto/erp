@@ -305,7 +305,7 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   // filtros: solo sin leer y tipo (date = vencimientos, rule = altas y cambios, transfer = traspasos)
   const extra = []; const ep = [];
   if (req.query.unread === '1') extra.push('n.read_at IS NULL');
-  if (['date', 'rule', 'transfer'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
+  if (['date', 'rule', 'transfer', 'qr'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
   const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
       (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done,
       -- el registro al que lleva (o el propio, p. ej. el documento de la multa) ya no existe o está en la papelera
@@ -329,6 +329,8 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
         n.no_access = !canDo(grantCache[pa], 'view', req.user, lr);
       }
     }
+    // dato enviado desde el QR: cuántos quedan por confirmar en ese registro (se aceptan o rechazan desde el aviso)
+    if (n.kind === 'qr' && n.record_id && !n.gone && !n.no_access) n.qr_pending = Number((await get("SELECT COUNT(*) c FROM qr_inputs WHERE record_id = ? AND status = 'pending'", n.record_id)).c);
     // subapartado (p. ej. la multa está en Documentos): al abrir, la ficha del vehículo en esa pestaña
     n.link_tab = n.rec_app_key && n.link_app && n.rec_app_key !== n.link_app ? n.rec_app_key : null;
     const r = n.kind === 'date' && n.rule_id && rules[n.rule_id];
@@ -508,6 +510,16 @@ app.post('/api/public/qr/:token', wrap(async (req, res) => {
     throw httpError(401, 'El código no es correcto. Lo tienes impreso junto al QR.');
   }
   res.json(await require('./qr').publicView(hit));
+}));
+// datos que envía quien escanea (p. ej. los km): quedan pendientes hasta que alguien con permiso los acepta
+app.post('/api/public/qr/:token/report', wrap(async (req, res) => {
+  const hit = await qrHit(req);
+  const pin = hit.data[hit.field.key].pin;
+  if (hit.field.options.protect && pin && String((req.body || {}).pin || '').replace(/\D/g, '') !== pin) {
+    await security.failure(security.ipOf(req), null, 'código QR');
+    throw httpError(401, 'El código no es correcto. Lo tienes impreso junto al QR.');
+  }
+  res.status(201).json(await require('./qr').submit(hit, req.body || {}, security.ipOf(req)));
 }));
 app.get('/api/public/qr/:token/logo', wrap(async (req, res) => {
   const hit = await require('./qr').lookup(req.params.token);

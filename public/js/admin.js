@@ -733,7 +733,13 @@ export async function renderAppsAdmin(root, onChange) {
     const qrSel = new Set((f && f.options && f.options.public_fields) || []);
     const qrFields = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => x.active !== 0 && !['password', 'signature', 'image', 'file', 'qr', 'iban', 'docid'].includes(x.type));
     const qrPub = h('div.stack', { style: { gap: '4px', maxHeight: '200px', overflow: 'auto' } }, qrFields.map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: qrSel.has(x.key) }), x.label)));
+    // datos que puede enviar quien escanea (p. ej. los km del vehículo); los confirma quien puede editar el registro
+    const qrInSel = new Set((f && f.options && f.options.inputs) || []);
+    const qrInFields = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => x.active !== 0 && ['number', 'miles', 'decimal', 'importe', 'text', 'textarea', 'date'].includes(x.type) && !(x.options && x.options.readonly));
+    const qrIn = h('div.stack', { style: { gap: '4px', maxHeight: '160px', overflow: 'auto' } }, qrInFields.map((x) => h('label.check', h('input', { type: 'checkbox', value: x.key, checked: qrInSel.has(x.key) }), x.label)));
     const qrBox = h('div.stack', { style: { gap: '8px' } },
+      h('div.field', h('label', '📲 Datos que puede enviar quien lo escanea'), qrIn,
+        h('div.help', 'Por ejemplo, los kilómetros del vehículo. No se cambian solos: le llega un aviso 🔔 a quien puede editar el registro, que los acepta (o corrige) o los rechaza. Si el registro tiene revisiones con «próxima», además ve cuánto le falta.')),
       h('label.check', qrProtect, h('span', h('strong', '🔒 Proteger con código'), h('span.muted.small', ' — además del QR, el cliente tiene que escribir un código de 6 cifras que va impreso a su lado'))),
       h('div.field', h('label', 'Datos que ve el cliente al escanearlo'), qrPub, h('div.help', 'Sin marcar ninguno: el título, el estado y las fechas. Nunca se enseñan contraseñas, firmas, fotos, documentos, DNI ni cuentas.')),
       h('div.help', 'Cada registro tiene su propio QR (se genera solo al guardarlo) y sale en el parte impreso y en el PDF. Dirección que lleva el QR: «URL pública» de Ajustes (o la de este servidor).'));
@@ -779,7 +785,7 @@ export async function renderAppsAdmin(root, onChange) {
           ...(type.value === 'lookup' ? { list: listSel.value, depends_on: depSel.value } : {}), ...(type.value === 'center' ? { kind: kindSel.value } : {}),
           ...(type.value === 'link' ? { link_app: linkSel.value, show: [...showBox.querySelectorAll('input:checked')].map((x) => x.value), suggest_from: [...sugBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           ...(type.value === 'docid' ? { allowed: [...docBox.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
-          ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
+          ...(type.value === 'qr' ? { protect: qrProtect.checked, public_fields: [...qrPub.querySelectorAll('input:checked')].map((x) => x.value), inputs: [...qrIn.querySelectorAll('input:checked')].map((x) => x.value) } : {}),
           show_if: ifSel.value ? { field: ifSel.value, values: [...ifVals.querySelectorAll('input:checked')].map((x) => x.value) } : null, keep_mine: keepMine.checked };
         if (type.value === 'lookup' && !listSel.value) return toast('Elige la lista maestra', 'error');
         if (type.value === 'link' && !linkSel.value) return toast('Elige la aplicación enlazada', 'error');

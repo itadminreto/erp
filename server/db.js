@@ -454,6 +454,27 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_qr_rec (record_id)
   )`);
+  // Campo «Código QR» con datos que puede enviar quien lo escanea (p. ej. los km del vehículo): quedan pendientes
+  // hasta que alguien con permiso de edición los acepta (se aplican al registro) o los rechaza
+  await pool.query(`CREATE TABLE IF NOT EXISTS qr_inputs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    record_id INT NOT NULL,
+    app_id INT NOT NULL,
+    company_id INT NULL,
+    field_key VARCHAR(64) NOT NULL,
+    data TEXT NOT NULL,
+    note VARCHAR(500) NULL,
+    sender VARCHAR(120) NULL,
+    ip VARCHAR(64) NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    applied TEXT NULL,
+    response VARCHAR(500) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_by INT NULL,
+    resolved_at DATETIME NULL,
+    KEY idx_qri_rec (record_id, status),
+    KEY idx_qri_ip (ip, created_at)
+  )`);
   // Chat interno: por rol, si puede usarlo, con quién (alcance) y a qué roles puede escribir
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_enabled TINYINT(1) NOT NULL DEFAULT 1');
   await pool.query("ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_scope VARCHAR(10) NOT NULL DEFAULT 'company'");
@@ -1004,6 +1025,12 @@ async function init() {
     await purgeNotificationsWithoutAccess();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_notif_perm_v1', '1')");
   }
+  // Vehículos: código QR para la pegatina del vehículo (en lugar de la tarjeta de «próxima revisión»). Al escanearlo se
+  // ve la próxima revisión y se pueden comunicar los km, que confirma quien puede editar el vehículo. Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_veh_qr_v1'")).length) {
+    await require('./vehiculo').ensureVehicleQr();
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_veh_qr_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");
@@ -1155,7 +1182,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
   'tpv_terminals', 'tpv_terminal_users', 'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 
 const close = () => pool.end();

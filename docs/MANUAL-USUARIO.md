@@ -241,6 +241,34 @@ Al abrir o crear una revisión, el formulario es una **orden de trabajo**:
 
 ![Revisión como orden de trabajo](img/manual-usuario/u55-revision-orden-trabajo.png)
 
+### Pegatina con código QR del vehículo (km que envía el conductor)
+
+En lugar de la tarjeta de «próxima revisión», cada vehículo tiene su **Código QR (pegatina)** (en **Estado y
+ubicación**, junto a los kilómetros).
+
+1. En la ficha del vehículo, pulsa **🖨 Pegatina**. Sale una pegatina de 85 × 55 mm con la próxima revisión (fecha,
+   km y lo que toca), la matrícula y el QR. Pégala en el vehículo (parabrisas, puerta…).
+2. Quien conduce la escanea con el móvil, **sin entrar en el ERP**. Ve la próxima revisión con su semáforo y cuánto
+   falta, y puede escribir los **kilómetros** del cuentakilómetros, su nombre y un comentario (por ejemplo, «se
+   enciende el testigo de aceite»). Al enviarlo ve cuánto le falta con esos km.
+3. **No se cambia nada todavía.** A quien puede editar ese vehículo en su centro (el taller) le llega un aviso 🔔
+   «Dato por confirmar: matrícula». Con **📲 Revisar** (en el aviso o en el recuadro naranja de arriba de la ficha)
+   ve los km que hay ahora y los enviados, y avisa si son menos que los actuales o es un salto muy grande.
+4. **✔ Aceptar** los guarda en el vehículo (puedes corregir el número antes). **✕ Rechazar** los descarta (puedes
+   poner por qué). Queda apuntado en el historial del vehículo quién lo confirmó.
+
+Si se vuelve a imprimir la pegatina después de una revisión, sale con la próxima nueva. **🔄 Nuevo código** invalida
+el QR anterior (por ejemplo, si se vende el vehículo).
+
+![Lo que ve el conductor al escanear la pegatina](img/manual-usuario/u56-qr-vehiculo-movil.png)
+
+![El taller revisa los km enviados desde el aviso](img/manual-usuario/u57-qr-revisar-km.png)
+
+![Pegatina del vehículo](img/manual-usuario/u58-qr-pegatina.png)
+
+En otras aplicaciones, el administrador puede elegir en el campo **Código QR** qué datos puede enviar quien lo escanea
+(**Administración › Aplicaciones › campo › 📲 Datos que puede enviar quien lo escanea**).
+
 ### Historial
 
 La pestaña **Historial** muestra quién cambió qué y cuándo: el valor anterior (en rojo) y el nuevo (en verde).
@@ -387,6 +415,7 @@ Mensajes que te llegan: una ITV que vence, una multa leída, un recado que te ha
 
 - **✔ Leído**: lo quita de **tus** pendientes (solo para ti).
 - **✔ Hecho** (en los vencimientos): da el asunto por resuelto **para todos**; deja de avisar.
+- **📲 Revisar** (en los datos enviados desde un código QR, como los km de un vehículo): para aceptarlos o rechazarlos.
 - **🗑**: borra el aviso.
 - **Marcar todo como leído**: limpia la lista de una vez.
 

@@ -51,7 +51,7 @@ function baseOf(rec, body) {
   if ('center_id' in body) b.center_id = rec.center_id ?? null;
   return b;
 }
-import { printDoc, docPdf, docHtml, blobToBase64, esc } from './print.js';
+import { printDoc, docPdf, docHtml, blobToBase64, esc, printPages } from './print.js';
 import { paintDossier } from './dossier.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
@@ -59,6 +59,7 @@ import V from './validators.js';
 import { captureDocument, documentPdf } from './scan.js';
 import { draftKey, readDraft, writeDraft, dropDraft, hace } from './drafts.js';
 import { CTRL } from './shortcuts.js';
+import { reviewQrInputs, qrHistoryLine } from './qrinputs.js';
 
 const MASK = '••••••••';
 const META_COLS = {
@@ -3138,8 +3139,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
                 h('div.stack', { style: { gap: '6px' } },
                   q.pin ? h('div', h('span.muted.small', 'Código: '), h('strong.qr-pin', q.pin)) : h('span.muted.small', 'Sin código (se ve con solo escanearlo)'),
                   h('a.small', { href: q.url, target: '_blank', rel: 'noopener' }, 'Abrir lo que ve el cliente ↗'),
+                  q.inputs && q.inputs.length ? h('span.muted.small', `📲 Al escanearlo pueden enviar: ${q.inputs.join(', ')} (lo confirma quien edita la ficha)`) : null,
                   h('div.row', { style: { gap: '6px' } },
                     h('button.btn.sm', { type: 'button', onclick: () => copy(q.url) }, '📋 Copiar enlace'),
+                    h('button.btn.sm', { type: 'button', title: 'Pegatina para el vehículo (85 × 55 mm) con el QR y la próxima revisión', onclick: () => printSticker(f).catch(toastErr) }, '🖨 Pegatina'),
                     !dis ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
                       if (!(await confirmDlg('¿Cambiar el código QR? El que tiene impreso el cliente dejará de funcionar. Se aplica al guardar.', { title: '🔄 Nuevo código QR', ok: 'Cambiar al guardar' }))) return;
                       regen = true; input.changed = true; clear(box, h('span.muted', 'Se generará un QR nuevo al guardar'));
@@ -3633,6 +3636,57 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const closeHooks = []; let draftDone = null; // borrador del alta (ver más abajo)
     const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: () => { closeHooks.forEach((fn) => fn()); restoreCo(); } });
     m.el.classList.add('rec-modal');
+    if (rec && !rec.deleted_at && meta.fields.some((f) => f.type === 'qr' && f.options && (f.options.inputs || []).length)) qrPendingBox();
+    /** Datos enviados desde el código QR (p. ej. los km): aviso arriba con los pendientes y los últimos revisados. */
+    async function qrPendingBox() {
+      let r; try { r = await api(`/apps/${key}/records/${rec.id}/qr-inputs`); } catch { return; }
+      const pend = r.items.filter((x) => x.status === 'pending');
+      const done = r.items.filter((x) => x.status !== 'pending').slice(0, 3);
+      if (!pend.length && !done.length) return;
+      const box = h('div.qri-banner', { class: pend.length ? 'pending' : '', role: pend.length ? 'status' : null },
+        pend.length ? h('div.row', h('span.qri-ico', { 'aria-hidden': 'true' }, '📲'),
+          h('div.grow', h('strong', `${pend.length} dato${pend.length === 1 ? '' : 's'} enviado${pend.length === 1 ? '' : 's'} desde el código QR por confirmar`),
+            h('div.small', pend[0].items.map((it) => `${it.label}: ${Number.isFinite(Number(it.value)) && it.type !== 'date' && it.type !== 'text' ? Number(it.value).toLocaleString('es-ES', { useGrouping: 'always' }) : it.value}`).join(' · '))),
+          r.can_edit ? h('button.btn.primary', { type: 'button', onclick: () => reviewQrInputs(key, rec.id, title, async (changed) => {
+            if (!changed) { box.remove(); qrPendingBox(); return; }
+            m.close(); load();
+            try { openRecord(await api(`/apps/${key}/records/${rec.id}`)); } catch (e) { toastErr(e); }
+          }) }, 'Revisar') : h('span.muted.small', 'Lo confirma quien puede editar la ficha')) : null,
+        done.length ? h('details.qri-done', h('summary.small', 'Últimos datos del QR revisados'), done.map(qrHistoryLine)) : null);
+      dataPane.insertBefore(box, dataPane.firstChild);
+    }
+    /** Pegatina para el vehículo: QR, matrícula y la próxima revisión (en lugar de la tarjeta de siempre). */
+    async function printSticker(f) {
+      const q = await api(`/apps/${key}/records/${rec.id}/qr/${f.key}?plan=1`);
+      const p = q.plan || {};
+      const nb = (v) => Number(v).toLocaleString('es-ES', { useGrouping: 'always' });
+      const co = q.company || {};
+      const img = `/api/apps/${key}/records/${rec.id}/qr/${f.key}?img=1&t=${encodeURIComponent(q.pin || '')}`;
+      const page = `<div class="tpl-page stk"><div class="l">
+        <div class="co">${co.logo ? `<img src="${esc(co.logo)}" alt="">` : ''}<span>${esc(co.name || '')}</span></div>
+        <div class="t">Próxima revisión</div>
+        <div class="rw"><span>Fecha</span><b>${p.next_date ? esc(fmtDate(p.next_date)) : '<i></i>'}</b></div>
+        <div class="rw"><span>Km</span><b>${p.next_km ? esc(nb(p.next_km)) : '<i></i>'}</b></div>
+        ${p.todo && p.todo.length ? `<div class="td">${esc(p.todo.slice(0, 4).join(' · '))}</div>` : ''}
+        <div class="pl">${esc(title)}</div></div>
+        <div class="r"><img class="qr" src="${img}" alt=""><div class="sc">${q.inputs && q.inputs.length ? 'Escanéame y<br>avísanos de los km' : 'Escanéame'}</div>${q.pin ? `<div class="pin">Código ${esc(q.pin)}</div>` : ''}</div></div>`;
+      const css = `.stk { box-sizing: border-box; width: 85mm; height: 55mm; padding: 3.5mm; display: flex; gap: 3mm; font-family: Arial, Helvetica, sans-serif; color: #111; border: .3mm solid #111; border-radius: 3mm; overflow: hidden; }
+        .stk .l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1mm; }
+        .stk .co { display: flex; align-items: center; gap: 1.5mm; font-size: 2.6mm; font-weight: 700; min-height: 6mm; }
+        .stk .co img { max-height: 6mm; max-width: 18mm; object-fit: contain; }
+        .stk .t { margin-top: .5mm; font-size: 2.6mm; font-weight: 800; letter-spacing: .3mm; text-transform: uppercase; background: #111; color: #fff; padding: .8mm 1.5mm; border-radius: 1mm; }
+        .stk .rw { display: flex; align-items: baseline; gap: 2mm; border-bottom: .2mm solid #999; padding: .6mm 0; }
+        .stk .rw span { font-size: 2.4mm; color: #444; width: 9mm; }
+        .stk .rw b { font-size: 4.2mm; font-family: 'Courier New', monospace; flex: 1; }
+        .stk .rw i { display: inline-block; width: 100%; height: 4mm; }
+        .stk .td { font-size: 2.2mm; color: #333; line-height: 1.2; }
+        .stk .pl { margin-top: auto; align-self: flex-start; font-family: 'Courier New', monospace; font-weight: 800; font-size: 3.6mm; letter-spacing: .4mm; border: .4mm solid #111; border-left: 2.5mm solid #1d4ed8; border-radius: 1mm; padding: .3mm 2mm; }
+        .stk .r { width: 30mm; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; text-align: center; }
+        .stk .qr { width: 29mm; height: 29mm; image-rendering: pixelated; }
+        .stk .sc { font-size: 2.5mm; font-weight: 700; line-height: 1.15; }
+        .stk .pin { font-size: 2.3mm; font-family: 'Courier New', monospace; }`;
+      await printPages({ title: `Pegatina ${title}`, pages: [page], w: 85, h: 55, css });
+    }
     if (isChild && meta.app.timeline) workOrder();
     /**
      * Revisión del vehículo con aspecto de orden de trabajo de taller (subapartado con kilómetros y campos «próxima»):

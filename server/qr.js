@@ -73,7 +73,104 @@ async function publicView(hit) {
     status, closed: !!status && closed.includes(status.toLowerCase()),
     created_at: rec.created_at, updated_at: rec.updated_at,
     fields: keys.filter((k) => k !== app.title_field && k !== app.status_field).map((k) => { const f = fields.find((x) => x.key === k); return { label: f.label, value: String(toText(f, data[k], users, groups, centers) ?? '') }; }).filter((x) => x.value),
+    // datos que puede enviar (sin su valor actual) y, si tiene, el plan de mantenimiento
+    inputs: inputFields(fields, field).map((f) => ({ key: f.key, label: f.label, type: f.type, km: f === kmOf(fields) })),
+    plan: inputFields(fields, field).length || field.options.show_plan ? await maintenancePlan(rec, app, fields, data) : null,
   };
 }
 
-module.exports = { TOKEN_RE, fill, index, urlFor, png, lookup, publicView, newPin };
+// ---------- datos que puede enviar quien escanea (p. ej. los km del vehículo), pendientes de aceptar ----------
+const INPUT_TYPES = ['number', 'miles', 'decimal', 'importe', 'text', 'textarea', 'date'];
+const isNum = (t) => ['number', 'miles', 'decimal', 'importe'].includes(t);
+const isNext = (f) => /proxim/.test(f.key);
+const kmOf = (fields) => fields.find((f) => !isNext(f) && ['number', 'miles'].includes(f.type) && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
+
+/** Campos del registro que se pueden enviar desde el QR (los elegidos en el campo, de tipos sencillos). */
+function inputFields(fields, field) {
+  const keys = Array.isArray(field.options.inputs) ? field.options.inputs : [];
+  return keys.map((k) => fields.find((f) => f.key === k)).filter((f) => f && INPUT_TYPES.includes(f.type) && !(f.options && f.options.readonly));
+}
+
+/**
+ * Plan de mantenimiento del registro (si tiene un subapartado con kilómetros y «próxima», como las Revisiones del
+ * vehículo): próxima revisión (fecha y km), lo que toca y los km confirmados.
+ */
+async function maintenancePlan(rec, app, fields, data) {
+  const kmF = kmOf(fields);
+  const kids = await all('SELECT * FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, id', app.id);
+  for (const k of kids) {
+    const kf = (await all('SELECT * FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', k.id)).map(require('./fields').parseField);
+    const ckm = kmOf(kf);
+    const nDate = kf.find((f) => isNext(f) && ['date', 'datetime'].includes(f.type));
+    const nKm = kf.find((f) => isNext(f) && ['number', 'miles'].includes(f.type));
+    const nTodo = kf.find((f) => isNext(f) && f.type === 'multiselect');
+    const dateF = kf.find((f) => f.key === 'fecha' && f.type === 'date') || kf.find((f) => ['date', 'datetime'].includes(f.type) && !isNext(f));
+    if (!ckm || !(nDate || nKm) || !dateF) continue;
+    const rows = (await all('SELECT data FROM records WHERE parent_id = ? AND app_id = ? AND deleted_at IS NULL', rec.id, k.id)).map((r) => JSON.parse(r.data || '{}'))
+      .sort((a, b) => String(b[dateF.key] || '').localeCompare(String(a[dateF.key] || '')));
+    const last = rows[0] || null;
+    const plan = rows.find((r) => (nDate && r[nDate.key]) || (nKm && Number(r[nKm.key])));
+    const km = Math.max(kmF ? Number(data[kmF.key]) || 0 : 0, ...rows.map((r) => Number(r[ckm.key]) || 0), 0);
+    return {
+      name: k.name, km: km || null,
+      last_date: last ? String(last[dateF.key] || '').slice(0, 10) || null : null, last_km: last ? Number(last[ckm.key]) || null : null,
+      next_date: plan && nDate ? String(plan[nDate.key] || '').slice(0, 10) || null : null,
+      next_km: plan && nKm ? Number(plan[nKm.key]) || null : null,
+      todo: plan && nTodo && Array.isArray(plan[nTodo.key]) ? plan[nTodo.key].slice(0, 30) : [],
+    };
+  }
+  return null;
+}
+
+/** Pendientes de un registro (para el aviso y la ficha). */
+const pendingOf = (recordId) => all("SELECT * FROM qr_inputs WHERE record_id = ? AND status = 'pending' ORDER BY id", recordId);
+
+/**
+ * Guarda lo que envía quien escanea (sin aplicarlo) y avisa en la campana a quien puede editar el registro.
+ * Límites: 10 envíos por hora desde una conexión y 20 pendientes por registro.
+ */
+async function submit(hit, body, ip) {
+  const httpError = (status, msg) => Object.assign(new Error(msg), { status });
+  const { rec, app, fields, field, data } = hit;
+  const allowed = inputFields(fields, field);
+  if (!allowed.length) throw httpError(400, 'Este código no admite enviar datos');
+  const vals = (body && typeof body.values === 'object' && body.values) || {};
+  const out = {};
+  for (const f of allowed) {
+    let v = vals[f.key];
+    if (v === undefined || v === null || String(v).trim() === '') continue;
+    v = String(v).trim();
+    if (isNum(f.type)) {
+      const n = Number(v.replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0 || n > 99999999) throw httpError(400, `${f.label}: escribe un número válido`);
+      out[f.key] = ['decimal', 'importe'].includes(f.type) ? Math.round(n * 100) / 100 : Math.round(n);
+    } else if (f.type === 'date') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v + 'T12:00:00'))) throw httpError(400, `${f.label}: fecha no válida`);
+      out[f.key] = v;
+    } else out[f.key] = v.slice(0, f.type === 'textarea' ? 1000 : 200);
+  }
+  if (!Object.keys(out).length) throw httpError(400, 'Escribe al menos un dato');
+  const recent = await get('SELECT COUNT(*) n FROM qr_inputs WHERE ip = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR', ip || '');
+  if (Number(recent.n) >= 10) throw httpError(429, 'Demasiados envíos desde esta conexión. Inténtalo más tarde.');
+  const pend = await pendingOf(rec.id);
+  if (pend.length >= 20) throw httpError(429, 'Ya hay muchos datos pendientes de revisar para este código. Inténtalo más tarde.');
+  if (pend.some((p) => p.data === JSON.stringify(out))) return { ok: true, duplicate: true };
+  const note = String((body && body.note) || '').trim().slice(0, 500);
+  const sender = String((body && body.name) || '').trim().slice(0, 120);
+  const id = Number((await run('INSERT INTO qr_inputs (record_id, app_id, company_id, field_key, data, note, sender, ip, created_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    rec.id, app.id, rec.company_id, field.key, JSON.stringify(out), note || null, sender || null, ip || null)).lastInsertRowid);
+  // aviso: a quien puede editar el registro en su centro (según sus roles)
+  try {
+    const { notify, usersWith, canSeeRecord } = require('./notify');
+    const { toText } = require('./fields');
+    const title = app.title_field ? String(toText(fields.find((f) => f.key === app.title_field) || { type: 'text' }, data[app.title_field]) || '') : '';
+    const what = allowed.filter((f) => f.key in out).map((f) => `${f.label}: ${isNum(f.type) ? Number(out[f.key]).toLocaleString('es-ES') : out[f.key]}`).join(' · ');
+    const ids = await canSeeRecord(await usersWith(app.id, rec.company_id, rec.center_id, 'edit'), app.id, rec.company_id, rec.id);
+    await notify(ids, { company_id: rec.company_id, app_id: app.id, record_id: rec.id, kind: 'qr',
+      title: `Dato por confirmar: ${title || `${app.name} Nº ${rec.number}`}`,
+      body: `${what} · enviado desde el código QR${sender ? ` por ${sender}` : ''}${note ? ` · «${note}»` : ''}`, link_app: app.key, link_record: rec.id });
+  } catch (e) { console.warn('Avisos (QR):', e.message); }
+  return { ok: true, id };
+}
+
+module.exports = { TOKEN_RE, fill, index, urlFor, png, lookup, publicView, newPin, INPUT_TYPES, inputFields, maintenancePlan, pendingOf, submit };

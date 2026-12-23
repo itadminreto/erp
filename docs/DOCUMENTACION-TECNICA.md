@@ -105,7 +105,9 @@ internas de exceljs.
 ![Arquitectura del sistema](img/arquitectura.png)
 
 - **Un solo proceso Node** atiende la API (`/api/...`), los archivos estáticos (`public/`) y las páginas públicas
-  (`/s/:code` para compartir contraseñas y `/qr/:token` para el código QR).
+  (`/s/:code` para compartir contraseñas y `/qr/:token` para el código QR; desde esta, si el campo lo permite, quien
+  escanea envía datos —p. ej. los km del vehículo— que quedan pendientes en `qr_inputs` hasta que alguien con permiso
+  de edición los acepta).
 - **Servicios systemd**: `erp` (la aplicación), `erp-ocr` (el lector, opcional) y `erp-almacen.path` (monta las carpetas
   de red como root a petición de la aplicación). La copia diaria se lanza a las 03:15.
 - El navegador habla solo con su servidor (la política CSP no permite scripts de fuera ni en línea).
@@ -160,7 +162,7 @@ erp/
 | chat.js | Chat interno |
 | reports.js, printtpl.js | Informes imprimibles y plantillas PDF (`printtpl` valida los elementos; la imagen fija `stamp` solo admite PNG/JPG/WebP en `data:` y hasta ~650 KB) |
 | clientes.js, proveedores.js | Altas automáticas de clientes (Recados) y proveedores (Gastos) |
-| qr.js | Campo «Código QR» y su página pública |
+| qr.js, public/js/qrinputs.js | Campo «Código QR», su página pública, el plan de mantenimiento que se ve al escanear y los datos que envía quien escanea (pendientes hasta que se aceptan) |
 | ami.js | Llamar desde el ERP con la centralita (Asterisk/FreePBX) |
 | mailer.js | Correo saliente: el de la empresa (`companies.smtp`, contraseña cifrada) y, si no tiene, el de Ajustes o `SMTP_*` |
 | storage.js | Almacén de archivos con huella SHA-256 y sin duplicados (disco, SMB, NFS, S3, SFTP, FTP) |
@@ -246,7 +248,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Organización | `companies` (empresas), `centers` (centros), `houses` (casas), `work_groups`, `work_group_members` |
 | Usuarios y acceso | `users`, `sessions`, `roles`, `role_permissions` (14 permisos por app y rol, y «solo los suyos»), `user_assignments` (usuario → empresa › centro › casa › rol), `security_blocks`, `api_keys` |
 | Aplicaciones | `apps` (`user_edited`, `layout_edited`), `fields` (`user_edited`), `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras; `logo` de las marcas en data URI) |
-| Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `share_links` |
+| Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `qr_inputs` (datos enviados desde un QR, pendientes / aceptados / rechazados), `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
@@ -325,6 +327,8 @@ JSON**: solo su `id`, que apunta a la tabla `record_files` (ver 5.5).
 | `kind` | Tipo de centro que se ofrece en `center` | `{"kind": "trabajo"}` |
 | `readonly`, `hidden` | Solo lectura u oculto en el formulario | `{"readonly": true}` |
 | `protect` | En `qr`: pedir el PIN para ver la ficha | `{"protect": true}` |
+| `public_fields` | En `qr`: datos que ve quien lo escanea | `{"public_fields": ["matricula", "marca"]}` |
+| `inputs` | En `qr`: datos que puede enviar quien lo escanea (quedan en `qr_inputs` hasta que alguien con permiso de edición los acepta) | `{"inputs": ["km"]}` |
 | `due_alert` | La fecha genera aviso de vencimiento | `{"due_alert": true}` |
 
 Además, `fields` tiene columnas propias: `required` (obligatorio), `unique_value` (sin repetir), `show_in_list`
@@ -793,7 +797,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **152 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **153 pruebas** a fecha 23/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -838,6 +842,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | Código QR que admite datos: en el campo «Código QR», «📲 Datos que puede enviar quien lo escanea» (`options.inputs`, campos numéricos, de texto o fecha). Quien escanea (`/qr/:token`, sin sesión) ve además el plan de mantenimiento si el registro tiene un subapartado con km y «próxima» (`maintenancePlan` en `server/qr.js`) y envía los datos (`POST /api/public/qr/:token/report`; 10 envíos/hora por IP, 20 pendientes por registro, con el código de 6 cifras si está protegido). Quedan en la tabla nueva `qr_inputs` y llega un aviso de campana (`kind = 'qr'`) a quien puede editar el registro en su centro; lo acepta (pudiendo corregirlo: se aplica con `updateRecord` y queda en la auditoría) o lo rechaza (`GET /api/apps/:app/records/:id/qr-inputs`, `POST …/qr-inputs/:iid/accept|reject`), desde la campana o desde el recuadro de la ficha (`public/js/qrinputs.js`). Vehículos trae el campo «Código QR (pegatina)» con los km (migración única `migr_veh_qr_v1`, `ensureVehicleQr` en `server/vehiculo.js`) y el botón «🖨 Pegatina» (85 × 55 mm con la próxima revisión). 153 pruebas. |
 | 23/12/2026 | 5e0a502 | Formulario de la revisión del vehículo como orden de trabajo de taller (`workOrder` en `public/js/records.js`, clases `.ws-wo`/`.ws-form` en `app.css`): cabecera con OT Nº, matrícula, marca y modelo, km del vehículo, revisión anterior y lo que tocaba (botón «Marcar todo como hecho»), secciones numeradas, km con aspecto de cuentakilómetros y aviso si son menos que en la anterior, lista de comprobación, tipo con su color y botones rápidos para la próxima revisión (+10/15/20/30 mil km, +6 meses, +1 o +2 años). Solo presentación: los campos y lo que se guarda no cambian. 152 pruebas. |
 | 23/12/2026 | a3087e4 | Revisiones del vehículo con aspecto de taller: la vista Historial de un subapartado con kilómetros y campos «próxima» (`drawShop` en `public/js/records.js`) muestra un panel «Plan de mantenimiento» (semáforo al día / próxima / vencida, días y km que faltan, barra de avance, lo que toca revisar, km actuales, coste total y por 1.000 km) y cada revisión como orden de trabajo (Nº de OT, tipo, lista de trabajos con ✓, importe, cuentakilómetros). Solo cambia la presentación; los campos y datos no. 152 pruebas. |
 | 23/12/2026 | 3a663b5 | Se deshace el cambio 8f74be1 (comprobación de «Depende de» en las listas maestras): vuelve a funcionar como antes. 152 pruebas. |
@@ -1327,6 +1332,28 @@ Avisos por fecha ya enviados (para no repetirlos).
 | `due` | varchar(10) | no | PRI |  |
 | `stage` | varchar(5) | no | PRI |  |
 | `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `qr_inputs`
+
+Datos enviados al escanear un código QR (p. ej. los km del vehículo), en JSON. `status`: pending, accepted (con lo aplicado en `applied`) o rejected.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `record_id` | int(11) | no | MUL |  |
+| `app_id` | int(11) | no |  |  |
+| `company_id` | int(11) | sí |  |  |
+| `field_key` | varchar(64) | no |  |  |
+| `data` | text | no |  |  |
+| `note` | varchar(500) | sí |  |  |
+| `sender` | varchar(120) | sí |  |  |
+| `ip` | varchar(64) | sí | MUL |  |
+| `status` | varchar(10) | no |  | 'pending' |
+| `applied` | text | sí |  |  |
+| `response` | varchar(500) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+| `resolved_by` | int(11) | sí |  |  |
+| `resolved_at` | datetime | sí |  |  |
 
 #### Tabla `qr_tokens`
 

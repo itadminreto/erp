@@ -8,6 +8,7 @@ erDiagram
   records ||--o{ record_files : "archivos"
   records ||--o{ record_transfers : "traspasos"
   records ||--o{ qr_tokens : "codigo QR"
+  records ||--o{ qr_inputs : "datos enviados por QR"
   records ||--o{ share_links : "enlaces"
   record_files }o--|| blobs : "contenido"
   blobs }o--|| stores : "guardado en"

@@ -2189,7 +2189,71 @@ router.get('/:appKey/records/:id/qr/:field', wrap(async (req, res) => {
   }
   const url = await qr.urlFor(req, v.token);
   if (req.query.img) { res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'private, max-age=300'); return res.send(await qr.png(url)); }
-  res.json({ url, pin: v.pin || '', protect: !!f.options.protect });
+  // para la pegatina: la próxima revisión (si tiene revisiones con «próxima») y el logo de la empresa
+  const co = rec.company_id ? await get('SELECT name, phone, (logo IS NOT NULL) has_logo FROM companies WHERE id = ?', rec.company_id) : null;
+  res.json({ url, pin: v.pin || '', protect: !!f.options.protect, inputs: qr.inputFields(req.fields, f).map((x) => x.label),
+    plan: req.query.plan ? await qr.maintenancePlan(rec, req.appDef, req.fields, data) : undefined,
+    company: co ? { name: co.name, phone: co.phone, logo: co.has_logo ? `/api/public/qr/${v.token}/logo` : null } : null });
+}));
+/**
+ * Datos enviados desde el código QR (p. ej. los km que escribe el conductor): los pendientes y los últimos resueltos,
+ * con el valor que tiene ahora el registro y avisos (menos km que ahora, un salto muy grande).
+ */
+async function qrInputsOut(req, rec) {
+  const data = JSON.parse(rec.data || '{}');
+  const rows = await all(`SELECT q.*, u.name resolved_by_name FROM qr_inputs q LEFT JOIN users u ON u.id = q.resolved_by
+    WHERE q.record_id = ? AND (q.status = 'pending' OR q.resolved_at > UTC_TIMESTAMP() - INTERVAL 90 DAY) ORDER BY q.status = 'pending' DESC, q.id DESC LIMIT 30`, rec.id);
+  const { toText } = require('../fields');
+  return rows.map((q) => {
+    const vals = JSON.parse(q.data || '{}');
+    return { id: q.id, status: q.status, created_at: q.created_at, sender: q.sender, note: q.note, response: q.response, resolved_at: q.resolved_at, resolved_by_name: q.resolved_by_name,
+      applied: q.applied ? JSON.parse(q.applied) : null,
+      items: Object.entries(vals).map(([k, v]) => {
+        const f = req.fields.find((x) => x.key === k);
+        if (!f) return null;
+        const cur = data[k];
+        const num = ['number', 'miles', 'decimal', 'importe'].includes(f.type);
+        const warn = num && Number(cur) && Number(v) < Number(cur) ? `Es menos que lo que hay ahora (${toText(f, cur)})`
+          : num && /kil[oó]metro|^km$/i.test(f.key + ' ' + f.label) && Number(cur) && Number(v) - Number(cur) > 100000 ? `Son ${(Number(v) - Number(cur)).toLocaleString('es-ES')} km más que ahora: revísalo` : '';
+        return { key: k, label: f.label, type: f.type, value: v, current: cur ?? null, current_text: cur == null || cur === '' ? '' : String(toText(f, cur) ?? ''), warn };
+      }).filter(Boolean) };
+  });
+}
+router.get('/:appKey/records/:id/qr-inputs', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  res.json({ can_edit: !rec.deleted_at && can(req.grants, 'edit', req.user, rec), items: await qrInputsOut(req, rec) });
+}));
+/** Aceptar (se aplican al registro, con lo que corrija quien lo revisa) o rechazar un dato enviado desde el QR. */
+router.post('/:appKey/records/:id/qr-inputs/:iid/:action(accept|reject)', wrap(async (req, res) => {
+  const rec = await getRecord(req, req.params.id);
+  if (rec.deleted_at) throw httpError(400, 'El registro está en la papelera');
+  if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Solo quien puede editar el registro puede confirmar estos datos');
+  const q = await get("SELECT * FROM qr_inputs WHERE id = ? AND record_id = ? AND status = 'pending'", Number(req.params.iid), rec.id);
+  if (!q) throw httpError(404, 'Ese dato ya no está pendiente (lo ha revisado otra persona)');
+  const response = String((req.body || {}).note || '').trim().slice(0, 500);
+  const sent = JSON.parse(q.data || '{}');
+  const fieldsOk = Object.keys(sent).filter((k) => req.fields.some((f) => f.key === k && !(f.options && f.options.readonly)));
+  if (req.params.action === 'reject') {
+    await run("UPDATE qr_inputs SET status = 'rejected', response = ?, resolved_by = ?, resolved_at = UTC_TIMESTAMP() WHERE id = ?", response || null, req.user.id, q.id);
+    await audit(req, { entity: 'record', entityId: rec.id, action: 'update', appId: req.appDef.id, companyId: req.companyId,
+      summary: `Dato enviado desde el QR rechazado (${fieldsOk.map((k) => req.fields.find((f) => f.key === k).label).join(', ')})${response ? `: ${response}` : ''}` });
+  } else {
+    // lo que se aplica: lo enviado o lo que haya corregido quien lo revisa (solo esos mismos campos)
+    const fix = (req.body && typeof req.body.values === 'object' && req.body.values) || {};
+    const input = Object.fromEntries(fieldsOk.map((k) => [k, k in fix ? fix[k] : sent[k]]));
+    const before = JSON.parse(rec.data);
+    const data = buildData(req, input, before, { users: await activeUsers(), groups: await companyGroups(req.companyId), centerId: rec.center_id, centers: await companyCenters(req.companyId) });
+    await tx(async () => {
+      await updateRecord(req, rec, rec.center_id, data, `Dato enviado desde el QR, confirmado por ${req.user.name}`);
+      await run("UPDATE qr_inputs SET status = 'accepted', applied = ?, response = ?, resolved_by = ?, resolved_at = UTC_TIMESTAMP() WHERE id = ?",
+        JSON.stringify(Object.fromEntries(fieldsOk.map((k) => [k, data[k]]))), response || null, req.user.id, q.id);
+    });
+    await safeRules(req, 'update', await getRecord(req, rec.id), data, before);
+  }
+  // sin pendientes: los avisos de la campana de ese registro quedan leídos para todos
+  const left = Number((await get("SELECT COUNT(*) c FROM qr_inputs WHERE record_id = ? AND status = 'pending'", rec.id)).c);
+  if (!left) await run("UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE kind = 'qr' AND record_id = ? AND read_at IS NULL", rec.id);
+  res.json({ ok: true, pending: left });
 }));
 router.get('/:appKey/records/:id/letterhead', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);

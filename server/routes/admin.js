@@ -1110,7 +1110,7 @@ function fieldData(b, isNew, prevOptions = {}) {
     else if (!Number.isInteger(n) || n < 1 || n > 65000) throw httpError(400, 'Máximo de caracteres: número entre 1 y 65000');
     else d.max_length = n;
   }
-  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'show_if', 'suggest_from', 'show_age', 'default', 'unique_all'].some((k) => k in b)) {
+  if (['choices', 'multiple', 'due_alert', 'list', 'depends_on', 'kind', 'link_app', 'show', 'allowed', 'protect', 'public_fields', 'inputs', 'show_plan', 'show_if', 'suggest_from', 'show_age', 'default', 'unique_all'].some((k) => k in b)) {
     // se conservan las opciones que no vienen (colores, lista maestra…)
     const o = { ...(prevOptions || {}) };
     if ('choices' in b) o.choices = (Array.isArray(b.choices) ? b.choices : String(b.choices || '').split('\n')).map((s) => String(s).trim()).filter(Boolean);
@@ -1129,6 +1129,9 @@ function fieldData(b, isNew, prevOptions = {}) {
     // Código QR: protegido con código de 6 cifras y datos que ve el cliente al escanearlo
     if ('protect' in b) o.protect = bool(b.protect) === 1;
     if ('public_fields' in b) o.public_fields = (Array.isArray(b.public_fields) ? b.public_fields : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 20);
+    // datos que puede enviar quien lo escanea (p. ej. los km): quedan pendientes hasta que alguien los acepta
+    if ('inputs' in b) o.inputs = (Array.isArray(b.inputs) ? b.inputs : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 6);
+    if ('show_plan' in b) o.show_plan = bool(b.show_plan) === 1 || undefined;
     if ('show' in b) o.show = (Array.isArray(b.show) ? b.show : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 12);
     if ('suggest_from' in b) o.suggest_from = (Array.isArray(b.suggest_from) ? b.suggest_from : []).map(String).filter((k) => KEY_RE.test(k)).slice(0, 4);
     // campo condicional: solo se ve si otro campo tiene ciertos valores (p. ej. «¿Cuáles?» si Alergias = «Sí»)
