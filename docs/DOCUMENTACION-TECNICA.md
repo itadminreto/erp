@@ -836,7 +836,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 23/12/2026 | (pendiente) | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
+| 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
 | 23/12/2026 | 328072d | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
 | 23/12/2026 | ba39e61 | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |
 | 22/12/2026 | ccd63cc | TPV: el campo **«Precio de compra (sin IVA)»** llega también a las instalaciones que ya existían (migración `migr_tpv_v3`, detrás del precio de venta). **Logotipo de la empresa** en «Vendiendo como», encima del ticket y en un aviso grande al cambiar de empresa. |
