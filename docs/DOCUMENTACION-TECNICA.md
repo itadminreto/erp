@@ -838,7 +838,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
-| 23/12/2026 | (pendiente) | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
+| 23/12/2026 | 6db04d3 | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
 | 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
 | 23/12/2026 | 328072d | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
 | 23/12/2026 | ba39e61 | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |
