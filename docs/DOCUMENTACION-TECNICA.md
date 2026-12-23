@@ -316,6 +316,7 @@ JSON**: solo su `id`, que apunta a la tabla `record_files` (ver 5.5).
 |---|---|---|
 | `choices` | Lista de opciones de `select` y `multiselect` | `{"choices": ["Web", "Banca", "Otro"]}` |
 | `list` | Lista maestra de un `lookup` (`catalog.list`) | `{"list": "vehiculo_marca"}` |
+| `depends_on` | De qué depende un `lookup`: un campo de la lista padre (modelo → marca), `_center` (casas) o la provincia (municipios). Una lista sin padre (marcas) no depende de nada. Lo comprueba `validDep` (`server/catalog.js`) al guardar el campo (400) y al cargar los campos | `{"list": "aceite", "depends_on": "aceite_marca"}` |
 | `app`, `show` | Aplicación enlazada de un `link` y qué campos suyos se ven | `{"app": "vehiculos", "show": ["marca", "modelo"]}` |
 | `show_if` | Mostrar el campo solo si otro tiene ciertos valores | `{"show_if": {"field": "tipo", "values": ["Multa"]}}` |
 | `default` | Valor inicial: `{hoy}`, `{ahora}`, `{usuario}` o un texto fijo | `{"default": "{usuario}"}` |
@@ -793,7 +794,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **152 pruebas** a fecha 22/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **153 pruebas** a fecha 23/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -838,6 +839,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | Arreglo: en una lista maestra, un «Depende de» sin sentido (p. ej. «Aceite» de Revisiones que dependía del «Tipo») dejaba el desplegable vacío en cuanto ese campo tenía valor. Ahora el editor solo ofrece lo que tiene sentido para la lista y no deja guardar otra cosa, el formulario usa el correcto y al actualizar se corrigen los ya guardados (`validDep`, `fixLookupDeps`, `migr_lookup_dep_v1`). 153 pruebas. |
 | 23/12/2026 | 2923879 | TPV: eliminar una caja **con todos sus tickets** solo lo puede hacer el super administrador (cajas de prueba o creadas por error); el resto solo puede eliminarla guardando sus tickets. 152 pruebas. |
 | 23/12/2026 | 6db04d3 | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
 | 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |

@@ -691,10 +691,31 @@ export async function renderAppsAdmin(root, onChange) {
     // lista maestra (marcas, modelos…) y, si depende de otro campo, cuál; tipo de centro
     const appFieldsNow = ((apps.find((x) => x.id === current) || {}).fields || []).filter((x) => ['lookup', 'select', 'center'].includes(x.type) && (!f || x.key !== f.key));
     const listSel = h('select', h('option', { value: '' }, '— Elige la lista —'));
-    api('/admin/catalog').then((ls) => ls.forEach((l) => listSel.append(h('option', { value: l.key, selected: f && f.options && f.options.list === l.key }, l.label)))).catch(() => {});
-    const depSel = h('select', h('option', { value: '' }, '— No depende de otro campo —'), h('option', { value: '_center', selected: f && f.options && f.options.depends_on === '_center' }, 'El centro del registro (p. ej. las casas)'), appFieldsNow.map((x) => h('option', { value: x.key, selected: f && f.options && f.options.depends_on === x.key }, x.label)));
+    const depSel = h('select');
+    const depHelp = h('div.help');
+    // «Depende de» solo ofrece lo que tiene sentido para la lista: los modelos, de un campo de marcas; las casas, del
+    // centro; una lista sin padre (las marcas) no depende de nada
+    let catLists = [];
+    const fillDep = () => {
+      const L = catLists.find((l) => l.key === listSel.value) || {};
+      const cur = depSel.value || (f && f.options && f.options.depends_on) || '';
+      const parentL = L.parent && catLists.find((l) => l.key === L.parent);
+      let opts = [];
+      if (L.parent) opts = appFieldsNow.filter((x) => x.type === 'lookup' && (x.options || {}).list === L.parent).map((x) => [x.key, x.label]);
+      else if (L.parent_kind === 'center') opts = [['_center', 'El centro del registro (p. ej. las casas)'], ...appFieldsNow.filter((x) => x.type === 'center').map((x) => [x.key, x.label])];
+      else if (L.parent_kind) opts = appFieldsNow.map((x) => [x.key, x.label]);
+      clear(depSel, h('option', { value: '' }, '— No depende de otro campo —'), opts.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
+      depSel.disabled = !opts.length;
+      depHelp.textContent = L.parent ? (opts.length ? `Elige el campo de «${parentL ? parentL.label : L.parent}»: solo se ofrecen los de lo elegido en él (p. ej. los modelos de la marca).`
+        : `Para filtrar, añade antes a esta app un campo de la lista «${parentL ? parentL.label : L.parent}».`)
+        : L.parent_kind === 'center' ? 'Las casas se filtran por el centro del registro.'
+          : listSel.value && !L.parent_kind ? 'Esta lista no depende de ningún otro campo.' : 'P. ej. el modelo depende de la marca: solo se ofrecen los modelos de la marca elegida.';
+    };
+    api('/admin/catalog').then((ls) => { catLists = ls; ls.forEach((l) => listSel.append(h('option', { value: l.key, selected: f && f.options && f.options.list === l.key }, l.label))); fillDep(); }).catch(() => {});
+    listSel.addEventListener('change', fillDep);
+    fillDep();
     const lookupBox = h('div.stack', { style: { gap: '8px' } }, h('div.field', h('label', 'Lista maestra'), listSel, h('div.help', 'Se mantiene en Super admin → Listas maestras.')),
-      h('div.field', h('label', 'Depende de'), depSel, h('div.help', 'P. ej. el modelo depende de la marca: solo se ofrecen los modelos de la marca elegida.')));
+      h('div.field', h('label', 'Depende de'), depSel, depHelp));
     const kindSel = h('select', [['', 'Cualquier centro'], ['trabajo', 'Centros de trabajo'], ['coste', 'Centros de coste']].map(([v, l]) => h('option', { value: v, selected: ((f && f.options && f.options.kind) || '') === v }, l)));
     const kindBox = h('div.field', h('label', 'Centros que se pueden elegir'), kindSel);
     // registro de otra aplicación: cuál y qué campos suyos se muestran en el formulario (sin copiarlos)

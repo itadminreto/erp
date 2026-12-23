@@ -1004,6 +1004,13 @@ async function init() {
     await purgeNotificationsWithoutAccess();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_notif_perm_v1', '1')");
   }
+  // Listas maestras con un «Depende de» sin sentido (p. ej. «Aceite» que dependía del «Tipo» de la revisión y salía
+  // vacío en cuanto había tipo): se corrigen una vez (y el editor ya no lo deja guardar así)
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_lookup_dep_v1'")).length) {
+    const n = await require('./catalog').fixLookupDeps();
+    if (n) console.log(`Campos de lista maestra con «Depende de» corregido: ${n}`);
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_lookup_dep_v1', '1')");
+  }
   // DNI y matrículas: el texto buscable incluye también la forma compacta (sin guiones ni puntos). Se rehace una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_search_docid'")).length) {
     await pool.query("UPDATE records SET search_text = NULL WHERE app_id IN (SELECT app_id FROM fields WHERE type IN ('docid', 'plate'))");

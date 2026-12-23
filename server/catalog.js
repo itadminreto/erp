@@ -22,6 +22,40 @@ const hasParent = (list) => !!(LISTS[list] && (LISTS[list].parent || LISTS[list]
 const parentExpr = (dep) => (dep === '_center' ? 'CAST(center_id AS CHAR)' : `JSON_VALUE(data, '$.${dep}')`);
 const childOf = (list) => Object.keys(LISTS).filter((k) => LISTS[k].parent === list);
 
+/**
+ * «Depende de» que tiene sentido para un campo «Lista maestra» (fields: los de su app). Una lista sin padre (marcas de
+ * vehículo o de aceite) no depende de nada; una lista hija (modelos, aceites) solo de un campo de su lista padre (si no
+ * lo tiene y en la app hay uno solo, ese); las casas, del centro. Con otra cosa el desplegable salía vacío en cuanto ese
+ * campo tenía valor (p. ej. «Aceite» que dependía del «Tipo» de la revisión). Devuelve el valor correcto ('' = ninguno).
+ */
+function validDep(f, fields) {
+  const o = f.options || {}; const dep = o.depends_on || '';
+  if (f.type !== 'lookup' || !dep) return dep;
+  const L = LISTS[o.list] || {};
+  const src = fields.find((x) => x.key === dep);
+  if (L.parent) {
+    if (src && src.type === 'lookup' && (src.options || {}).list === L.parent) return dep;
+    const c = fields.filter((x) => x.key !== f.key && x.type === 'lookup' && (x.options || {}).list === L.parent);
+    return c.length === 1 ? c[0].key : '';
+  }
+  if (L.parent_kind === 'center') return dep === '_center' || (src && src.type === 'center') ? dep : '_center';
+  if (L.parent_kind) return dep; // municipios: la provincia
+  return '';
+}
+/** Corrige en la base de datos los «Depende de» que no tienen sentido. Devuelve cuántos. */
+async function fixLookupDeps() {
+  const { parseField } = require('./fields');
+  const rows = (await all('SELECT * FROM fields')).map(parseField);
+  let n = 0;
+  for (const f of rows.filter((x) => x.type === 'lookup' && x.options && x.options.depends_on)) {
+    const ok = validDep(f, rows.filter((x) => x.app_id === f.app_id));
+    if (ok === f.options.depends_on) continue;
+    const o = { ...f.options }; if (ok) o.depends_on = ok; else delete o.depends_on;
+    await run('UPDATE fields SET options = ? WHERE id = ?', JSON.stringify(o), f.id); n++;
+  }
+  return n;
+}
+
 /** Campos (de cualquier app) que usan la lista: { app_id, key, depends_on }. */
 async function fieldsUsing(list) {
   const rows = await all("SELECT app_id, `key`, options FROM fields WHERE type = 'lookup' AND active = 1");
@@ -176,4 +210,4 @@ async function searchValues(list, q, parent = null, limit = 30, activeOnly = tru
     ORDER BY (value LIKE ?) DESC, value LIMIT ${Math.min(Math.max(Number(limit) || 30, 1), 500)}`, ...params, `${t.replace(/[%_\\]/g, '\\$&')}%`);
 }
 
-module.exports = { LISTS, hasParent, parentExpr, bulkAdd, searchValues, childOf, fieldsUsing, listValues, unknownValues, replaceInRecords, addValues, suggestFor, mergeValues, plain };
+module.exports = { LISTS, validDep, fixLookupDeps, hasParent, parentExpr, bulkAdd, searchValues, childOf, fieldsUsing, listValues, unknownValues, replaceInRecords, addValues, suggestFor, mergeValues, plain };

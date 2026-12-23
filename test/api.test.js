@@ -4253,3 +4253,32 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Rastro coop 2', serie: 'RC' }, cc)).status, 200);
 });
 function C2(v) { return Math.round(v * 100) / 100; }
+
+test('lista maestra: «Depende de» solo con sentido (aceite que dependía del tipo de la revisión salía vacío)', async () => {
+  const apps = (await admin.call('GET', '/admin/apps')).body;
+  const rev = apps.find((a) => a.key === 'vehiculos_revisiones');
+  // la marca de aceite no depende de nada; el aceite, solo de un campo de marcas de aceite
+  const bad1 = await admin.call('POST', `/admin/apps/${rev.id}/fields`, { key: 'aceite_t', label: 'Aceite', type: 'lookup', list: 'aceite_marca', depends_on: 'tipo' });
+  assert.equal(bad1.status, 400); assert.match(bad1.body.error, /no depende de otro campo/);
+  const ok1 = await admin.call('POST', `/admin/apps/${rev.id}/fields`, { key: 'aceite_t', label: 'Aceite', type: 'lookup', list: 'aceite_marca' });
+  assert.equal(ok1.status, 201);
+  const bad2 = await admin.call('POST', `/admin/apps/${rev.id}/fields`, { key: 'aceite_m', label: 'Modelo de aceite', type: 'lookup', list: 'aceite', depends_on: 'tipo' });
+  assert.equal(bad2.status, 400); assert.match(bad2.body.error, /Marcas de aceite/);
+  const ok2 = await admin.call('POST', `/admin/apps/${rev.id}/fields`, { key: 'aceite_m', label: 'Modelo de aceite', type: 'lookup', list: 'aceite', depends_on: 'aceite_t' });
+  assert.equal(ok2.status, 201);
+  assert.equal((await admin.call('PUT', `/admin/fields/${ok1.body.id}`, { depends_on: 'tipo' })).status, 400, 'tampoco al cambiarlo');
+  // uno ya guardado mal (versiones anteriores): el formulario recibe el correcto y la corrección única lo arregla
+  await db.run("UPDATE fields SET options = JSON_SET(options, '$.depends_on', 'tipo') WHERE id IN (?, ?)", ok1.body.id, ok2.body.id);
+  const meta = (await admin.call('GET', '/apps/vehiculos_revisiones')).body;
+  assert.equal(meta.fields.find((f) => f.key === 'aceite_t').options.depends_on, undefined);
+  assert.equal(meta.fields.find((f) => f.key === 'aceite_m').options.depends_on, 'aceite_t', 'el aceite, de la marca de aceite');
+  assert.ok(meta.lookups.aceite_marca.length > 5 && meta.lookups.aceite.some((x) => x.parent === 'Castrol'));
+  assert.ok(await require('../server/catalog').fixLookupDeps() >= 2);
+  const raw = await db.all('SELECT `key`, options FROM fields WHERE id IN (?, ?)', ok1.body.id, ok2.body.id);
+  assert.equal(JSON.parse(raw.find((r) => r.key === 'aceite_t').options).depends_on, undefined);
+  assert.equal(JSON.parse(raw.find((r) => r.key === 'aceite_m').options).depends_on, 'aceite_t');
+  // las que ya estaban bien no se tocan (modelo de vehículo → marca)
+  const veh = (await admin.call('GET', '/apps/vehiculos')).body;
+  assert.equal(veh.fields.find((f) => f.key === 'modelo').options.depends_on, 'marca');
+  for (const id of [ok1.body.id, ok2.body.id]) await admin.call('DELETE', `/admin/fields/${id}`);
+});
