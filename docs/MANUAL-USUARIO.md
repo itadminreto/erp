@@ -717,7 +717,9 @@ tickets, pregunta qué hacer con ellos:
 - **Eliminar la caja y guardar sus tickets** (lo recomendado): la caja deja de salir en el TPV y en la configuración,
   pero sus tickets, cierres y cobros siguen en **Tickets**, en los paneles y en el Excel. Su serie no se puede volver a
   usar, para que no se repitan números de ticket.
-- **Eliminar la caja y todos sus tickets**: se borran también sus tickets, cierres y cobros, y su serie queda libre.
+- **Eliminar la caja y todos sus tickets** (solo el **super administrador**, para cajas de prueba o creadas por error:
+  borrar ventas ya cobradas no está permitido en una caja real): se borran también sus tickets, cierres y cobros, y su
+  serie queda libre.
   Pide confirmarlo otra vez y **no se puede deshacer**. Las existencias de los artículos no cambian. No se puede si
   otra caja ha devuelto tickets de esta, ni si esta ha devuelto tickets de otra (esos tickets podrían devolverse dos
   veces): en ese caso, elimínala guardando los tickets.

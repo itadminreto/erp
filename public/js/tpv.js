@@ -1191,8 +1191,9 @@ export async function renderTpv(root, { company = null, flash = false } = {}) {
         h('p', `Tiene ${u.tickets} ${u.tickets === 1 ? 'ticket' : 'tickets'}${u.returns ? ` (${u.returns} de ${u.returns === 1 ? 'ellos devolución' : 'ellos devoluciones'})` : ''}, ${u.first === u.last ? `del ${fmt(u.first)}` : `del ${fmt(u.first)} al ${fmt(u.last)}`}, y ${u.sessions} ${u.sessions === 1 ? 'cierre' : 'cierres'} de caja. ¿Qué hacemos con ellos?`),
         h('button.btn.primary.tpv-del-opt', { id: 'tpv-del-keep', onclick: () => go('keep') }, h('strong', '📦 Eliminar la caja y guardar sus tickets'),
           h('span.small', 'Recomendado. La caja ya no sale en el TPV, pero sus tickets, cierres y cobros siguen en las consultas y en el Excel. Su serie no se puede volver a usar.')),
-        h('button.btn.danger.tpv-del-opt', { id: 'tpv-del-all', onclick: () => go('delete') }, h('strong', '🗑 Eliminar la caja y todos sus tickets'),
-          h('span.small', 'Se borran también sus tickets, cierres y cobros. No se puede deshacer. Las existencias de los artículos no se tocan.'))]
+        u.can_delete_all ? h('button.btn.danger.tpv-del-opt', { id: 'tpv-del-all', onclick: () => go('delete') }, h('strong', '🗑 Eliminar la caja y todos sus tickets'),
+          h('span.small', 'Solo para cajas de prueba o creadas por error: borrar ventas ya cobradas no está permitido en una caja real. Se borran también sus tickets, cierres y cobros. No se puede deshacer. Las existencias de los artículos no se tocan.'))
+          : h('p.muted.small', 'Borrar la caja con sus tickets solo lo puede hacer el super administrador (para cajas de prueba).')]
         : [h('p', 'No tiene ningún ticket. Se eliminará la caja.'),
           h('button.btn.danger', { id: 'tpv-del-all', onclick: () => go('delete') }, '🗑 Eliminar la caja')]),
     footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar')] });

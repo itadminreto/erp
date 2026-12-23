@@ -658,7 +658,7 @@ router.get('/terminals/:id/usage', wrap(async (req, res) => {
   const t = await terminal(c, req, req.params.id);
   need(c, 'edit', req, t.center_id);
   const n = await get("SELECT COUNT(*) n, SUM(kind = 'return') r, MIN(issued_date) first, MAX(issued_date) last FROM tpv_tickets WHERE terminal_id = ?", t.id);
-  res.json({ tickets: Number(n.n) || 0, returns: Number(n.r) || 0, first: n.first, last: n.last,
+  res.json({ can_delete_all: !!req.user.is_superadmin || !Number(n.n), tickets: Number(n.n) || 0, returns: Number(n.r) || 0, first: n.first, last: n.last,
     sessions: Number((await get('SELECT COUNT(*) n FROM tpv_sessions WHERE terminal_id = ?', t.id)).n) || 0, open: !!(await openSession(t.id)) });
 }));
 
@@ -674,6 +674,8 @@ router.delete('/terminals/:id', wrap(async (req, res) => {
   if (!['keep', 'delete'].includes(mode)) throw httpError(400, 'Di si se guardan o se borran los tickets de la caja');
   if (await openSession(t.id)) throw httpError(409, 'La caja está abierta: ciérrala antes de eliminarla');
   const n = Number((await get('SELECT COUNT(*) n FROM tpv_tickets WHERE terminal_id = ?', t.id)).n) || 0;
+  // borrar ventas ya registradas: solo el super administrador (cajas de prueba o creadas por error)
+  if (mode === 'delete' && n && !req.user.is_superadmin) throw httpError(403, 'Solo el super administrador puede borrar una caja con sus tickets: elimínala guardando sus tickets');
   if (mode === 'delete') {
     const ext = await get('SELECT o.code FROM tpv_tickets x JOIN tpv_tickets o ON o.id = x.original_id WHERE o.terminal_id = ? AND x.terminal_id <> ? LIMIT 1', t.id, t.id);
     if (ext) throw httpError(409, `Otra caja ha hecho devoluciones de tickets de esta (por ejemplo, del ${ext.code}): elimínala guardando sus tickets`);

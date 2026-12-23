@@ -4213,6 +4213,13 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   const us = (await admin.call('GET', `/tpv/terminals/${tA}/usage`, undefined, co)).body;
   assert.equal(us.tickets, 1); assert.equal(us.open, false); assert.ok(us.sessions >= 2);
   assert.equal((await cj.call('DELETE', `/tpv/terminals/${tA}?tickets=keep`, undefined, co)).status, 403, 'cajero/a no');
+  assert.equal(us.can_delete_all, true, 'el super admin puede borrarla con todo');
+  // un encargado/a (configura el TPV) puede eliminarla guardando los tickets, pero no borrarlos
+  const encR = (await admin.call('GET', '/admin/roles')).body.roles.find((r) => r.name === 'TPV · Encargado/a');
+  await admin.call('POST', '/admin/users', { name: 'Enc rastro', email: 'enc.rastro@test.com', password: 'encpass1234', assignments: [{ company_id: ids.company, role_id: encR.id }] });
+  const en = client(); await en.login('enc.rastro@test.com', 'encpass1234');
+  assert.equal((await en.call('GET', `/tpv/terminals/${tA}/usage`, undefined, co)).body.can_delete_all, false);
+  assert.equal((await en.call('DELETE', `/tpv/terminals/${tA}?tickets=delete`, undefined, co)).status, 403, 'solo el super admin borra tickets');
   assert.equal((await admin.call('DELETE', `/tpv/terminals/${tA}`, undefined, co)).status, 400, 'hay que decir qué se hace con los tickets');
   const tOpen = (await admin.call('POST', '/tpv/terminals', { name: 'Abierta', serie: 'AB' }, co)).body.id;
   await admin.call('POST', `/tpv/terminals/${tOpen}/open`, { opening_cash: 0 }, co);

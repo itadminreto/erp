@@ -457,7 +457,7 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   `DELETE /api/tpv/terminals/:id?tickets=keep|delete` (permiso de configurar en su centro; 409 si está abierta).
   `keep` pone `tpv_terminals.deleted_at` (y `active = 0`, sin pareja): deja de salir en la configuración y en el TPV,
   pero sus tickets siguen en las consultas, los paneles y el Excel (los ve quien tiene el permiso en su centro, ya que
-  no tiene usuarios) y su serie queda reservada. `delete` borra caja, tickets, líneas, cobros, cierres y contadores de
+  no tiene usuarios) y su serie queda reservada. `delete` (con tickets, solo el super administrador: 403 a los demás; `usage.can_delete_all`) borra caja, tickets, líneas, cobros, cierres y contadores de
   su serie y vuelve a poner la última huella de `tpv_chain` en el último ticket que queda (409 si otra caja devolvió
   tickets de esta o esta devolvió tickets de otra: lo devuelto se calcula con los tickets de devolución, `returnedOf`).
   Queda en la auditoría. Los tickets de una caja eliminada se devuelven desde otra (`terminal_deleted` en el ticket).
@@ -838,6 +838,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | TPV: eliminar una caja **con todos sus tickets** solo lo puede hacer el super administrador (cajas de prueba o creadas por error); el resto solo puede eliminarla guardando sus tickets. 152 pruebas. |
 | 23/12/2026 | 6db04d3 | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
 | 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
 | 23/12/2026 | 328072d | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
