@@ -2159,3 +2159,56 @@ p.warn { color: var(--warn); }
   .ws-when .ws-odo { font-size: .62rem; padding: 2px 4px; white-space: normal; }
   .ws-head { flex-direction: column; } .ws-amount { align-items: flex-start; }
 }
+
+/* ---------- revisión del vehículo como orden de trabajo de taller (formulario) ---------- */
+.ws-wo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 22px; align-items: center; background: #1f2633; color: #e8ecf3; border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; }
+.ws-wo .ws-lbl { color: #9aa6ba; }
+.ws-wo-id { display: flex; flex-direction: column; gap: 2px; padding-right: 22px; border-right: 1px solid #334155; }
+.ws-wo-num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.35rem; letter-spacing: .03em; }
+.ws-wo-sub { font-size: .8rem; color: #9aa6ba; }
+.ws-wo-veh { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
+.ws-plate { display: inline-flex; align-items: stretch; border: 2px solid #0f172a; border-radius: 6px; overflow: hidden; background: #fff; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 800; font-size: 1.2rem; letter-spacing: .08em; box-shadow: 0 1px 0 rgba(255,255,255,.15); }
+.ws-plate > span:last-child { padding: 3px 12px; white-space: nowrap; }
+.ws-plate-eu { display: grid; place-items: end center; width: 20px; padding-bottom: 2px; background: #1d4ed8; color: #fff; font-size: .7rem; letter-spacing: 0; }
+.ws-wo-vdesc { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ws-wo-vdesc span { font-size: .82rem; color: #9aa6ba; }
+.ws-wo-kpis { display: flex; gap: 10px; }
+.ws-wo-kpis > div { display: flex; flex-direction: column; gap: 2px; background: #273042; border-radius: 8px; padding: 7px 12px; }
+.ws-wo-kpis strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ws-wo-kpis .ws-odo { color: #fde68a; }
+.ws-wo-todo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid #334155; }
+.ws-wo-todo .ws-tag.ok { background: #14532d; border-color: #166534; color: #bbf7d0; }
+.ws-tickall { margin-left: auto; }
+/* secciones numeradas; arriba solo «Mover campos» (la matrícula va en la cabecera) */
+.ws-form .form-top:not(:has(.field:not([hidden]))) { background: none; border: 0; box-shadow: none; padding: 0; margin: -6px 0 6px; min-height: 0; }
+.ws-form .form-card-title { display: flex; align-items: center; gap: 8px; }
+.ws-step { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--text); color: var(--surface); font-size: .75rem; font-weight: 700; }
+/* kilómetros como cuentakilómetros */
+.ws-form .ws-f-odo input.num-input { background: #111827; color: #fde68a; border-color: #111827; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.1rem; font-weight: 700; letter-spacing: .08em; }
+.ws-form .ws-f-odo input.num-input::placeholder { color: #6b7280; }
+.ws-form .ws-f-odo label::after { content: ' (km)'; color: var(--muted); font-weight: 400; }
+/* tipo con su color */
+.ws-form .ws-f-type select { border-left: 6px solid var(--c, var(--border)); font-weight: 600; }
+/* importe grande */
+.ws-form .ws-f-cost input.num-input { font-size: 1.25rem; font-weight: 800; }
+/* lo revisado / cambiado como lista de comprobación */
+.ws-form .ws-f-done .pills, .ws-form .ws-f-plan .pills { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+.ws-form .ws-f-done .pill, .ws-form .ws-f-plan .pill { border-radius: 8px; padding: 8px 10px; font-size: .88rem; justify-content: flex-start; background: var(--surface); }
+.ws-form .ws-f-done .pill input, .ws-form .ws-f-plan .pill input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0 4px 0 0; border: 2px solid var(--border); border-radius: 5px; display: inline-grid; place-items: center; flex: none; background: var(--surface); cursor: pointer; }
+.ws-form .ws-f-done .pill input:checked { background: var(--ok); border-color: var(--ok); }
+.ws-form .ws-f-plan .pill input:checked { background: var(--warn); border-color: var(--warn); }
+.ws-form .ws-f-done .pill input:checked::after, .ws-form .ws-f-plan .pill input:checked::after { content: '✓'; color: #fff; font-size: .8rem; font-weight: 900; line-height: 1; }
+.ws-form .ws-f-done .pill.on { background: var(--ok-bg); border-color: var(--ok); font-weight: 600; }
+.ws-form .ws-f-plan .pill.on { background: var(--warn-bg); border-color: var(--warn); font-weight: 600; }
+.ws-form .ws-f-done, .ws-form .ws-f-plan { grid-column: 1 / -1; }
+.ws-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.ws-quick .btn.sm { padding: 2px 8px; font-size: .78rem; }
+.ws-warn { color: var(--warn); font-weight: 600; }
+@media (max-width: 760px) {
+  .ws-wo { grid-template-columns: 1fr; }
+  .ws-wo-id { border-right: 0; padding-right: 0; }
+  .ws-wo-kpis { flex-wrap: wrap; }
+  .ws-tickall { margin-left: 0; }
+  .ws-form .ws-f-done .pills, .ws-form .ws-f-plan .pills { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ws-form .ws-f-done .pill, .ws-form .ws-f-plan .pill { padding: 7px 8px; font-size: .82rem; }
+}

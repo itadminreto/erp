@@ -3633,6 +3633,112 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const closeHooks = []; let draftDone = null; // borrador del alta (ver más abajo)
     const m = modal({ title: [h('span', { 'aria-hidden': 'true' }, meta.app.icon || ''), rec ? h('span.num-badge', `Nº ${rec.number}`) : null, h('span.head-title', title), coChip, statusChip, dueChip], size: 'lg', tabs, content: [dataPane, ...extraPanes, historyPane], onClose: () => { closeHooks.forEach((fn) => fn()); restoreCo(); } });
     m.el.classList.add('rec-modal');
+    if (isChild && meta.app.timeline) workOrder();
+    /**
+     * Revisión del vehículo con aspecto de orden de trabajo de taller (subapartado con kilómetros y campos «próxima»):
+     * cabecera con la OT, la matrícula y los datos del vehículo, la revisión anterior y lo que tocaba hacer (con un botón
+     * para marcarlo), aviso si los km son menores que los de la anterior y botones rápidos para la próxima revisión.
+     * Solo cambia la presentación: los campos y lo que se guarda son los de siempre.
+     */
+    function workOrder() {
+      const F = meta.fields;
+      const isNext = (f) => /proxim/.test(f.key);
+      const kmF = F.find((f) => !isNext(f) && ['number', 'miles'].includes(f.type) && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
+      const nextKmF = F.find((f) => isNext(f) && ['number', 'miles'].includes(f.type));
+      const nextDateF = F.find((f) => isNext(f) && ['date', 'datetime'].includes(f.type));
+      if (!kmF || !(nextKmF || nextDateF)) return;
+      const doneF = F.find((f) => !isNext(f) && f.type === 'multiselect');
+      const planF = F.find((f) => isNext(f) && f.type === 'multiselect');
+      const costF = F.find((f) => ['decimal', 'importe'].includes(f.type) && !isNext(f));
+      const typeF = F.find((f) => f.type === 'select' && !isNext(f) && f.key !== meta.app.status_field);
+      const dateF = F.find((f) => f.key === 'fecha' && f.type === 'date') || F.find((f) => ['date', 'datetime'].includes(f.type) && !isNext(f));
+      const num = (v) => Number(v).toLocaleString('es-ES', { useGrouping: 'always' });
+      const nv = (k) => { const x = Number(inputs[k] && inputs[k].value); return Number.isFinite(x) ? x : 0; };
+      const set = (k, v) => { const i = inputs[k]; if (!i) return; i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); };
+      m.el.classList.add('ws-form');
+      dataPane.querySelectorAll('.form-card-title').forEach((t, i) => t.prepend(h('span.ws-step', { 'aria-hidden': 'true' }, String(i + 1))));
+      const mark = (f, c) => { if (f && fieldEls[f.key]) fieldEls[f.key].classList.add(c); };
+      mark(kmF, 'ws-f-odo'); mark(nextKmF, 'ws-f-odo'); mark(costF, 'ws-f-cost'); mark(doneF, 'ws-f-done'); mark(planF, 'ws-f-plan');
+      // tipo de intervención con su color
+      if (typeF && inputs[typeF.key] && fieldEls[typeF.key]) {
+        const s = inputs[typeF.key]; const el = fieldEls[typeF.key]; el.classList.add('ws-f-type');
+        const paint = () => el.style.setProperty('--c', s.value ? choiceColor(typeF, s.value) : 'var(--border)');
+        s.addEventListener('change', paint); paint();
+      }
+      const head = h('section.ws-wo', { 'aria-label': 'Orden de trabajo' });
+      dataPane.insertBefore(head, dataPane.firstChild);
+      if (parentRef && parentBox) parentBox.hidden = true; // la matrícula ya va en la cabecera
+      // aviso de kilómetros por debajo de la revisión anterior (o del vehículo)
+      const kmWarn = h('div.help.ws-warn', { hidden: true, role: 'status' });
+      if (fieldEls[kmF.key]) fieldEls[kmF.key].append(kmWarn);
+      let prevKm = 0;
+      const checkKm = () => { const k = nv(kmF.key); kmWarn.hidden = !(k && prevKm && k < prevKm); kmWarn.textContent = `⚠ Son menos que en la revisión anterior (${num(prevKm)} km). Revisa el cuentakilómetros.`; };
+      if (inputs[kmF.key]) inputs[kmF.key].addEventListener('input', checkKm);
+      // botones rápidos para la próxima revisión
+      if (editable && nextKmF && fieldEls[nextKmF.key]) {
+        fieldEls[nextKmF.key].append(h('div.ws-quick', [10000, 15000, 20000, 30000].map((n) => h('button.btn.sm', { type: 'button', title: `Kilómetros de esta revisión + ${num(n)}`,
+          onclick: () => { const k = nv(kmF.key); if (!k) { toast('Pon antes los kilómetros de esta revisión', 'warn'); return; } set(nextKmF.key, k + n); } }, `+${num(n / 1000)} mil`))));
+      }
+      if (editable && nextDateF && dateF && fieldEls[nextDateF.key]) {
+        fieldEls[nextDateF.key].append(h('div.ws-quick', [[6, '+6 meses'], [12, '+1 año'], [24, '+2 años']].map(([mm, t]) => h('button.btn.sm', { type: 'button', title: 'Desde la fecha de esta revisión',
+          onclick: () => {
+            const b = String((inputs[dateF.key] && inputs[dateF.key].value) || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+            const d = new Date(b + 'T12:00:00'); d.setMonth(d.getMonth() + mm);
+            set(nextDateF.key, d.toISOString().slice(0, 10));
+          } }, t))));
+      }
+      const plate = (t) => h('span.ws-plate', h('span.ws-plate-eu', { 'aria-hidden': 'true' }, 'E'), h('span', t));
+      const draw = (veh, prev) => {
+        const vd = (veh && veh.data) || {};
+        const vKm = Number(vd.km) || 0;
+        prevKm = Math.max(Number(prev && prev.data[kmF.key]) || 0, isNew ? vKm : 0);
+        checkKm();
+        const desc = [vd.marca, vd.modelo].filter(Boolean).join(' ');
+        const extra = [vd.tipo, vd.combustible].filter(Boolean).join(' · ');
+        const todo = prev && planF ? (prev.data[planF.key] || []) : [];
+        const doneNow = () => (doneF && inputs[doneF.key] ? [...inputs[doneF.key].selectedOptions].map((o) => o.value) : []);
+        const tickAll = () => {
+          const i = inputs[doneF.key];
+          for (const x of todo) { let o = [...i.options].find((y) => y.value === x); if (!o) { o = h('option', { value: x }, x); i.append(o); } o.selected = true; }
+          if (i._sync) i._sync(); i.dispatchEvent(new Event('change')); drawTodo();
+        };
+        const todoBox = h('div.ws-wo-todo');
+        const drawTodo = () => {
+          if (!todo.length) { todoBox.hidden = true; return; }
+          const d = doneNow();
+          clear(todoBox, h('span.ws-lbl', 'Tocaba en esta revisión'),
+            todo.map((x) => h('span.ws-tag', { class: d.includes(x) ? 'ok' : '' }, d.includes(x) ? `✓ ${x}` : x)),
+            editable && doneF && todo.some((x) => !d.includes(x)) ? h('button.btn.sm.ws-tickall', { type: 'button', onclick: tickAll }, '✓ Marcar todo como hecho') : null);
+        };
+        if (doneF && inputs[doneF.key]) inputs[doneF.key].addEventListener('change', drawTodo);
+        drawTodo();
+        clear(head,
+          h('div.ws-wo-id',
+            h('span.ws-lbl', 'Orden de trabajo'),
+            h('strong.ws-wo-num', rec ? `OT Nº ${rec.number}` : 'Nueva'),
+            rec && rec.created_by_name ? h('span.ws-wo-sub', `Abierta por ${rec.created_by_name}`) : null),
+          h('div.ws-wo-veh',
+            parentRef ? plate(parentRef.title) : h('span.ws-wo-sub', 'Elige el vehículo debajo'),
+            desc || extra ? h('div.ws-wo-vdesc', desc ? h('strong', desc) : null, extra ? h('span', extra) : null) : null),
+          h('div.ws-wo-kpis',
+            h('div', h('span.ws-lbl', 'Km del vehículo'), h('strong.ws-odo', vKm ? num(vKm) : '—')),
+            h('div', h('span.ws-lbl', 'Revisión anterior'), prev ? h('strong', `${fmtDate(prev.data[dateF.key])}${prev.data[kmF.key] ? ' · ' + num(prev.data[kmF.key]) + ' km' : ''}`) : h('strong', '—'))),
+          todoBox);
+      };
+      draw(embedded && opts.parent && opts.parent.data ? { data: opts.parent.data } : null, null);
+      (async () => {
+        if (!parentRef) return;
+        const veh = embedded && opts.parent && opts.parent.data ? { data: opts.parent.data }
+          : await api(`/apps/${meta.parent_app.key}/records/${parentRef.id}`).catch(() => null);
+        let prev = null;
+        if (dateF) {
+          const r = await api(`/apps/${key}/records?parent=${parentRef.id}&sort=${dateF.key}&dir=desc&size=20`).catch(() => ({ rows: [] }));
+          const mine = rec ? String(rec.data[dateF.key] || '').slice(0, 10) : null;
+          prev = (r.rows || []).find((x) => x.id !== (rec && rec.id) && !x.deleted_at && (!mine || String(x.data[dateF.key] || '').slice(0, 10) <= mine)) || null;
+        }
+        draw(veh, prev);
+      })();
+    }
     // pestañas que no caben → «Más (n)»
     const fitTabs = tabs ? overflowTabs(tabs) : null;
     // pantalla completa: botón en la cabecera, se recuerda por aplicación (en las que tienen expediente, como Fichas, de entrada)

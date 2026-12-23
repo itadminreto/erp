@@ -228,6 +228,19 @@ Pulsa una orden para abrirla. **☰ Lista** vuelve a la tabla de siempre.
 
 ![Revisiones con aspecto de taller](img/manual-usuario/u54-revisiones-taller.png)
 
+Al abrir o crear una revisión, el formulario es una **orden de trabajo**:
+
+- Arriba, la **cabecera**: el número de orden (OT Nº…), la matrícula, la marca y el modelo, los kilómetros del vehículo
+  y la revisión anterior. Si en la anterior se dejó apuntado qué tocaba revisar, sale en **«Tocaba en esta revisión»**;
+  **✓ Marcar todo como hecho** lo marca de una vez en «Revisado / cambiado».
+- Los **kilómetros** se escriben en un recuadro tipo cuentakilómetros. Si son menos que en la revisión anterior, sale
+  un aviso para que los compruebes (se puede guardar igual).
+- Lo **revisado o cambiado** es una lista de casillas: verde lo hecho; en «A revisar en la próxima», naranja.
+- En **Próxima revisión**, los botones **+10 mil… +30 mil** ponen los km de esta revisión más esa cantidad, y
+  **+6 meses / +1 año / +2 años** ponen la fecha a partir de la de esta revisión.
+
+![Revisión como orden de trabajo](img/manual-usuario/u55-revision-orden-trabajo.png)
+
 ### Historial
 
 La pestaña **Historial** muestra quién cambió qué y cuándo: el valor anterior (en rojo) y el nuevo (en verde).
