@@ -459,7 +459,8 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
   pero sus tickets siguen en las consultas, los paneles y el Excel (los ve quien tiene el permiso en su centro, ya que
   no tiene usuarios) y su serie queda reservada. `delete` borra caja, tickets, líneas, cobros, cierres y contadores de
   su serie y vuelve a poner la última huella de `tpv_chain` en el último ticket que queda (409 si otra caja devolvió
-  tickets de esta). Queda en la auditoría.
+  tickets de esta o esta devolvió tickets de otra: lo devuelto se calcula con los tickets de devolución, `returnedOf`).
+  Queda en la auditoría. Los tickets de una caja eliminada se devuelven desde otra (`terminal_deleted` en el ticket).
   **Cierre del puesto**: `POST /api/tpv/sessions/:id/close` con `joint: true` cierra también la caja emparejada abierta
   (409 si ya está cerrada; 403 sin permiso en ella). Del total contado, a cada empresa le toca su efectivo esperado y el
   descuadre va a la de `difference_to` (`this` o `pair`; 400 si alguna quedaría en negativo). Devuelve las dos cajas
@@ -611,7 +612,8 @@ Qué comprueba el servidor en cada cambio de datos:
     a quien **puede ver ese registro** según sus roles (`canSeeRecord` en `server/notify.js`: centro, «solo los suyos» y
     casas; en un subapartado, los permisos de la app padre), también los roles y usuarios puestos a mano en el aviso;
     los ya enviados a quien no puede verlos se quitaron una vez al actualizar (`migr_notif_perm_v1`,
-    `purgeNotificationsWithoutAccess` en `server/db.js`), y `GET /api/apps/_due` (Vencimientos, calendario y panel
+    `purgeNotificationsWithoutAccess` en `server/db.js`: vencimientos del registro que no ve y avisos de reglas de una
+    app que no tiene en ningún centro; los traspasos y asignaciones no se tocan), y `GET /api/apps/_due` (Vencimientos, calendario y panel
     de inicio) filtra con los mismos permisos (`sqlFilter`);
   - si el vehículo cambió de centro después de la multa (traspasos aceptados), se avisa de en qué centro estaba ese día;
   - «Vence» es el plazo de **20 días naturales** para pagar con la reducción del 50 % o identificar al conductor. Se
@@ -836,6 +838,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | Revisión: la limpieza única de avisos ya no quita traspasos ni asignaciones (van a quien aún no ve el registro) ni multas de un vehículo traspasado después; un ticket de una caja eliminada se puede devolver desde otra; no se puede borrar con todo una caja que devolvió tickets de otra (se podrían devolver dos veces). 152 pruebas. |
 | 23/12/2026 | ba312f1 | Avisos: quien **no tiene acceso a la app** (p. ej. Vehículos) no recibe sus avisos aunque su rol o su usuario esté puesto en el aviso; al actualizar se quitan de la campana los que ya le habían llegado (`migr_notif_perm_v1`). Nota en el editor de avisos. 152 pruebas. |
 | 23/12/2026 | 328072d | TPV: **eliminar una caja** preguntando si se **guardan sus tickets** (`tpv_terminals.deleted_at`) o se **borran con ella** (`DELETE /api/tpv/terminals/:id?tickets=keep\|delete`, `GET …/usage`). Avisos y vencimientos: los avisos (por evento y por fecha: ITV, seguro, documentos…) solo llegan a quien puede ver ese registro según sus roles (centro, «solo los suyos», casas; `canSeeRecord`). 152 pruebas. |
 | 23/12/2026 | ba39e61 | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |

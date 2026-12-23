@@ -720,10 +720,11 @@ export async function renderTpv(root, { company = null, flash = false } = {}) {
   async function ticketView(id) {
     let t; try { t = await api('/tpv/tickets/' + id); } catch (e) { return toastErr(e); }
     const paper = h('div.tpv-paper'); paper.innerHTML = `<style>${TICKET_CSS}</style>${ticketHtml(t)}`;
+    // (un ticket de una caja eliminada que guardó sus tickets también se puede devolver desde otra)
     const termOfT = cfg.terminals.find((x) => x.id === t.terminal_id);
     const m = modal({ title: `Ticket ${t.code}`, size: 'sm', content: paper,
       footer: [h('button.btn', { onclick: () => reprint(t, true) }, '🖨 Imprimir'), mailBtn(t), h('div.spacer'),
-        t.kind === 'sale' && S.term.can.ret && termOfT && t.lines.some((l) => l.returned < l.qty) && S.session ? h('button.btn.primary', { onclick: () => { m.close(); returnDlg(t); } }, '↩ Devolver líneas') : null] });
+        t.kind === 'sale' && S.term.can.ret && (termOfT || Number(t.terminal_deleted)) && t.lines.some((l) => l.returned < l.qty) && S.session ? h('button.btn.primary', { onclick: () => { m.close(); returnDlg(t); } }, '↩ Devolver líneas') : null] });
   }
 
   // ---------- cierre de caja

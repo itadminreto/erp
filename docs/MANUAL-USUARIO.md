@@ -719,7 +719,11 @@ tickets, pregunta qué hacer con ellos:
   usar, para que no se repitan números de ticket.
 - **Eliminar la caja y todos sus tickets**: se borran también sus tickets, cierres y cobros, y su serie queda libre.
   Pide confirmarlo otra vez y **no se puede deshacer**. Las existencias de los artículos no cambian. No se puede si
-  otra caja ha hecho devoluciones de tickets de esta: en ese caso, elimínala guardando los tickets.
+  otra caja ha devuelto tickets de esta, ni si esta ha devuelto tickets de otra (esos tickets podrían devolverse dos
+  veces): en ese caso, elimínala guardando los tickets.
+
+Los tickets de una caja eliminada (guardando sus tickets) **se pueden devolver desde otra caja** de la empresa: se buscan
+por su número en **↩ Devolución**.
 
 Si solo quieres dejar de usarla un tiempo, mejor quita **Activo** en vez de eliminarla.
 

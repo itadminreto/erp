@@ -1393,7 +1393,10 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   // los que ya le habían llegado antes se quitan al actualizar
   await db.run("INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title) VALUES (?,?,?,?, 'date', 'Próxima ITV: 8888 ITV')", lkId, ids.company, veh.id, v.id);
   await db.run("INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title) VALUES (?,?,?,?, 'date', 'Próxima ITV: 8888 ITV')", (await db.get('SELECT id FROM users WHERE email = ?', 'av1@test.com')).id, ids.company, veh.id, v.id);
+  // un traspaso pendiente va a quien aún no ve el vehículo: ese no se quita
+  await db.run("INSERT INTO notifications (user_id, company_id, app_id, record_id, kind, title) VALUES (?,?,?,?, 'transfer', 'Traspaso de prueba')", lkId, ids.company, veh.id, v.id);
   assert.ok(await db.purgeNotificationsWithoutAccess() >= 1);
+  assert.ok((await lk0.call('GET', '/notifications')).body.items.some((x) => x.title === 'Traspaso de prueba'), 'los traspasos no se tocan');
   assert.ok(!(await lk0.call('GET', '/notifications')).body.items.some((x) => x.kind === 'date'));
   assert.ok((await av1.call('GET', '/notifications')).body.items.filter((x) => /^Próxima ITV: 8888 ITV/.test(x.title)).length >= 3, 'a quien puede verlo no se le quita');
   await admin.call('DELETE', `/admin/rules/${rq.body.id}`);
@@ -4221,6 +4224,15 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   assert.equal((await admin.call('GET', '/tpv/config', undefined, cc)).body.terminals.find((t) => t.id === tB).pair, null, 'se deshace el emparejamiento');
   assert.equal((await admin.call('GET', '/tpv/tickets', undefined, co)).body.filter((x) => x.terminal_id === tA).length, 1, 'sus tickets siguen');
   assert.equal((await admin.call('POST', `/tpv/terminals/${tA}/open`, { opening_cash: 0 }, co)).status, 404);
+  // un ticket de la caja eliminada se puede devolver desde otra caja de la empresa
+  const mesa = (await admin.call('GET', '/tpv/tickets', undefined, co)).body.find((x) => x.terminal_id === tA && x.kind === 'sale');
+  const mesaT = (await admin.call('GET', `/tpv/tickets/${mesa.id}`, undefined, co)).body;
+  assert.equal(Number(mesaT.terminal_deleted), 1);
+  const rm = await admin.call('POST', '/tpv/returns', { terminal_id: tOpen, original_id: mesa.id, lines: [{ line_id: mesaT.lines[0].id, qty: 1 }], payments: [{ method: 'efectivo', amount: 40 }] }, co);
+  assert.equal(rm.status, 200, JSON.stringify(rm.body));
+  await admin.call('POST', `/tpv/sessions/${(await admin.call('GET', `/tpv/terminals/${tOpen}/session`, undefined, co)).body.id}/close`, { counted_cash: 0 }, co);
+  assert.equal((await admin.call('DELETE', `/tpv/terminals/${tOpen}?tickets=delete`, undefined, co)).status, 409, 'devolvió un ticket de otra caja: no se puede borrar todo');
+  assert.equal((await admin.call('DELETE', `/tpv/terminals/${tOpen}?tickets=keep`, undefined, co)).status, 200);
   assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Otra RA', serie: 'RA' }, co)).status, 409, 'serie reservada');
   // borrando todo: la caja de la cooperativa con su venta, su devolución y sus cierres
   const nB = Number((await db.get('SELECT COUNT(*) n FROM tpv_tickets WHERE terminal_id = ?', tB)).n);

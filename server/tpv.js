@@ -454,7 +454,7 @@ async function ticketFieldList(companyId, user) {
 }
 
 async function ticketFull(id, companyId) {
-  const t = await get(`SELECT t.*, tm.name terminal_name, tm.footer, c.name center_name, o.code original_code, o.issued_at original_issued_at
+  const t = await get(`SELECT t.*, tm.name terminal_name, tm.footer, (tm.deleted_at IS NOT NULL) terminal_deleted, c.name center_name, o.code original_code, o.issued_at original_issued_at
     FROM tpv_tickets t JOIN tpv_terminals tm ON tm.id = t.terminal_id LEFT JOIN centers c ON c.id = t.center_id LEFT JOIN tpv_tickets o ON o.id = t.original_id
     WHERE t.id = ? AND t.company_id = ?`, id, companyId);
   if (!t) return null;
@@ -677,6 +677,9 @@ router.delete('/terminals/:id', wrap(async (req, res) => {
   if (mode === 'delete') {
     const ext = await get('SELECT o.code FROM tpv_tickets x JOIN tpv_tickets o ON o.id = x.original_id WHERE o.terminal_id = ? AND x.terminal_id <> ? LIMIT 1', t.id, t.id);
     if (ext) throw httpError(409, `Otra caja ha hecho devoluciones de tickets de esta (por ejemplo, del ${ext.code}): elimínala guardando sus tickets`);
+    // y al revés: si esta devolvió tickets de otra caja, borrarla los dejaría otra vez «sin devolver» (se podrían devolver dos veces)
+    const own = await get('SELECT o.code FROM tpv_tickets x JOIN tpv_tickets o ON o.id = x.original_id WHERE x.terminal_id = ? AND o.terminal_id <> ? LIMIT 1', t.id, t.id);
+    if (own) throw httpError(409, `Esta caja ha hecho devoluciones de tickets de otra caja (por ejemplo, del ${own.code}): elimínala guardando sus tickets`);
     await tx(async () => {
       await run('DELETE p FROM tpv_payments p JOIN tpv_tickets k ON k.id = p.ticket_id WHERE k.terminal_id = ?', t.id);
       await run('DELETE l FROM tpv_lines l JOIN tpv_tickets k ON k.id = l.ticket_id WHERE k.terminal_id = ?', t.id);

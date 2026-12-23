@@ -1163,13 +1163,23 @@ const close = () => pool.end();
 /** Quita de la campana los avisos de registros que su destinatario no puede ver según sus roles. Devuelve cuántos. */
 async function purgeNotificationsWithoutAccess() {
   const { canSeeRecord } = require('./notify');
-  const rows = await pool.query(`SELECT n.id, n.user_id, n.company_id, n.app_id, n.record_id FROM notifications n
-    JOIN users u ON u.id = n.user_id AND u.is_superadmin = 0
-    JOIN records r ON r.id = n.record_id WHERE n.app_id IS NOT NULL AND n.company_id IS NOT NULL`);
+  const { permAppId } = require('./auth');
+  // solo vencimientos (date) y avisos de reglas (rule); los traspasos y asignaciones van a quien aún no ve el registro
+  const rows = await pool.query(`SELECT n.id, n.user_id, n.company_id, n.app_id, n.record_id, n.kind, a.parent_app_id, a.own_perms FROM notifications n
+    JOIN users u ON u.id = n.user_id AND u.is_superadmin = 0 JOIN apps a ON a.id = n.app_id
+    JOIN records r ON r.id = n.record_id WHERE n.company_id IS NOT NULL AND n.kind IN ('date', 'rule')`);
   const ok = new Map(); const del = [];
   for (const n of rows) {
-    const k = `${n.user_id}:${n.record_id}`;
-    if (!ok.has(k)) ok.set(k, (await canSeeRecord([n.user_id], n.app_id, n.company_id, n.record_id)).length > 0);
+    let k, fn;
+    if (n.kind === 'date') { // la fecha de un registro que no puede ver
+      k = `r:${n.user_id}:${n.record_id}`; fn = async () => (await canSeeRecord([n.user_id], n.app_id, n.company_id, n.record_id)).length > 0;
+    } else { // altas y multas: solo si no tiene la app en ningún centro (un vehículo traspasado después no lo quita)
+      const pa = permAppId({ id: n.app_id, parent_app_id: n.parent_app_id, own_perms: n.own_perms });
+      k = `a:${n.user_id}:${n.company_id}:${pa}`;
+      fn = async () => !!(await pool.query(`SELECT 1 FROM user_assignments x JOIN roles ro ON ro.id = x.role_id AND ro.deleted_at IS NULL
+        JOIN role_permissions rp ON rp.role_id = x.role_id AND rp.app_id = ? AND rp.can_view = 1 WHERE x.user_id = ? AND x.company_id = ? LIMIT 1`, [pa, n.user_id, n.company_id])).length;
+    }
+    if (!ok.has(k)) ok.set(k, await fn());
     if (!ok.get(k)) del.push(n.id);
   }
   for (let i = 0; i < del.length; i += 500) await pool.query(`DELETE FROM notifications WHERE id IN (${del.slice(i, i + 500).join(',')})`);
