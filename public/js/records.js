@@ -1467,6 +1467,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     const F = meta.fields.filter((f) => !['password', 'signature', 'image', 'file'].includes(f.type));
     const isNext = (f) => /proxim/.test(f.key);
     const kmF = F.find((f) => !isNext(f) && ['number', 'miles'].includes(f.type) && (f.key === 'km' || /kil[oó]metro/i.test(f.label)));
+    // mantenimiento (kilómetros y «próxima»: p. ej. las revisiones del vehículo): vista de taller
+    if (kmF && F.some(isNext)) return drawShop(F, isNext, kmF);
     const typeF = F.find((f) => f.type === 'select' && f.key !== meta.app.status_field && !isNext(f));
     const statusF = meta.app.status_field && fieldsByKey[meta.app.status_field];
     const costF = F.find((f) => ['decimal', 'importe'].includes(f.type) && !isNext(f));
@@ -1511,6 +1513,100 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         st.rows[0] && st.rows[0].data[tlDate.key] ? h('span', `Último: ${fmtDate(st.rows[0].data[tlDate.key])}`) : null,
         costF && total ? h('span', 'Coste total: ', h('strong', money(total)), st.total > st.rows.length ? ` (de los ${st.rows.length} más recientes)` : '') : null) : null,
       st.rows.length ? h('div.tl-list', st.rows.map(one)) : h('div.card', emptyState()));
+  }
+
+  /**
+   * Historial de mantenimiento con aspecto de taller: arriba el plan (próxima revisión con semáforo y lo que falta en
+   * días y kilómetros, lo que toca revisar y los totales) y debajo cada intervención como una orden de trabajo.
+   */
+  function drawShop(F, isNext, kmF) {
+    const typeF = F.find((f) => f.type === 'select' && f.key !== meta.app.status_field && !isNext(f));
+    const costF = F.find((f) => ['decimal', 'importe'].includes(f.type) && !isNext(f));
+    const titleF = fieldsByKey[meta.app.title_field];
+    const nextDateF = F.find((f) => isNext(f) && ['date', 'datetime'].includes(f.type));
+    const nextKmF = F.find((f) => isNext(f) && ['number', 'miles'].includes(f.type));
+    const nextMulti = F.filter((f) => isNext(f) && f.type === 'multiselect');
+    const used = new Set([tlDate.key, kmF.key, typeF && typeF.key, costF && costF.key, titleF && titleF.key].filter(Boolean));
+    const has = (r, f) => { const v = r.data[f.key]; return !(v === '' || v === null || v === undefined || v === false || (Array.isArray(v) && !v.length)); };
+    const num = (v) => Number(v).toLocaleString('es-ES', { useGrouping: 'always' });
+    const eur = (v) => `${Number(v || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    const rows = st.rows.filter((r) => !r.deleted_at);
+    const today = new Date(); today.setHours(12, 0, 0, 0);
+    const days = (d) => Math.round((new Date(String(d).slice(0, 10) + 'T12:00:00') - today) / 864e5);
+    // kilómetros actuales: los del vehículo o, si no, los de la última intervención
+    const kms = rows.map((r) => Number(r.data[kmF.key]) || 0).filter(Boolean);
+    const pKm = opts.parent && opts.parent.data ? Number(opts.parent.data[kmF.key] ?? opts.parent.data.km) || 0 : 0;
+    const curKm = Math.max(pKm, ...kms, 0);
+    const total = costF ? rows.reduce((a, r) => a + (Number(r.data[costF.key]) || 0), 0) : 0;
+    const span = kms.length > 1 ? Math.max(...kms) - Math.min(...kms) : 0;
+    // la próxima: la de la intervención más reciente que la tenga
+    const plan = rows.find((r) => (nextDateF && has(r, nextDateF)) || (nextKmF && has(r, nextKmF)));
+    let status = null;
+    if (plan) {
+      const dl = nextDateF && has(plan, nextDateF) ? days(plan.data[nextDateF.key]) : null;
+      const kl = nextKmF && has(plan, nextKmF) && curKm ? Number(plan.data[nextKmF.key]) - curKm : null;
+      const lastKm = Number(plan.data[kmF.key]) || 0;
+      const lastD = String(plan.data[tlDate.key] || '').slice(0, 10);
+      // avance desde la última revisión (el que vaya más adelantado: fecha o kilómetros)
+      const pr = [];
+      if (kl !== null && lastKm && Number(plan.data[nextKmF.key]) > lastKm) pr.push((curKm - lastKm) / (Number(plan.data[nextKmF.key]) - lastKm));
+      if (dl !== null && lastD) { const tot = days(plan.data[nextDateF.key]) - days(lastD); if (tot > 0) pr.push(1 - dl / tot); }
+      const k = (dl !== null && dl < 0) || (kl !== null && kl < 0) ? 'over' : (dl !== null && dl <= 30) || (kl !== null && kl <= 1500) ? 'soon' : 'ok';
+      status = { k, dl, kl, pct: pr.length ? Math.min(Math.max(Math.max(...pr), 0), 1) : null };
+    }
+    const LBL = { over: ['Revisión vencida', '⛔'], soon: ['Revisión próxima', '⚠'], ok: ['Al día', '✔'] };
+    const left = (st0) => [st0.dl !== null ? (st0.dl < 0 ? `vencida hace ${-st0.dl} día${st0.dl === -1 ? '' : 's'}` : st0.dl === 0 ? 'hoy' : `faltan ${st0.dl} día${st0.dl === 1 ? '' : 's'}`) : '',
+      st0.kl !== null ? (st0.kl < 0 ? `pasada en ${num(-st0.kl)} km` : `faltan ${num(st0.kl)} km`) : ''].filter(Boolean).join(' · ');
+    const panel = h('section.ws-plan', { class: status ? 'st-' + status.k : '' },
+      h('div.ws-plan-main',
+        h('div.ws-plan-t', 'Plan de mantenimiento'),
+        status ? [
+          h('div.ws-status', h('span.ws-dot', LBL[status.k][1]), h('strong', LBL[status.k][0])),
+          h('div.ws-next', h('span', '📅 ', nextDateF && has(plan, nextDateF) ? fmtDate(plan.data[nextDateF.key]) : '—'),
+            nextKmF && has(plan, nextKmF) ? h('span.ws-odo', `${num(plan.data[nextKmF.key])} km`) : null),
+          h('div.ws-left', left(status) || ' '),
+          status.pct !== null ? h('div.ws-bar', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(status.pct * 100), 'aria-label': 'Avance hasta la próxima revisión' },
+            h('span', { style: { width: `${Math.round(status.pct * 100)}%` } })) : null]
+          : h('p.muted', 'Sin próxima revisión programada.'),
+        plan && nextMulti.some((f) => has(plan, f)) ? h('div.ws-todo', h('span.ws-lbl', 'Toca revisar'),
+          nextMulti.flatMap((f) => plan.data[f.key] || []).map((x) => h('span.ws-tag', x))) : null),
+      h('div.ws-kpis',
+        h('div', h('span.ws-lbl', 'Km actuales'), h('strong.ws-odo', curKm ? num(curKm) : '—')),
+        h('div', h('span.ws-lbl', 'Intervenciones'), h('strong', String(st.total))),
+        costF && total ? h('div', h('span.ws-lbl', 'Coste total'), h('strong', eur(total))) : null,
+        costF && span > 0 && total ? h('div', h('span.ws-lbl', 'Coste por 1.000 km'), h('strong', eur(total / span * 1000))) : null,
+        rows[0] && rows[0].data[tlDate.key] ? h('div', h('span.ws-lbl', 'Último servicio'), h('strong', fmtDate(rows[0].data[tlDate.key]))) : null));
+    const one = (r) => {
+      const d = String(r.data[tlDate.key] || '').slice(0, 10);
+      const dt = d ? new Date(d + 'T12:00:00') : null;
+      const title = titleF && r.data[titleF.key] ? String(r.data[titleF.key]) : 'Intervención';
+      const done = F.filter((f) => !used.has(f.key) && !isNext(f) && f.type === 'multiselect' && has(r, f));
+      const meta2 = F.filter((f) => !used.has(f.key) && !isNext(f) && !['multiselect', 'textarea'].includes(f.type) && has(r, f));
+      const notes = F.filter((f) => !used.has(f.key) && !isNext(f) && f.type === 'textarea' && has(r, f));
+      const nx = F.filter((f) => isNext(f) && has(r, f));
+      const isPlan = r === plan;
+      const color = typeF && has(r, typeF) ? choiceColor(typeF, r.data[typeF.key]) : 'var(--primary)';
+      const el = h('article.ws-order', { class: r.deleted_at ? 'deleted' : '', style: { '--c': color }, onclick: () => openRecord(r) },
+        h('div.ws-when',
+          dt ? [h('strong', String(dt.getDate()).padStart(2, '0')), h('span', dt.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '')), h('span.ws-year', String(dt.getFullYear()))] : h('span', 'Sin fecha'),
+          has(r, kmF) ? h('span.ws-odo', `${num(r.data[kmF.key])} km`) : null),
+        h('div.ws-body',
+          h('div.ws-head',
+            h('div.ws-head-l',
+              h('div.ws-ot', `OT Nº ${r.number}`, typeF && has(r, typeF) ? h('span.ws-type', r.data[typeF.key]) : null),
+              h('strong.ws-title', title)),
+            costF && has(r, costF) ? h('div.ws-amount', h('span.ws-lbl', 'Importe'), h('strong', eur(r.data[costF.key]))) : null),
+          done.map((f) => h('div.ws-sec', h('span.ws-lbl', f.label), h('ul.ws-checks', (r.data[f.key] || []).map((x) => h('li', x))))),
+          meta2.length ? h('div.ws-meta', meta2.map((f) => h('span', h('span.ws-lbl', f.label), ' ', ['number', 'miles'].includes(f.type) ? num(r.data[f.key]) : cellValue(r, f.key, { reveal: false })))) : null,
+          notes.map((f) => h('blockquote.ws-notes', String(r.data[f.key]))),
+          nx.length ? h('div.ws-nextrow', { class: isPlan && status ? 'st-' + status.k : 'past' },
+            h('span.ws-lbl', isPlan ? 'Próxima revisión' : 'Próxima prevista'),
+            nx.filter((f) => f.type !== 'multiselect').sort((a, b) => (['date', 'datetime'].includes(b.type) ? 1 : 0) - (['date', 'datetime'].includes(a.type) ? 1 : 0))
+              .map((f) => ['date', 'datetime'].includes(f.type) ? h('span', `📅 ${fmtDate(r.data[f.key])}`) : h('span.ws-odo', `${num(r.data[f.key])} km`)),
+            nx.filter((f) => f.type === 'multiselect').map((f) => h('span.ws-nexttags', (r.data[f.key] || []).map((x) => h('span.ws-tag', x))))) : null));
+      return pressable(el, { label: `Orden ${r.number}, ${d ? fmtDate(d) : ''}: ${title}${costF && has(r, costF) ? ', ' + eur(r.data[costF.key]) : ''}` });
+    };
+    clear(tlCard, st.rows.length ? [panel, h('div.ws-list', st.rows.map(one))] : h('div.card', emptyState()));
   }
 
   function emptyState() {
@@ -2173,7 +2269,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
           }
         } catch { /* se verá al reabrir */ }
       };
-      renderApp(box, c.key, refresh, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }).catch(toastErr);
+      renderApp(box, c.key, refresh, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id, data: rec.data } }).catch(toastErr);
       return wrap;
     }
     const titled = groups.map((g, i) => ({ g, i })).filter((x) => x.g.title);
@@ -3510,7 +3606,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       for (const c of meta.children || []) {
         if (inlineChildren.has(c.key) || c.episodes) continue; // ya se ve dentro de los datos (o en el expediente)
         const pane = h('div', { hidden: true });
-        defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id } }) });
+        defs.push({ key: c.key, label: `${c.icon || ''} ${c.name}`, pane, load: () => renderApp(pane, c.key, null, { parent: { id: rec.id, title: String(rec.data[meta.app.title_field] || `Nº ${rec.number}`), center_id: rec.center_id, data: rec.data } }) });
       }
       if (transfersOn) { const pane = h('div', { hidden: true }); defs.push({ label: '⇄ Traspasos', pane, load: () => loadTransfers(rec, pane) }); }
       if (rec.can.view_history) defs.push({ label: '🕘 Historial', pane: historyPane, load: () => loadHistory(rec, historyPane) });

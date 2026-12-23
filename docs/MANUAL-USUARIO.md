@@ -215,6 +215,19 @@ línea para abrirla.
 
 ![Subapartado Revisiones](img/manual-usuario/u12-subapartado.png)
 
+En **Revisiones** del vehículo, la vista **Historial** tiene aspecto de taller:
+
+- Arriba, el **plan de mantenimiento**: la próxima revisión (fecha y kilómetros) con un semáforo —verde **Al día**,
+  naranja **Revisión próxima** (falta un mes o menos de 1.500 km), rojo **Revisión vencida**—, cuánto falta, una barra
+  de avance desde la última revisión y lo que toca revisar. A la derecha, los kilómetros actuales, el número de
+  intervenciones, el coste total, el coste por cada 1.000 km y la fecha del último servicio.
+- Debajo, cada revisión como una **orden de trabajo** (OT Nº…): fecha, kilómetros del cuentakilómetros, tipo
+  (mantenimiento, avería…), lo que se revisó o cambió marcado con ✓, el taller, el importe y la próxima prevista.
+
+Pulsa una orden para abrirla. **☰ Lista** vuelve a la tabla de siempre.
+
+![Revisiones con aspecto de taller](img/manual-usuario/u54-revisiones-taller.png)
+
 ### Historial
 
 La pestaña **Historial** muestra quién cambió qué y cuándo: el valor anterior (en rojo) y el nuevo (en verde).
