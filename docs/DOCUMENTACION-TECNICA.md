@@ -439,7 +439,8 @@ El diccionario completo de la base de datos, tabla por tabla y columna por colum
 - **Opciones de la empresa** (ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`, en `config.donations` y
   `config.color`): `donations` (por defecto sí). Sin donaciones, toda línea se guarda como `comprado` sin
   `donation_value`, la pantalla quita el origen y el valor de la donación y el Excel quita sus columnas y la hoja «Donado
-  y comprado» (salvo que haya líneas donadas en las fechas). `color`: el de la empresa en el TPV (cajas emparejadas).
+  y comprado» (salvo que haya líneas donadas en las fechas); la app «Artículos» de esa empresa no lleva los campos
+  `origen` ni `valor_donacion` (los quita `server/routes/records.js` al cargar los campos; los datos guardados se conservan). `color`: el de la empresa en el TPV (cajas emparejadas).
 - **Precio de compra y margen**: campo opcional `precio_compra` (sin IVA) en «Artículos» (en instalaciones anteriores lo
   añade una vez la migración `migr_tpv_v3`, `addCostField`, detrás del precio de venta y también en el diseño del formulario). Al vender se copia en
   `tpv_lines.cost` (por unidad; las devoluciones lo copian). El Excel añade en «Líneas» base, coste y margen y la hoja
@@ -823,6 +824,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 23/12/2026 | (pendiente) | TPV: en una empresa que **no vende donaciones**, los Artículos no muestran «Origen» ni «Valor de la donación» (formulario, lista, filtros, Excel). |
 | 22/12/2026 | ccd63cc | TPV: el campo **«Precio de compra (sin IVA)»** llega también a las instalaciones que ya existían (migración `migr_tpv_v3`, detrás del precio de venta). **Logotipo de la empresa** en «Vendiendo como», encima del ticket y en un aviso grande al cambiar de empresa. |
 | 22/12/2026 | 16b55f2 | TPV para **dos empresas en un puesto**: opción por empresa **«Vende donaciones»** (sin ella todo es comprado; ajuste `tpv_opciones_<empresa>`, `PUT /api/tpv/options`), **precio de compra** opcional en Artículos (`tpv_lines.cost`) con hoja **«Coste y margen»** en el Excel, **cajas emparejadas** de dos empresas (`tpv_terminals.pair_id`, `GET /api/tpv/pair-candidates`) con cambio de empresa «Vendiendo como» y **cierre del puesto** con un solo cajón (`joint`, `difference_to`). Arreglo: al volver a pintar el TPV ya no queda activo el teclado de la pantalla anterior. 152 pruebas. |
 | 22/12/2026 | f46cc3c | TPV: el ticket puede llevar **datos del centro** de cada caja (dirección, código, cualquier campo de los centros como el teléfono), campos de la empresa y **campos de otras apps** (el registro de ese centro): `{centro_direccion}`, `{centro.<campo>}`, `{empresa.<campo>}`, `{app.<app>.<campo>}`; selector «Otro dato» en el diseñador, solo con las apps que se ven. 151 pruebas. |

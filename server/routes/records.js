@@ -81,6 +81,10 @@ router.param('appKey', async (req, res, next, key) => {
     if (!req.companyId) return res.status(403).json({ error: 'No tienes ninguna empresa asignada' });
     req.appDef = app;
     req.fields = await appFields(app.id);
+    // Artículos del TPV en una empresa que no vende donaciones (p. ej. una cooperativa): sin «Origen» ni «Valor de la donación»
+    if (app.key === 'tpv_articulos' && !(await require('../tpv').tpvOptions(req.companyId)).donations) {
+      req.fields = req.fields.filter((f) => !['origen', 'valor_donacion'].includes(f.key));
+    }
     // un subapartado (p. ej. Revisiones de Vehículos) usa los permisos de su app padre, salvo que tenga permisos propios
     // (p. ej. Curso clínico dentro de Fichas): entonces, además, solo ve el título del registro padre quien puede ver la app padre
     if (app.parent_app_id) req.parentApp = await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id);

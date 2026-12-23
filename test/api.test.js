@@ -4093,6 +4093,11 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   let ccfg = (await admin.call('GET', '/tpv/config', undefined, cc)).body;
   assert.equal(ccfg.donations, false); assert.equal(ccfg.color, '#0d9488');
   assert.equal((await admin.call('GET', '/tpv/config', undefined, co)).body.donations, true, 'la otra empresa sigue con donaciones');
+  // en sus artículos no salen «Origen» ni «Valor de la donación» (en la otra empresa, sí)
+  const fk = async (o) => (await admin.call('GET', '/apps/tpv_articulos', undefined, o)).body.fields.map((f) => f.key);
+  const kc = await fk(cc); const ka = await fk(co);
+  assert.ok(!kc.includes('origen') && !kc.includes('valor_donacion') && kc.includes('precio_compra'), kc.join(','));
+  assert.ok(ka.includes('origen') && ka.includes('valor_donacion'));
   const tB = (await admin.call('POST', '/tpv/terminals', { name: 'Rastro coop', serie: 'RC' }, cc)).body.id;
   const tA = (await admin.call('POST', '/tpv/terminals', { name: 'Rastro asoc', serie: 'RA' }, co)).body.id;
   // artículo con precio de compra (opcional) y otro sin él

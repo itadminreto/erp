@@ -1403,4 +1403,4 @@ async function addCostField() {
   }
 }
 
-module.exports = { router, ensureTables, install, addDonationFields, addCostField, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };
+module.exports = { router, ensureTables, install, addDonationFields, addCostField, tpvOptions, fingerprint, isoMadrid, DEFAULT_SECTIONS, DEFAULT_VAT, cleanHome, HOME_DEFAULT };

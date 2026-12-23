@@ -615,7 +615,7 @@ El ticket del cliente no cambia: solo lleva lo cobrado.
 
 **Empresa que no vende donaciones.** Una empresa que compra y vende (por ejemplo, una cooperativa) quita en **⚙** la
 casilla **Vende donaciones**. En su TPV todo lo vendido es **comprado**: no salen el origen, la casilla «Valor donación»
-ni la hoja «Donado y comprado» del Excel.
+ni la hoja «Donado y comprado» del Excel. En sus *Artículos* tampoco salen los campos «Origen» ni «Valor de la donación».
 
 ### Precio de compra y margen
 
