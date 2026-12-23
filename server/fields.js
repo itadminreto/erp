@@ -21,15 +21,7 @@ function parseField(f) {
   return { ...f, options, max_length: f.max_length ? Number(f.max_length) : null, height: Math.min(Math.max(Number(f.height) || 1, 1), 8), required: !!f.required, unique_value: !!f.unique_value, show_in_list: !!f.show_in_list, active: !!f.active };
 }
 async function appFields(appId, includeInactive = false) {
-  const fs = (await all(`SELECT * FROM fields WHERE app_id = ? ${includeInactive ? '' : 'AND active = 1'} ORDER BY sort, id`, appId)).map(parseField);
-  // «Depende de» sin sentido en una lista maestra (p. ej. «Aceite» que depende del «Tipo»): se usa el correcto
-  const { validDep } = require('./catalog');
-  for (const f of fs) {
-    if (f.type !== 'lookup' || !f.options || !f.options.depends_on) continue;
-    const ok = validDep(f, fs);
-    if (ok !== f.options.depends_on) { f.options = { ...f.options }; if (ok) f.options.depends_on = ok; else delete f.options.depends_on; }
-  }
-  return fs;
+  return (await all(`SELECT * FROM fields WHERE app_id = ? ${includeInactive ? '' : 'AND active = 1'} ORDER BY sort, id`, appId)).map(parseField);
 }
 
 const YES = ['1', 'si', 'sí', 's', 'yes', 'y', 'true', 'x', 'verdadero'];

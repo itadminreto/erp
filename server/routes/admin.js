@@ -1140,19 +1140,6 @@ function fieldData(b, isNew, prevOptions = {}) {
   }
   return d;
 }
-/** «Depende de» de una lista maestra: solo lo que tiene sentido (la lista padre, el centro…), con un mensaje claro. */
-async function checkLookupDep(appId, key, type, options) {
-  const o = typeof options === 'string' ? JSON.parse(options || '{}') : options || {};
-  if (type !== 'lookup' || !o.depends_on) return;
-  const { LISTS, validDep } = require('../catalog');
-  const fields = (await all('SELECT * FROM fields WHERE app_id = ?', appId)).map(parseField).filter((x) => x.key !== key);
-  const f = { key, type, options: o };
-  if (validDep(f, fields) === o.depends_on) return;
-  const L = LISTS[o.list] || {};
-  if (L.parent) throw httpError(400, `«${L.label}» solo puede depender de un campo de la lista «${LISTS[L.parent].label}» (p. ej. el modelo depende de la marca)`);
-  if (L.parent_kind === 'center') throw httpError(400, `«${L.label}» depende del centro del registro`);
-  throw httpError(400, `«${L.label || 'Esta lista'}» no depende de otro campo: deja «Depende de» vacío`);
-}
 /** Un campo «Registro de otra aplicación» tiene que apuntar a otra app que exista. */
 async function checkLinkTarget(d, appId) {
   if (d.type !== 'link') return;
@@ -1170,7 +1157,6 @@ router.post('/apps/:id/fields', wrap(async (req, res) => {
   await checkLinkTarget(d, app.id);
   let key = String(req.body.key || slug(d.label)).trim().toLowerCase();
   if (!KEY_RE.test(key)) throw httpError(400, 'Clave de campo no válida');
-  await checkLookupDep(app.id, key, d.type, d.options);
   let n = 2; const base = key;
   while (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ?', app.id, key)) key = `${base}_${n++}`;
   d.type = d.type || 'text';
@@ -1205,7 +1191,6 @@ router.put('/fields/:id', wrap(async (req, res) => {
   if (!before) throw httpError(404, 'Campo no encontrado');
   const d = fieldData(req.body || {}, false, parseField(before).options);
   await checkLinkTarget({ type: before.type, ...d, options: d.options || before.options }, before.app_id);
-  await checkLookupDep(before.app_id, before.key, d.type || before.type, d.options || before.options);
   if ('type' in d && d.type !== before.type && (d.type === 'password' || before.type === 'password')) {
     throw httpError(400, 'No se puede convertir un campo a/desde contraseña (crea un campo nuevo)');
   }
