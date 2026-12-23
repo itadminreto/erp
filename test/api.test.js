@@ -2358,15 +2358,21 @@ test('código QR del vehículo: ver la próxima revisión, enviar los km y que l
   assert.ok(n2.read_at, 'sin pendientes, el aviso queda leído'); assert.equal(n2.qr_pending, 0);
   const au = (await admin.call('GET', `/apps/vehiculos/records/${v.id}/history`)).body;
   assert.ok(JSON.stringify(au).includes('Dato enviado desde el QR, confirmado por Ana'));
-  // menos km que ahora: se avisa y se puede rechazar (no cambia nada)
-  await pub('/report', { values: { km: '9.000' } });
+  // menos km de los que tenía: no se admite el envío
+  const low = await pub('/report', { values: { km: '9.000' } });
+  assert.equal(low.status, 400); assert.match(low.body.error, /menos kilómetros de los que ya tenía \(15\.350 km\)/);
+  // si mientras está pendiente la ficha pasa a tener más km, no se puede aceptar (ni corrigiéndolo a menos): se rechaza
+  assert.equal((await pub('/report', { values: { km: '16.000' } })).status, 201);
+  assert.equal((await admin.call('PUT', `/apps/vehiculos/records/${v.id}`, { data: { km: '17.000' } })).status, 200);
   const l2 = (await ana.call('GET', `/apps/vehiculos/records/${v.id}/qr-inputs`)).body.items.find((x) => x.status === 'pending');
-  assert.match(l2.items[0].warn, /menos que lo que hay ahora/);
+  assert.match(l2.items[0].warn, /menos que lo que hay ahora.*no se puede aceptar/);
+  const acc2 = await ana.call('POST', `/apps/vehiculos/records/${v.id}/qr-inputs/${l2.id}/accept`, {});
+  assert.equal(acc2.status, 400); assert.match(acc2.body.error, /menos kilómetros de los que ya tenía \(17\.000 km\)/);
   // solo quien puede editar ese vehículo
   const veh2 = (await admin.call('POST', '/apps/vehiculos/records', { center_id: ids.c2, data: { matricula: '4322QRZ' } })).body;
   assert.ok([403, 404].includes((await ana.call('GET', `/apps/vehiculos/records/${veh2.id}/qr-inputs`)).status));
   assert.equal((await ana.call('POST', `/apps/vehiculos/records/${v.id}/qr-inputs/${l2.id}/reject`, { note: 'Error al escribir' })).status, 200);
-  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`)).body.data.km, 15350);
+  assert.equal((await admin.call('GET', `/apps/vehiculos/records/${v.id}`)).body.data.km, 17000);
   // la página pública con el formulario y la plantilla de un campo QR sin datos que enviar no admite envíos
   assert.equal((await fetch(`${base}/qr/${token}`)).status, 200);
   await db.run('DELETE FROM qr_inputs'); await db.run('DELETE FROM security_blocks');

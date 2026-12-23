@@ -2213,7 +2213,7 @@ async function qrInputsOut(req, rec) {
         if (!f) return null;
         const cur = data[k];
         const num = ['number', 'miles', 'decimal', 'importe'].includes(f.type);
-        const warn = num && Number(cur) && Number(v) < Number(cur) ? `Es menos que lo que hay ahora (${toText(f, cur)})`
+        const warn = num && Number(cur) && Number(v) < Number(cur) ? (/kil[oó]metro|^km$/i.test(f.key + ' ' + f.label) ? `Es menos que lo que hay ahora (${toText(f, cur)}): no se puede aceptar así; corrígelo o recházalo` : `Es menos que lo que hay ahora (${toText(f, cur)})`)
           : num && /kil[oó]metro|^km$/i.test(f.key + ' ' + f.label) && Number(cur) && Number(v) - Number(cur) > 100000 ? `Son ${(Number(v) - Number(cur)).toLocaleString('es-ES')} km más que ahora: revísalo` : '';
         return { key: k, label: f.label, type: f.type, value: v, current: cur ?? null, current_text: cur == null || cur === '' ? '' : String(toText(f, cur) ?? ''), warn };
       }).filter(Boolean) };
@@ -2243,6 +2243,11 @@ router.post('/:appKey/records/:id/qr-inputs/:iid/:action(accept|reject)', wrap(a
     const input = Object.fromEntries(fieldsOk.map((k) => [k, k in fix ? fix[k] : sent[k]]));
     const before = JSON.parse(rec.data);
     const data = buildData(req, input, before, { users: await activeUsers(), groups: await companyGroups(req.companyId), centerId: rec.center_id, centers: await companyCenters(req.companyId) });
+    // los km no pueden bajar (p. ej. si mientras tanto se han guardado más en la ficha o en una revisión)
+    const floor = await require('../qr').kmFloor(rec, req.appDef, req.fields, before);
+    if (floor && fieldsOk.includes(floor.field.key) && (Number(data[floor.field.key]) || 0) < floor.min) {
+      throw httpError(400, `No se pueden guardar menos kilómetros de los que ya tenía (${floor.min.toLocaleString('es-ES', { useGrouping: 'always' })} km). Corrígelo o recházalo.`);
+    }
     await tx(async () => {
       await updateRecord(req, rec, rec.center_id, data, `Dato enviado desde el QR, confirmado por ${req.user.name}`);
       await run("UPDATE qr_inputs SET status = 'accepted', applied = ?, response = ?, resolved_by = ?, resolved_at = UTC_TIMESTAMP() WHERE id = ?",

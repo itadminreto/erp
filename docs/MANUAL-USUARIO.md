@@ -250,11 +250,13 @@ ubicación**, junto a los kilómetros).
    km y lo que toca), la matrícula y el QR. Pégala en el vehículo (parabrisas, puerta…).
 2. Quien conduce la escanea con el móvil, **sin entrar en el ERP**. Ve la próxima revisión con su semáforo y cuánto
    falta, y puede escribir los **kilómetros** del cuentakilómetros, su nombre y un comentario (por ejemplo, «se
-   enciende el testigo de aceite»). Al enviarlo ve cuánto le falta con esos km.
+   enciende el testigo de aceite»). Al enviarlo ve cuánto le falta con esos km. **No deja enviar menos kilómetros de
+   los que ya tenía** el vehículo (en la ficha o en su última revisión).
 3. **No se cambia nada todavía.** A quien puede editar ese vehículo en su centro (el taller) le llega un aviso 🔔
    «Dato por confirmar: matrícula». Con **📲 Revisar** (en el aviso o en el recuadro naranja de arriba de la ficha)
    ve los km que hay ahora y los enviados, y avisa si son menos que los actuales o es un salto muy grande.
-4. **✔ Aceptar** los guarda en el vehículo (puedes corregir el número antes). **✕ Rechazar** los descarta (puedes
+4. **✔ Aceptar** los guarda en el vehículo (puedes corregir el número antes). Tampoco deja guardar menos km de los que
+   tiene ahora (por ejemplo, si mientras tanto se apuntaron más en una revisión): corrígelo o recházalo. **✕ Rechazar** los descarta (puedes
    poner por qué). Queda apuntado en el historial del vehículo quién lo confirmó.
 
 Si se vuelve a imprimir la pegatina después de una revisión, sale con la próxima nueva. **🔄 Nuevo código** invalida

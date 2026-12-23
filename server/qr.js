@@ -122,6 +122,18 @@ async function maintenancePlan(rec, app, fields, data) {
   return null;
 }
 
+/**
+ * Kilómetros mínimos que se pueden poner desde el QR: los que ya tiene el vehículo (en la ficha o en su última
+ * revisión). Devuelve { field, min } o null si el registro no tiene campo de km.
+ */
+async function kmFloor(rec, app, fields, data) {
+  const f = kmOf(fields);
+  if (!f) return null;
+  let min = Number(data[f.key]) || 0;
+  try { const p = await maintenancePlan(rec, app, fields, data); if (p && p.km) min = Math.max(min, p.km); } catch { /* sin plan */ }
+  return { field: f, min };
+}
+
 /** Pendientes de un registro (para el aviso y la ficha). */
 const pendingOf = (recordId) => all("SELECT * FROM qr_inputs WHERE record_id = ? AND status = 'pending' ORDER BY id", recordId);
 
@@ -150,6 +162,11 @@ async function submit(hit, body, ip) {
     } else out[f.key] = v.slice(0, f.type === 'textarea' ? 1000 : 200);
   }
   if (!Object.keys(out).length) throw httpError(400, 'Escribe al menos un dato');
+  // los km no pueden bajar: ni menos de los que tiene la ficha ni de los de su última revisión
+  const floor = await kmFloor(rec, app, fields, data);
+  if (floor && floor.field.key in out && out[floor.field.key] < floor.min) {
+    throw httpError(400, `No puede tener menos kilómetros de los que ya tenía (${floor.min.toLocaleString('es-ES', { useGrouping: 'always' })} km). Revisa el cuentakilómetros.`);
+  }
   const recent = await get('SELECT COUNT(*) n FROM qr_inputs WHERE ip = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR', ip || '');
   if (Number(recent.n) >= 10) throw httpError(429, 'Demasiados envíos desde esta conexión. Inténtalo más tarde.');
   const pend = await pendingOf(rec.id);
@@ -173,4 +190,4 @@ async function submit(hit, body, ip) {
   return { ok: true, id };
 }
 
-module.exports = { TOKEN_RE, fill, index, urlFor, png, lookup, publicView, newPin, INPUT_TYPES, inputFields, maintenancePlan, pendingOf, submit };
+module.exports = { TOKEN_RE, fill, index, urlFor, png, lookup, publicView, newPin, INPUT_TYPES, inputFields, maintenancePlan, pendingOf, submit, kmFloor };
