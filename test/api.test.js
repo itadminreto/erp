@@ -3628,6 +3628,196 @@ test('vehículos: leer el permiso de circulación (campos técnicos, lista maest
   } finally { fake.close(); delete process.env.OCR_URL; ocr.reset(); }
 });
 
+test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (multa, ITV, póliza, aviso) como el usuario del buzón', async () => {
+  const http = require('http');
+  const crypto = require('crypto');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, { company: ids.company, ...o });
+  const veh = await A('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '4455 MLB', km: '100.000' } });
+  assert.equal(veh.status, 201, JSON.stringify(veh.body));
+  // lector de documentos falso: lo que «lee» depende del PDF
+  const LINES = {
+    multa: ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390555000111', 'Fecha de la denuncia: 14/03/2026 Hora: 10:45', 'Matrícula: 4455 MLB',
+      'Hecho denunciado: Circular a 112 km/h teniendo limitada la velocidad a 90 km/h', 'Precepto infringido: Art. 48.1 RGC', 'Puntos: 2', 'Importe: 300,00 €', 'Con reducción del 50 %: 150,00 €', 'Fecha de notificación: 20/03/2026'],
+    multa2: ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390555000222', 'Fecha de la denuncia: 02/04/2026 Hora: 08:10', 'Matrícula: 4455 MLB',
+      'Hecho denunciado: Estacionar en lugar prohibido', 'Importe: 200,00 €', 'Fecha de notificación: 10/04/2026'],
+    otra: ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390555000999', 'Fecha de la denuncia: 02/04/2026', 'Matrícula: 0001 XXX', 'Importe: 100,00 €'],
+    itv: ['ITV ESTACIÓN Nº 3901', 'INFORME DE INSPECCIÓN TÉCNICA', 'Matrícula: 4455 MLB', 'Inspección: Periódica', 'Fecha de inspección: 12/05/2026', 'Kilometraje: 145.230',
+      'RESULTADO: FAVORABLE', 'Próxima inspección antes de: 12/05/2027'],
+    poliza: ['Mapfre España, Compañía de Seguros', 'Nº de póliza: 0961780999999', 'Matrícula 4455 MLB', 'Fecha de efecto 01/03/2026', 'Vencimiento 01/03/2027', 'Prima total 512,30 €'],
+  };
+  const fakeOcr = http.createServer((req, res) => {
+    const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      const kind = (Buffer.concat(ch).toString('latin1').match(/%PDF-1\.4 (\w+)/) || [])[1];
+      res.end(JSON.stringify({ lineas: (LINES[kind] || ['nada']).map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })), fuente: 'pdf', ms: 1 }));
+    });
+  });
+  // Microsoft 365 y Google falsos
+  const pdf = (k) => Buffer.from(`%PDF-1.4 ${k}\n`);
+  const now = Date.now();
+  const at = (min) => new Date(now - min * 60e3).toISOString();
+  let msMsgs = [
+    { id: 'm1', subject: 'Notificación de multa', from: 'notificaciones@dgt.es', name: 'DGT', at: at(50), pdf: 'multa' },
+    { id: 'm2', subject: 'Resultado de la ITV', from: 'itv@estacion.es', at: at(40), pdf: 'itv' },
+    { id: 'm3', subject: 'Renovación de su póliza', from: 'clientes@mapfre.es', at: at(30), pdf: 'poliza' },
+    { id: 'm4', subject: 'Reunión del lunes', from: 'jefe@asociacion.org', at: at(20) },
+    { id: 'm5', subject: 'Hola', from: 'alguien@x.es', at: at(10) },
+    { id: 'm0', subject: 'Multa antigua', from: 'notificaciones@dgt.es', at: at(3 * 1440), pdf: 'multa2' }, // antes de «desde»: no se mira
+  ];
+  let gMsgs = [];
+  const seen = { msToken: 0, gSub: [], gScope: '' };
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const sa = { type: 'service_account', client_email: 'erp@proyecto.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+  const fakeMail = http.createServer((req, res) => {
+    const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
+      const body = Buffer.concat(ch).toString();
+      const u = new URL(req.url, 'http://x');
+      const send = (st, j) => { res.statusCode = st; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(j)); };
+      // Microsoft: inicio de sesión de la aplicación y Graph
+      if (u.pathname === '/tenant-ok/oauth2/v2.0/token') {
+        const p = new URLSearchParams(body);
+        if (p.get('client_secret') !== 'secreto-bueno') return send(401, { error: 'invalid_client', error_description: 'AADSTS7000215: Invalid client secret provided.' });
+        seen.msToken++; return send(200, { access_token: 'ms-tok', expires_in: 3600 });
+      }
+      let m = u.pathname.match(/^\/v1\.0\/users\/([^/]+)\/(.*)$/);
+      if (m) {
+        if (req.headers.authorization !== 'Bearer ms-tok') return send(401, { error: { code: 'InvalidAuthenticationToken' } });
+        if (decodeURIComponent(m[1]) !== 'flota@empresa.org') return send(404, { error: { code: 'ErrorInvalidUser', message: 'not found' } });
+        if (m[2] === 'mailFolders/inbox/messages') {
+          const since = (u.searchParams.get('$filter').match(/ge (\S+)/) || [])[1];
+          const list = msMsgs.filter((x) => x.at >= since).sort((a, b) => a.at.localeCompare(b.at));
+          return send(200, { value: list.map((x) => ({ id: x.id, subject: x.subject, receivedDateTime: x.at, hasAttachments: !!x.pdf, from: { emailAddress: { address: x.from, name: x.name || '' } }, body: { content: 'Texto del correo' } })) });
+        }
+        const a = m[2].match(/^messages\/([^/]+)\/attachments(?:\/([^/]+))?$/);
+        if (a) {
+          const x = msMsgs.find((y) => y.id === decodeURIComponent(a[1]));
+          if (!a[2]) return send(200, { value: [{ id: 'att1', name: `${x.pdf}.pdf`, contentType: 'application/pdf', size: 20 }, { id: 'img', name: 'logo.png', contentType: 'image/png', size: 5, isInline: true }] });
+          return send(200, { contentBytes: pdf(x.pdf).toString('base64') });
+        }
+      }
+      // Google: cuenta de servicio (JWT firmado) y API de Gmail
+      if (u.pathname === '/g-token') {
+        const p = new URLSearchParams(body);
+        const [hh, cc, sg] = String(p.get('assertion')).split('.');
+        if (!crypto.createVerify('RSA-SHA256').update(`${hh}.${cc}`).verify(publicKey, Buffer.from(sg, 'base64url'))) return send(400, { error: 'invalid_grant' });
+        const claims = JSON.parse(Buffer.from(cc, 'base64url').toString());
+        seen.gSub.push(claims.sub); seen.gScope = claims.scope;
+        if (claims.sub !== 'flota@empresa.org') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' });
+        return send(200, { access_token: 'g-tok', expires_in: 3600 });
+      }
+      m = u.pathname.match(/^\/gmail\/v1\/users\/me\/messages(?:\/([^/]+))?(?:\/attachments\/([^/]+))?$/);
+      if (m) {
+        if (req.headers.authorization !== 'Bearer g-tok') return send(401, { error: { code: 401 } });
+        if (!m[1]) {
+          const after = Number((u.searchParams.get('q').match(/after:(\d+)/) || [])[1]) * 1000;
+          return send(200, { messages: gMsgs.filter((x) => Date.parse(x.at) >= after).reverse().map((x) => ({ id: x.id })) });
+        }
+        const x = gMsgs.find((y) => y.id === m[1]);
+        if (m[2]) return send(200, { data: pdf(x.pdf).toString('base64url') });
+        return send(200, { id: x.id, internalDate: String(Date.parse(x.at)), payload: { mimeType: 'multipart/mixed', headers: [{ name: 'From', value: `"${x.name || 'X'}" <${x.from}>` }, { name: 'Subject', value: x.subject }],
+          parts: [{ mimeType: 'text/plain', body: { data: Buffer.from('Le adjuntamos la notificación').toString('base64url') } },
+            ...(x.pdf ? [{ mimeType: 'application/pdf', filename: `${x.pdf}.pdf`, body: { attachmentId: 'a1', size: 20 } }] : [])] } });
+      }
+      send(404, { error: 'no' });
+    });
+  });
+  await new Promise((r) => fakeOcr.listen(0, '127.0.0.1', r));
+  await new Promise((r) => fakeMail.listen(0, '127.0.0.1', r));
+  const mb = `http://127.0.0.1:${fakeMail.address().port}`;
+  Object.assign(process.env, { OCR_URL: `http://127.0.0.1:${fakeOcr.address().port}`, MAIL_MS_LOGIN_URL: mb, MAIL_MS_GRAPH_URL: mb, MAIL_GOOGLE_TOKEN_URL: `${mb}/g-token`, MAIL_GOOGLE_API_URL: mb });
+  ocr.reset();
+  try {
+    // la conexión de la empresa (el secreto no se devuelve nunca)
+    const C = `/admin/mail/connect/${ids.company}`;
+    assert.equal((await A('PUT', C, { provider: 'm365', tenant_id: 'tenant-ok', client_id: 'nada', secret: 'x' })).status, 400, 'id. de aplicación no válido');
+    const cn = await A('PUT', C, { provider: 'm365', tenant_id: 'tenant-ok', client_id: '1b2c3d4e-0000-0000-0000-000000000001', secret: 'secreto-malo', interval_min: 5 });
+    assert.equal(cn.status, 200, JSON.stringify(cn.body)); assert.equal(cn.body.secret, '••••••••');
+    assert.ok(!JSON.stringify((await A('GET', C)).body).includes('secreto-malo'));
+    assert.ok(!(await db.get('SELECT secret FROM mail_connect WHERE company_id = ?', ids.company)).secret.includes('secreto-malo'), 'guardado cifrado');
+    const bad = await A('POST', `${C}/test`, { address: 'flota@empresa.org' });
+    assert.equal(bad.status, 400); assert.match(bad.body.error, /secreto de la aplicación no es correcto/);
+    assert.equal((await A('PUT', C, { provider: 'm365', tenant_id: 'tenant-ok', client_id: '1b2c3d4e-0000-0000-0000-000000000001', secret: 'secreto-bueno' })).status, 200);
+    assert.match((await A('POST', `${C}/test`, { address: 'nadie@empresa.org' })).body.error, /no existe en Microsoft 365/);
+    const ok = await A('POST', `${C}/test`, { address: 'flota@empresa.org' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.count, 6, "los de los últimos 7 días");
+    // el buzón (del super admin) y sus reglas
+    const me = (await A('GET', '/me')).body;
+    const nb = await A('POST', `/admin/mail/users/${me.user ? me.user.id : me.id}/boxes`, { company_id: ids.company, address: 'Flota@Empresa.org', days_back: 1 });
+    assert.equal(nb.status, 201, JSON.stringify(nb.body));
+    const anaU = (await A('GET', '/admin/users')).body.find((x) => x.email === 'ana@test.com');
+    assert.equal((await A('POST', `/admin/mail/users/${anaU.id}/boxes`, { company_id: ids.company, address: 'flota@empresa.org' })).status, 409, 'un buzón, un solo usuario');
+    const R = `/admin/mail/boxes/${nb.body.id}/rules`;
+    assert.equal((await A('POST', R, { name: 'Todo', action: 'aviso' })).status, 400, 'sin condiciones no');
+    for (const r of [{ name: 'Multas', match_subject: 'multa, denuncia', action: 'multa' }, { name: 'ITV', match_subject: 'ITV', action: 'itv' },
+      { name: 'Seguros', match_subject: 'póliza', action: 'poliza' }, { name: 'Del jefe', match_from: 'jefe@', action: 'aviso', notify_users: [anaU.id] }]) {
+      assert.equal((await A('POST', R, r)).status, 201);
+    }
+    // revisar: cada correo con su regla (el que no encaja y el de antes de «desde» no se tocan)
+    const ck = await A('POST', `/admin/mail/boxes/${nb.body.id}/check`);
+    assert.equal(ck.status, 200, JSON.stringify(ck.body));
+    assert.equal(ck.body.checked, 5);
+    assert.deepEqual(ck.body.done.map((x) => [x.rule, x.status]), [['Multas', 'ok'], ['ITV', 'ok'], ['Seguros', 'ok'], ['Del jefe', 'ok']], JSON.stringify(ck.body.done));
+    // la multa: en Documentos del vehículo, con su PDF, y el aviso «Multa» a los usuarios de su centro (Ana)
+    const docs = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body;
+    const rows = docs.rows || docs.items || docs;
+    const multa = rows.find((x) => x.data.multa_expediente === '390555000111');
+    assert.ok(multa, JSON.stringify(rows.map((x) => x.data)));
+    assert.equal(multa.data.tipo, 'Multa'); assert.equal(Number(multa.data.multa_importe), 300);
+    const md = (await A('GET', `/apps/vehiculos_documentos/records/${multa.id}`)).body.data;
+    assert.equal(md.archivos.length, 1); assert.equal(md.archivos[0].mime, 'application/pdf'); assert.ok(Object.values(md).includes('2026-04-09'), 'el plazo para pagar con reducción');
+    assert.match(ck.body.done[0].msg, /Multa 390555000111 de 4455 MLB/);
+    const ana = client(); await ana.login('ana@test.com', 'anapass123');
+    const an = (await ana.call('GET', '/notifications')).body.items;
+    assert.ok(an.some((n) => n.kind === 'rule' && /^Multa/.test(n.title) && n.record_id === multa.id), 'aviso «Multa» al centro');
+    assert.ok(an.some((n) => n.kind === 'mail' && /Del jefe: Reunión del lunes/.test(n.title)), 'aviso de la regla «Del jefe» a Ana');
+    // la ITV y la póliza: a la ficha del vehículo y el PDF a sus Documentos
+    const v = (await A('GET', `/apps/vehiculos/records/${veh.body.id}`)).body.data;
+    assert.equal(v.itv_proxima, '2027-05-12'); assert.equal(v.km, 145230); assert.equal(v.seguro_vencimiento, '2027-03-01'); assert.equal(v.seguro_poliza, '0961780999999');
+    const itvDoc = rows.find((x) => x.data.tipo === 'ITV');
+    assert.ok(itvDoc, 'el informe de la ITV en Documentos');
+    assert.equal((await A('GET', `/apps/vehiculos_documentos/records/${itvDoc.id}`)).body.data.archivos.length, 1);
+    // quien tiene el buzón recibe en la campana lo que se ha hecho, con enlace a la ficha
+    const mine = (await A('GET', '/notifications?kind=mail')).body.items;
+    assert.ok(mine.some((n) => /Multas: hecho/.test(n.title) && n.link_record === veh.body.id));
+    // lo hecho queda en el historial y no se repite
+    assert.equal((await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body.done.length, 0);
+    const ub = (await A('GET', `/admin/mail/users/${me.user ? me.user.id : me.id}`)).body.boxes[0];
+    assert.equal(ub.log.length, 4); assert.equal(ub.rules.find((r) => r.name === 'Multas').hits, 1);
+    // la misma multa en otro correo: no se duplica; una multa de un vehículo que no está: error y aviso de por qué
+    msMsgs.push({ id: 'm6', subject: 'Recordatorio: multa', from: 'notificaciones@dgt.es', at: at(5), pdf: 'multa' },
+      { id: 'm7', subject: 'Multa de otro', from: 'notificaciones@dgt.es', at: at(4), pdf: 'otra' });
+    const ck2 = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    assert.match(ck2.done[0].msg, /ya estaba guardada/);
+    assert.equal(ck2.done[1].status, 'error'); assert.match(ck2.done[1].msg, /0001 ?XXX no está en Vehículos/);
+    assert.ok((await A('GET', '/notifications?kind=mail')).body.items.some((n) => /Multas: no se ha podido hacer · Multa de otro/.test(n.title)));
+    const docs2 = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body;
+    assert.equal((docs2.rows || docs2.items || docs2).filter((x) => x.data.multa_expediente === '390555000111').length, 1);
+    // Google Workspace: cuenta de servicio con delegación (permiso de solo lectura, en nombre del buzón)
+    assert.equal((await A('PUT', C, { provider: 'google', secret: '{"type":"otra"}' })).status, 400);
+    assert.equal((await A('PUT', C, { provider: 'google', secret: JSON.stringify(sa) })).status, 200);
+    assert.equal((await A('GET', C)).body.client_email, 'erp@proyecto.iam.gserviceaccount.com');
+    gMsgs = [{ id: 'g1', subject: 'Nueva denuncia', from: 'notificaciones@dgt.es', name: 'DGT', at: at(2), pdf: 'multa2' }];
+    const ck3 = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    assert.equal(ck3.done.length, 1, JSON.stringify(ck3)); assert.equal(ck3.done[0].status, 'ok', ck3.done[0].msg);
+    assert.equal(seen.gSub.at(-1), 'flota@empresa.org'); assert.equal(seen.gScope, 'https://www.googleapis.com/auth/gmail.readonly');
+    const docs3 = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body;
+    assert.ok((docs3.rows || docs3.items || docs3).some((x) => x.data.multa_expediente === '390555000222'));
+    // la cabecera interna no sirve desde fuera (solo por el puerto interno del propio servidor)
+    const out = await fetch(`${base}/api/me`, { headers: { 'x-erp-internal': 'cualquiera', 'X-Requested-With': 'erp' } });
+    assert.equal(out.status, 401);
+    // solo el super admin
+    assert.equal((await ana.call('GET', `/admin/mail/users/${anaU.id}`)).status, 403);
+    assert.equal((await A('DELETE', `/admin/mail/boxes/${nb.body.id}`)).status, 200);
+    assert.equal((await A('PUT', C, { provider: '' })).status, 200);
+  } finally {
+    fakeOcr.close(); fakeMail.close(); require('../server/internal').close();
+    for (const k of ['OCR_URL', 'MAIL_MS_LOGIN_URL', 'MAIL_MS_GRAPH_URL', 'MAIL_GOOGLE_TOKEN_URL', 'MAIL_GOOGLE_API_URL']) delete process.env[k];
+    ocr.reset();
+  }
+});
+
 test('tarjeta sanitaria: nº de tarjeta, código SNS y Seguridad Social; permiso por rol y auditoría sin datos', async () => {
   const http = require('http');
   const ocr = require('../server/ocr');

@@ -53,6 +53,19 @@ async function destroySession(req, res) {
 /** Middleware: carga req.user y req.companyId (empresa activa) si hay sesión. */
 async function loadUser(req, _res, next) {
   try {
+    // peticiones internas del propio servidor (p. ej. el buzón de correo), solo por su puerto interno: ver internal.js
+    const internalId = require('./internal').userOf(req);
+    if (internalId) {
+      const user = await get('SELECT * FROM users WHERE id = ? AND active = 1 AND deleted_at IS NULL', internalId);
+      if (user) {
+        req.user = user; req.internal = true;
+        req.user.is_superadmin = !!user.is_superadmin;
+        req.companies = await userCompanies(req.user);
+        const wanted = Number(req.headers['x-company-id']) || null;
+        req.companyId = req.companies.some((c) => c.id === wanted) ? wanted : (req.companies[0] ? req.companies[0].id : null);
+        return next();
+      }
+    }
     // integraciones: clave de API en «Authorization: Bearer erpk_…» (actúa como el usuario de la clave)
     const byKey = await require('./apikeys').authenticate(req);
     if (byKey) {

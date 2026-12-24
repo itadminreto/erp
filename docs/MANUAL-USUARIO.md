@@ -423,6 +423,21 @@ Mensajes que te llegan: una ITV que vence, una multa leída, un recado que te ha
 
 Haz clic en el texto del aviso para abrir el registro.
 
+#### Avisos de tu correo (📬)
+
+Si quien administra el ERP ha conectado tu buzón de correo, el ERP lo **lee** cada pocos minutos (no borra ni mueve
+nada) y hace cosas solo, según las reglas que te haya puesto. Por ejemplo:
+
+- llega una **multa** en PDF: la guarda en los Documentos del vehículo y avisa a los de su centro;
+- llega el **informe de la ITV** o la **póliza del seguro**: pone la próxima ITV o el vencimiento en la ficha del
+  vehículo y guarda el PDF;
+- llega un correo de alguien concreto: te avisa en la campana.
+
+Cada cosa que hace te llega como un aviso con 📬, con lo que ha hecho (o por qué no ha podido) y el enlace a la ficha.
+Lo hace **con tus permisos**: si no puedes ver o añadir documentos en ese vehículo, te avisa de que no ha podido.
+
+![Avisos de lo que se ha hecho con el correo](img/manual-usuario/u59-correo-avisos.png)
+
 ### Avisos en el escritorio
 
 Si entras al ERP por **https**, el navegador puede enseñarte un aviso del sistema (abajo a la derecha en Windows)

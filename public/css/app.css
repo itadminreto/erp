@@ -2232,3 +2232,26 @@ p.warn { color: var(--warn); }
 .qri-table tr.warn td { background: var(--warn-bg); }
 .qri-warn { color: var(--warn); font-weight: 600; font-size: .85rem; margin-top: 4px; }
 .qri-btns { justify-content: flex-end; gap: 8px; }
+
+/* ---------- lectura del correo (Usuarios › 📬 Correo, Empresas › 📬 Lectura del correo) ---------- */
+.mbx h4 { margin: 6px 0 2px; font-size: .95rem; }
+.mbx-how { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--surface-2); }
+.mbx-how summary { cursor: pointer; font-weight: 600; font-size: .88rem; }
+.mbx-how ol { margin: 8px 0 4px 18px; padding: 0; font-size: .86rem; } .mbx-how li { margin: 4px 0; }
+.mbx-note { font-size: .84rem; color: var(--muted); border-left: 3px solid var(--border); padding: 4px 10px; line-height: 1.6; }
+.mbx-note code { font-size: .8rem; }
+.mbx-ok { color: var(--ok); background: var(--ok-bg); border-radius: 8px; padding: 6px 10px; font-size: .88rem; }
+.mbx-warn { color: var(--warn); background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 8px; padding: 8px 10px; font-size: .88rem; }
+.mbx-box { padding: 14px 16px; }
+.mbx-head { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; }
+.mbx-head h3 { margin: 0 0 2px; font-size: 1.02rem; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mbx-rules { display: flex; flex-direction: column; gap: 6px; }
+.mbx-rule { display: flex; gap: 10px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.mbx-rule.off { opacity: .6; }
+.mbx-ico { font-size: 1.3rem; width: 28px; text-align: center; }
+.mbx-quick { gap: 6px; align-items: center; margin-top: 6px; }
+.mbx-act summary { cursor: pointer; font-weight: 600; margin-top: 8px; }
+.mbx-log { margin-top: 6px; font-size: .86rem; } .mbx-log td { vertical-align: top; } .mbx-log .nowrap { white-space: nowrap; }
+.mbx-res.ok { color: var(--ok); } .mbx-res.bad { color: var(--danger); }
+.mbx-people { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 140px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.btn.mbx-err { color: var(--warn); }

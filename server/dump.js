@@ -17,7 +17,7 @@ const FORMAT = 'erp-dump';
 const CANARY = 'erp-backup-canary';
 /** Los datos del día a día; el resto (empresas, centros, usuarios, roles, apps, campos, listas, avisos, informes, ajustes) es la estructura. */
 // stores va con los datos: con «solo la estructura» el destino se queda con su propio almacén de archivos
-const DATA_TABLES = ['records', 'record_files', 'blobs', 'stores', 'record_transfers', 'record_counters', 'notifications', 'notify_sent', 'due_done', 'share_links', 'audit_log', 'qr_tokens', 'qr_inputs', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files',
+const DATA_TABLES = ['records', 'record_files', 'blobs', 'stores', 'record_transfers', 'record_counters', 'notifications', 'notify_sent', 'due_done', 'share_links', 'audit_log', 'qr_tokens', 'qr_inputs', 'mail_log', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files',
   'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 const STRUCTURE_TABLES = BACKUP_TABLES.filter((t) => !DATA_TABLES.includes(t));
 const tablesFor = (mode) => (mode === 'structure' ? STRUCTURE_TABLES : BACKUP_TABLES);

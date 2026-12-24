@@ -475,6 +475,66 @@ async function init() {
     KEY idx_qri_rec (record_id, status),
     KEY idx_qri_ip (ip, created_at)
   )`);
+  // Lectura del correo (Microsoft 365 / Google Workspace): conexión de la empresa, buzones de los usuarios, sus reglas
+  // y lo que se ha hecho con cada correo (para no procesarlo dos veces)
+  await pool.query(`CREATE TABLE IF NOT EXISTS mail_connect (
+    company_id INT PRIMARY KEY,
+    provider VARCHAR(10) NOT NULL,
+    tenant_id VARCHAR(100) NULL,
+    client_id VARCHAR(300) NULL,
+    secret TEXT NULL,
+    interval_min INT NOT NULL DEFAULT 5,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    updated_by INT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS mail_boxes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    company_id INT NOT NULL,
+    user_id INT NOT NULL,
+    address VARCHAR(200) NOT NULL,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    since_at DATETIME NULL,
+    last_check_at DATETIME NULL,
+    last_ok_at DATETIME NULL,
+    last_error VARCHAR(500) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_mbox (company_id, address),
+    KEY idx_mbox_user (user_id)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS mail_rules (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    box_id INT NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    sort INT NOT NULL DEFAULT 0,
+    active TINYINT(1) NOT NULL DEFAULT 1,
+    match_from VARCHAR(500) NULL,
+    match_subject VARCHAR(500) NULL,
+    match_text VARCHAR(500) NULL,
+    need_pdf TINYINT(1) NOT NULL DEFAULT 0,
+    action VARCHAR(20) NOT NULL,
+    notify_users TEXT NULL,
+    hits INT NOT NULL DEFAULT 0,
+    last_hit_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_mrule_box (box_id, sort)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS mail_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    box_id INT NOT NULL,
+    message_id VARCHAR(250) NOT NULL,
+    rule_id INT NULL,
+    received_at DATETIME NULL,
+    from_addr VARCHAR(300) NULL,
+    subject VARCHAR(300) NULL,
+    status VARCHAR(10) NOT NULL,
+    result VARCHAR(1000) NULL,
+    app_key VARCHAR(64) NULL,
+    record_id INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_mlog (box_id, message_id),
+    KEY idx_mlog_box (box_id, id)
+  )`);
   // Chat interno: por rol, si puede usarlo, con quién (alcance) y a qué roles puede escribir
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_enabled TINYINT(1) NOT NULL DEFAULT 1');
   await pool.query("ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_scope VARCHAR(10) NOT NULL DEFAULT 'company'");
@@ -1182,7 +1242,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
   'tpv_terminals', 'tpv_terminal_users', 'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 
 const close = () => pool.end();

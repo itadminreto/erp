@@ -177,6 +177,8 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
+| buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, aviso) |
+| internal.js | Llamadas a la propia API como un usuario (para la lectura del correo), por un servidor interno en 127.0.0.1 |
 | tpv.js, tpvcalc.js, escpos.js, tpvticket.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES). `escpos.js` compone los tickets, el cierre y la apertura del cajón en ESC/POS y los manda a una impresora de red (TCP 9100). `tpvticket.js` es el diseño del ticket por bloques (plantilla de la empresa → renglones de ancho fijo → ESC/POS o HTML); el navegador lo recibe como `/js/tpv-ticket.js` |
 | donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
 
@@ -189,6 +191,7 @@ erp/
 | records.js | Listado, formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
 | admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
+| buzon.js | Lectura del correo: conexión de la empresa (Empresas) y buzones con reglas y actividad de cada usuario (Usuarios › 📬 Correo) |
 | roles.js | «Roles y permisos» (`#/admin/roles`): lista de roles y editor con un nivel por aplicación (Sin acceso · Consultar · Trabajar · Completo; lo demás sale «Trabajar +»/«Consultar +»), detalle permiso a permiso agrupado, duplicar, y pestaña «Cuadro de permisos» (roles × aplicaciones). Usa la misma API (`/api/admin/roles`, que ahora devuelve `users` = usuarios activos con el rol) |
 | home.js, dossier.js, filters.js, search.js | Inicio configurable (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
 | notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
@@ -250,6 +253,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Aplicaciones | `apps` (`user_edited`, `layout_edited`), `fields` (`user_edited`), `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras; `logo` de las marcas en data URI) |
 | Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `qr_inputs` (datos enviados desde un QR, pendientes / aceptados / rechazados), `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
+| Lectura del correo | `mail_connect` (conexión de la empresa, secreto cifrado), `mail_boxes` (buzones de cada usuario), `mail_rules` (reglas), `mail_log` (correos mirados y lo que se hizo) |
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
 | Archivos | `stores` (almacenes), `blobs`, `blob_copies` |
@@ -626,6 +630,84 @@ Qué comprueba el servidor en cada cambio de datos:
     `multa_precepto`, `multa_importe`, `multa_importe_reducido`, `multa_puntos`, `multa_conductor` y `multa_estado`) solo
     se ven con el tipo «Multa» (campo condicional). Del titular no se lee nada.
 
+### 7.1 Lectura del correo (buzones con reglas)
+
+El ERP puede **leer** el buzón de un usuario (Microsoft 365 o Google Workspace) y, con cada correo nuevo, aplicar la
+primera regla que encaje: leer el PDF de una **multa**, de un **informe de la ITV** o de una **póliza del seguro** y
+guardarlo en el vehículo, o solo **avisar en la campana**. De momento lo configura el super admin desde **Usuarios ›
+📬 Correo**; más adelante cada usuario podrá hacer sus propias reglas.
+
+**1. Conexión de la empresa** (*Empresas › columna «Lectura del correo» › 📬 Conectar*). Una sola «aplicación de
+empresa» por empresa, aprobada por quien administra el correo:
+
+![Conexión con Microsoft 365](img/correo-conexion.png)
+
+- **Microsoft 365**: en entra.microsoft.com se registra la aplicación «ERP», se le da el permiso de aplicación
+  **Mail.Read** (Microsoft Graph) con «Conceder consentimiento de administrador» y se crea un secreto. En el ERP se
+  ponen el id. de directorio (tenant), el id. de la aplicación y el secreto. **Recomendado**: limitar a qué buzones
+  puede entrar con una directiva de acceso de Exchange (`New-ApplicationAccessPolicy` con un grupo que tenga solo
+  esos buzones); sin ella, la aplicación podría leer cualquier buzón de la organización.
+- **Google Workspace**: en Google Cloud se crea una cuenta de servicio con su clave JSON, se activa la API de Gmail y,
+  en admin.google.com › Seguridad › Delegación de todo el dominio, se le autoriza el permiso
+  `https://www.googleapis.com/auth/gmail.readonly`. En el ERP se pega el JSON.
+- El secreto (o el JSON) se guarda **cifrado** con `APP_SECRET` y nunca se devuelve a la pantalla. «🔌 Guardar y probar»
+  entra en un buzón y dice cuántos correos ve; los errores se explican en español (secreto caducado, falta el
+  consentimiento, falta la delegación, el buzón no existe…).
+- Se elige cada cuánto se revisan los buzones (5 minutos por defecto) y se puede pausar toda la empresa.
+- El servidor necesita **salida a Internet** a `login.microsoftonline.com` y `graph.microsoft.com` (Microsoft) o a
+  `oauth2.googleapis.com` y `gmail.googleapis.com` (Google).
+- **Solo lectura**: el ERP no borra, no mueve y no marca nada como leído.
+
+**2. Buzones y reglas de cada usuario** (*Usuarios › 📬 Correo*). El botón muestra cuántos buzones tiene y ⚠ si alguno
+da error.
+
+![Buzón de un usuario con sus reglas y lo último que se ha hecho](img/correo-buzon.png)
+
+- Un buzón es una dirección de correo de la empresa; cada dirección solo puede estar en un usuario. Al añadirlo se
+  elige desde cuándo mirar (desde ahora, o los últimos días). «↺ Volver a mirar…» repasa otra vez los últimos días (lo
+  ya hecho no se repite).
+- **Todo se hace como ese usuario**: con sus permisos, en sus empresas y centros, y los avisos que salen son los mismos
+  que si lo hiciera él a mano (por ejemplo, el aviso «Multa» a los usuarios del centro del vehículo). Si el usuario no
+  puede crear documentos en ese vehículo, la regla falla y se explica por qué.
+- Plantillas rápidas: **Multas**, **ITV**, **Pólizas** y **Aviso**.
+
+![Una regla](img/correo-regla.png)
+
+- Condiciones (se cumplen todas las que se rellenen; dentro de cada una, palabras separadas por comas, basta una; da
+  igual mayúsculas o tildes): **viene de**, **asunto contiene**, **asunto o texto contienen** y **trae un PDF**. Una
+  regla sin condiciones no se acepta. Se prueban en orden y a cada correo se le aplica solo la primera que encaje.
+- Acciones:
+
+| Acción | Qué hace |
+|---|---|
+| 🚨 Multa | Lee el PDF con el lector de multas, busca el vehículo por la matrícula y guarda la multa con su PDF en Vehículos › Documentos (con el aviso «Multa»). Si el expediente ya estaba, no la repite |
+| 🔧 ITV | Lee el informe y pone en la ficha la próxima ITV (solo si es posterior a la que hay), la fecha, el resultado y los km (solo si son más). El PDF va a Documentos |
+| 🛡 Póliza | Lee la póliza y, si vence después de la que hay, pone en la ficha aseguradora, nº, efecto, vencimiento y prima. El PDF va a Documentos |
+| 🔔 Aviso | Solo avisa en la campana (al dueño del buzón y a quien se elija) con el remitente y el asunto |
+
+- Quien tiene el buzón recibe en la campana lo que se ha hecho o por qué no se ha podido (por ejemplo, «la matrícula
+  0001 XXX no está en Vehículos»), con enlace a la ficha. Cada correo queda en «Lo último que se ha hecho».
+
+**Cómo funciona por dentro** (`server/buzon.js`, `server/routes/buzon.js`, `server/internal.js`,
+`public/js/buzon.js`):
+
+- Cada minuto se miran los buzones a los que les toca (según el intervalo de su empresa), con la conexión activa, el
+  usuario activo y alguna regla activa. En el servidor de réplica no se hace nada.
+- Microsoft: token de aplicación (`client_credentials`) y `GET /v1.0/users/{buzón}/mailFolders/inbox/messages` con
+  `receivedDateTime ge` y los adjuntos. Google: JWT firmado con la clave de la cuenta de servicio (`sub` = el buzón,
+  permiso `gmail.readonly`) y `users/me/messages?q=in:inbox after:`.
+- Cada correo mirado se apunta en `mail_log` (único por buzón e id. del mensaje), así nunca se procesa dos veces; el
+  cursor `since_at` avanza con el último correo visto.
+- Las acciones llaman a la **API del propio ERP como el usuario** (`server/internal.js`): un servidor HTTP interno en
+  `127.0.0.1` con un puerto al azar y una cabecera con un token de un solo uso, que `server/auth.js` solo acepta si la
+  petición entra por ese servidor interno. Así se reutilizan los lectores (`/ocr/multa`, `/ocr/itv`, `/ocr/poliza`), la
+  creación de registros con sus reglas de aviso y los permisos, sin duplicar nada.
+- Tablas: `mail_connect`, `mail_boxes`, `mail_rules` y `mail_log` (ver el Anexo A). Entran en las copias; `mail_log` es
+  de datos (se traslada con ellos).
+- API (solo super admin), en `/api/admin/mail`: `GET|PUT /connect/:empresa`, `POST /connect/:empresa/test`,
+  `GET /users`, `GET /users/:id`, `POST /users/:id/boxes`, `PUT|DELETE /boxes/:id`, `POST /boxes/:id/check`,
+  `POST /boxes/:id/rules`, `PUT|DELETE /rules/:id`, `GET /boxes/:id/people`. Todo cambio queda en la auditoría.
+
 ## 8. Instalación
 
 La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**; para quien instala, el **[manual de instalación con pantallas](MANUAL-INSTALACION.md)** (capturas en `docs/img/manual/`, hechas con Playwright sobre una instalación vacía). El ERP se instala en **Ubuntu Server 24.04** (x86_64) de tres formas; las tres terminan ejecutando el mismo `deploy/instalar.sh` y dejan el servidor igual:
@@ -788,6 +870,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 | `SEED_DEMO=0` | No crear la empresa de ejemplo |
 | `OCR=0`, `OCR_URL` | No instalar el lector o usar otro |
 | `SMTP_*` | Correo por defecto (también en *Ajustes*); cada empresa puede tener el suyo en *Empresas* |
+| `MAIL_MS_LOGIN_URL`, `MAIL_MS_GRAPH_URL`, `MAIL_GOOGLE_TOKEN_URL`, `MAIL_GOOGLE_API_URL` | Solo para las pruebas: otras direcciones para Microsoft y Google en la lectura del correo |
 
 ## 11. Pruebas
 
@@ -797,7 +880,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **153 pruebas** a fecha 23/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **154 pruebas** a fecha 24/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
@@ -831,7 +914,7 @@ Revisión hecha el 13/12/2026:
    como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
 4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
 5. Activar el doble factor al menos para los super admin.
-6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo). MariaDB (3306) y el lector (8765) solo escuchan en local.
+6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo); si se usa la lectura del correo, login.microsoftonline.com y graph.microsoft.com (Microsoft 365) o oauth2.googleapis.com y gmail.googleapis.com (Google Workspace). MariaDB (3306) y el lector (8765) solo escuchan en local.
 7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
 8. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
    iniciar sesión y el texto del aviso de la extensión (VPN).
@@ -842,6 +925,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 24/12/2026 | (pendiente) | Lectura del correo: el ERP lee los buzones de Microsoft 365 o Google Workspace (solo lectura, con una aplicación de empresa: Mail.Read o cuenta de servicio con `gmail.readonly`) y aplica reglas por remitente, asunto, texto y PDF adjunto: 🚨 multa a Vehículos › Documentos (con su aviso), 🔧 ITV y 🛡 póliza a la ficha del vehículo y a sus Documentos, o 🔔 aviso en la campana (`kind = 'mail'`). Conexión por empresa en *Empresas › 📬 Lectura del correo*; buzones y reglas en *Usuarios › 📬 Correo*. Todo se hace como el usuario del buzón, por la propia API (`server/internal.js`, servidor interno en 127.0.0.1). Módulos `server/buzon.js`, `server/routes/buzon.js` y `public/js/buzon.js`; tablas nuevas `mail_connect`, `mail_boxes`, `mail_rules` y `mail_log`. 154 pruebas. |
 | 23/12/2026 | 84dc714 | Los km enviados desde el QR no pueden ser menos de los que ya tenía el vehículo (los de la ficha o los de su última revisión; `kmFloor` en `server/qr.js`): se rechaza el envío (400) y tampoco se pueden aceptar (si mientras tanto se guardaron más km, hay que corregirlo o rechazarlo). 153 pruebas. |
 | 23/12/2026 | bcc4cf3 | Código QR que admite datos: en el campo «Código QR», «📲 Datos que puede enviar quien lo escanea» (`options.inputs`, campos numéricos, de texto o fecha). Quien escanea (`/qr/:token`, sin sesión) ve además el plan de mantenimiento si el registro tiene un subapartado con km y «próxima» (`maintenancePlan` en `server/qr.js`) y envía los datos (`POST /api/public/qr/:token/report`; 10 envíos/hora por IP, 20 pendientes por registro, con el código de 6 cifras si está protegido). Quedan en la tabla nueva `qr_inputs` y llega un aviso de campana (`kind = 'qr'`) a quien puede editar el registro en su centro; lo acepta (pudiendo corregirlo: se aplica con `updateRecord` y queda en la auditoría) o lo rechaza (`GET /api/apps/:app/records/:id/qr-inputs`, `POST …/qr-inputs/:iid/accept|reject`), desde la campana o desde el recuadro de la ficha (`public/js/qrinputs.js`). Vehículos trae el campo «Código QR (pegatina)» con los km (migración única `migr_veh_qr_v1`, `ensureVehicleQr` en `server/vehiculo.js`) y el botón «🖨 Pegatina» (85 × 55 mm con la próxima revisión). 153 pruebas. |
 | 23/12/2026 | 5e0a502 | Formulario de la revisión del vehículo como orden de trabajo de taller (`workOrder` en `public/js/records.js`, clases `.ws-wo`/`.ws-form` en `app.css`): cabecera con OT Nº, matrícula, marca y modelo, km del vehículo, revisión anterior y lo que tocaba (botón «Marcar todo como hecho»), secciones numeradas, km con aspecto de cuentakilómetros y aviso si son menos que en la anterior, lista de comprobación, tipo con su color y botones rápidos para la próxima revisión (+10/15/20/30 mil km, +6 meses, +1 o +2 años). Solo presentación: los campos y lo que se guarda no cambian. 152 pruebas. |
@@ -933,7 +1017,7 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 23/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 24/12/2026 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
 
 #### Tabla `api_keys`
@@ -1278,6 +1362,79 @@ Casas (pisos, viviendas) de un centro. `extra`: campos propios en JSON.
 | `extra` | longtext | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
 | `deleted_at` | datetime | sí |  |  |
+
+#### Tabla `mail_boxes`
+
+Lectura del correo: buzones que se leen y de qué usuario son (todo se hace como él). `since_at`: hasta dónde se ha mirado; `last_error`: el último error, en español.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `company_id` | int(11) | no | MUL |  |
+| `user_id` | int(11) | no | MUL |  |
+| `address` | varchar(200) | no |  |  |
+| `active` | tinyint(1) | no |  | 1 |
+| `since_at` | datetime | sí |  |  |
+| `last_check_at` | datetime | sí |  |  |
+| `last_ok_at` | datetime | sí |  |  |
+| `last_error` | varchar(500) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `mail_connect`
+
+Lectura del correo: conexión de cada empresa con Microsoft 365 (`m365`: tenant, id. de la aplicación y secreto) o Google Workspace (`google`: JSON de la cuenta de servicio). `secret` va cifrado. `interval_min`: cada cuánto se revisan sus buzones.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `company_id` | int(11) | no | PRI |  |
+| `provider` | varchar(10) | no |  |  |
+| `tenant_id` | varchar(100) | sí |  |  |
+| `client_id` | varchar(300) | sí |  |  |
+| `secret` | text | sí |  |  |
+| `interval_min` | int(11) | no |  | 5 |
+| `active` | tinyint(1) | no |  | 1 |
+| `updated_by` | int(11) | sí |  |  |
+| `updated_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `mail_log`
+
+Lectura del correo: cada correo mirado (único por buzón e id. del mensaje, para no repetirlo), con la regla aplicada, el resultado y el registro creado.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `box_id` | int(11) | no | MUL |  |
+| `message_id` | varchar(250) | no |  |  |
+| `rule_id` | int(11) | sí |  |  |
+| `received_at` | datetime | sí |  |  |
+| `from_addr` | varchar(300) | sí |  |  |
+| `subject` | varchar(300) | sí |  |  |
+| `status` | varchar(10) | no |  |  |
+| `result` | varchar(1000) | sí |  |  |
+| `app_key` | varchar(64) | sí |  |  |
+| `record_id` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `mail_rules`
+
+Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por comas, `need_pdf`, `action`: multa, itv, poliza o aviso; `notify_users`: a quién más avisar, en JSON).
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `box_id` | int(11) | no | MUL |  |
+| `name` | varchar(120) | no |  |  |
+| `sort` | int(11) | no |  | 0 |
+| `active` | tinyint(1) | no |  | 1 |
+| `match_from` | varchar(500) | sí |  |  |
+| `match_subject` | varchar(500) | sí |  |  |
+| `match_text` | varchar(500) | sí |  |  |
+| `need_pdf` | tinyint(1) | no |  | 0 |
+| `action` | varchar(20) | no |  |  |
+| `notify_users` | text | sí |  |  |
+| `hits` | int(11) | no |  | 0 |
+| `last_hit_at` | datetime | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
 
 #### Tabla `notifications`
 

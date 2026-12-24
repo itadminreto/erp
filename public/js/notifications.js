@@ -23,7 +23,7 @@ async function openNotif(n, after) {
     location.hash = '#/app/' + n.link_app;
   }
 }
-const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅', qr: '📲' };
+const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅', qr: '📲', mail: '📬' };
 /**
  * Fila de un aviso. `after(msg, id)` se llama tras cada acción para refrescar (sin recargar la página entera)
  * y anunciar lo hecho.

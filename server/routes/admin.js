@@ -161,6 +161,11 @@ crud('companies', 'companies', ['name', 'cif', 'address', 'email', 'phone', 'not
   orderBy: 'name',
   listSql: "SELECT id, name, cif, address, email, phone, notes, active, created_at, deleted_at, extra, (logo IS NOT NULL) has_logo, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.host')) smtp_host, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.from')) smtp_from, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.user')) smtp_user FROM companies",
   validate: (d, before) => { if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio'); if ('active' in d) d.active = bool(d.active); },
+  // con qué correo está conectada para leer los buzones (Microsoft 365 / Google Workspace)
+  decorate: async (rows) => {
+    const mc = Object.fromEntries((await all('SELECT company_id, provider FROM mail_connect')).map((x) => [x.company_id, x.provider]));
+    return rows.map((r) => ({ ...r, mail_provider: mc[r.id] || null }));
+  },
 });
 /** Miembros de los grupos de trabajo (usuarios). */
 async function groupMembers(rows) {

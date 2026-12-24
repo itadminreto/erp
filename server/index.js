@@ -305,7 +305,7 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   // filtros: solo sin leer y tipo (date = vencimientos, rule = altas y cambios, transfer = traspasos)
   const extra = []; const ep = [];
   if (req.query.unread === '1') extra.push('n.read_at IS NULL');
-  if (['date', 'rule', 'transfer', 'qr'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
+  if (['date', 'rule', 'transfer', 'qr', 'mail'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
   const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
       (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done,
       -- el registro al que lleva (o el propio, p. ej. el documento de la multa) ya no existe o está en la papelera
@@ -454,6 +454,7 @@ app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
 
 // ---------- API ----------
 app.use('/api/apps', requireAuth, recordsRouter);
+app.use('/api/admin/mail', requireSuper, require('./routes/buzon'));
 app.use('/api/admin', requireSuper, adminRouter);
 app.use('/api/chat', requireAuth, require('./chat').router);
 app.use('/api/tpv', requireAuth, require('./tpv').router);
@@ -576,7 +577,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); require('./buzon').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

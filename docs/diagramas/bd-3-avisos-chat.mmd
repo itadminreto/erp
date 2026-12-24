@@ -9,6 +9,11 @@ erDiagram
   chat_messages ||--o{ chat_files : "adjuntos"
   users ||--o{ chat_members : "participa"
   users ||--o{ audit_log : "acciones"
+  users ||--o{ mail_boxes : "buzones que se leen"
+  companies ||--o| mail_connect : "conexion M365 o Google"
+  mail_boxes ||--o{ mail_rules : "reglas"
+  mail_boxes ||--o{ mail_log : "correos mirados"
+  mail_rules |o--o{ mail_log : "aplicada"
   notify_rules {
     int id PK
     int app_id FK
@@ -28,4 +33,11 @@ erDiagram
     int user_id FK
     string action
     json changes "antes y despues"
+  }
+  mail_rules {
+    int id PK
+    int box_id FK
+    string match_from "remitente"
+    string match_subject "asunto"
+    string action "multa, itv, poliza, aviso"
   }

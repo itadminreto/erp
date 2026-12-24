@@ -5,6 +5,7 @@ import { templatesBox } from './tpl.js';
 import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
 import { haCards } from './ha.js';
+import { mailConnectDialog, userMailDialog } from './buzon.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -140,6 +141,9 @@ export function renderCompanies(root, onChange) {
       { key: 'name', label: 'Nombre' }, { key: 'cif', label: 'CIF' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Teléfono' },
       { label: 'Correo de envío', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.smtp_host ? '' : 'ghost', title: r.smtp_host ? `${r.smtp_host}${r.smtp_user ? ` · ${r.smtp_user}` : ''}` : 'Usa el correo por defecto de Ajustes',
         onclick: (e) => { e.stopPropagation(); companyMail(r, reload); } }, r.smtp_host ? `✉️ ${r.smtp_from || r.smtp_user || r.smtp_host}` : '✉️ Por defecto') },
+      { label: 'Lectura del correo', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.mail_provider ? '' : 'ghost',
+        title: 'Conectar con Microsoft 365 o Google Workspace para que el ERP lea los buzones de los usuarios y aplique sus reglas',
+        onclick: (e) => { e.stopPropagation(); mailConnectDialog(r, reload); } }, r.mail_provider ? `📬 ${{ m365: 'Microsoft 365', google: 'Google Workspace' }[r.mail_provider]}` : '📬 Conectar') },
       { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
     form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true }],
   });
@@ -210,7 +214,8 @@ export async function renderUsers(root) {
   const trashLbl = h('label.check.trash-toggle', h('input', { type: 'checkbox', onchange: (e) => { trash = e.target.checked; trashLbl.classList.toggle('on', trash); load(); } }), '🗑️ Ver papelera');
   clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol', h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario')),
     h('div.toolbar', h('div.search', h('input', { type: 'search', placeholder: 'Buscar usuario…', oninput: debounce((e) => { filter = e.target.value.toLowerCase(); draw(); }, 200) })), trashLbl), box);
-  async function load() { users = await api('/admin/users' + (trash ? '?trash=1' : '')); draw(); }
+  let mail = {};
+  async function load() { [users, mail] = await Promise.all([api('/admin/users' + (trash ? '?trash=1' : '')), api('/admin/mail/users').catch(() => ({}))]); draw(); }
   function draw() {
     const list = users.filter((u) => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter));
     clear(box, h('div.table-wrap', h('table.data', h('thead', h('tr', ['Nombre', 'Email', 'Teléfono', 'Accesos', 'Último acceso', 'Estado', ''].map((t) => h('th.nosort', t)))),
@@ -223,6 +228,8 @@ export async function renderUsers(root) {
         h('td.small', fmtDateTime(u.last_login)),
         h('td', h('span.chip', { class: u.active ? 'ok' : '' }, u.active ? 'Activo' : 'Inactivo')),
         h('td.actions', { onclick: (e) => e.stopPropagation() }, u.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(u) }, `Editar ${u.name}`),
+          u.deleted_at ? null : h('button.btn.sm.ghost', { class: mail[u.id] && mail[u.id].errors ? 'mbx-err' : '', title: mail[u.id] ? `${mail[u.id].boxes} buzón${mail[u.id].boxes === 1 ? '' : 'es'} de correo con reglas${mail[u.id].errors ? ' (con errores)' : ''}` : 'Leer su correo y hacer cosas según reglas (multas, ITV, seguros, avisos)',
+            'aria-label': `Correo automático de ${u.name}`, onclick: () => userMailDialog(u, load) }, mail[u.id] ? `📬 ${mail[u.id].boxes}${mail[u.id].errors ? ' ⚠' : ''}` : '📬 Correo'),
           u.deleted_at ? null : h('button.btn.sm.ghost', { title: 'Nuevo usuario con los mismos accesos (roles, empresas, centros), grupos y terminales del TPV', 'aria-label': `Copiar a ${u.name}`, onclick: () => edit(null, u) }, '⧉ Copiar'), u.deleted_at
           ? h('button.btn.sm.ok', { onclick: async () => { await api(`/admin/users/${u.id}/restore`, { method: 'POST' }); load(); } }, '↩ Restaurar')
           : h('button.btn.sm.ghost', { 'aria-label': `Enviar a ${u.name} a la papelera`, onclick: async () => { if (await confirmDlg(`¿Enviar a ${u.name} a la papelera? Perderá el acceso.`, { danger: true })) { try { await api(`/admin/users/${u.id}`, { method: 'DELETE' }); load(); } catch (e) { toastErr(e); } } } }, '🗑️'))))))));
