@@ -396,7 +396,10 @@ Te pedirá confirmación antes de cambiar nada.
 
 ![Menú Imprimir](img/manual-usuario/u17-imprimir.png)
 
-- **Lista actual**: imprime la tabla tal como la ves.
+- **Lista actual** (en el móvil, **⋯ › Imprimir vista actual**): imprime la tabla tal como la ves. Si hay más de
+  1.000 registros, avisa y saca los 1.000 primeros: para tenerlos todos, filtra la lista o usa **Exportar a Excel**.
+- **En el móvil o la tableta**, lo que se imprime se abre en una **pestaña nueva** con los botones **🖨 Imprimir** y
+  **Cerrar**. Si el navegador pide permiso para abrir ventanas, dáselo para el ERP.
 - **Elegir campos e imprimir…**: eliges qué datos salen.
 - **Plantillas** (por ejemplo, *Parte diario por grupo*): informes con formato preparados por el administrador.
 

@@ -146,14 +146,51 @@ function loadFrame(html) {
     let pending = imgs.length;
     const done = () => { if (--pending === 0) resolve(frame); };
     imgs.forEach((i) => (i.complete ? done() : (i.onload = i.onerror = done)));
+    setTimeout(() => { pending = -1; resolve(frame); }, 8000); // una imagen que no termina de cargar no lo deja esperando
   });
 }
 
-export async function printDoc(opts) {
-  const frame = await loadFrame(docHtml(opts, { print: true }));
+/**
+ * En el móvil y la tableta, imprimir un marco oculto no funciona bien (se imprime la página entera o la pestaña se queda
+ * colgada): allí el documento se abre en una pestaña nueva, con «Imprimir» y «Cerrar» (que no salen en el papel).
+ */
+const tabPrint = () => typeof matchMedia === 'function' && matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+const WAIT_HTML = '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Preparando…</title></head><body style="font:16px system-ui,sans-serif;padding:24px;color:#333">Preparando la impresión…</body></html>';
+/**
+ * Abre ya la pestaña de impresión (solo en el móvil o la tableta; si no, null). Hay que llamarla nada más pulsar,
+ * antes de esperar a nada: si no, el navegador bloquea la ventana nueva. Se le pasa luego a printDoc como `win`.
+ */
+export function printWindow() {
+  if (!tabPrint()) return null;
+  const w = window.open('', '_blank');
+  if (w) { w.document.open(); w.document.write(WAIT_HTML); w.document.close(); }
+  return w;
+}
+const TAB_BAR = '<div class="erp-printbar" style="position:sticky;top:0;left:0;z-index:9;display:flex;gap:8px;justify-content:flex-start;padding:8px 12px;background:#f3f4f6;border-bottom:1px solid #ddd;font:15px system-ui,sans-serif">'
+  + '<button type="button" id="erp-print" style="font:inherit;padding:8px 16px">🖨 Imprimir</button><button type="button" id="erp-close" style="font:inherit;padding:8px 16px">Cerrar</button></div>'
+  + '<style>@media print { .erp-printbar { display: none !important; } }</style>';
+async function printIn(win, html) {
+  const d = win.document;
+  d.open(); d.write(html.replace(/<body([^>]*)>/, `<body$1>${TAB_BAR}`)); d.close();
+  // la pestaña hereda la política de seguridad: los botones se conectan desde aquí, no con código dentro
+  const pr = d.getElementById('erp-print'), cl = d.getElementById('erp-close');
+  if (pr) pr.addEventListener('click', () => win.print());
+  if (cl) cl.addEventListener('click', () => win.close());
+  await Promise.all([...d.images].map((i) => (i.complete ? null : new Promise((ok) => { i.onload = i.onerror = ok; setTimeout(ok, 8000); }))));
+  win.focus();
+  setTimeout(() => { try { win.print(); } catch { /* se imprime con el botón */ } }, 300);
+}
+async function printHtml(html, win) {
+  if (win === undefined && tabPrint()) win = window.open('', '_blank');
+  if (win && !win.closed) return printIn(win, html);
+  const frame = await loadFrame(html);
   frame.contentWindow.focus();
   frame.contentWindow.print();
   setTimeout(() => frame.remove(), 60e3);
+}
+/** Imprime el documento. `win`: la pestaña ya abierta con printWindow() (móvil y tableta). */
+export async function printDoc(opts, win) {
+  return printHtml(docHtml(opts, { print: true }), win);
 }
 
 let pdfLib = null;
@@ -196,11 +233,8 @@ function pagesDoc({ title, pages, w, h, css }) {
   </style></head><body>${pages.join('')}</body></html>`;
 }
 /** Imprime una o varias hojas de plantilla. */
-export async function printPages(opts) {
-  const frame = await loadFrame(pagesDoc(opts));
-  frame.contentWindow.focus();
-  frame.contentWindow.print();
-  setTimeout(() => frame.remove(), 60e3);
+export async function printPages(opts, win) {
+  return printHtml(pagesDoc(opts), win);
 }
 /** PDF de las hojas de plantilla: cada hoja, una página del tamaño exacto. Devuelve un Blob. */
 export async function pagesPdf({ pages, w, h, css }) {

@@ -1,6 +1,6 @@
 // Vista de una aplicación: listado, formulario dinámico, papelera, historial, importación/exportación y envío de contraseñas.
 import {
-  api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, dropdown, overflowTabs, fmtDate, fmtDateTime, debounce, download,
+  api, h, clear, toast, toastErr, modal, confirmDlg, busyStart, promptDlg, dropdown, overflowTabs, fmtDate, fmtDateTime, debounce, download,
   genPassword, copy, sortable, ACTION_LABELS, state, ipMask, signaturePad, prepareImage, imageViewer, webcamPhoto, canUseWebcam,
   announce, pressable, a11yOn, isNetworkError, offlineOn,
 } from './core.js';
@@ -51,7 +51,7 @@ function baseOf(rec, body) {
   if ('center_id' in body) b.center_id = rec.center_id ?? null;
   return b;
 }
-import { printDoc, docPdf, docHtml, blobToBase64, esc, printPages } from './print.js';
+import { printDoc, docPdf, docHtml, blobToBase64, esc, printPages, printWindow } from './print.js';
 import { paintDossier } from './dossier.js';
 import { editReport, REPORT_PERIODS, BUCKETS, FNS, summaryDims } from './reports.js';
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
@@ -779,21 +779,31 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       } });
   }
 
+  // más filas que estas no se imprimen de una vez: el navegador tarda mucho en preparar cientos de hojas y la pestaña
+  // se queda bloqueada mientras tanto (para todo, mejor «Exportar a Excel»)
+  const PRINT_MAX = 1000;
   async function printList() {
+    const win = printWindow(); // en el móvil, la pestaña se abre ya (si se espera, el navegador la bloquea)
+    const busy = busyStart('Preparando la impresión…', { pill: 300 });
     try {
       const qs = filterQS();
       if (st.trash) qs.set('trash', '1');
       if (st.sort) { qs.set('sort', st.sort); qs.set('dir', st.dir); }
-      qs.set('size', 1000);
-      let rows = [], page = 1, total = 0;
-      do { qs.set('page', page); const r = await api(`/apps/${key}/records?${qs}`); rows = rows.concat(r.rows); total = r.total; page++; } while (rows.length < total && page <= 10);
-      if (st.selected.size) rows = rows.filter((r) => st.selected.has(r.id));
+      qs.set('size', PRINT_MAX); qs.set('page', 1);
+      const r = await api(`/apps/${key}/records?${qs}`);
+      let rows = r.rows || [];
+      if (st.selected.size) rows = rows.filter((x) => st.selected.has(x.id));
+      else if (r.total > PRINT_MAX) {
+        busy.done();
+        const ok = await confirmDlg(`Hay ${r.total.toLocaleString('es-ES')} registros: son muchas hojas y el navegador tardaría mucho en prepararlas (o se quedaría colgado). Se imprimirán los ${PRINT_MAX.toLocaleString('es-ES')} primeros, en el orden de la lista. Para tenerlos todos, usa «Exportar a Excel», o filtra la lista antes de imprimir.`, { ok: `Imprimir los ${PRINT_MAX.toLocaleString('es-ES')} primeros` });
+        if (!ok) { if (win) win.close(); return; }
+      }
       const cols = columns.map(colDef);
       const body = `<table><thead><tr>${cols.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
         ${rows.map((r) => `<tr class="${r.deleted_at ? 'deleted' : ''}">${cols.map((c) => `<td>${esc(cellText(r, c.key))}</td>`).join('')}</tr>`).join('')}
         </tbody></table><footer>${rows.length} registro${rows.length === 1 ? '' : 's'}${st.selected.size ? ' seleccionados' : ''}</footer>`;
-      printDoc({ title: meta.app.name, subtitle: filterSummary(), bodyHtml: body, landscape: cols.length > 6 });
-    } catch (e) { toastErr(e); }
+      await printDoc({ title: meta.app.name, subtitle: filterSummary() + (!st.selected.size && r.total > rows.length ? `${filterSummary() ? ' · ' : ''}${rows.length} primeros de ${r.total}` : ''), bodyHtml: body, landscape: cols.length > 6 }, win);
+    } catch (e) { if (win) win.close(); toastErr(e); } finally { busy.done(); }
   }
   /** Parte / ficha imprimible: cabecera con empresa y Nº, campos en recuadros según el diseño y casillas de firma. */
   /** Pasar un registro (con sus apartados) a otra empresa: allí recibe su Nº y su centro. */
