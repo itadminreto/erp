@@ -149,7 +149,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const isChild = !!meta.parent_app;
   const allCenters = meta.app.transfers ? await api(`/apps/${key}/transfer-centers`).catch(() => meta.centers) : meta.centers;
   const companyCenterName = (id) => { const c = (meta.company_centers || []).find((x) => x.id === Number(id)); return c ? c.name : id ? `centro ${id}` : ''; };
-  const centerLabel = (id) => { const c = allCenters.find((x) => x.id === Number(id)) || meta.centers.find((x) => x.id === Number(id)); return c ? `${c.code ? c.code + ' · ' : ''}${c.name}` : `centro ${id}`; };
+  const centerLabel = (id) => { const c = allCenters.find((x) => x.id === Number(id)) || meta.centers.find((x) => x.id === Number(id)) || (scopeCenters || []).flatMap((x) => x.centers).find((x) => x.id === Number(id)); return c ? `${c.code ? c.code + ' · ' : ''}${c.name}` : `centro ${id}`; };
   /** Abre un registro de la app padre (desde la columna «Vehículo» de un subapartado). */
   const openParent = (id) => { try { sessionStorage.setItem('openRec', JSON.stringify({ app: meta.parent_app.key, id })); } catch { /* nada */ } location.hash = '#/app/' + meta.parent_app.key; };
   const hasEpisodes = !embedded && (meta.children || []).some((c) => c.episodes);
@@ -178,14 +178,30 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const newBtn = P.create ? h('button.btn.primary', { class: embedded ? null : 'fab', title: embedded ? 'Nuevo' : 'Nuevo (tecla N)', 'data-kbd': embedded ? null : 'n', 'aria-label': `Nuevo en ${meta.app.name}`, onclick: () => openRecord(null) }, '＋ ', h('span.lbl', 'Nuevo')) : null;
   const searchInp = h('input', { type: 'search', placeholder: hasEpisodes ? 'Buscar por nombre y apellidos, DNI / NIE / pasaporte, Nº o teléfono…' : 'Buscar…', class: hasEpisodes ? 'search-wide' : '', 'aria-label': `Buscar en ${meta.app.name} (también por Nº)`, value: st.q, 'data-kbd': embedded ? null : 'f', title: embedded ? null : 'Buscar en este listado (tecla F)', oninput: debounce((e) => { st.q = e.target.value; st.page = 1; load(); }, 300) });
   // el filtro guardado solo vale si el centro sigue siendo visible para este usuario
-  if (st.center && st.center !== 'none' && !meta.centers.some((c) => String(c.id) === String(st.center))) st.center = '';
+  // con «Todas mis empresas», los centros de todas ellas (agrupados por empresa); si no, los de la empresa activa
+  let scopeCenters = null; // [{ id, name, centers }]
+  const cName = (c) => `${c.code ? c.code + ' · ' : ''}${c.name}`;
+  const centerKnown = (id) => (st.allCo && scopeCenters ? scopeCenters.flatMap((x) => x.centers) : meta.centers).some((c) => String(c.id) === String(id));
+  if (!st.allCo && st.center && st.center !== 'none' && !centerKnown(st.center)) st.center = '';
   if (st.center === 'none' && !meta.can_view_without_center) st.center = '';
-  const centerSel = h('select', { 'aria-label': 'Filtrar por centro', style: { width: 'auto', maxWidth: '220px' }, onchange: (e) => { st.center = e.target.value; st.page = 1; load(); } },
-    h('option', { value: '' }, 'Todos los centros'),
-    meta.centers.map((c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, `${c.code ? c.code + ' · ' : ''}${c.name}`)),
-    meta.can_view_without_center ? h('option', { value: 'none', selected: st.center === 'none' }, '(Sin centro)') : null);
+  const centerSel = h('select', { 'aria-label': 'Filtrar por centro', style: { width: 'auto', maxWidth: '240px' }, onchange: (e) => { st.center = e.target.value; st.page = 1; load(); } });
+  const fillCenterSel = () => {
+    const opt = (c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, cName(c));
+    clear(centerSel, h('option', { value: '' }, 'Todos los centros'),
+      st.allCo && scopeCenters ? scopeCenters.map((co) => h('optgroup', { label: co.name }, co.centers.map(opt))) : meta.centers.map(opt),
+      meta.can_view_without_center ? h('option', { value: 'none', selected: st.center === 'none' }, '(Sin centro)') : null);
+  };
+  /** Cambia entre los centros de la empresa activa y los de todas; si el centro elegido ya no está, se quita. Devuelve si cambió el filtro. */
+  const syncCenters = async () => {
+    if (st.allCo && !scopeCenters) scopeCenters = await api(`/apps/${key}/scope-centers`).catch(() => []);
+    const was = st.center;
+    if (st.center && st.center !== 'none' && !centerKnown(st.center)) st.center = '';
+    fillCenterSel();
+    return was !== st.center;
+  };
+  fillCenterSel();
   const allCoBtn = multiCo ? h('button.btn', { class: st.allCo ? 'on-toggle' : '', 'aria-pressed': String(st.allCo), title: 'Ver los registros de todas tus empresas a la vez (cada una con tus permisos en ella), sin cambiar de empresa',
-    onclick: () => { st.allCo = !st.allCo; allCoBtn.classList.toggle('on-toggle', st.allCo); allCoBtn.setAttribute('aria-pressed', String(st.allCo)); centerSel.hidden = st.allCo; showCompanyCol(st.allCo); st.page = 1; load(); } },
+    onclick: () => { st.allCo = !st.allCo; allCoBtn.classList.toggle('on-toggle', st.allCo); allCoBtn.setAttribute('aria-pressed', String(st.allCo)); showCompanyCol(st.allCo); st.page = 1; syncCenters().then(load); } },
   '🏢 ', h('span.lbl', 'Todas mis empresas')) : null;
   const trashCb = h('input', { type: 'checkbox', checked: st.trash, onchange: (e) => { st.trash = e.target.checked; st.page = 1; trashLbl.classList.toggle('on', st.trash); load(); } });
   const trashLbl = h('label.check.trash-toggle', { class: st.trash ? 'on' : '', title: 'Mostrar también los registros borrados (en rojo)' }, trashCb, '🗑️', h('span.lbl', ' Ver papelera'));
@@ -376,7 +392,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // en el móvil los filtros y la vista van recogidos tras un botón, para que la lista se vea sin bajar
   const tbToggle = h('button.btn.mobile-only.tb-toggle', { type: 'button', 'aria-expanded': 'false', 'aria-label': 'Mostrar filtros y vista' });
   const toolbar = h('div.toolbar', h('div.search', searchInp), tbToggle, stateSeg,
-    h('div.tb-more', allCoBtn, meta.centers.length ? centerSel : null, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn));
+    h('div.tb-more', allCoBtn, meta.centers.length || multiCo ? centerSel : null, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn));
   tbToggle.onclick = () => { const o = toolbar.classList.toggle('open'); tbToggle.setAttribute('aria-expanded', String(o)); paintToggle(); };
   function paintToggle() {
     const n = [st.allCo, st.center, st.mine, st.trash, st.overdue, Object.keys(st.filters || {}).length, (st.adv || []).length, st.view !== 'list'].filter(Boolean).length;
@@ -393,7 +409,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       activeBar, bulkBar, listCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();
-  if (st.allCo) centerSel.hidden = true;
+  if (st.allCo) syncCenters().then((changed) => { if (changed) load(); });
 
   // ----- carga -----
   async function load() {
@@ -460,7 +476,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
   function filterSummary() {
     const parts = [];
-    if (st.center) { const c = meta.centers.find((x) => String(x.id) === String(st.center)); parts.push(c ? c.name : 'Sin centro'); }
+    if (st.center) { const c = [...meta.centers, ...(scopeCenters || []).flatMap((x) => x.centers)].find((x) => String(x.id) === String(st.center)); parts.push(c ? c.name : 'Sin centro'); }
     if (st.q) parts.push(`búsqueda «${st.q}»`);
     if (advTargets) for (const c of st.adv) parts.push(condText(c, advTargets));
     return parts.join(' · ');

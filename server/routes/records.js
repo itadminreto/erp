@@ -1831,6 +1831,16 @@ async function moveTargets(req) {
   }
   return out;
 }
+/** «Todas mis empresas»: los centros que el usuario puede ver en cada una (para el filtro por centro). */
+router.get('/:appKey/scope-centers', wrap(async (req, res) => {
+  const out = [];
+  for (const sc of await scopeCompanies(req, { companies: 'all' })) {
+    const co = (req.companies || []).find((c) => c.id === sc.id);
+    const centers = (await companyCenters(sc.id)).filter((c) => kindOk(req.parentApp || req.appDef, c) && can(sc.grants, 'view', req.user, { center_id: c.id }));
+    if (centers.length) out.push({ id: sc.id, name: co ? co.name : `Empresa ${sc.id}`, centers: centers.map((c) => ({ id: c.id, code: c.code, name: c.name })) });
+  }
+  res.json(out);
+}));
 router.get('/:appKey/move-targets', wrap(async (req, res) => { res.json(req.parentApp ? [] : await moveTargets(req)); }));
 router.post('/:appKey/records/:id/move-company', wrap(async (req, res) => {
   if (req.parentApp) throw httpError(400, `Se pasa con su ${req.parentApp.name.toLowerCase().replace(/s$/, '')}`);

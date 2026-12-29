@@ -2603,6 +2603,14 @@ test('todas mis empresas: listado, columna Empresa, abrir y exportar sin cambiar
   assert.equal(got[enCoop.body.id].company_id, coop);
   assert.equal(got[enCoop.body.id].can.edit, false, 'en la cooperativa es de consulta');
   assert.equal(got[enA.body.id].can.edit, true);
+  // filtro por centro con todas las empresas: le salen los centros que ve en cada una y filtra por uno de la otra
+  const sc = (await u.call('GET', '/apps/recados/scope-centers', undefined, { company: ids.company })).body;
+  const coopSc = sc.find((x) => x.id === coop);
+  assert.deepEqual(coopSc.centers.map((c) => c.id), [cc], 'en la cooperativa solo su centro');
+  assert.ok(sc.find((x) => x.id === ids.company).centers.some((c) => c.id === ids.c1));
+  const porCentro = (await u.call('GET', `/apps/recados/records?q=Multi%20fibra&companies=all&center=${cc}`, undefined, { company: ids.company })).body;
+  assert.deepEqual(porCentro.rows.map((r) => r.id), [enCoop.body.id]);
+  assert.equal((await u.call('GET', `/apps/recados/records?q=Multi%20fibra&companies=all&center=${cc2}`, undefined, { company: ids.company })).body.rows.length, 0, 'un centro que no ve: nada');
   // abrir un registro de la otra empresa sin cambiar de empresa (con sus permisos de allí)
   const one = await u.call('GET', `/apps/recados/records/${enCoop.body.id}`, undefined, { company: ids.company });
   assert.equal(one.status, 200); assert.equal(one.body.company_id, coop);

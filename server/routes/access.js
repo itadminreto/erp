@@ -19,6 +19,8 @@ router.get('/', wrap(async (req, res) => {
   res.json({
     me: { ip: ev.ip, internal: ev.internal, country: ev.country, country_name: ev.country ? access.countryName(ev.country) : null, device: ev.dev ? { id: ev.dev.id, name: ev.dev.name, status: ev.dev.status, ok: ev.devOk } : null },
     proxy_warning: proxyWarning,
+    // sin HTTPS, abrir el puerto a Internet dejaría pasar las contraseñas sin cifrar
+    https_warning: req.secure ? null : 'Estás usando el ERP por http:// (sin cifrar). Antes de abrir un puerto del router hacia el ERP, activa HTTPS (sudo bash /opt/erp/deploy/https.sh) y abre solo el 443: si no, las contraseñas viajarían sin cifrar por Internet.',
     default_nets: access.DEFAULT_NETS,
     geoip: geoip.status(),
     devices: await access.listDevices(),

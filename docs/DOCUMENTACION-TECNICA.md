@@ -585,11 +585,13 @@ Qué comprueba el servidor en cada cambio de datos:
   los datos, accesos, datos sensibles, envíos, seguridad) y el detalle de cada cambio en una tabla «Antes / Después». Las lecturas con la cámara
   se apuntan **sin los datos del documento**. Las apps sensibles registran también las lecturas.
 - **Errores**: al usuario solo se le muestra un mensaje genérico. El detalle queda en `/var/lib/erp/logs/errores.log`.
-- **Dependencias con avisos conocidos** (`npm audit`, revisado el 13/12/2026):
+- **Dependencias con avisos conocidos** (`npm audit`, revisado el 29/12/2026; `npm audit fix` sin cambios de versión mayor):
   - `xlsx`: avisos sin versión corregida en npm. Solo lo usa `scripts/importar-vehiculos-delphi.js`, desde la consola, con
     un archivo que pone el administrador. No se usa desde la web.
   - `glob` y `minimatch` dentro de `archiver` (exceljs): avisos moderados al comprimir carpetas del disco con patrones.
-    exceljs solo comprime datos en memoria, así que no se usa esa parte.
+    exceljs solo comprime datos en memoria, así que no se usa esa parte. La corrección pasa por cambiar de versión mayor
+    de exceljs, así que de momento no se aplica.
+  - Las de desarrollo (`mailparser` de las pruebas) están corregidas.
 
 ### 6.1 Dominio (Active Directory) y acceso desde fuera
 
@@ -617,6 +619,8 @@ Qué comprueba el servidor en cada cambio de datos:
 
 **Acceso desde fuera** (*Ajustes › Seguridad › Acceso desde fuera*, módulos `server/access.js` y `server/geoip.js`):
 
+- **Sin HTTPS**: si la página se abre por `http://`, *Ajustes › Acceso desde fuera* avisa de que hay que activar HTTPS
+  (`deploy/https.sh`) y abrir solo el 443 antes de redirigir un puerto del router: si no, las contraseñas irían sin cifrar.
 - **Redes internas**: las privadas (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7, fe80::/10) y las de
   `access_internal` (una por línea, con comentarios `# …` o `(…)`). Desde ellas no se comprueba nada más. La IP es la
   que pasa Nginx: hace falta `TRUST_PROXY=1` (si no, todas parecerían internas; *Ajustes* lo avisa).
@@ -989,6 +993,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 29/12/2026 | (pendiente) | Listados con «🏢 Todas mis empresas»: el filtro de centro ya no se oculta; ofrece los centros que el usuario ve en cada empresa, agrupados por empresa (`GET /apps/:app/scope-centers`), y filtra por ellos (antes solo salían los de la empresa activa). Revisión de seguridad: `npm audit fix` (dependencias de desarrollo), aviso en *Acceso desde fuera* si se entra por http:// (activar HTTPS antes de abrir el puerto). 156 pruebas. |
 | 29/12/2026 | 897e5ec | Dominio: *Usuarios › 🏛️ Importar del dominio* lista las personas del grupo y da de alta a las elegidas con sus accesos (empresa › centro › casa › rol), en vez de crearlas solas al entrar. «Guardar y probar» propone el DN correcto del grupo cuando el escrito no existe. Aviso en *Ajustes* al usar `ldap://` sin cifrar (el texto anterior decía, mal, que no se enviaban contraseñas). Errores más claros si el DN de la cuenta de servicio no existe. 156 pruebas. |
 | 29/12/2026 | 8cc407a | Dominio y acceso desde fuera. **Dominio (Active Directory)**: entrar con la cuenta de Windows, solo las personas de un grupo (también por grupos anidados), con alta automática la primera vez (rol, empresa y centro por defecto); nuevo método de autenticación «Cuenta del dominio» y campo «Usuario del dominio» (`users.ad_username`). **Acceso desde fuera**: redes internas (VPN), países permitidos (base DB-IP) y dispositivos de confianza con código del administrador o solicitud y aprobación; pantalla de acceso para el dispositivo, apartados nuevos en *Ajustes* y en *Seguridad*. Módulos `server/ldap.js`, `server/geoip.js`, `server/access.js`, `server/routes/access.js` y `public/js/access.js`; tablas nuevas `trusted_devices` y `access_codes`; dependencia `ldapts` (y `ldapjs` solo para las pruebas). 156 pruebas. |
 | 28/12/2026 | 768b7f1 | «Imprimir vista actual» ya no deja colgada la pantalla: en el móvil y la tableta (o con la ventana estrecha) imprimir desde un marco oculto fallaba, y ahora se abre una pestaña con «🖨 Imprimir» y «Cerrar» (`printWindow` en `public/js/print.js`; también al imprimir el calendario y, si el navegador deja abrir la pestaña, el resto de impresiones; si no la deja, se imprime como antes). La lista impresa se limita a 1.000 registros: si hay más, se avisa (antes cargaba hasta 10.000 sin decir nada y el navegador se bloqueaba preparando cientos de hojas). Una imagen que no termina de cargar ya no deja la impresión esperando. 154 pruebas. |

@@ -123,6 +123,7 @@ export function outsideCard(s, keepSaved) {
     const me = d.me;
     clear(info,
       d.proxy_warning ? h('div.acc-warn', '⚠️ ', d.proxy_warning) : null,
+      d.https_warning ? h('div.acc-warn', '🔓 ', d.https_warning) : null,
       h('div.acc-me', h('strong', 'Tu conexión ahora: '), `${me.ip} · `, me.internal ? h('span.chip.ok', '🏢 Red interna') : h('span.chip.warn', '🌍 Desde fuera'),
         me.country ? h('span', ' ', flag(me.country), ` ${me.country_name}`) : null,
         me.device ? h('span', ' · ', me.device.ok ? h('span.chip.ok', `🔐 ${me.device.name}`) : h('span.chip', `${me.device.name} (${me.device.status})`)) : null),
