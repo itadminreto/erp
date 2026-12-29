@@ -9,6 +9,7 @@ import { renderApp } from './records.js';
 import { renderTpv } from './tpv.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
+import { accessScreen } from './access.js';
 import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
 import { totpLoginStep, totpSettings } from './totp.js';
@@ -27,12 +28,22 @@ try { const t = localStorage.getItem('theme'); if (t) document.documentElement.d
 startIcons(); // iconos de línea en lugar de emojis en botones, menús y títulos
 startDates(); // fechas en dd/mm/aaaa y calendario en español, sea cual sea el idioma del navegador
 
+let accessShown = false;
+window.addEventListener('erp:access-blocked', () => {
+  if (accessShown) return; accessShown = true;
+  state.me = null;
+  document.querySelectorAll('.modal-bg').forEach((m) => m.remove());
+  accessScreen(root);
+});
 async function boot() {
+  // enlace con un código para hacer de confianza este dispositivo (#/acceso?c=…)
+  if (/^#\/acceso/.test(location.hash)) { accessShown = true; return accessScreen(root, { force: true }); }
   try {
     state.me = await api('/me');
   } catch (e) {
     // sin red (no hay respuesta del servidor): no es que la sesión haya caducado; se espera a que vuelva la conexión
     if (isNetworkError(e)) return renderNoNetwork();
+    if (e.data && ['access_device', 'access_geo'].includes(e.data.code)) return; // ya se está mostrando la pantalla de acceso desde fuera
     return renderLogin();
   }
   if (!state.companyId || !state.me.companies.some((c) => c.id === state.companyId)) state.companyId = state.me.company_id;

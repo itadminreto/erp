@@ -14,7 +14,7 @@
 3. [Arquitectura](#3-arquitectura)
 4. [Estructura del código](#4-estructura-del-código)
 5. [Base de datos](#5-base-de-datos): [tipos de campo](#54-cómo-se-guarda-cada-tipo-de-campo), [archivos escaneados](#55-archivos-y-documentos-escaneados-dónde-y-cómo-se-guardan) y [codificación](#56-codificación-fechas-y-cifrado)
-6. [Permisos y seguridad](#6-permisos-y-seguridad)
+6. [Permisos y seguridad](#6-permisos-y-seguridad): [dominio y acceso desde fuera](#61-dominio-active-directory-y-acceso-desde-fuera)
 7. [Lector de documentos (OCR)](#7-lector-de-documentos-ocr)
 8. [Instalación](#8-instalación): [paquete](#81-con-el-paquete-servidor-con-internet), [ISO](#82-con-la-iso) y [sin Internet](#83-sin-internet)
 9. [Actualización, copias y recuperación](#9-actualización-copias-y-recuperación)
@@ -95,6 +95,7 @@ firma S3 v4, TOTP, cifrado, SSE…).
 | nodemailer | Correo saliente (SMTP) |
 | qrcode | Campo «Código QR» |
 | basic-ftp, ssh2-sftp-client | Almacén de archivos por FTP/FTPS y SFTP |
+| ldapts | Inicio de sesión con la cuenta del dominio (Active Directory por LDAP/LDAPS) |
 | sortablejs, flag-icons, html2pdf.js | En el navegador: arrastrar para ordenar, banderas y PDF |
 
 `overrides` en `package.json` fuerza versiones corregidas de `unzipper`, `uuid` y `archiver`, que son dependencias
@@ -148,6 +149,9 @@ erp/
 | security.js | Bloqueo de usuario o IP por intentos fallidos |
 | totp.js | Doble factor con app de autenticación y códigos de recuperación |
 | radius.js | Validar contraseñas contra un servidor RADIUS (PAP), sin dependencias |
+| ldap.js | Inicio de sesión con la cuenta del dominio (Active Directory): busca la cuenta con una cuenta de servicio, comprueba que está en el grupo permitido (también por grupos anidados) y valida la contraseña entrando como esa persona; la primera vez puede crear el usuario del ERP con el rol, la empresa y el centro por defecto |
+| geoip.js | Base de países por IP (DB-IP «IP to Country Lite», CC BY 4.0): descarga mensual, subida a mano y búsqueda en memoria (IPv4 e IPv6) |
+| access.js, routes/access.js | Acceso desde fuera: redes internas, países permitidos y dispositivos de confianza (códigos del administrador y solicitudes con aprobación). `guard` va en todas las peticiones tras cargar la sesión |
 | apikeys.js | Claves de API para integraciones (caducidad, IP permitidas, revocar) |
 | crypto.js | Cifrado AES-256-GCM de los campos «contraseña» y de los secretos de los ajustes |
 | audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
@@ -198,6 +202,7 @@ erp/
 | reports.js, tpl.js, print.js | Informes, diseñador de plantillas e impresión |
 | outbox.js | Cambios sin enviar cuando no hay conexión |
 | security.js, totp.js | Bloqueos y doble factor |
+| access.js | Acceso desde fuera: pantalla del dispositivo que no es de confianza (código o solicitud), *Ajustes › Dominio* y *Ajustes › Acceso desde fuera*, y dispositivos, solicitudes y códigos en *Seguridad* |
 | a11y.js, voice.js, voice-parse.js | Accesibilidad y asistente por voz |
 | icons.js | Iconos de línea en lugar de emojis. El código sigue escribiendo emojis en botones, menús, pestañas y títulos; al pintarse, los que están en `ICON_MAP` se cambian por su icono de `/icons/iconos.svg` (nunca en campos, celdas, chat ni textos del usuario). Los botones de solo icono reciben su nombre para los lectores de pantalla. Para añadir uno: ponerlo en `ICON_MAP` y ejecutar `node scripts/iconos.js <carpeta icons de lucide-static>`. Para volver a los emojis en un navegador: `localStorage.emojis = '1'` |
 | dates.js, fecha.js | Campos de fecha en formato español en cualquier navegador: cada `input` de tipo `date` o `datetime-local` se convierte al pintarse en un campo de texto `dd/mm/aaaa` con calendario propio (lunes a domingo). Su `.value` sigue siendo `AAAA-MM-DD` (o `AAAA-MM-DDTHH:MM`) y dispara los mismos eventos. `fecha.js` interpreta lo escrito («hoy», «ayer», «15/3», «15/3/26», «+7»…; probado en `test/fecha.test.mjs`). Un campo concreto se deja con el del navegador con `data-native` |
@@ -249,7 +254,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Grupo | Tablas |
 |---|---|
 | Organización | `companies` (empresas), `centers` (centros), `houses` (casas), `work_groups`, `work_group_members` |
-| Usuarios y acceso | `users`, `sessions`, `roles`, `role_permissions` (14 permisos por app y rol, y «solo los suyos»), `user_assignments` (usuario → empresa › centro › casa › rol), `security_blocks`, `api_keys` |
+| Usuarios y acceso | `users`, `sessions`, `roles`, `role_permissions` (14 permisos por app y rol, y «solo los suyos»), `user_assignments` (usuario → empresa › centro › casa › rol), `security_blocks`, `api_keys`, `trusted_devices` (dispositivos de confianza y solicitudes de acceso desde fuera), `access_codes` (códigos para hacer de confianza un dispositivo; solo su huella) |
 | Aplicaciones | `apps` (`user_edited`, `layout_edited`), `fields` (`user_edited`), `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras; `logo` de las marcas en data URI) |
 | Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `qr_inputs` (datos enviados desde un QR, pendientes / aceptados / rechazados), `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
@@ -572,8 +577,9 @@ Qué comprueba el servidor en cada cambio de datos:
   `decryptOrFail` responde 409 con un mensaje claro (ver o enviar una contraseña de un registro, clave de sincronización).
 - **Cabeceras**: CSP estricta (sin scripts en línea ni de fuera), `X-Frame-Options DENY`, `nosniff`, HSTS con HTTPS y
   `Permissions-Policy`.
-- **Acceso**: bloqueo por intentos fallidos (usuario e IP), doble factor opcional u obligatorio, RADIUS opcional, y
-  cierre de sesión por inactividad.
+- **Acceso**: bloqueo por intentos fallidos (usuario e IP), doble factor opcional u obligatorio, RADIUS o dominio
+  (Active Directory) opcionales, acceso desde fuera limitado por país y por dispositivo de confianza (§6.1), y cierre de
+  sesión por inactividad.
 - **Auditoría**: queda registrado quién ve, crea, cambia o borra, con el antes y el después. La pantalla lo muestra por días,
   con filtros (usuario, empresa, aplicación, acción, fechas), categorías con su recuento (`/admin/audit/stats`; cambios en
   los datos, accesos, datos sensibles, envíos, seguridad) y el detalle de cada cambio en una tabla «Antes / Después». Las lecturas con la cámara
@@ -584,6 +590,51 @@ Qué comprueba el servidor en cada cambio de datos:
     un archivo que pone el administrador. No se usa desde la web.
   - `glob` y `minimatch` dentro de `archiver` (exceljs): avisos moderados al comprimir carpetas del disco con patrones.
     exceljs solo comprime datos en memoria, así que no se usa esa parte.
+
+### 6.1 Dominio (Active Directory) y acceso desde fuera
+
+**Dominio** (*Ajustes › Seguridad › Dominio (Active Directory)*, módulo `server/ldap.js`):
+
+- Se conecta a los controladores (`ldaps://…:636`, varios separados por espacios; si uno no responde se prueba el
+  siguiente) con una cuenta de servicio de solo lectura (su contraseña, cifrada en `settings.ldap_bind_password`).
+- Busca la cuenta por `sAMAccountName`, `userPrincipalName` o `mail` (se admite «DOMINIO\usuario»), descarta las
+  desactivadas (`userAccountControl` & 2) y comprueba el grupo con `memberOf:1.2.840.113556.1.4.1941:=` (grupos dentro de
+  grupos) o `memberOf=`. La contraseña se valida entrando (bind) como esa persona en otra conexión.
+- Usuario del ERP: el que tiene ese `users.ad_username`, o el de ese correo (y se enlaza). Si no hay y está activado
+  «Crear su usuario», se crea (`auth_method = 'ldap'`, sin contraseña local) con una asignación a la empresa, el centro
+  y el rol por defecto. Los usuarios con autenticación «Según Ajustes» usan el dominio si RADIUS no está activado; con
+  «Cuenta del dominio» siempre. Un super admin puede entrar siempre con su contraseña local (por si el dominio falla).
+- Errores de AD en español (`data 52e` contraseña, `532/773` caducada, `533` desactivada, `775` bloqueada, certificado,
+  conexión). Los fallos cuentan para el bloqueo por intentos. «Guardar y probar» busca el grupo y, si se indica, un
+  usuario y si está en el grupo (sin contraseña).
+- Ajustes `ldap_*`: `enabled`, `url`, `starttls`, `tls_verify`, `ca` (PEM de la entidad emisora), `base_dn`, `bind_dn`,
+  `bind_password`, `group_dn`, `nested`, `timeout`, `auto_create`, `default_company`, `default_center`, `default_role`.
+
+**Acceso desde fuera** (*Ajustes › Seguridad › Acceso desde fuera*, módulos `server/access.js` y `server/geoip.js`):
+
+- **Redes internas**: las privadas (127/8, 10/8, 172.16/12, 192.168/16, ::1, fc00::/7, fe80::/10) y las de
+  `access_internal` (una por línea, con comentarios `# …` o `(…)`). Desde ellas no se comprueba nada más. La IP es la
+  que pasa Nginx: hace falta `TRUST_PROXY=1` (si no, todas parecerían internas; *Ajustes* lo avisa).
+- **Países** (`access_geo`, `access_countries`): desde otro país no se ve ni la página (403). Sin base de países cargada no
+  se bloquea a nadie. La base (`DATA_DIR/geoip/paises.csv.gz`) se descarga de download.db-ip.com al activar la opción y
+  después cada mes (o «Descargar ahora»); también se puede subir el CSV a mano.
+- **Dispositivos de confianza** (`access_device`): desde fuera, la API pide la cookie `erp_dev` (aleatoria, 400 días,
+  HttpOnly; en la tabla solo su SHA-256) de un dispositivo activo. Siguen abiertas las páginas públicas (QR, enlaces de
+  contraseñas), la sincronización entre servidores, el traslado, `/api/health` y las claves de API. Dos formas:
+  - **Código del administrador** (*Seguridad › Nuevo código*): 10 caracteres (XXXXX-XXXXX), 1–90 días, 1–50 usos,
+    para una persona o para cualquiera; se guarda su huella. Se escribe en la pantalla del dispositivo o se abre el
+    enlace `…/#/acceso?c=CÓDIGO`. Los códigos erróneos cuentan para el bloqueo por IP.
+  - **Solicitud**: usuario y contraseña (también del dominio o RADIUS); queda pendiente, se avisa a los super admin
+    (campana, `kind = 'access'`) y, al aprobarla o rechazarla, a la persona.
+  - Un dispositivo de una persona solo vale para ella. Caducidad opcional (`access_device_days`). Se puede renombrar y
+    quitar la confianza. «Confiar en este dispositivo» lo hace el super admin para el suyo.
+  - `access_device_any_country`: un dispositivo de confianza entra desde cualquier país (de viaje). Con esta opción,
+    desde un país no permitido se ve la pantalla de acceso para meter un código, pero nada más.
+- Al guardar se comprueba que el administrador no se deje fuera a sí mismo (409).
+- API pública: `GET /api/access/status`, `POST /api/access/enroll`, `POST /api/access/request`. Super admin, en
+  `/api/admin/access`: `GET /`, `POST /codes`, `DELETE /codes/:id`, `POST /devices/:id/(approve|deny|revoke|rename)`,
+  `POST /devices/this`, `POST /geoip/update`, `POST /geoip/upload`, `GET /geoip/lookup?ip=`, `POST /ldap/test`.
+  Todo queda en la auditoría (`entity = 'device'`).
 
 ## 7. Lector de documentos (OCR)
 
@@ -864,12 +915,13 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 | `APP_SECRET` | Clave de cifrado. **No perderla y no cambiarla** |
 | `PUBLIC_URL` | Dirección pública para los enlaces que se envían |
 | `COOKIE_SECURE=1` | **Obligatorio con HTTPS** |
-| `TRUST_PROXY=1` | Fiarse de la IP que pasa Nginx en la misma máquina |
+| `TRUST_PROXY=1` | Fiarse de la IP que pasa Nginx en la misma máquina. **Necesario** para el acceso desde fuera (países y dispositivos de confianza); el instalador lo pone |
 | `DATA_DIR` | Carpeta de datos (`/var/lib/erp`) |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Super admin inicial |
 | `SEED_DEMO=0` | No crear la empresa de ejemplo |
 | `OCR=0`, `OCR_URL` | No instalar el lector o usar otro |
 | `SMTP_*` | Correo por defecto (también en *Ajustes*); cada empresa puede tener el suyo en *Empresas* |
+| `GEOIP_URL` | Otra dirección para descargar la base de países (`{YYYY-MM}` se cambia por el mes) |
 | `MAIL_MS_LOGIN_URL`, `MAIL_MS_GRAPH_URL`, `MAIL_GOOGLE_TOKEN_URL`, `MAIL_GOOGLE_API_URL` | Solo para las pruebas: otras direcciones para Microsoft y Google en la lectura del correo |
 
 ## 11. Pruebas
@@ -880,8 +932,9 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **154 pruebas** a fecha 24/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
-  réplica, los lectores de documentos, la voz, RADIUS…
+- Hay **156 pruebas** a fecha 29/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+  réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
+  dispositivos de confianza…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
 
@@ -914,9 +967,14 @@ Revisión hecha el 13/12/2026:
    como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
 4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
 5. Activar el doble factor al menos para los super admin.
-6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo); si se usa la lectura del correo, login.microsoftonline.com y graph.microsoft.com (Microsoft 365) o oauth2.googleapis.com y gmail.googleapis.com (Google Workspace). MariaDB (3306) y el lector (8765) solo escuchan en local.
+6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo); si se usa la lectura del correo, login.microsoftonline.com y graph.microsoft.com (Microsoft 365) o oauth2.googleapis.com y gmail.googleapis.com (Google Workspace); con el acceso desde fuera por países, download.db-ip.com; con el dominio, los controladores por LDAPS (636). MariaDB (3306) y el lector (8765) solo escuchan en local.
 7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
-8. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
+8. Si se abre el ERP a Internet (reenvío de puertos): en *Ajustes → Acceso desde fuera*, poner la red de la VPN si no
+   es privada, elegir los países y exigir dispositivo de confianza. Comprobar desde fuera (p. ej. con los datos del
+   móvil) que «Tu conexión» muestra la IP pública: si muestra la del router, el router cambia el origen y todo
+   parecería interno.
+9. Con el dominio: `ldaps://` y el certificado de la entidad emisora; una cuenta de servicio sin privilegios.
+10. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
    iniciar sesión y el texto del aviso de la extensión (VPN).
 
 ## 13. Registro de cambios
@@ -925,6 +983,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 29/12/2026 | (pendiente) | Dominio y acceso desde fuera. **Dominio (Active Directory)**: entrar con la cuenta de Windows, solo las personas de un grupo (también por grupos anidados), con alta automática la primera vez (rol, empresa y centro por defecto); nuevo método de autenticación «Cuenta del dominio» y campo «Usuario del dominio» (`users.ad_username`). **Acceso desde fuera**: redes internas (VPN), países permitidos (base DB-IP) y dispositivos de confianza con código del administrador o solicitud y aprobación; pantalla de acceso para el dispositivo, apartados nuevos en *Ajustes* y en *Seguridad*. Módulos `server/ldap.js`, `server/geoip.js`, `server/access.js`, `server/routes/access.js` y `public/js/access.js`; tablas nuevas `trusted_devices` y `access_codes`; dependencia `ldapts` (y `ldapjs` solo para las pruebas). 156 pruebas. |
 | 28/12/2026 | 768b7f1 | «Imprimir vista actual» ya no deja colgada la pantalla: en el móvil y la tableta (o con la ventana estrecha) imprimir desde un marco oculto fallaba, y ahora se abre una pestaña con «🖨 Imprimir» y «Cerrar» (`printWindow` en `public/js/print.js`; también al imprimir el calendario y, si el navegador deja abrir la pestaña, el resto de impresiones; si no la deja, se imprime como antes). La lista impresa se limita a 1.000 registros: si hay más, se avisa (antes cargaba hasta 10.000 sin decir nada y el navegador se bloqueaba preparando cientos de hojas). Una imagen que no termina de cargar ya no deja la impresión esperando. 154 pruebas. |
 | 24/12/2026 | 3c65c7c | Lectura del correo: el ERP lee los buzones de Microsoft 365 o Google Workspace (solo lectura, con una aplicación de empresa: Mail.Read o cuenta de servicio con `gmail.readonly`) y aplica reglas por remitente, asunto, texto y PDF adjunto: 🚨 multa a Vehículos › Documentos (con su aviso), 🔧 ITV y 🛡 póliza a la ficha del vehículo y a sus Documentos, o 🔔 aviso en la campana (`kind = 'mail'`). Conexión por empresa en *Empresas › 📬 Lectura del correo*; buzones y reglas en *Usuarios › 📬 Correo*. Todo se hace como el usuario del buzón, por la propia API (`server/internal.js`, servidor interno en 127.0.0.1). Módulos `server/buzon.js`, `server/routes/buzon.js` y `public/js/buzon.js`; tablas nuevas `mail_connect`, `mail_boxes`, `mail_rules` y `mail_log`. 154 pruebas. |
 | 23/12/2026 | 84dc714 | Los km enviados desde el QR no pueden ser menos de los que ya tenía el vehículo (los de la ficha o los de su última revisión; `kmFloor` en `server/qr.js`): se rechaza el envío (400) y tampoco se pueden aceptar (si mientras tanto se guardaron más km, hay que corregirlo o rechazarlo). 153 pruebas. |
@@ -1018,8 +1077,26 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 24/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 29/12/2026 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
+
+#### Tabla `access_codes`
+
+Acceso desde fuera: códigos del administrador para hacer de confianza un dispositivo (solo su SHA-256, `code_hash`), con usos (`max_uses`, `uses`), caducidad y, si se indica, para qué usuario.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `code_hash` | char(64) | no | UNI |  |
+| `user_id` | int(11) | sí |  |  |
+| `note` | varchar(200) | sí |  |  |
+| `max_uses` | int(11) | no |  | 1 |
+| `uses` | int(11) | no |  | 0 |
+| `expires_at` | datetime | no |  |  |
+| `last_used_at` | datetime | sí |  |  |
+| `revoked_at` | datetime | sí |  |  |
+| `created_by` | int(11) | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
 
 #### Tabla `api_keys`
 
@@ -1847,6 +1924,29 @@ TPV: tickets (venta o devolución), totales, IVA por tipo en JSON y huella encad
 | `hash` | char(64) | no |  |  |
 | `hash_ts` | varchar(30) | no |  |  |
 
+#### Tabla `trusted_devices`
+
+Acceso desde fuera: dispositivos de confianza y solicitudes de acceso (`status`: pending, active, denied o revoked; `via`: code o request). De la cookie `erp_dev` solo se guarda su SHA-256 (`token_hash`). Con `user_id`, el dispositivo solo vale para esa persona.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `token_hash` | char(64) | no | UNI |  |
+| `user_id` | int(11) | sí | MUL |  |
+| `name` | varchar(80) | no |  |  |
+| `status` | varchar(10) | no |  | 'pending' |
+| `via` | varchar(10) | no |  | 'code' |
+| `note` | varchar(300) | sí |  |  |
+| `user_agent` | varchar(300) | sí |  |  |
+| `last_ip` | varchar(64) | sí |  |  |
+| `last_country` | char(2) | sí |  |  |
+| `last_seen_at` | datetime | sí |  |  |
+| `expires_at` | datetime | sí |  |  |
+| `created_by` | int(11) | sí |  |  |
+| `decided_by` | int(11) | sí |  |  |
+| `decided_at` | datetime | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
 #### Tabla `users`
 
 Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP_SECRET (`totp_*`).
@@ -1867,6 +1967,7 @@ Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP
 | `deleted_at` | datetime | sí |  |  |
 | `auth_method` | varchar(10) | no |  | '' |
 | `radius_username` | varchar(200) | sí |  |  |
+| `ad_username` | varchar(200) | sí |  |  |
 | `totp_secret` | text | sí |  |  |
 | `totp_pending` | text | sí |  |  |
 | `totp_enabled` | tinyint(1) | no |  | 0 |

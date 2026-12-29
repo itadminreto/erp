@@ -2255,3 +2255,17 @@ p.warn { color: var(--warn); }
 .mbx-res.ok { color: var(--ok); } .mbx-res.bad { color: var(--danger); }
 .mbx-people { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 140px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
 .btn.mbx-err { color: var(--warn); }
+
+/* ---------- acceso desde fuera y dominio (Ajustes › Acceso desde fuera, Seguridad, pantalla de acceso) ---------- */
+.acc-card { max-width: 440px; }
+.acc-card .btn.block + .btn.block { margin-top: 6px; }
+.acc-countries { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.acc-cc { display: inline-flex; align-items: center; gap: 4px; padding-right: 2px; }
+.acc-cc .btn { padding: 0 6px; min-height: 0; line-height: 1.4; }
+.acc-geo { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px 30px; }
+.acc-geo > select { max-width: 280px; }
+img.flag { width: 18px; height: 13px; vertical-align: -2px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.1); }
+.acc-me { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.acc-warn { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: 8px 10px; font-size: .88rem; }
+.acc-ok { color: var(--ok); background: var(--ok-bg); border-radius: 8px; padding: 8px 10px; font-size: .88rem; }
+.acc-code { font: 700 1.8rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 3px; text-align: center; padding: 14px; border: 2px dashed var(--border); border-radius: 10px; user-select: all; }

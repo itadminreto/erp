@@ -6,6 +6,7 @@ import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
 import { haCards } from './ha.js';
 import { mailConnectDialog, userMailDialog } from './buzon.js';
+import { outsideCard, ldapCard } from './access.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -222,7 +223,8 @@ export async function renderUsers(root) {
       h('tbody', list.map((u) => h('tr', { class: u.deleted_at ? 'deleted' : '', onclick: () => !u.deleted_at && edit(u) },
         h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null, u.totp_enabled ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Verificación en dos pasos activada' }, '🔐') : u.totp_required ? h('span.chip.warn', { style: { marginLeft: '6px' }, title: 'Tiene que configurar la verificación en dos pasos al entrar' }, '🔐 Pendiente') : null,
           u.accessible ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Modo accesible activado' }, '♿ Accesible') : null,
-          u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null),
+          u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null,
+          u.auth_method === 'ldap' || u.ad_username ? h('span.chip', { style: { marginLeft: '6px' }, title: `Cuenta del dominio${u.ad_username ? `: ${u.ad_username}` : ''}` }, '🏛️ Dominio') : null),
         h('td', u.email), h('td', u.phone || ''),
         h('td', { style: { whiteSpace: 'normal' } }, u.assignments.map((a) => h('span.chip', { style: { margin: '2px' } }, `${a.company_name} › ${a.center_name || 'Todos'}${a.house_name ? ` › 🏠 ${a.house_name}` : ''} › ${a.role_name}`))),
         h('td.small', fmtDateTime(u.last_login)),
@@ -243,8 +245,10 @@ export async function renderUsers(root) {
       is_superadmin: h('input', { type: 'checkbox', checked: base ? !!base.is_superadmin : false }),
       accessible: h('input', { type: 'checkbox', checked: base ? !!base.accessible : false }),
       totp_required: h('input', { type: 'checkbox', checked: base ? !!base.totp_required : false }),
-      auth_method: h('select', h('option', { value: '', selected: !base || base.auth_method !== 'local' }, 'Según Ajustes (RADIUS si está activado)'),
+      auth_method: h('select', h('option', { value: '', selected: !base || !['local', 'ldap'].includes(base.auth_method) }, 'Según Ajustes (RADIUS o dominio, si están activados)'),
+        h('option', { value: 'ldap', selected: base && base.auth_method === 'ldap' }, 'Cuenta del dominio (Active Directory)'),
         h('option', { value: 'local', selected: base && base.auth_method === 'local' }, 'Siempre contraseña local del ERP')),
+      ad_username: h('input', { value: u ? u.ad_username || '' : '', placeholder: 'Usuario de Windows (p. ej. ana.lopez)', autocomplete: 'off' }),
       radius_username: h('input', { value: u ? u.radius_username || '' : '', placeholder: 'Si es distinto del email (p. ej. ana.lopez)', autocomplete: 'off' }),
       active: h('input', { type: 'checkbox', checked: u ? !!u.active : true }),
       must_change_password: h('input', { type: 'checkbox', checked: u ? !!u.must_change_password : true }),
@@ -275,8 +279,9 @@ export async function renderUsers(root) {
         src ? h('div.copy-note', `Se copian los accesos (empresa, centro, casa y rol), las opciones de abajo, los grupos de trabajo y los terminales del TPV de ${src.name}. Escribe el nombre, el email y la contraseña del usuario nuevo.`) : null,
         h('div.two-col', h('div.field', h('label', 'Nombre *'), f.name), h('div.field', h('label', 'Email (usuario de acceso) *'), f.email),
           h('div.field', h('label', 'Teléfono (para WhatsApp/SMS)'), f.phone), h('div.field', h('label', u ? 'Nueva contraseña (local)' : 'Contraseña inicial (local)'), f.password,
-            h('div.help', 'No hace falta si entra con RADIUS.')),
-          h('div.field', h('label', 'Autenticación'), f.auth_method), h('div.field', h('label', 'Usuario RADIUS'), f.radius_username)),
+            h('div.help', 'No hace falta si entra con RADIUS o con el dominio.')),
+          h('div.field', h('label', 'Autenticación'), f.auth_method), h('div.field', h('label', 'Usuario RADIUS'), f.radius_username),
+          h('div.field', h('label', 'Usuario del dominio'), f.ad_username, h('div.help', 'Si entra con su cuenta de Windows y no coincide con su correo. Se rellena solo la primera vez que entra.'))),
         h('div.row', h('label.check', f.active, 'Activo'), h('label.check', f.must_change_password, 'Debe cambiar la contraseña'), h('label.check', f.is_superadmin, 'Super administrador'),
           h('label.check', { title: 'Activa el modo para lector de pantalla y teclado, firma escribiendo el nombre y las opciones de ♿ Accesibilidad' }, f.accessible, '♿ Usuario invidente (modo accesible)')),
         h('div.field', h('label.check', f.totp_required, '🔐 Verificación en dos pasos (doble factor) obligatoria'),
@@ -288,7 +293,7 @@ export async function renderUsers(root) {
         h('div', h('h3', 'Accesos (empresa › centro › casa › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa. Si eliges una casa, el rol vale solo para las personas de esa casa (fichas y sus apartados); en los pre-ingresos vale para su centro.')),
         asgList, h('div', h('button.btn.sm', { onclick: () => addAsg() }, '＋ Añadir acceso'))),
       footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-        const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
+        const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, ad_username: f.ad_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
         if (f.password.value) body.password = f.password.value;
         if (src) body.copy_from = src.id;
         try { if (u) await api(`/admin/users/${u.id}`, { method: 'PUT', body }); else await api('/admin/users', { method: 'POST', body }); toast('Usuario guardado', 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
@@ -809,7 +814,7 @@ export async function renderAppsAdmin(root, onChange) {
 }
 
 // ---------- ajustes ----------
-const SECRET_KEYS = ['smtp_pass', 'radius_secret', 'ami_secret'];
+const SECRET_KEYS = ['smtp_pass', 'radius_secret', 'ami_secret', 'ldap_bind_password'];
 /**
  * Tras guardar: apunta lo guardado en el objeto de ajustes que comparten todos los apartados, para que al cambiar de
  * apartado y volver se vea lo guardado (antes se volvía a dibujar con lo que había al abrir Ajustes), y avisa al menú.
@@ -861,6 +866,8 @@ export async function renderSettings(root, initial = '') {
     { group: 'Plataforma', id: 'acceso-aspecto', icon: '🖼️', title: 'Pantalla de acceso', sub: 'Logo, nombre y color de la organización, y aviso o texto legal al entrar', build: loginLook },
     { group: 'Plataforma', id: 'correo', icon: '✉️', title: 'Correo por defecto', sub: 'Para las empresas sin correo propio (cada empresa configura el suyo en Empresas)', build: mail, dot: on(!!s.smtp_host) },
     { group: 'Seguridad', id: 'acceso', icon: '🔐', title: 'Inicio de sesión', sub: 'Verificación en dos pasos y autenticación con RADIUS (NPS, FreeRADIUS…)', build: login, dot: on(s.radius_enabled === '1' || s.totp_required_admins === '1') },
+    { group: 'Seguridad', id: 'dominio', icon: '🏛️', title: 'Dominio (Active Directory)', sub: 'Entrar con la cuenta de Windows, solo las personas de un grupo', build: () => ldapCard(s, keepSaved), dot: on(s.ldap_enabled === '1') },
+    { group: 'Seguridad', id: 'fuera', icon: '🌍', title: 'Acceso desde fuera', sub: 'Redes internas y VPN, países permitidos y dispositivos de confianza', build: () => outsideCard(s, keepSaved), dot: on(s.access_geo === '1' || s.access_device === '1') },
     { group: 'Seguridad', id: 'api', icon: '🔑', title: 'Claves de API', sub: 'Acceso de otros programas sin iniciar sesión', build: apiKeysCard },
     { group: 'Seguridad', id: 'auditoria', icon: '🗂', title: 'Auditoría', sub: 'Cuánto tiempo se guarda el historial de cambios y accesos', build: auditKeepCard },
     { group: 'Integraciones', id: 'centralita', icon: '📞', title: 'Centralita', sub: 'Llamar desde el ERP con Asterisk, FreePBX o Issabel', build: () => amiCard(s), dot: on(s.ami_enabled === '1') },
@@ -892,7 +899,7 @@ export async function renderSettings(root, initial = '') {
   }
   // los puntos de «activado» del menú siguen a lo guardado (sin recargar Ajustes)
   const DOTS = { general: () => s.offline_mode !== '0', correo: () => !!s.smtp_host, acceso: () => s.radius_enabled === '1' || s.totp_required_admins === '1',
-    centralita: () => s.ami_enabled === '1', copias: () => s.backup_auto !== '0' };
+    centralita: () => s.ami_enabled === '1', copias: () => s.backup_auto !== '0', dominio: () => s.ldap_enabled === '1', fuera: () => s.access_geo === '1' || s.access_device === '1' };
   const dots = () => {
     if (!document.body.contains(nav)) { window.removeEventListener('erp-settings-dots', dots); return; }
     for (const [id, fn] of Object.entries(DOTS)) {

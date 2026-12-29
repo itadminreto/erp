@@ -10,6 +10,8 @@ const { audit } = require('./audit');
 const { decryptOrFail } = require('./crypto');
 const { getSetting } = require('./mailer');
 const radius = require('./radius');
+const ldap = require('./ldap');
+const access = require('./access');
 const { router: recordsRouter, wrap, httpError, fail } = require('./routes/records');
 const adminRouter = require('./routes/admin');
 
@@ -38,11 +40,14 @@ app.use((req, res, next) => {
 app.ready = (async () => {
   if (require.main === module) console.log(`Arrancando: conectando con MariaDB en ${process.env.DB_HOST || '127.0.0.1'}:${process.env.DB_PORT || 3306} (base de datos ${db.DB_NAME})…`);
   await db.init();
+  await require('./geoip').load(); // base de países (si está descargada), antes de atender a nadie
   if (require.main === module) console.log('Base de datos preparada; cargando los datos iniciales…');
   await seed();
 })();
 app.use((req, res, next) => app.ready.then(() => next(), next));
 app.use(loadUser);
+// acceso desde fuera de la red: país permitido y dispositivo de confianza (ver server/access.js)
+app.use(access.guard);
 
 // Protección CSRF básica: las peticiones de la API que modifican datos deben venir de la propia app.
 app.use('/api', (req, res, next) => {
@@ -87,14 +92,18 @@ app.get('/api/login-logo', wrap(async (req, res) => {
   if (m[1] === 'image/svg+xml') res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
   res.send(Buffer.from(m[2], 'base64'));
 }));
-app.post('/api/login', wrap(async (req, res) => {
-  const { email = '', password = '' } = req.body || {};
-  const ident = String(email).trim();
+/**
+ * Comprueba usuario y contraseña (local, RADIUS o dominio). Devuelve { u, via }; si no valen, apunta el intento
+ * fallido (bloqueos) y lanza 401. La usan el inicio de sesión y la solicitud de acceso desde fuera.
+ */
+async function checkCredentials(req, ident, password) {
   const ip = security.ipOf(req);
   const rcfg = await radius.radiusConfig();
-  // se entra con el email o, si RADIUS está activo, también con el usuario RADIUS
+  const lcfg = await ldap.config();
+  // se entra con el email o, si RADIUS o el dominio están activos, también con ese usuario (ana, DOMINIO\ana, ana@dominio.local)
   let u = await get('SELECT * FROM users WHERE email = ? AND deleted_at IS NULL', ident);
   if (!u && rcfg.enabled && ident) u = await get('SELECT * FROM users WHERE radius_username = ? AND deleted_at IS NULL', ident);
+  if (!u && lcfg.enabled && ident) u = await get('SELECT * FROM users WHERE ad_username = ? AND deleted_at IS NULL', ldap.bare(ident));
   // bloqueado por intentos fallidos (el usuario desde cualquier sitio, o esta IP): se ve y se desbloquea en «Seguridad»
   const bl = await security.blocked(ip, u && u.id);
   if (bl) {
@@ -102,16 +111,39 @@ app.post('/api/login', wrap(async (req, res) => {
     throw httpError(429, bl.kind === 'user' ? `Usuario bloqueado por demasiados intentos fallidos hasta las ${hm}. Pide a tu administrador que te desbloquee.`
       : `Demasiados intentos fallidos desde esta conexión: bloqueada hasta las ${hm}. Pide al administrador que la desbloquee.`);
   }
-  const failed = async (detail) => {
+  const failed = async (detail, msg) => {
     const now = await security.failure(ip, u, ident);
     await audit(req, { entity: 'auth', action: 'login_failed', summary: `Acceso fallido: ${ident}${detail ? ` (${detail})` : ''}` });
     for (const b of now) await audit(req, { entity: 'auth', entityId: b.kind === 'user' ? u.id : null, action: 'blocked', summary: b.kind === 'user' ? `Usuario bloqueado ${b.minutes} min por intentos fallidos: ${ident}` : `IP ${ip} bloqueada ${b.minutes} min por intentos fallidos` });
-    throw httpError(401, 'Usuario o contraseña incorrectos');
+    throw httpError(401, msg || 'Usuario o contraseña incorrectos');
   };
+  const viaLdap = async () => {
+    try {
+      const r = await ldap.authenticate(lcfg, u && u.ad_username ? u.ad_username : ident, password);
+      if (!r.ok) await failed(`dominio ${r.server || ''}: ${r.reason}`, r.notInGroup ? 'Tu cuenta del dominio no está en el grupo que puede entrar en el ERP' : undefined);
+      return r;
+    } catch (e) {
+      if (e.status) throw e;
+      await audit(req, { entity: 'auth', action: 'login_failed', summary: `Acceso fallido: ${ident} (dominio: ${e.message})` });
+      throw httpError(503, 'No se puede contactar con el dominio (Active Directory). Inténtalo en unos minutos o avisa al administrador.');
+    }
+  };
+  // sin usuario en el ERP: con el dominio activo, puede ser alguien del grupo que entra por primera vez
+  if (!u && lcfg.enabled && ident && password) {
+    const r = await viaLdap();
+    const { user, created } = await ldap.erpUserFor(lcfg, r.entry, req);
+    u = user;
+    if (!u.active) await failed('usuario desactivado');
+    return { u, via: `dominio ${r.server}${created ? ', usuario creado' : ''}` };
+  }
   if (!u || !u.active || !password) await failed(u && !u.active ? 'usuario desactivado' : '');
   let ok = false, via = 'local';
   if (u.is_superadmin && verify(password, u.password_hash)) ok = true; // el super admin siempre puede entrar en local (emergencia)
-  else if (radius.usesRadius(rcfg, u)) {
+  else if (ldap.usesLdap(lcfg, u, rcfg.enabled)) {
+    const r = await viaLdap();
+    ok = r.ok; via = r.local ? 'local (dominio sin respuesta)' : `dominio ${r.server}`;
+    if (ok && r.entry && !u.ad_username) await run('UPDATE users SET ad_username = ? WHERE id = ?', ldap.profile(r.entry).sam, u.id);
+  } else if (radius.usesRadius(rcfg, u)) {
     try {
       const r = await radius.authenticate({ ...rcfg, username: radius.radiusUsername(rcfg, u), password, callingStation: req.ip });
       if (!r.ok) console.warn(`RADIUS ${r.server}: ${r.code} para «${radius.radiusUsername(rcfg, u)}»${r.message ? ` (${r.message})` : ''}`);
@@ -127,6 +159,28 @@ app.post('/api/login', wrap(async (req, res) => {
     }
   } else ok = verify(password, u.password_hash);
   if (!ok) await failed();
+  return { u, via };
+}
+// pantalla de acceso desde fuera: qué pasa con esta conexión, código del administrador o solicitud de acceso
+app.get('/api/access/status', wrap(async (req, res) => res.json(await access.status(req))));
+app.post('/api/access/enroll', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!access.normCode(b.code)) throw httpError(400, 'Escribe el código que te ha dado el administrador');
+  res.json(await access.enroll(req, res, b));
+}));
+app.post('/api/access/request', wrap(async (req, res) => {
+  const b = req.body || {};
+  const { u } = await checkCredentials(req, String(b.email || '').trim(), b.password || '');
+  await security.success(security.ipOf(req), u.id);
+  res.json(await access.request(req, res, u, b));
+}));
+app.post('/api/login', wrap(async (req, res) => {
+  const { email = '', password = '' } = req.body || {};
+  const ident = String(email).trim();
+  const ip = security.ipOf(req);
+  const { u, via } = await checkCredentials(req, ident, password);
+  // desde fuera, un dispositivo de confianza de otra persona no vale
+  access.checkUserDevice(req, u);
   // extensión indicada al entrar: tiene que existir en la centralita
   const ext = String((req.body || {}).extension || '').trim();
   if (ext) await checkExtension(ext);
@@ -305,7 +359,7 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   // filtros: solo sin leer y tipo (date = vencimientos, rule = altas y cambios, transfer = traspasos)
   const extra = []; const ep = [];
   if (req.query.unread === '1') extra.push('n.read_at IS NULL');
-  if (['date', 'rule', 'transfer', 'qr', 'mail'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
+  if (['date', 'rule', 'transfer', 'qr', 'mail', 'access'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
   const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
       (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done,
       -- el registro al que lleva (o el propio, p. ej. el documento de la multa) ya no existe o está en la papelera
@@ -455,6 +509,7 @@ app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
 // ---------- API ----------
 app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin/mail', requireSuper, require('./routes/buzon'));
+app.use('/api/admin/access', requireSuper, require('./routes/access'));
 app.use('/api/admin', requireSuper, adminRouter);
 app.use('/api/chat', requireAuth, require('./chat').router);
 app.use('/api/tpv', requireAuth, require('./tpv').router);
@@ -577,7 +632,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); require('./buzon').start(); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); require('./buzon').start(); require('./geoip').startUpdater(async () => (await access.config(true)).geo); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

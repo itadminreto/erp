@@ -1,11 +1,14 @@
 // Seguridad: usuarios e IP bloqueados por intentos fallidos de acceso. El super admin ve y desbloquea todo;
 // el administrador de centro, los usuarios de sus centros.
-import { api, h, clear, toast, toastErr, confirmDlg, fmtDateTime } from './core.js';
+import { api, h, clear, toast, toastErr, confirmDlg, fmtDateTime, state } from './core.js';
+import { devicesPanel } from './access.js';
 
 export async function renderSecurity(root) {
   const box = h('div');
-  const refresh = h('button.btn', { onclick: () => load() }, '↻ Actualizar');
-  clear(root, h('div.page-head', h('div.title', h('div', h('h1', '🔒 Seguridad'), h('div.muted.small', 'Usuarios y conexiones (IP) bloqueados por intentos fallidos de acceso, y los fallos de las últimas 24 horas.'))), h('div.btn-group', refresh)), box);
+  const devBox = h('div', { style: { marginBottom: '14px' } }); // dispositivos de confianza (solo el super admin)
+  const refresh = h('button.btn', { onclick: () => { load(); if (state.me.is_superadmin) devicesPanel(devBox); } }, '↻ Actualizar');
+  clear(root, h('div.page-head', h('div.title', h('div', h('h1', '🔒 Seguridad'), h('div.muted.small', `Usuarios y conexiones (IP) bloqueados por intentos fallidos de acceso, y los fallos de las últimas 24 horas${state.me.is_superadmin ? '; dispositivos de confianza para entrar desde fuera' : ''}.`))), h('div.btn-group', refresh)), devBox, box);
+  if (state.me.is_superadmin) devicesPanel(devBox);
   async function load() {
     let d;
     try { d = await api('/security/blocks'); } catch (e) { clear(box, h('div.empty', h('p', e.message))); return; }

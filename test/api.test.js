@@ -9,6 +9,7 @@ const path = require('path');
 // Requiere un MariaDB accesible (DB_HOST, DB_USER, DB_PASSWORD). Usa la base de datos DB_NAME_TEST (erp_test), que se BORRA.
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-test-'));
 process.env.ADMIN_PASSWORD = 'superadmin123';
+process.env.TRUST_PROXY = '1'; // las pruebas de «acceso desde fuera» simulan la IP con X-Forwarded-For
 process.env.DB_NAME = process.env.DB_NAME_TEST || 'erp_test';
 const mariadb = require('mariadb');
 
@@ -26,17 +27,25 @@ after(async () => { require('../server/live').closeAll(); server.close(); await 
 
 function client() {
   let cookie = '';
+  let ip = null, devCookie = '';
+  const dev = () => devCookie;
   const call = async (method, url, body, { form, company, raw } = {}) => {
     const headers = { 'X-Requested-With': 'erp', cookie };
     if (company) headers['X-Company-Id'] = company;
     let payload;
     if (raw) { payload = raw; headers['Content-Type'] = 'application/octet-stream'; } else if (form) payload = form; else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+    if (ip) headers['X-Forwarded-For'] = ip;
+    if (dev) headers.cookie = [cookie, dev()].filter(Boolean).join('; ');
     const res = await fetch(base + '/api' + url, { method, headers, body: payload });
-    const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+    // la cookie del dispositivo de confianza (erp_dev) se guarda aparte de la de sesión
+    for (const c of res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie')].filter(Boolean)) {
+      if (c.startsWith('erp_dev=')) devCookie = c.split(';')[0]; else cookie = c.split(';')[0];
+    }
     const ct = res.headers.get('content-type') || '';
     return { status: res.status, body: ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
   };
-  return { call, login: (email, password) => call('POST', '/login', { email, password }), cookie: () => cookie };
+  return { call, login: (email, password) => call('POST', '/login', { email, password }), cookie: () => cookie,
+    from: (x) => { ip = x; }, dropDevice: () => { devCookie = ''; } };
 }
 
 const admin = client();
@@ -4497,3 +4506,255 @@ test('TPV: empresa que no vende donaciones, precio de compra y margen, cajas de 
   assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Rastro coop 2', serie: 'RC' }, cc)).status, 200);
 });
 function C2(v) { return Math.round(v * 100) / 100; }
+
+// ---------- dominio (Active Directory simulado con ldapjs) ----------
+test('dominio: solo el grupo, grupos anidados, alta automática y usuario del dominio', async () => {
+  const ldapjs = require('ldapjs');
+  const BASE = 'dc=reto,dc=local';
+  const SVC = 'cn=svc-erp,ou=servicios,' + BASE;
+  const GROUP = 'cn=erp-usuarios,ou=grupos,' + BASE;
+  const SUB = 'cn=oficina,ou=grupos,' + BASE; // grupo dentro del grupo
+  const people = {
+    'cn=ana lopez,ou=gente,dc=reto,dc=local': { pass: 'ClaveAna1', groups: [GROUP], attrs: { sAMAccountName: 'ana.lopez', mail: 'ana.lopez@reto.local', displayName: 'Ana López', userAccountControl: '512' } },
+    'cn=luis,ou=gente,dc=reto,dc=local': { pass: 'ClaveLuis1', groups: [SUB], attrs: { sAMAccountName: 'luis', userPrincipalName: 'luis@reto.local', mail: 'luis@reto.local', displayName: 'Luis Gil', userAccountControl: '512' } },
+    'cn=pepe,ou=gente,dc=reto,dc=local': { pass: 'ClavePepe1', groups: [], attrs: { sAMAccountName: 'pepe', mail: 'pepe@reto.local', displayName: 'Pepe', userAccountControl: '512' } },
+    'cn=baja,ou=gente,dc=reto,dc=local': { pass: 'ClaveBaja1', groups: [GROUP], attrs: { sAMAccountName: 'baja', mail: 'baja@reto.local', displayName: 'De baja', userAccountControl: '514' } },
+  };
+  const nestedOf = (groups) => groups.flatMap((g) => (g === SUB ? [SUB, GROUP] : [g]));
+  const server = ldapjs.createServer();
+  server.bind(BASE, (req, res, next) => {
+    const dn = req.dn.toString().replace(/\s*,\s*/g, ',').toLowerCase(); const pw = req.credentials;
+    if (dn === SVC && pw === 'svc-clave') { res.end(); return next(); }
+    const p = people[dn];
+    if (p && p.pass === pw) { res.end(); return next(); }
+    return next(new ldapjs.InvalidCredentialsError('80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data 52e, v4563'));
+  });
+  server.search(BASE, (req, res, next) => {
+    const f = req.filter.toString();
+    const m = /distinguishedName=([^)]*)\)\(memberOf(:1\.2\.840\.113556\.1\.4\.1941:)?=([^)]*)\)/i.exec(f);
+    const unesc = (v) => v.replace(/\\([0-9a-f]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16))).toLowerCase();
+    if (m) { // comprobación de grupo (con la regla de grupos anidados, o directa)
+      const dn = unesc(m[1]); const g = unesc(m[3]); const p = people[dn];
+      if (p && (m[2] ? nestedOf(p.groups) : p.groups).includes(g)) res.send({ dn, attributes: { distinguishedName: dn } });
+      res.end(); return next();
+    }
+    const g = /^\(distinguishedName=([^)]*)\)$/i.exec(f);
+    if (g) { if ([GROUP, SUB].includes(unesc(g[1]))) res.send({ dn: unesc(g[1]), attributes: { cn: 'grupo' } }); res.end(); return next(); }
+    res.attributes = res.attributes.map((x) => x.toLowerCase()); // (ldapjs compara los nombres pedidos sin pasarlos a minúsculas)
+    const who = /sAMAccountName=([^)]*)\)/i.exec(f); // búsqueda de la cuenta por usuario, UPN o correo
+    const x = who && unesc(who[1]);
+    for (const [dn, p] of Object.entries(people)) {
+      const a = p.attrs;
+      if (x && [a.sAMAccountName, a.userPrincipalName, a.mail].some((v) => v && v.toLowerCase() === x)) res.send({ dn, attributes: Object.fromEntries(Object.entries({ ...a, distinguishedName: dn }).map(([k, v]) => [k.toLowerCase(), v])) });
+    }
+    res.end(); return next();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `ldap://127.0.0.1:${server.address().port}`;
+  try {
+    const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+    const role = roles.find((r) => !/admin/i.test(r.name)) || roles[0];
+    // ajustes: se guardan y la contraseña de la cuenta de servicio no vuelve en claro
+    const cfg = { ldap_enabled: '1', ldap_url: url, ldap_base_dn: BASE, ldap_bind_dn: SVC, ldap_bind_password: 'svc-clave', ldap_group_dn: GROUP, ldap_nested: '1',
+      ldap_auto_create: '1', ldap_default_company: String(ids.company), ldap_default_center: String(ids.c1), ldap_default_role: String(role.id), ldap_timeout: '3' };
+    assert.equal((await admin.call('PUT', '/admin/settings', { ...cfg, ldap_url: 'http://dc1' })).status, 400, 'dirección no válida');
+    const sv = await admin.call('PUT', '/admin/settings', cfg);
+    assert.equal(sv.status, 200, JSON.stringify(sv.body));
+    assert.notEqual((await admin.call('GET', '/admin/settings')).body.ldap_bind_password, 'svc-clave');
+    assert.match((await db.get("SELECT value FROM settings WHERE `key` = 'ldap_bind_password'")).value, /^enc:/);
+    // prueba desde Ajustes
+    const t = await admin.call('POST', '/admin/access/ldap/test', { username: 'luis' });
+    assert.equal(t.status, 200, JSON.stringify(t.body));
+    assert.equal(t.body.in_group, true, JSON.stringify(t.body) + 'luis está en un grupo que es miembro del grupo permitido');
+    assert.equal((await admin.call('POST', '/admin/access/ldap/test', { username: 'pepe' })).body.in_group, false);
+
+    // primera vez: se crea el usuario con la empresa, el centro y el rol por defecto
+    const ana = client();
+    const r1 = await ana.login('RETO\\ana.lopez', 'ClaveAna1');
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    const u = await db.get("SELECT * FROM users WHERE email = 'ana.lopez@reto.local'");
+    assert.equal(u.ad_username, 'ana.lopez'); assert.equal(u.auth_method, 'ldap'); assert.equal(u.password_hash, null); assert.equal(u.name, 'Ana López');
+    const asg = await db.all('SELECT * FROM user_assignments WHERE user_id = ?', u.id);
+    assert.equal(asg.length, 1); assert.equal(asg[0].company_id, ids.company); assert.equal(asg[0].center_id, ids.c1); assert.equal(asg[0].role_id, role.id);
+    // después: con el usuario, el correo o el UPN; la contraseña es la del dominio
+    assert.equal((await client().login('ana.lopez', 'ClaveAna1')).status, 200);
+    assert.equal((await client().login('ana.lopez@reto.local', 'ClaveAna1')).status, 200);
+    assert.equal((await client().login('ana.lopez', 'mala')).status, 401);
+    // grupo anidado sí; fuera del grupo, cuenta desactivada: no (ni se crean)
+    assert.equal((await client().login('luis@reto.local', 'ClaveLuis1')).status, 200);
+    const pe = await client().login('pepe', 'ClavePepe1');
+    assert.equal(pe.status, 401); assert.match(pe.body.error, /grupo/);
+    assert.equal((await client().login('baja', 'ClaveBaja1')).status, 401);
+    assert.ok(!(await db.get("SELECT id FROM users WHERE email IN ('pepe@reto.local', 'baja@reto.local')")));
+    // un usuario del ERP ya existente con ese correo se enlaza (no se duplica)
+    const n0 = Number((await db.get('SELECT COUNT(*) n FROM users')).n);
+    assert.equal((await client().login('luis', 'ClaveLuis1')).status, 200);
+    assert.equal(Number((await db.get('SELECT COUNT(*) n FROM users')).n), n0);
+    // el usuario del dominio se puede poner a mano y es único
+    const ui = (await admin.call('GET', '/admin/users')).body.find((x) => x.email === 'luis@reto.local');
+    assert.equal(ui.ad_username, 'luis');
+    assert.equal((await admin.call('PUT', `/admin/users/${ui.id}`, { ad_username: 'ana.lopez' })).status, 409);
+    // sin alta automática: una cuenta válida del grupo sin usuario en el ERP no entra
+    people['cn=nuevo,ou=gente,dc=reto,dc=local'] = { pass: 'ClaveNuevo1', groups: [GROUP], attrs: { sAMAccountName: 'nuevo', mail: 'nuevo@reto.local', displayName: 'Nuevo', userAccountControl: '512' } };
+    await admin.call('PUT', '/admin/settings', { ldap_auto_create: '0' });
+    const nv = await client().login('nuevo', 'ClaveNuevo1');
+    assert.equal(nv.status, 403); assert.match(nv.body.error, /alta/);
+    // el super admin entra siempre con su contraseña local aunque el dominio no responda
+    await admin.call('PUT', '/admin/settings', { ldap_url: 'ldap://127.0.0.1:1' });
+    assert.equal((await client().login('admin@erp.local', 'superadmin123')).status, 200);
+    assert.equal((await client().login('ana.lopez', 'ClaveAna1')).status, 503, 'dominio sin respuesta');
+    // los usuarios locales siguen entrando con su contraseña si eligen «Siempre contraseña local»
+  } finally {
+    await admin.call('PUT', '/admin/settings', { ldap_enabled: '0', ldap_auto_create: '0' });
+    await db.run("DELETE FROM security_blocks").catch(() => {});
+    server.close();
+  }
+});
+
+// ---------- acceso desde fuera: redes internas, países y dispositivos de confianza ----------
+test('acceso desde fuera: países, dispositivos de confianza, códigos y solicitudes', async () => {
+  const geoip = require('../server/geoip');
+  // base de países mínima (formato de DB-IP): 83.0.0.0/8 España, 5.0.0.0/8 Francia
+  const st = await geoip.install(Buffer.from('83.0.0.0,83.255.255.255,ES\n5.0.0.0,5.255.255.255,FR\n2a02::,2a02:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ES\n'));
+  assert.equal(st.rows, 3);
+  assert.equal(geoip.country('83.45.1.2'), 'ES'); assert.equal(geoip.country('5.1.1.1'), 'FR'); assert.equal(geoip.country('2a02:1::1'), 'ES'); assert.equal(geoip.country('9.9.9.9'), null);
+  const lk = await admin.call('GET', '/admin/access/geoip/lookup?ip=5.1.1.1');
+  assert.equal(lk.body.country, 'FR'); assert.equal(lk.body.internal, false);
+  assert.equal((await admin.call('GET', '/admin/access/geoip/lookup?ip=192.168.1.5')).body.internal, true);
+  assert.equal((await admin.call('POST', '/admin/access/geoip/upload', undefined, { raw: Buffer.from('esto no es un csv') })).status, 400);
+
+  // sin reglas: todo como siempre
+  const fuera = client(); fuera.from('83.45.1.2');
+  assert.equal((await fuera.call('GET', '/access/status')).body.allowed, true);
+
+  // el administrador no puede dejarse fuera a sí mismo (aquí entra desde fuera, desde Francia)
+  admin.from('5.1.1.1');
+  const lock = await admin.call('PUT', '/admin/settings', { access_geo: '1', access_countries: 'ES' });
+  assert.equal(lock.status, 409, JSON.stringify(lock.body)); assert.match(lock.body.error, /Francia/);
+  assert.equal((await admin.call('PUT', '/admin/settings', { access_device: '1' })).status, 409);
+  assert.equal((await admin.call('PUT', '/admin/settings', { access_geo: '1', access_countries: '' })).status, 400, 'hace falta algún país');
+  assert.equal((await admin.call('PUT', '/admin/settings', { access_internal: '10.0.0.0/33' })).status, 400, 'red no válida');
+  // con su red como interna, sí
+  const ok = await admin.call('PUT', '/admin/settings', { access_internal: '5.1.1.0/24  # VPN', access_geo: '1', access_countries: 'ES,PT', access_device: '1' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await admin.call('GET', '/me')).status, 200, 'su red es interna');
+
+  // desde otro país: ni siquiera la pantalla de acceso
+  const fr = client(); fr.from('5.9.9.9');
+  const g = await fr.call('GET', '/me');
+  assert.equal(g.status, 403); assert.equal(g.body.code, 'access_geo');
+  const html = await fetch(base + '/', { headers: { 'X-Forwarded-For': '5.9.9.9' } });
+  assert.equal(html.status, 403); assert.match(await html.text(), /Acceso no permitido/);
+  // desde España sin dispositivo de confianza: se ve la aplicación, pero la API pide el dispositivo (también el login)
+  const es = client(); es.from('83.45.1.2');
+  assert.equal((await fetch(base + '/', { headers: { 'X-Forwarded-For': '83.45.1.2' } })).status, 200);
+  assert.equal((await es.call('GET', '/me')).body.code, 'access_device');
+  assert.equal((await es.login('admin@erp.local', 'superadmin123')).body.code, 'access_device');
+  assert.equal((await es.call('GET', '/health')).status, 200, 'rutas públicas abiertas');
+  const s0 = (await es.call('GET', '/access/status')).body;
+  assert.deepEqual([s0.internal, s0.country, s0.allowed, s0.device], [false, 'ES', false, null]);
+  // desde la red interna, como siempre
+  const dentro = client(); dentro.from('192.168.1.20');
+  assert.equal((await dentro.login('admin@erp.local', 'superadmin123')).status, 200);
+
+  // código del administrador: una vez, y el dispositivo queda de confianza
+  const code = await admin.call('POST', '/admin/access/codes', { days: 7, uses: 1, note: 'portátil' });
+  assert.equal(code.status, 201); assert.match(code.body.code, /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  assert.equal((await es.call('POST', '/access/enroll', { code: 'AAAAA-BBBBB' })).status, 400);
+  const en = await es.call('POST', '/access/enroll', { code: code.body.code.toLowerCase().replace('-', ' '), name: 'Portátil Ana' });
+  assert.equal(en.status, 200, JSON.stringify(en.body));
+  assert.equal((await es.call('GET', '/access/status')).body.allowed, true);
+  assert.equal((await es.login('admin@erp.local', 'superadmin123')).status, 200);
+  assert.equal((await es.call('GET', '/me')).status, 200);
+  const otro = client(); otro.from('83.1.1.1');
+  assert.equal((await otro.call('POST', '/access/enroll', { code: code.body.code })).status, 400, 'ya usado');
+  // la cookie del dispositivo no se guarda en claro
+  const dv = await db.get("SELECT * FROM trusted_devices WHERE name = 'Portátil Ana'");
+  assert.equal(dv.status, 'active'); assert.equal(dv.via, 'code'); assert.equal(dv.last_country, 'ES'); assert.equal(dv.token_hash.length, 64);
+
+  // con un dispositivo de confianza, desde un país no permitido: solo si se activa «desde cualquier país»
+  es.from('5.200.0.1');
+  assert.equal((await es.call('GET', '/me')).body.code, 'access_geo');
+  const viaje = client(); viaje.from('5.200.0.2');
+  assert.equal((await fetch(base + '/', { headers: { 'X-Forwarded-For': '5.200.0.2' } })).status, 403);
+  await admin.call('PUT', '/admin/settings', { access_device_any_country: '1' });
+  assert.equal((await es.call('GET', '/me')).status, 200);
+  // de viaje sin dispositivo de confianza: ve la pantalla de acceso y puede meter un código, pero nada más
+  assert.equal((await fetch(base + '/', { headers: { 'X-Forwarded-For': '5.200.0.2' } })).status, 200);
+  const sv = (await viaje.call('GET', '/access/status')).body;
+  assert.equal(sv.geo_ok, false); assert.equal(sv.allowed, false);
+  assert.equal((await viaje.call('GET', '/me')).body.code, 'access_geo');
+  assert.equal((await viaje.call('POST', '/access/request', { email: 'admin@erp.local', password: 'superadmin123' })).body.code, 'access_geo');
+  const cv = await admin.call('POST', '/admin/access/codes', {});
+  assert.equal((await viaje.call('POST', '/access/enroll', { code: cv.body.code, name: 'De viaje' })).status, 200);
+  assert.equal((await viaje.login('admin@erp.local', 'superadmin123')).status, 200);
+  es.from('83.45.1.2');
+
+  // solicitud: usuario y contraseña, queda pendiente; el super admin recibe el aviso y la aprueba
+  const pwd = 'ClaveFuera1';
+  const nu = await admin.call('POST', '/admin/users', { email: 'fuera@erp.local', name: 'Persona Fuera', password: pwd, must_change_password: false,
+    assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: (await admin.call('GET', '/admin/roles')).body.roles[0].id }] });
+  assert.ok([200, 201].includes(nu.status), JSON.stringify(nu.body));
+  const casa = client(); casa.from('83.77.0.9');
+  assert.equal((await casa.call('POST', '/access/request', { email: 'fuera@erp.local', password: 'mala' })).status, 401);
+  const rq = await casa.call('POST', '/access/request', { email: 'fuera@erp.local', password: pwd, name: 'Móvil', note: 'teletrabajo' });
+  assert.equal(rq.status, 200, JSON.stringify(rq.body)); assert.equal(rq.body.status, 'pending');
+  const s1 = (await casa.call('GET', '/access/status')).body;
+  assert.equal(s1.allowed, false); assert.equal(s1.device.status, 'pending');
+  assert.equal((await casa.login('fuera@erp.local', pwd)).body.code, 'access_device');
+  const nots = (await admin.call('GET', '/notifications')).body;
+  const list = Array.isArray(nots) ? nots : nots.rows || nots.items || [];
+  assert.ok(list.some((n) => n.kind === 'access' && /Persona Fuera pide acceso/.test(n.title)), 'aviso al super admin');
+  const lst = (await admin.call('GET', '/admin/access')).body;
+  const pend = lst.devices.find((d) => d.status === 'pending' && d.user_email === 'fuera@erp.local');
+  assert.ok(pend); assert.equal(pend.note, 'teletrabajo');
+  assert.equal((await admin.call('POST', `/admin/access/devices/${pend.id}/approve`, {})).status, 200);
+  assert.equal((await admin.call('POST', `/admin/access/devices/${pend.id}/approve`, {})).status, 409);
+  assert.equal((await casa.login('fuera@erp.local', pwd)).status, 200);
+  assert.ok((await db.get("SELECT n.id FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.email = 'fuera@erp.local' AND n.kind = 'access'")), 'aviso a la persona');
+  // ese dispositivo es solo suyo: otra persona no puede entrar con él
+  await casa.call('POST', '/logout');
+  const other = await casa.login('admin@erp.local', 'superadmin123');
+  assert.equal(other.status, 403); assert.match(other.body.error, /solo para Persona Fuera/);
+  // quitarle la confianza: deja de valer
+  assert.equal((await admin.call('POST', `/admin/access/devices/${pend.id}/revoke`, {})).status, 200);
+  assert.equal((await casa.login('fuera@erp.local', pwd)).body.code, 'access_device');
+  assert.equal((await casa.call('GET', '/access/status')).body.device.status, 'revoked');
+  // rechazar una solicitud
+  casa.dropDevice();
+  await casa.call('POST', '/access/request', { email: 'fuera@erp.local', password: pwd, name: 'Tablet' });
+  const tb = (await admin.call('GET', '/admin/access')).body.devices.find((d) => d.name === 'Tablet');
+  assert.equal((await admin.call('POST', `/admin/access/devices/${tb.id}/deny`, {})).status, 200);
+  assert.equal((await casa.call('GET', '/access/status')).body.device.status, 'denied');
+
+  // códigos anulados no valen; las claves de API no piden dispositivo
+  const c2 = await admin.call('POST', '/admin/access/codes', { uses: 2 });
+  assert.equal((await admin.call('DELETE', `/admin/access/codes/${c2.body.id}`)).status, 200);
+  const nuevo = client(); nuevo.from('83.3.3.3');
+  assert.equal((await nuevo.call('POST', '/access/enroll', { code: c2.body.code })).status, 400);
+  const key = await admin.call('POST', '/admin/api-keys', { name: 'fuera', scopes: [] });
+  if (key.status === 200 || key.status === 201) {
+    const k = key.body.key || key.body.token;
+    if (k) {
+      const r = await fetch(base + '/api/me', { headers: { Authorization: `Bearer ${k}`, 'X-Forwarded-For': '83.3.3.3' } });
+      assert.notEqual((await r.json().catch(() => ({}))).code, 'access_device', 'API con clave');
+    }
+  }
+  // el super admin hace de confianza el dispositivo desde el que está
+  const yo = client(); yo.from('192.168.1.30');
+  await yo.login('admin@erp.local', 'superadmin123');
+  yo.from('83.9.9.9');
+  assert.equal((await yo.call('GET', '/me')).body.code, 'access_device');
+  yo.from('192.168.1.30');
+  assert.equal((await yo.call('POST', '/admin/access/devices/this', { name: 'Mi PC' })).status, 200);
+  yo.from('83.9.9.9');
+  assert.equal((await yo.call('GET', '/me')).status, 200);
+  // todo queda en la auditoría
+  assert.ok(Number((await db.get("SELECT COUNT(*) n FROM audit_log WHERE entity = 'device'")).n) >= 6);
+
+  // y se puede volver a dejar abierto
+  admin.from('5.1.1.1');
+  assert.equal((await admin.call('PUT', '/admin/settings', { access_geo: '0', access_device: '0', access_device_any_country: '0', access_internal: '' })).status, 200);
+  admin.from(null);
+  assert.equal((await fr.call('GET', '/access/status')).body.allowed, true);
+});

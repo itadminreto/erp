@@ -155,6 +155,8 @@ async function apiCall(path, { method = 'GET', body, raw = false, form, company,
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/login')) { sessionEnded(data.reason); throw Object.assign(new Error(data.error || 'Sesión caducada'), { status: 401 }); }
+  // desde fuera de la red con un dispositivo que no es de confianza: la app enseña la pantalla para pedir acceso
+  if (res.status === 403 && (data.code === 'access_device' || data.code === 'access_geo') && !path.startsWith('/access/')) window.dispatchEvent(new CustomEvent('erp:access-blocked', { detail: data }));
   if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
   if (ck && !res.headers.get('X-Erp-Sensitive')) cachePut(ck, data);
   return data;

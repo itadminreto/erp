@@ -47,6 +47,34 @@ Abre el navegador (Chrome, Edge o Firefox) y escribe la dirección que te hayan 
 - **¿Has olvidado la contraseña?** No hay botón para recuperarla: pide a quien administra el ERP que te ponga una
   nueva. Nadie (tampoco el administrador) puede ver la tuya.
 
+### Entrar con la cuenta del dominio (Windows)
+
+Si el administrador lo ha activado, entras con el **mismo usuario y contraseña que en Windows**: escribe tu usuario
+(`ana.lopez`), `DOMINIO\ana.lopez` o tu correo. La contraseña se cambia en Windows, no en el ERP. Solo pueden entrar
+las personas del grupo que haya elegido el administrador; la primera vez, el ERP te da de alta solo.
+
+### Entrar desde fuera de la oficina
+
+Desde la oficina o con la VPN se entra como siempre. Desde fuera (en casa, con los datos del móvil…), si el
+administrador lo ha configurado así, el ERP solo deja entrar desde **dispositivos de confianza**. La primera vez verás
+esta pantalla:
+
+![Conexión desde fuera](img/manual-usuario/u60-fuera-codigo.png)
+
+Tienes dos formas de que tu ordenador o tu móvil pase a ser de confianza:
+
+- **Con un código del administrador**: escríbelo (o abre el enlace que te haya mandado), pon un nombre al dispositivo
+  («Portátil de casa») y pulsa **🔐 Hacer de confianza este dispositivo**. El código sirve una vez y caduca.
+- **Pidiendo acceso**: pulsa **No tengo código: pedir acceso**, escribe tu usuario y contraseña del ERP y, si quieres,
+  el motivo. Cuando el administrador lo apruebe te llegará un aviso; pulsa **Comprobar ahora** (o espera: la
+  pantalla lo comprueba sola) y ya podrás entrar.
+
+![Pedir acceso](img/manual-usuario/u61-fuera-pedir.png)
+
+Un dispositivo de confianza es **solo tuyo**: otra persona no puede entrar con él. Si borras los datos del navegador
+o usas otro navegador, tendrás que volver a pedirlo. Desde algunos países puede que no se pueda entrar: si vas a
+viajar, avísalo antes al administrador.
+
 **Para salir**, pulsa la puerta roja 🚪 que hay abajo a la izquierda, junto a tu nombre. Hazlo siempre en
 ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administrador lo ha configurado, también tras un rato sin usarla).
 
@@ -965,6 +993,10 @@ Pide al administrador una contraseña nueva o que te desactive la verificación.
 **Estaba dando de alta algo y se cerró la ventana.**
 Vuelve a pulsar **+ Nuevo** en la misma aplicación y en el mismo navegador: pulsa **Recuperar** en el aviso de
 arriba.
+
+**Desde casa me sale «Conexión desde fuera» o «Acceso no permitido».**
+Tu dispositivo todavía no es de confianza, o estás en un país desde el que no se puede entrar. Mira
+[Entrar desde fuera de la oficina](#entrar-desde-fuera-de-la-oficina).
 
 **Me sale «Sin conexión».**
 Comprueba la red (wifi, cable). Lo que guardes mientras tanto se enviará al volver. Si el resto de compañeros

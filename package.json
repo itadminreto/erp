@@ -24,6 +24,7 @@
     "express": "^4.22.3",
     "flag-icons": "^7.5.0",
     "html2pdf.js": "^0.14.0",
+    "ldapts": "9.3.11",
     "mariadb": "^3.5.5",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.1",
@@ -37,6 +38,7 @@
     "node": ">=20"
   },
   "devDependencies": {
+    "ldapjs": "3.0.7",
     "mailparser": "^3.15.0",
     "radius": "^1.1.4",
     "smtp-server": "^3.21.7"

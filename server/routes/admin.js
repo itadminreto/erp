@@ -350,7 +350,7 @@ router.post('/users/:id/totp-reset', wrap(async (req, res) => {
 }));
 router.get('/users', wrap(async (req, res) => {
   const trash = req.query.trash === '1';
-  const users = await all(`SELECT id, email, name, phone, is_superadmin, is_accessible, totp_enabled, totp_required, auth_method, radius_username, active, must_change_password, created_at, last_login, deleted_at
+  const users = await all(`SELECT id, email, name, phone, is_superadmin, is_accessible, totp_enabled, totp_required, auth_method, radius_username, ad_username, active, must_change_password, created_at, last_login, deleted_at
                      FROM users ${trash ? '' : 'WHERE deleted_at IS NULL'} ORDER BY name`);
   const asg = await all(`SELECT a.*, r.name role_name, c.name company_name, ce.name center_name, ce.code center_code, h.name house_name
                    FROM user_assignments a JOIN roles r ON r.id = a.role_id JOIN companies c ON c.id = a.company_id
@@ -360,8 +360,13 @@ router.get('/users', wrap(async (req, res) => {
 
 async function saveUser(req, before) {
   const b = req.body || {};
-  const d = pick(b, ['email', 'name', 'phone', 'is_superadmin', 'accessible', 'active', 'must_change_password', 'totp_required', 'auth_method', 'radius_username']);
-  if ('auth_method' in d && !['', 'local', 'radius'].includes(d.auth_method)) throw httpError(400, 'Método de autenticación no válido');
+  const d = pick(b, ['email', 'name', 'phone', 'is_superadmin', 'accessible', 'active', 'must_change_password', 'totp_required', 'auth_method', 'radius_username', 'ad_username']);
+  if ('auth_method' in d && !['', 'local', 'radius', 'ldap'].includes(d.auth_method)) throw httpError(400, 'Método de autenticación no válido');
+  if ('ad_username' in d) {
+    d.ad_username = String(d.ad_username || '').trim().replace(/^[^\\]+\\/, '') || null;
+    if (d.ad_username && !/^[^\s"/\\\[\]:;|=,+*?<>]{1,104}$/.test(d.ad_username)) throw httpError(400, 'Usuario del dominio no válido (p. ej. ana.lopez)');
+    if (d.ad_username && await get('SELECT id FROM users WHERE ad_username = ? AND id <> ? AND deleted_at IS NULL', d.ad_username, before ? before.id : 0)) throw httpError(409, 'Ese usuario del dominio ya está asignado a otra persona');
+  }
   if ('radius_username' in d) {
     d.radius_username = String(d.radius_username || '').trim() || null;
     if (d.radius_username && await get('SELECT id FROM users WHERE radius_username = ? AND id <> ? AND deleted_at IS NULL', d.radius_username, before ? before.id : 0)) throw httpError(409, 'Ese usuario RADIUS ya está asignado a otra persona');
@@ -374,7 +379,9 @@ async function saveUser(req, before) {
   const dup = d.email && await get('SELECT id FROM users WHERE email = ? AND id <> ?', d.email, before ? before.id : 0);
   if (dup) throw httpError(409, 'Ya existe un usuario con ese email');
   if (b.password) { if (String(b.password).length < 8) throw httpError(400, 'La contraseña debe tener al menos 8 caracteres'); d.password_hash = hash(b.password); }
-  const viaRadius = radius.usesRadius(await radius.radiusConfig(), { auth_method: d.auth_method ?? (before ? before.auth_method : '') });
+  const rcNow = await radius.radiusConfig();
+  const am = { auth_method: d.auth_method ?? (before ? before.auth_method : '') };
+  const viaRadius = radius.usesRadius(rcNow, am) || require('../ldap').usesLdap(await require('../ldap').config(), am, rcNow.enabled);
   if (!before && !d.password_hash && !viaRadius) throw httpError(400, 'Indica una contraseña inicial');
 
   return tx(async () => {
@@ -1251,8 +1258,9 @@ const SETTINGS = ['public_url', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_u
   'radius_enabled', 'radius_host', 'radius_port', 'radius_host2', 'radius_port2', 'radius_secret', 'radius_timeout', 'radius_retries', 'radius_nas_id', 'radius_user_format', 'radius_fallback',
   'radius_nas_ip', 'radius_calling_station', 'radius_domain', 'session_hours', 'session_idle_minutes',
   'ami_enabled', 'ami_host', 'ami_port', 'ami_user', 'ami_secret', 'ami_context', 'ami_tech', 'ami_prefix', 'ami_intl', 'ami_timeout', 'ami_cid_mode', 'ami_ddis', 'totp_required_admins', 'notify_email_offline', 'audit_keep_months', 'offline_mode', 'login_title', 'login_subtitle', 'login_color',
-  'login_notice_on', 'login_notice_title', 'login_notice_text', 'login_notice_mode', 'login_notice_accept', 'ext_notice_text'];
-const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret'];
+  'login_notice_on', 'login_notice_title', 'login_notice_text', 'login_notice_mode', 'login_notice_accept', 'ext_notice_text',
+  ...require('../ldap').KEYS, ...require('../access').KEYS];
+const SECRET_SETTINGS = ['smtp_pass', 'radius_secret', 'ami_secret', 'ldap_bind_password'];
 const radius = require('../radius');
 // logo de la pantalla de acceso y del menú (PNG, JPG, WebP, GIF o SVG; máx. 2 MB), guardado en los ajustes
 const isSafeSvg = (buf) => { const t = buf.toString('utf8'); return /<svg[\s>]/i.test(t) && !/<script|\son[a-z]+\s*=|javascript:|<foreignObject|<iframe|<embed|<object/i.test(t); };
@@ -1280,6 +1288,17 @@ router.get('/settings', wrap(async (req, res) => {
 }));
 router.put('/settings', wrap(async (req, res) => {
   const changes = [];
+  const b = req.body || {};
+  // acceso desde fuera: que no te quedes fuera tú mismo al guardar
+  const access = require('../access');
+  if (access.KEYS.some((k) => k in b)) {
+    const cur = Object.fromEntries((await all("SELECT `key`, value FROM settings WHERE `key` LIKE 'access\\_%'")).map((r) => [r.key, r.value || '']));
+    const next = { ...cur, ...Object.fromEntries(access.KEYS.filter((k) => k in b).map((k) => [k, String(b[k] ?? '').trim()])) };
+    access.parseNets(next.access_internal); // lanza 400 si alguna red no vale
+    if (next.access_geo === '1' && !String(next.access_countries || '').split(/[\s,;]+/).some((c) => /^[A-Za-z]{2}$/.test(c))) throw httpError(400, 'Para limitar por país, elige al menos un país permitido');
+    const lock = await access.wouldLockOut(req, next);
+    if (lock) throw httpError(409, `No se ha guardado: te quedarías fuera, porque ${lock}. Añade tu red a «Redes internas», haz de confianza este dispositivo o guarda desde la oficina.`);
+  }
   for (const k of SETTINGS) {
     if (!(k in (req.body || {}))) continue;
     let v = String(req.body[k] ?? '').trim();
@@ -1308,11 +1327,29 @@ router.put('/settings', wrap(async (req, res) => {
     if (k === 'login_color' && v && !/^#[0-9a-fA-F]{6}$/.test(v)) throw httpError(400, 'Color no válido (formato #RRGGBB)');
     if (['login_title', 'login_subtitle'].includes(k) && v.length > (k === 'login_title' ? 80 : 300)) throw httpError(400, k === 'login_title' ? 'El nombre es demasiado largo (máx. 80)' : 'El texto es demasiado largo (máx. 300)');
     if (k === 'session_hours' && v && !(Number(v) >= 1 && Number(v) <= 2160)) throw httpError(400, 'Duración de sesión: entre 1 y 2160 horas');
+    // dominio (Active Directory)
+    if (k === 'ldap_url' && v && v.split(/[\s,;]+/).some((u) => !/^ldaps?:\/\/[A-Za-z0-9.\-[\]:]+(:\d{1,5})?\/?$/.test(u))) throw httpError(400, 'Dirección del dominio no válida: ldaps://dc1.asociacion.local (o ldap://…:389 con StartTLS); varias, separadas por espacios');
+    if (['ldap_base_dn', 'ldap_bind_dn', 'ldap_group_dn'].includes(k) && v && (v.length > 500 || !/^[A-Za-z]+=/.test(v))) throw httpError(400, 'DN no válido (p. ej. DC=asociacion,DC=local o CN=ERP,OU=Grupos,DC=asociacion,DC=local)');
+    if (k === 'ldap_ca' && v && !/^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----\s*$/.test(v)) throw httpError(400, 'El certificado de la CA tiene que estar en formato PEM (-----BEGIN CERTIFICATE----- …)');
+    if (k === 'ldap_timeout' && v && !(Number(v) >= 2 && Number(v) <= 30)) throw httpError(400, 'Espera del dominio: entre 2 y 30 segundos');
+    if (['ldap_default_company', 'ldap_default_center', 'ldap_default_role'].includes(k) && v && !/^\d+$/.test(v)) throw httpError(400, 'Valor por defecto no válido');
+    if (k === 'access_countries') v = v.toUpperCase().split(/[\s,;]+/).filter((c) => /^[A-Z]{2}$/.test(c)).join(',');
+    if (k === 'access_device_days' && v && !(Number(v) >= 0 && Number(v) <= 3650)) throw httpError(400, 'Caducidad de los dispositivos: entre 0 (nunca) y 3650 días');
     if (k === 'session_idle_minutes' && v && !(Number(v) >= 0 && Number(v) <= 1440)) throw httpError(400, 'Inactividad: entre 0 (sin límite) y 1440 minutos');
     await run('INSERT INTO settings (`key`, value) VALUES (?,?) ON DUPLICATE KEY UPDATE value = VALUES(value)', k, v);
     changes.push({ field: k, from: '', to: SECRET_SETTINGS.includes(k) ? '••••' : v });
   }
   require('../auth').resetSessionConfig();
+  access.forget();
+  const lc = await require('../ldap').config();
+  if (lc.enabled && (!lc.urls.length || !lc.baseDn || !lc.groupDn)) {
+    await run("UPDATE settings SET value = '0' WHERE `key` = 'ldap_enabled'");
+    throw httpError(400, 'Para activar el dominio indica el controlador, el DN base y el grupo que puede entrar (se ha dejado desactivado)');
+  }
+  if (lc.enabled && lc.autoCreate && !(lc.defCompany && lc.defRole)) {
+    await run("UPDATE settings SET value = '0' WHERE `key` = 'ldap_auto_create'");
+    throw httpError(400, 'Para crear los usuarios al entrar elige la empresa y el rol por defecto (se ha dejado sin crear)');
+  }
   const rc = await radius.radiusConfig();
   if (rc.enabled && (!rc.servers.length || !rc.secret)) {
     await run("UPDATE settings SET value = '0' WHERE `key` = 'radius_enabled'");

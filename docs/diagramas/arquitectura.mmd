@@ -9,7 +9,7 @@ flowchart LR
     subgraph NODE["⚙️ Servicio erp · Node.js 22 + Express · 127.0.0.1:3000"]
       direction TB
       WEB["Interfaz public/<br/>HTML · CSS · JS"]
-      API["API /api/…<br/>permisos · auditoría"]
+      API["API /api/…<br/>acceso desde fuera · permisos · auditoría"]
       LIVE["Tiempo real<br/>SSE /api/live"]
     end
     subgraph LOC["Solo en este servidor"]
@@ -20,7 +20,7 @@ flowchart LR
       COP[("💾 Copias diarias 03:15<br/>/var/backups/erp")]
     end
   end
-  EXT["🌐 Opcionales fuera del servidor<br/>NAS SMB/NFS · S3 · SFTP<br/>correo SMTP · RADIUS<br/>centralita AMI · servidor réplica"]
+  EXT["🌐 Opcionales fuera del servidor<br/>NAS SMB/NFS · S3 · SFTP<br/>correo SMTP · RADIUS · dominio AD (LDAPS)<br/>centralita AMI · servidor réplica"]
   PC --> NG
   MOV --> NG
   NG --> WEB

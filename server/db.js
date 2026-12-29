@@ -430,6 +430,8 @@ async function init() {
   // Autenticación por usuario: '' = según Ajustes (RADIUS si está activado), 'local' = siempre contraseña del ERP
   await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_method VARCHAR(10) NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS radius_username VARCHAR(200) NULL');
+  // cuenta del dominio (Active Directory) con la que entra: sAMAccountName
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ad_username VARCHAR(200) NULL');
   // Seguridad: bloqueos por intentos fallidos (usuario o IP), visibles y desbloqueables
   await pool.query(`CREATE TABLE IF NOT EXISTS security_blocks (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -534,6 +536,41 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_mlog (box_id, message_id),
     KEY idx_mlog_box (box_id, id)
+  )`);
+  // Acceso desde fuera de la red: dispositivos de confianza (también las solicitudes pendientes) y códigos para darlos de alta
+  await pool.query(`CREATE TABLE IF NOT EXISTS trusted_devices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    token_hash CHAR(64) NOT NULL,
+    user_id INT NULL,
+    name VARCHAR(80) NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    via VARCHAR(10) NOT NULL DEFAULT 'code',
+    note VARCHAR(300) NULL,
+    user_agent VARCHAR(300) NULL,
+    last_ip VARCHAR(64) NULL,
+    last_country CHAR(2) NULL,
+    last_seen_at DATETIME NULL,
+    expires_at DATETIME NULL,
+    created_by INT NULL,
+    decided_by INT NULL,
+    decided_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_tdev_token (token_hash),
+    KEY idx_tdev_user (user_id, status)
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS access_codes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    code_hash CHAR(64) NOT NULL,
+    user_id INT NULL,
+    note VARCHAR(200) NULL,
+    max_uses INT NOT NULL DEFAULT 1,
+    uses INT NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    last_used_at DATETIME NULL,
+    revoked_at DATETIME NULL,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_acode (code_hash)
   )`);
   // Chat interno: por rol, si puede usarlo, con quién (alcance) y a qué roles puede escribir
   await pool.query('ALTER TABLE roles ADD COLUMN IF NOT EXISTS chat_enabled TINYINT(1) NOT NULL DEFAULT 1');
@@ -1242,7 +1279,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'trusted_devices', 'access_codes', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
   'tpv_terminals', 'tpv_terminal_users', 'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 
 const close = () => pool.end();

@@ -11,6 +11,8 @@ erDiagram
   roles ||--o{ role_permissions : "permisos"
   users ||--o{ sessions : "sesiones"
   users ||--o{ api_keys : "claves API"
+  users |o--o{ trusted_devices : "dispositivos de confianza"
+  users |o--o{ access_codes : "códigos"
   companies {
     int id PK
     string name
@@ -29,7 +31,23 @@ erDiagram
     string password_hash "bcrypt"
     bool is_superadmin
     bool totp_enabled
+    string auth_method "local, radius o ldap"
+    string ad_username "usuario del dominio"
     string notice_ack "aviso aceptado"
+  }
+  trusted_devices {
+    int id PK
+    string token_hash "SHA-256 de la cookie"
+    int user_id FK "vacio: cualquiera"
+    string status "pending, active, denied, revoked"
+    string via "code o request"
+  }
+  access_codes {
+    int id PK
+    string code_hash "SHA-256 del código"
+    int user_id FK
+    int max_uses
+    datetime expires_at
   }
   user_assignments {
     int user_id FK
