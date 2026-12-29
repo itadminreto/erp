@@ -600,13 +600,18 @@ Qué comprueba el servidor en cada cambio de datos:
 - Busca la cuenta por `sAMAccountName`, `userPrincipalName` o `mail` (se admite «DOMINIO\usuario»), descarta las
   desactivadas (`userAccountControl` & 2) y comprueba el grupo con `memberOf:1.2.840.113556.1.4.1941:=` (grupos dentro de
   grupos) o `memberOf=`. La contraseña se valida entrando (bind) como esa persona en otra conexión.
+- **Alta de las personas del grupo**: *Usuarios › 🏛️ Importar del dominio* lista los miembros del grupo (también por
+  grupos anidados; búsqueda paginada), marca los que ya tienen usuario, los desactivados y los que no tienen correo, y da
+  de alta a los elegidos con los accesos indicados (empresa › centro › casa › rol). El servidor vuelve a leer cada cuenta
+  del dominio; no usa los datos que manda el navegador.
 - Usuario del ERP: el que tiene ese `users.ad_username`, o el de ese correo (y se enlaza). Si no hay y está activado
-  «Crear su usuario», se crea (`auth_method = 'ldap'`, sin contraseña local) con una asignación a la empresa, el centro
+  «Crear su usuario al entrar», se crea (`auth_method = 'ldap'`, sin contraseña local) con una asignación a la empresa, el centro
   y el rol por defecto. Los usuarios con autenticación «Según Ajustes» usan el dominio si RADIUS no está activado; con
   «Cuenta del dominio» siempre. Un super admin puede entrar siempre con su contraseña local (por si el dominio falla).
 - Errores de AD en español (`data 52e` contraseña, `532/773` caducada, `533` desactivada, `775` bloqueada, certificado,
-  conexión). Los fallos cuentan para el bloqueo por intentos. «Guardar y probar» busca el grupo y, si se indica, un
-  usuario y si está en el grupo (sin contraseña).
+  conexión). Los fallos cuentan para el bloqueo por intentos. «Guardar y probar» busca el grupo (si su DN no existe,
+  busca grupos con ese nombre y propone su DN) y, si se indica, un usuario y si está en el grupo (sin contraseña). Con
+  `ldap://` sin StartTLS, *Ajustes* avisa de que las contraseñas viajan sin cifrar.
 - Ajustes `ldap_*`: `enabled`, `url`, `starttls`, `tls_verify`, `ca` (PEM de la entidad emisora), `base_dn`, `bind_dn`,
   `bind_password`, `group_dn`, `nested`, `timeout`, `auto_create`, `default_company`, `default_center`, `default_role`.
 
@@ -633,7 +638,8 @@ Qué comprueba el servidor en cada cambio de datos:
 - Al guardar se comprueba que el administrador no se deje fuera a sí mismo (409).
 - API pública: `GET /api/access/status`, `POST /api/access/enroll`, `POST /api/access/request`. Super admin, en
   `/api/admin/access`: `GET /`, `POST /codes`, `DELETE /codes/:id`, `POST /devices/:id/(approve|deny|revoke|rename)`,
-  `POST /devices/this`, `POST /geoip/update`, `POST /geoip/upload`, `GET /geoip/lookup?ip=`, `POST /ldap/test`.
+  `POST /devices/this`, `POST /geoip/update`, `POST /geoip/upload`, `GET /geoip/lookup?ip=`, `POST /ldap/test`,
+  `GET /ldap/members`, `POST /ldap/import`.
   Todo queda en la auditoría (`entity = 'device'`).
 
 ## 7. Lector de documentos (OCR)
@@ -983,6 +989,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 29/12/2026 | (pendiente) | Dominio: *Usuarios › 🏛️ Importar del dominio* lista las personas del grupo y da de alta a las elegidas con sus accesos (empresa › centro › casa › rol), en vez de crearlas solas al entrar. «Guardar y probar» propone el DN correcto del grupo cuando el escrito no existe. Aviso en *Ajustes* al usar `ldap://` sin cifrar (el texto anterior decía, mal, que no se enviaban contraseñas). Errores más claros si el DN de la cuenta de servicio no existe. 156 pruebas. |
 | 29/12/2026 | 8cc407a | Dominio y acceso desde fuera. **Dominio (Active Directory)**: entrar con la cuenta de Windows, solo las personas de un grupo (también por grupos anidados), con alta automática la primera vez (rol, empresa y centro por defecto); nuevo método de autenticación «Cuenta del dominio» y campo «Usuario del dominio» (`users.ad_username`). **Acceso desde fuera**: redes internas (VPN), países permitidos (base DB-IP) y dispositivos de confianza con código del administrador o solicitud y aprobación; pantalla de acceso para el dispositivo, apartados nuevos en *Ajustes* y en *Seguridad*. Módulos `server/ldap.js`, `server/geoip.js`, `server/access.js`, `server/routes/access.js` y `public/js/access.js`; tablas nuevas `trusted_devices` y `access_codes`; dependencia `ldapts` (y `ldapjs` solo para las pruebas). 156 pruebas. |
 | 28/12/2026 | 768b7f1 | «Imprimir vista actual» ya no deja colgada la pantalla: en el móvil y la tableta (o con la ventana estrecha) imprimir desde un marco oculto fallaba, y ahora se abre una pestaña con «🖨 Imprimir» y «Cerrar» (`printWindow` en `public/js/print.js`; también al imprimir el calendario y, si el navegador deja abrir la pestaña, el resto de impresiones; si no la deja, se imprime como antes). La lista impresa se limita a 1.000 registros: si hay más, se avisa (antes cargaba hasta 10.000 sin decir nada y el navegador se bloqueaba preparando cientos de hojas). Una imagen que no termina de cargar ya no deja la impresión esperando. 154 pruebas. |
 | 24/12/2026 | 3c65c7c | Lectura del correo: el ERP lee los buzones de Microsoft 365 o Google Workspace (solo lectura, con una aplicación de empresa: Mail.Read o cuenta de servicio con `gmail.readonly`) y aplica reglas por remitente, asunto, texto y PDF adjunto: 🚨 multa a Vehículos › Documentos (con su aviso), 🔧 ITV y 🛡 póliza a la ficha del vehículo y a sus Documentos, o 🔔 aviso en la campana (`kind = 'mail'`). Conexión por empresa en *Empresas › 📬 Lectura del correo*; buzones y reglas en *Usuarios › 📬 Correo*. Todo se hace como el usuario del buzón, por la propia API (`server/internal.js`, servidor interno en 127.0.0.1). Módulos `server/buzon.js`, `server/routes/buzon.js` y `public/js/buzon.js`; tablas nuevas `mail_connect`, `mail_boxes`, `mail_rules` y `mail_log`. 154 pruebas. |

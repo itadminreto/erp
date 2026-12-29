@@ -6,7 +6,7 @@ import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
 import { haCards } from './ha.js';
 import { mailConnectDialog, userMailDialog } from './buzon.js';
-import { outsideCard, ldapCard } from './access.js';
+import { outsideCard, ldapCard, importFromDomain } from './access.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
@@ -213,7 +213,7 @@ export async function renderUsers(root) {
   let trash = false, filter = '', users = [];
   const box = h('div.card');
   const trashLbl = h('label.check.trash-toggle', h('input', { type: 'checkbox', onchange: (e) => { trash = e.target.checked; trashLbl.classList.toggle('on', trash); load(); } }), '🗑️ Ver papelera');
-  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol', h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario')),
+  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol', h('div.btn-group', h('button.btn', { title: 'Dar de alta a personas del grupo del dominio (Active Directory)', onclick: () => importFromDomain({ companies, centers, houses, roles }, load) }, '🏛️ Importar del dominio'), h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario'))),
     h('div.toolbar', h('div.search', h('input', { type: 'search', placeholder: 'Buscar usuario…', oninput: debounce((e) => { filter = e.target.value.toLowerCase(); draw(); }, 200) })), trashLbl), box);
   let mail = {};
   async function load() { [users, mail] = await Promise.all([api('/admin/users' + (trash ? '?trash=1' : '')), api('/admin/mail/users').catch(() => ({}))]); draw(); }

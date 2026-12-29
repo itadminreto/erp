@@ -171,6 +171,14 @@ export function outsideCard(s, keepSaved) {
 }
 
 // ======================= Ajustes › Dominio (Active Directory) =======================
+/** Aviso mientras se use ldap:// sin StartTLS: las contraseñas irían sin cifrar. */
+function ldapPlain(f) {
+  const box = h('div.acc-warn', { hidden: true }, '⚠️ Con ldap:// y sin StartTLS, las contraseñas de Windows viajan sin cifrar entre el ERP y el dominio. Úsalo solo para probar: pon ldaps:// (con el certificado de los controladores) cuanto antes.');
+  const upd = () => { box.hidden = !(f.ldap_enabled.checked && /(^|\s)ldap:\/\//i.test(f.ldap_url.value) && !f.ldap_starttls.checked); };
+  for (const el of [f.ldap_url, f.ldap_starttls, f.ldap_enabled]) { el.addEventListener('input', upd); el.addEventListener('change', upd); }
+  upd();
+  return box;
+}
 export function ldapCard(s, keepSaved) {
   const inp = (k, attrs = {}) => h('input', { value: s[k] || '', ...attrs });
   const f = {
@@ -207,13 +215,16 @@ export function ldapCard(s, keepSaved) {
     try {
       await api('/admin/settings', { method: 'PUT', body: b }); keepSaved(s, b);
       const r = await api('/admin/access/ldap/test', { method: 'POST', body: { username: testUser.value }, busy: 'Probando el dominio…' });
+      const useDn = (dn) => h('button.btn.sm', { type: 'button', onclick: () => { f.ldap_group_dn.value = dn; test(); } }, `Usar ${dn}`);
       clear(out, h('div.acc-ok', `✔ Conectado con ${r.server}`, r.group ? h('div', `Grupo: ${r.group}`) : null,
+        r.group_suggest ? h('div.btn-group', { style: { marginTop: '6px' } }, r.group_suggest.map(useDn)) : null,
         r.user ? h('div', `Usuario: ${r.user}${r.in_group === undefined ? '' : r.in_group ? ' · ✔ está en el grupo' : ' · ✖ NO está en el grupo'}`) : null));
     } catch (e) { clear(out, h('div.acc-warn', `✖ ${e.message}`)); }
   };
   return [
     h('div.card.card-pad.stack', h('h2', 'Conexión con el dominio'),
       h('label.check', f.ldap_enabled, h('strong', 'Entrar con la cuenta del dominio')),
+      ldapPlain(f),
       h('p.muted', 'Solo pueden entrar las personas del grupo elegido (también si están dentro de otro grupo que sea miembro). Se entra con «usuario», «DOMINIO\\usuario» o «usuario@dominio». Los usuarios con autenticación «Según Ajustes» usan el dominio si RADIUS no está activado; los super admin pueden entrar siempre con su contraseña local, por si el dominio falla.'),
       h('div.two-col',
         fld('Controladores de dominio', f.ldap_url, 'ldaps://… (puerto 636). Varios, separados por espacios: si uno no responde se prueba el siguiente.'),
@@ -224,11 +235,12 @@ export function ldapCard(s, keepSaved) {
         fld('Espera por controlador (segundos)', f.ldap_timeout)),
       h('div.set-opts',
         opt(f.ldap_nested, 'Incluir grupos dentro de grupos', 'Recomendado en Active Directory.'),
-        opt(f.ldap_starttls, 'StartTLS (con ldap://, puerto 389)', 'Solo si no puedes usar ldaps://. Sin cifrado no se envían contraseñas.'),
+        opt(f.ldap_starttls, 'StartTLS (con ldap://, puerto 389)', 'Solo si no puedes usar ldaps://. Con ldap:// sin StartTLS las contraseñas viajan sin cifrar: úsalo solo para probar.'),
         opt(f.ldap_tls_verify, 'Comprobar el certificado del controlador', 'Déjalo activado. Si tu dominio usa su propia entidad emisora, pega su certificado abajo.')),
       fld('Certificado de la entidad emisora (PEM)', f.ldap_ca)),
     h('div.card.card-pad.stack', h('h2', 'Primera vez que entra alguien del grupo'),
-      h('div.set-opts', opt(f.ldap_auto_create, '👤 Crear su usuario en el ERP', 'Con su nombre, correo y teléfono del dominio, y el rol, la empresa y el centro de abajo. Después le ajustas los permisos en Usuarios. Si no, tiene que estar dado de alta antes (con su correo o su «Usuario del dominio»).')),
+      h('p.muted', 'Lo normal es darlas de alta tú, eligiendo a quién y con qué permisos, en Usuarios › 🏛️ Importar del dominio. Si prefieres que se creen solas al entrar por primera vez:'),
+      h('div.set-opts', opt(f.ldap_auto_create, '👤 Crear su usuario en el ERP al entrar', 'Con su nombre, correo y teléfono del dominio, y el rol, la empresa y el centro de abajo. Si no, tiene que estar dado de alta antes (con Importar del dominio, o con su correo o su «Usuario del dominio»).')),
       h('div.two-col', fld('Empresa', f.ldap_default_company), fld('Centro', f.ldap_default_center), fld('Rol', f.ldap_default_role)),
       h('div.two-col', fld('Probar', testUser)), out,
       h('div.set-foot', h('button.btn', { onclick: test }, '🔌 Guardar y probar'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar cambios'))),
@@ -315,4 +327,75 @@ function showCode(r) {
       h('p.muted.small', `Sirve para ${r.uses} dispositivo${r.uses > 1 ? 's' : ''} y caduca en ${r.days} día${r.days > 1 ? 's' : ''}. Solo se ve ahora: cópialo y dáselo a la persona por un medio de confianza.`),
       fld('Enlace directo', h('input', { value: link, readonly: true, onfocus: (e) => e.target.select() }))),
     footer: [h('button.btn', { onclick: () => copy(r.code) }, '⧉ Copiar código'), h('button.btn', { onclick: () => copy(link) }, '⧉ Copiar enlace'), h('div.spacer'), h('button.btn.primary', { onclick: () => m.close() }, 'Hecho')] });
+}
+
+// ======================= Usuarios › Importar del dominio =======================
+/** Lista las personas del grupo del dominio y da de alta en el ERP a las elegidas, con los accesos que se indiquen. */
+export async function importFromDomain({ companies, centers, houses, roles }, done) {
+  let list;
+  try { list = await api('/admin/access/ldap/members', { busy: 'Leyendo el grupo del dominio…' }); }
+  catch (e) { toastErr(e); return; }
+  const picked = new Set();
+  let q = '', showAll = false;
+  const body = h('div.table-wrap.imp-list');
+  const count = h('strong');
+  const state = (m) => (m.erp_user ? h('span.chip.ok', { title: m.erp_user.email }, '✔ Ya en el ERP') : m.disabled ? h('span.chip', 'Desactivada en el dominio')
+    : !m.mail ? h('span.chip.warn', { title: 'Ponle el correo en el dominio para poder darla de alta' }, 'Sin correo') : h('span.chip', 'Nueva'));
+  const can = (m) => !m.erp_user && !m.disabled && !!m.mail;
+  const draw = () => {
+    const rows = list.filter((m) => (showAll || can(m)) && (!q || `${m.name} ${m.sam} ${m.mail}`.toLowerCase().includes(q)));
+    const all = h('input', { type: 'checkbox', 'aria-label': 'Marcar todas', checked: rows.some(can) && rows.filter(can).every((m) => picked.has(m.sam)),
+      onchange: (e) => { rows.filter(can).forEach((m) => (e.target.checked ? picked.add(m.sam) : picked.delete(m.sam))); draw(); } });
+    clear(body, rows.length ? h('table.table', h('thead', h('tr', h('th', all), h('th', 'Nombre'), h('th', 'Usuario'), h('th', 'Correo'), h('th', ''))),
+      h('tbody', rows.map((m) => h('tr', { class: can(m) ? '' : 'muted' },
+        h('td', can(m) ? h('input', { type: 'checkbox', 'aria-label': `Marcar a ${m.name}`, checked: picked.has(m.sam), onchange: (e) => { e.target.checked ? picked.add(m.sam) : picked.delete(m.sam); count.textContent = String(picked.size); } }) : null),
+        h('td', m.name), h('td.small', m.sam), h('td.small', m.mail || '—'), h('td', state(m))))))
+      : h('p.muted', list.length ? 'Nadie pendiente de dar de alta: todas las personas del grupo ya tienen usuario en el ERP.' : 'El grupo está vacío.'));
+    count.textContent = String(picked.size);
+  };
+  const nNew = list.filter(can).length;
+  // accesos que tendrán las personas que se den de alta (como en la ficha del usuario)
+  const asgList = h('div.stack');
+  const addAsg = () => {
+    const comp = h('select', { 'aria-label': 'Empresa' }, companies.map((c) => h('option', { value: c.id }, c.name)));
+    const cen = h('select', { 'aria-label': 'Centro' });
+    const hou = h('select', { 'aria-label': 'Casa', title: 'Solo en una casa del centro (opcional)' });
+    const fillHouses = () => {
+      const hs = (houses || []).filter((x) => cen.value && String(x.center_id) === cen.value && !x.deleted_at && x.active);
+      clear(hou, h('option', { value: '' }, cen.value ? 'Todas las casas' : '—'), hs.map((x) => h('option', { value: x.id }, `🏠 ${x.name}`)));
+      hou.disabled = !hs.length;
+    };
+    const fillCenters = () => { clear(cen, h('option', { value: '' }, 'Todos los centros'), centers.filter((c) => String(c.company_id) === comp.value).map((c) => h('option', { value: c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`))); fillHouses(); };
+    comp.onchange = fillCenters; cen.onchange = fillHouses; fillCenters();
+    const role = h('select', { 'aria-label': 'Rol' }, roles.map((r) => h('option', { value: r.id }, r.name)));
+    const row = h('div.row.asg', { style: { flexWrap: 'nowrap' } }, comp, cen, hou, role, h('button.btn.icon.ghost', { 'aria-label': 'Quitar este acceso', onclick: () => row.remove() }, '✕'));
+    row.get = () => ({ company_id: comp.value, center_id: cen.value || null, house_id: hou.value || null, role_id: role.value });
+    asgList.append(row);
+  };
+  addAsg();
+  const search = h('input', { type: 'search', placeholder: 'Buscar en el grupo…', oninput: (e) => { q = e.target.value.toLowerCase(); draw(); } });
+  const allChk = h('label.check', h('input', { type: 'checkbox', onchange: (e) => { showAll = e.target.checked; draw(); } }), 'Ver también las que ya tienen usuario');
+  const m = modal({ title: '🏛️ Importar del dominio', size: 'lg',
+    content: h('div.stack',
+      h('p.muted', `Personas del grupo del dominio (${list.length}; ${nNew} sin usuario en el ERP). Marca a quién dar de alta: entrarán con su usuario y contraseña de Windows.`),
+      h('div.row', h('div.search', { style: { flex: '1' } }, search), allChk),
+      body,
+      h('h3.set-sub', 'Con estos accesos'),
+      h('p.muted.small', 'Empresa › centro › casa › rol, como en la ficha del usuario. Después puedes cambiárselos a cada persona en Usuarios.'),
+      asgList,
+      h('div', h('button.btn.sm', { type: 'button', onclick: () => addAsg() }, '＋ Añadir acceso'))),
+    footer: [h('span.muted', 'Marcadas: ', count), h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
+      h('button.btn.primary', { onclick: async () => {
+        if (!picked.size) { toast('Marca al menos una persona', 'error'); return; }
+        const assignments = [...asgList.children].map((r) => r.get());
+        if (!assignments.length) { toast('Añade al menos un acceso', 'error'); return; }
+        try {
+          const r = await api('/admin/access/ldap/import', { method: 'POST', body: { users: [...picked], assignments }, busy: 'Dando de alta…' });
+          m.close();
+          if (r.created.length) toast(`${r.created.length} usuario${r.created.length > 1 ? 's' : ''} dado${r.created.length > 1 ? 's' : ''} de alta`, 'ok');
+          if (r.skipped.length) modal({ title: 'No se han dado de alta', size: 'sm', content: h('ul', r.skipped.map((x) => h('li', `${x.sam}: ${x.reason}`))) });
+          done();
+        } catch (e) { toastErr(e); }
+      } }, 'Dar de alta')] });
+  draw();
 }

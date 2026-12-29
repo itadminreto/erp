@@ -53,6 +53,7 @@ function explain(e, stage) {
   if (/data 532|data 773/i.test(m)) return 'La contraseña del dominio ha caducado o hay que cambiarla: cámbiala en Windows y vuelve a intentarlo.';
   if (/data 533/i.test(m)) return 'La cuenta del dominio está desactivada.';
   if (/data 775/i.test(m)) return 'La cuenta del dominio está bloqueada.';
+  if ((/NoSuchObject/i.test(m) || (e && e.code === 32)) && stage === 'service') return 'No existe la cuenta de servicio con ese DN. Cópialo de: Get-ADUser svc-erp | Select-Object DistinguishedName';
   if (/NoSuchObject/i.test(m) || (e && e.code === 32)) return 'No existe la base de búsqueda (DN base) en el dominio. Revísala.';
   if (/confidentiality|StrongAuth/i.test(m) || (e && e.code === 8)) return 'El dominio exige conexión cifrada: usa ldaps:// o activa StartTLS.';
   return m;
@@ -137,7 +138,15 @@ async function testLookup(cfg, ident) {
     const out = { server: url };
     if (cfg.groupDn) {
       const g = await c.search(cfg.baseDn, { scope: 'sub', filter: `(distinguishedName=${esc(cfg.groupDn)})`, attributes: ['cn'], sizeLimit: 1 });
-      out.group = g.searchEntries.length ? 'encontrado' : 'NO encontrado (revisa el DN del grupo)';
+      if (g.searchEntries.length) out.group = 'encontrado';
+      else {
+        // el DN no existe: se buscan grupos con ese nombre para proponer el DN correcto
+        const cn = (/^\s*CN=((?:\\,|[^,])+)/i.exec(cfg.groupDn) || [])[1] || '';
+        const alt = cn ? (await c.search(cfg.baseDn, { scope: 'sub', filter: `(&(objectClass=group)(|(cn=${esc(cn)})(sAMAccountName=${esc(cn)})))`, attributes: ['distinguishedName'], sizeLimit: 5 })).searchEntries : [];
+        const dns = alt.map((x) => one(canon(x).distinguishedName) || x.dn).filter(Boolean);
+        out.group = dns.length ? `NO encontrado con ese DN. ¿Es este? ${dns.join(' · ')}` : 'NO encontrado (revisa el DN del grupo)';
+        if (dns.length) out.group_suggest = dns;
+      }
     }
     if (ident) {
       const e = await findUser(c, cfg, ident);
@@ -159,6 +168,63 @@ function profile(e) {
   return { sam, mail, name: String(name).slice(0, 150), phone: String(one(e.telephoneNumber) || '').slice(0, 40) };
 }
 
+/** Usuario del ERP de esa cuenta (el enlazado o el de su correo), o null. */
+async function findErpUser(p) {
+  let u = await get('SELECT * FROM users WHERE ad_username = ? AND deleted_at IS NULL', p.sam);
+  if (!u && p.mail) u = await get('SELECT * FROM users WHERE email = ? AND deleted_at IS NULL', p.mail);
+  return u || null;
+}
+
+/** Crea el usuario del ERP de una cuenta del dominio con sus accesos (empresa › centro › casa › rol). */
+async function createFromEntry(e, assignments, by, req) {
+  const p = profile(e);
+  if (!p.mail) throw httpError(400, `${p.name}: su cuenta del dominio no tiene correo`);
+  if (await get('SELECT id FROM users WHERE email = ? AND deleted_at IS NULL', p.mail)) throw httpError(409, `${p.name}: ya hay un usuario con el correo ${p.mail}`);
+  const id = Number((await run(`INSERT INTO users (email, name, phone, password_hash, auth_method, ad_username, is_superadmin, active, must_change_password)
+    VALUES (?, ?, ?, NULL, 'ldap', ?, 0, 1, 0)`, p.mail, p.name, p.phone || null, p.sam)).lastInsertRowid);
+  for (const a of assignments) {
+    await run('INSERT INTO user_assignments (user_id, company_id, center_id, house_id, role_id) VALUES (?, ?, ?, ?, ?)', id, a.company_id, a.center_id || null, a.house_id || null, a.role_id);
+  }
+  const { audit } = require('./audit');
+  const user = await get('SELECT * FROM users WHERE id = ?', id);
+  await audit(by ? req : { user, ip: req.ip }, { entity: 'user', entityId: id, action: 'create', summary: `Usuario creado ${by ? 'desde el dominio' : 'al entrar con el dominio'}: ${p.name} (${p.sam})` });
+  return user;
+}
+
+/** Personas del grupo permitido (también las de grupos dentro del grupo), con su usuario del ERP si lo tienen. */
+async function groupMembers(cfg) {
+  if (!cfg.groupDn) throw httpError(400, 'Falta el grupo que puede entrar (Ajustes › Dominio)');
+  const rule = cfg.nested ? 'memberOf:1.2.840.113556.1.4.1941:' : 'memberOf';
+  const entries = await withDc(cfg, async (c) => (await c.search(cfg.baseDn, { scope: 'sub', filter: `(&(objectCategory=person)(objectClass=user)(${rule}=${esc(cfg.groupDn)}))`,
+    attributes: ATTRS, paged: { pageSize: 500 } })).searchEntries);
+  const out = [];
+  for (const raw of entries) {
+    const e = canon(raw); const p = profile(e);
+    const u = await findErpUser(p);
+    out.push({ ...p, disabled: !!(Number(one(e.userAccountControl)) & 2), erp_user: u ? { id: u.id, name: u.name, email: u.email, active: !!u.active } : null });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+/** Da de alta en el ERP a las cuentas elegidas del grupo (se vuelven a leer del dominio, no se fía de lo que manda el navegador). */
+async function importMembers(cfg, sams, assignments, by, req) {
+  const members = await groupMembers(cfg);
+  const bySam = new Map(members.map((m) => [m.sam.toLowerCase(), m]));
+  const created = [], skipped = [];
+  for (const sam of sams) {
+    const m = bySam.get(String(sam).toLowerCase());
+    if (!m) { skipped.push({ sam, reason: 'no está en el grupo' }); continue; }
+    if (m.erp_user) { skipped.push({ sam, reason: `ya es usuario del ERP (${m.erp_user.name})` }); continue; }
+    if (m.disabled) { skipped.push({ sam, reason: 'cuenta desactivada en el dominio' }); continue; }
+    try {
+      const e = { sAMAccountName: m.sam, mail: m.mail, displayName: m.name, telephoneNumber: m.phone };
+      const u = await createFromEntry(e, assignments, by, req);
+      created.push({ id: u.id, name: u.name, email: u.email });
+    } catch (err) { if (!err.status) throw err; skipped.push({ sam, reason: err.message }); }
+  }
+  return { created, skipped };
+}
+
 /** Usuario del ERP de esa cuenta: el enlazado, o el que tiene su correo. Si no hay y se puede, lo crea. */
 async function erpUserFor(cfg, e, req) {
   const p = profile(e);
@@ -168,7 +234,7 @@ async function erpUserFor(cfg, e, req) {
     if (!u.ad_username) await run('UPDATE users SET ad_username = ? WHERE id = ?', p.sam, u.id);
     return { user: { ...u, ad_username: u.ad_username || p.sam }, created: false };
   }
-  if (!cfg.autoCreate) throw httpError(403, 'Tu cuenta del dominio es válida, pero no tienes usuario en el ERP. Pide al administrador que te dé de alta.');
+  if (!cfg.autoCreate) throw httpError(403, 'Tu cuenta del dominio es válida, pero todavía no tienes usuario en el ERP. Pide al administrador que te dé de alta (Usuarios › Importar del dominio).');
   if (!p.mail) throw httpError(403, 'Tu cuenta del dominio no tiene correo: el administrador tiene que darte de alta en el ERP.');
   const id = Number((await run(`INSERT INTO users (email, name, phone, password_hash, auth_method, ad_username, is_superadmin, active)
     VALUES (?, ?, ?, NULL, 'ldap', ?, 0, 1)`, p.mail, p.name, p.phone || null, p.sam)).lastInsertRowid);
@@ -184,4 +250,4 @@ async function erpUserFor(cfg, e, req) {
   return { user, created: true };
 }
 
-module.exports = { KEYS, config, usesLdap, authenticate, testLookup, erpUserFor, profile, esc, bare, explain };
+module.exports = { KEYS, config, usesLdap, authenticate, testLookup, erpUserFor, profile, esc, bare, explain, groupMembers, importMembers };

@@ -78,4 +78,33 @@ router.post('/ldap/test', wrap(async (req, res) => {
   } catch (e) { throw httpError(e.status || 400, e.message); }
 }));
 
+// ---------- importar personas del grupo del dominio ----------
+router.get('/ldap/members', wrap(async (req, res) => {
+  const cfg = await ldap.config();
+  try { res.json(await ldap.groupMembers(cfg)); } catch (e) { throw httpError(e.status || 400, e.message); }
+}));
+router.post('/ldap/import', wrap(async (req, res) => {
+  const { get } = require('../db');
+  const b = req.body || {};
+  const sams = Array.isArray(b.users) ? b.users.map(String).filter(Boolean).slice(0, 500) : [];
+  if (!sams.length) throw httpError(400, 'Marca al menos una persona');
+  const list = Array.isArray(b.assignments) ? b.assignments : [];
+  if (!list.length) throw httpError(400, 'Indica al menos un acceso (empresa y rol)');
+  const assignments = [];
+  for (const a of list) {
+    const company = await get('SELECT id FROM companies WHERE id = ? AND deleted_at IS NULL', Number(a.company_id) || 0);
+    const role = await get('SELECT id FROM roles WHERE id = ? AND deleted_at IS NULL', Number(a.role_id) || 0);
+    if (!company || !role) throw httpError(400, 'Cada acceso necesita una empresa y un rol válidos');
+    const center = a.center_id ? await get('SELECT id FROM centers WHERE id = ? AND company_id = ?', Number(a.center_id) || 0, company.id) : null;
+    if (a.center_id && !center) throw httpError(400, 'El centro no es de esa empresa');
+    const house = a.house_id ? await get('SELECT id FROM houses WHERE id = ? AND center_id = ?', Number(a.house_id) || 0, center ? center.id : 0) : null;
+    if (a.house_id && !house) throw httpError(400, 'La casa no es de ese centro');
+    assignments.push({ company_id: company.id, center_id: center ? center.id : null, house_id: house ? house.id : null, role_id: role.id });
+  }
+  const cfg = await ldap.config();
+  let r;
+  try { r = await ldap.importMembers(cfg, sams, assignments, req.user, req); } catch (e) { throw httpError(e.status || 400, e.message); }
+  res.json(r);
+}));
+
 module.exports = router;

@@ -4538,6 +4538,19 @@ test('dominio: solo el grupo, grupos anidados, alta automática y usuario del do
       if (p && (m[2] ? nestedOf(p.groups) : p.groups).includes(g)) res.send({ dn, attributes: { distinguishedName: dn } });
       res.end(); return next();
     }
+    res.attributes = res.attributes.map((x) => x.toLowerCase());
+    const low = (a, dn) => Object.fromEntries(Object.entries({ ...a, distinguishedName: dn }).map(([k, v]) => [k.toLowerCase(), v]));
+    if (/objectClass=group/i.test(f)) { // grupos por nombre (para proponer el DN)
+      const cn = unesc((/\(cn=([^)]*)\)/i.exec(f) || [])[1] || '');
+      for (const gdn of [GROUP, SUB]) if (gdn.startsWith(`cn=${cn},`)) res.send({ dn: gdn, attributes: { distinguishedname: gdn } });
+      res.end(); return next();
+    }
+    const mo = /\(memberOf(:1\.2\.840\.113556\.1\.4\.1941:)?=([^)]*)\)\)$/i.exec(f);
+    if (mo && !/distinguishedName=/i.test(f)) { // personas del grupo
+      const grp = unesc(mo[2]);
+      for (const [dn, p] of Object.entries(people)) if ((mo[1] ? nestedOf(p.groups) : p.groups).includes(grp)) res.send({ dn, attributes: low(p.attrs, dn) });
+      res.end(); return next();
+    }
     const g = /^\(distinguishedName=([^)]*)\)$/i.exec(f);
     if (g) { if ([GROUP, SUB].includes(unesc(g[1]))) res.send({ dn: unesc(g[1]), attributes: { cn: 'grupo' } }); res.end(); return next(); }
     res.attributes = res.attributes.map((x) => x.toLowerCase()); // (ldapjs compara los nombres pedidos sin pasarlos a minúsculas)
@@ -4599,6 +4612,30 @@ test('dominio: solo el grupo, grupos anidados, alta automática y usuario del do
     await admin.call('PUT', '/admin/settings', { ldap_auto_create: '0' });
     const nv = await client().login('nuevo', 'ClaveNuevo1');
     assert.equal(nv.status, 403); assert.match(nv.body.error, /alta/);
+    // importar del dominio: lista del grupo (con grupos anidados) y alta de las elegidas con sus accesos
+    people['cn=sincorreo,ou=gente,dc=reto,dc=local'] = { pass: 'x', groups: [SUB], attrs: { sAMAccountName: 'sincorreo', displayName: 'Sin Correo', userAccountControl: '512' } };
+    const mem = await admin.call('GET', '/admin/access/ldap/members');
+    assert.equal(mem.status, 200, JSON.stringify(mem.body));
+    const bySam = Object.fromEntries(mem.body.map((x) => [x.sam, x]));
+    assert.deepEqual(Object.keys(bySam).sort(), ['ana.lopez', 'baja', 'luis', 'nuevo', 'sincorreo']);
+    assert.ok(bySam['ana.lopez'].erp_user); assert.equal(bySam.nuevo.erp_user, null); assert.equal(bySam.baja.disabled, true);
+    assert.equal((await admin.call('POST', '/admin/access/ldap/import', { users: ['nuevo'], assignments: [] })).status, 400, 'hace falta un acceso');
+    assert.equal((await admin.call('POST', '/admin/access/ldap/import', { users: ['nuevo'], assignments: [{ company_id: ids.company, center_id: 999999, role_id: role.id }] })).status, 400, 'centro de otra empresa');
+    const imp = await admin.call('POST', '/admin/access/ldap/import', { users: ['nuevo', 'ana.lopez', 'baja', 'sincorreo', 'pepe'],
+      assignments: [{ company_id: ids.company, center_id: ids.c2, role_id: role.id }] });
+    assert.equal(imp.status, 200, JSON.stringify(imp.body));
+    assert.deepEqual(imp.body.created.map((x) => x.email), ['nuevo@reto.local']);
+    assert.equal(imp.body.skipped.length, 4, JSON.stringify(imp.body.skipped));
+    const nu = await db.get("SELECT * FROM users WHERE email = 'nuevo@reto.local'");
+    assert.equal(nu.ad_username, 'nuevo'); assert.equal(nu.auth_method, 'ldap'); assert.equal(nu.password_hash, null);
+    const na = await db.all('SELECT * FROM user_assignments WHERE user_id = ?', nu.id);
+    assert.equal(na.length, 1); assert.equal(na[0].center_id, ids.c2);
+    assert.equal((await client().login('nuevo', 'ClaveNuevo1')).status, 200, 'ya puede entrar');
+    // DN del grupo mal puesto: la prueba propone el bueno
+    await admin.call('PUT', '/admin/settings', { ldap_group_dn: 'cn=erp-usuarios,cn=users,dc=reto,dc=local' });
+    const sug = await admin.call('POST', '/admin/access/ldap/test', {});
+    assert.deepEqual(sug.body.group_suggest, [GROUP], JSON.stringify(sug.body));
+    await admin.call('PUT', '/admin/settings', { ldap_group_dn: GROUP });
     // el super admin entra siempre con su contraseña local aunque el dominio no responda
     await admin.call('PUT', '/admin/settings', { ldap_url: 'ldap://127.0.0.1:1' });
     assert.equal((await client().login('admin@erp.local', 'superadmin123')).status, 200);
