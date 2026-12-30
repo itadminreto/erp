@@ -150,36 +150,55 @@ function deadline(n) {
 }
 
 export async function renderOficial(root) {
+  // como en Roles: a la izquierda buscar y filtrar (estado, origen, tipo, empresa); a la derecha la cabecera, las empresas y las notificaciones
   const list = h('div.of-list', { 'aria-live': 'polite' });
-  const head = h('div.page-head', h('div.title', h('div', h('h1', '📮 Notificaciones oficiales'),
+  const head = h('div.page-head', h('div.title', h('div', h('h1', 'Notificaciones oficiales'),
     h('div.muted.small', 'DEHú y Tablón Edictal del BOE de tus empresas: lo que llega, los plazos y lo que se ha hecho con cada una'))));
-  const companiesBar = h('div.of-cos');
-  const coSel = h('select', { 'aria-label': 'Empresa', onchange: () => { flt.company = coSel.value; load(); } });
-  const catSel = h('select', { 'aria-label': 'Tipo', onchange: () => { flt.cat = catSel.value; load(); } });
-  const q = h('input', { type: 'search', placeholder: 'Buscar organismo, concepto, expediente…', value: flt.q, 'aria-label': 'Buscar' });
+  const q = h('input.rl-search', { type: 'search', placeholder: 'Buscar organismo, concepto, expediente…', value: flt.q, 'aria-label': 'Buscar' });
   let t = null; q.oninput = () => { clearTimeout(t); t = setTimeout(() => { flt.q = q.value; load(); }, 300); };
-  const seg = (key, opts) => h('div.seg', { role: 'group' }, opts.map(([v, l]) => h('button', { class: flt[key] === v ? 'on' : '', 'aria-pressed': String(flt[key] === v),
-    onclick: (e) => { flt[key] = v; e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }); load(); } }, l)));
   if (flt.state === 'trafico') { flt.state = 'pendientes'; flt.cat = 'trafico'; }
-  const bar = h('div.of-bar', coSel, catSel,
-    seg('state', [['pendientes', 'Por revisar'], ['todas', 'Todas'], ['descartados', 'Descartados']]),
-    seg('source', [['', 'DEHú y BOE'], ['dehu', '📮 DEHú'], ['boe', '📰 BOE']]), q);
-  clear(root, head, companiesBar, h('div.card.card-pad', bar, list));
+  const side = h('div.of-side');
+  const headCard = h('div.card.rl-card.rl-headcard.of-headcard');
+  const cosCard = h('div.card.rl-card.of-coscard');
+  clear(root, head, h('div.rl-layout.of-layout', h('aside.rl-list.of-filters', q, side), h('section.rl-editor', headCard, cosCard, h('div.of-listwrap', list))));
+
+  const STATES = [['pendientes', 'Por revisar', '📥', 'Lo que falta mirar'], ['todas', 'Todas', '🗂', 'También las revisadas'], ['descartados', 'Descartados', '🗑', 'Anuncios que no eran de la empresa']];
+  const SOURCES = [['', 'DEHú y BOE', '📮', 'Las dos fuentes'], ['dehu', 'DEHú', '📮', 'Dirección Electrónica Habilitada única'], ['boe', 'BOE', '📰', 'Tablón Edictal Único']];
+  const item = (on, ico, title, sub, n, go) => h('button.rl-item', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: go },
+    h('span.rl-av.of-av', { 'aria-hidden': 'true' }, ico), h('span.rl-it', h('strong', title), sub ? h('span', sub) : null), n != null ? h('span.sec-n', { class: n ? 'alert' : 'zero' }, String(n)) : null);
+  const set = (k, v) => () => { flt[k] = v; load(); };
 
   async function load(msg) {
     let d;
-    try { d = await api(`/oficial/notices?${new URLSearchParams(flt)}`); } catch (e) { clear(list, h('p.muted', e.message)); return; }
+    list.classList.add('loading');
+    try { d = await api(`/oficial/notices?${new URLSearchParams(flt)}`); } catch (e) { clear(list, h('p.muted', e.message)); return; } finally { list.classList.remove('loading'); }
     if (state.me.oficial) state.me.oficial.pending = d.pending;
-    clear(catSel, h('option', { value: '' }, 'Todos los tipos'), Object.entries(d.cats || {}).map(([k, l]) => h('option', { value: k, selected: flt.cat === k }, `${CAT_ICO[k]} ${l}`)));
-    catSel.hidden = Object.keys(d.cats || {}).length < 2;
-    clear(coSel, h('option', { value: '' }, 'Todas las empresas'), d.companies.map((c) => h('option', { value: c.id, selected: String(c.id) === String(flt.company) }, c.name)));
-    clear(companiesBar, d.companies.map((c) => h('div.of-co',
-      h('strong', c.name),
-      c.dehu && c.read_only ? h('span.chip.sm', { title: 'Modo solo consultar: el ERP no abre ninguna notificación' }, '🔒 Solo consultar') : null,
-      !c.full ? h('span.small.muted', { title: 'Los tipos que puedes ver en esta empresa' }, `Ves: ${c.cats.map((k) => `${CAT_ICO[k]} ${CAT_SHORT[k]}`).join(', ')}`) : null,
-      c.dehu ? h('span.small', { class: c.last_dehu_error ? 'of-warn' : 'muted', title: c.last_dehu_error || '' }, `📮 DEHú ${c.last_dehu_error ? '⚠ error' : c.last_dehu_at ? `· ${fmtDateTime(c.last_dehu_at)}` : '· sin consultar'}`) : null,
-      c.boe ? h('span.small', { class: c.last_boe_error ? 'of-warn' : 'muted', title: c.last_boe_error || '' }, `📰 BOE ${c.last_boe_error ? '⚠ error' : c.last_boe_at ? `· ${fmtDateTime(c.last_boe_at)}` : '· sin consultar'}`) : null,
-      h('button.btn.sm.ghost', { title: 'Consultar ahora la DEHú y el BOE de esta empresa', onclick: async (ev) => {
+    const cats = Object.entries(d.cats || {});
+    clear(side,
+      h('div.ad-group', 'Estado'), STATES.map(([v, l, i, sub]) => item(flt.state === v, i, l, sub, v === 'pendientes' ? d.pending : null, set('state', v))),
+      h('div.ad-group', 'Origen'), SOURCES.map(([v, l, i, sub]) => item(flt.source === v, i, l, sub, null, set('source', v))),
+      cats.length > 1 ? [h('div.ad-group', 'Tipo'), item(!flt.cat, '🏷', 'Todos los tipos', null, null, set('cat', '')),
+        cats.map(([k, l]) => item(flt.cat === k, CAT_ICO[k], l, null, null, set('cat', k)))] : null,
+      d.companies.length > 1 ? [h('div.ad-group', 'Empresa'), item(!flt.company, '🏢', 'Todas las empresas', null, null, set('company', '')),
+        d.companies.map((c) => item(String(c.id) === String(flt.company), '🏢', c.name, [c.dehu ? 'DEHú' : null, c.boe ? 'BOE' : null].filter(Boolean).join(' · ') || 'Sin consultas', null, set('company', String(c.id))))] : null);
+    // cabecera: qué se está viendo
+    const st = STATES.find(([v]) => v === flt.state) || STATES[0];
+    const co = d.companies.find((c) => String(c.id) === String(flt.company));
+    clear(headCard, h('div.rl-head', h('span.rl-av.big.of-av', { 'aria-hidden': 'true' }, st[2]),
+      h('div.rl-head-t', h('h2.ad-title', st[1]), h('span.muted', `${d.rows.length} notificaci${d.rows.length === 1 ? 'ón' : 'ones'}${co ? ` de ${co.name}` : ''}`)),
+      h('div.rl-head-a', flt.source ? h('span.chip', `${SRC[flt.source].ico} ${SRC[flt.source].label}`) : null, flt.cat ? h('span.chip', `${CAT_ICO[flt.cat]} ${CAT_SHORT[flt.cat]}`) : null,
+        flt.q ? h('span.chip', `🔍 «${flt.q}»`) : null)));
+    // empresas: estado de la consulta y «Consultar»
+    const shown = co ? [co] : d.companies;
+    clear(cosCard, h('h2.ad-h', shown.length === 1 ? 'Consulta de la empresa' : 'Consulta de las empresas'), h('div.rl-opts.of-cos2', shown.map((c) => h('div.rl-opt.of-co2',
+      h('span.rl-opt-ico', { 'aria-hidden': 'true' }, '🏢'),
+      h('div.rl-opt-t', h('strong', c.name),
+        h('span', c.dehu ? h('span', { class: c.last_dehu_error ? 'of-warn' : '', title: c.last_dehu_error || '' }, `📮 DEHú ${c.last_dehu_error ? '⚠ error' : c.last_dehu_at ? fmtDateTime(c.last_dehu_at) : 'sin consultar'}`) : null,
+          c.dehu && c.boe ? ' · ' : null,
+          c.boe ? h('span', { class: c.last_boe_error ? 'of-warn' : '', title: c.last_boe_error || '' }, `📰 BOE ${c.last_boe_error ? '⚠ error' : c.last_boe_at ? fmtDateTime(c.last_boe_at) : 'sin consultar'}`) : null),
+        h('div.sec-chips', c.dehu && c.read_only ? h('span.chip', { title: 'Modo solo consultar: el ERP no abre ninguna notificación' }, '🔒 Solo consultar') : null,
+          !c.full ? h('span.chip', { title: 'Los tipos que puedes ver en esta empresa' }, `Ves: ${c.cats.map((k) => `${CAT_ICO[k]} ${CAT_SHORT[k]}`).join(', ')}`) : null)),
+      h('button.btn.sm', { title: 'Consultar ahora la DEHú y el BOE de esta empresa', onclick: async (ev) => {
         const b = ev.currentTarget; b.disabled = true;
         try {
           const r = await api(`/oficial/check/${c.id}`, { method: 'POST', busy: 'Consultando…' });
@@ -187,9 +206,9 @@ export async function renderOficial(root) {
           if (err) toast(err, 'error'); else toast(`Consultado: ${(r.dehu ? r.dehu.new : 0) + (r.boe ? r.boe.new : 0)} nueva(s)`, 'ok');
           load();
         } catch (e) { toastErr(e); } finally { b.disabled = false; }
-      } }, '🔄 Consultar'))));
+      } }, '🔄 Consultar')))));
     if (!d.rows.length) {
-      clear(list, h('div.empty', h('div.big', flt.state === 'pendientes' ? '✅' : '📭'), h('p', flt.state === 'pendientes' ? 'No hay notificaciones por revisar.' : 'No hay nada con estos filtros.')));
+      clear(list, h('div.card.empty', h('div.big', flt.state === 'pendientes' ? '✅' : '📭'), h('p', flt.state === 'pendientes' ? 'No hay notificaciones por revisar.' : 'No hay nada con estos filtros.')));
     } else clear(list, d.rows.map((n) => row(n)));
     if (msg) announce(msg);
   }

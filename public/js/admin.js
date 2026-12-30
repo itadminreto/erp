@@ -2060,6 +2060,7 @@ export async function renderFormDesigner(root, appId) {
 
 // ---------- listas maestras (marcas y modelos de vehículo…) ----------
 export async function renderCatalog(root) {
+  // como en Roles: pestañas por lista; dentro, a la izquierda los elementos (marcas, provincias…) y a la derecha el elegido
   const lists = await api('/admin/catalog');
   const TABS = [['vehiculos', '🚐 Marcas y modelos'], ['aceites', '🛢 Aceites'], ['municipio', '🏙 Municipios'], ['medicamento', '💊 Medicamentos']]
     .filter(([k]) => k === 'vehiculos' || (k === 'aceites' ? lists.some((l) => l.key === 'aceite_marca') : lists.some((l) => l.key === k)));
@@ -2067,36 +2068,45 @@ export async function renderCatalog(root) {
   try { tab = sessionStorage.getItem('catalogTab') || 'vehiculos'; } catch { /* sin almacenamiento */ }
   if (!TABS.some(([k]) => k === tab)) tab = 'vehiculos';
   const body = h('div');
-  const bar = h('div.seg', { role: 'tablist', style: { marginBottom: '12px' } });
+  const bar = h('div.tabs.rl-tabs', { role: 'tablist' });
   const draw = () => {
-    clear(bar, TABS.map(([k, l]) => h('button', { type: 'button', role: 'tab', class: k === tab ? 'active' : '', 'aria-selected': String(k === tab),
+    clear(bar, TABS.map(([k, l]) => h('button.tab', { type: 'button', role: 'tab', class: k === tab ? 'active' : '', 'aria-selected': String(k === tab),
       onclick: () => { tab = k; try { sessionStorage.setItem('catalogTab', k); } catch { /* nada */ } draw(); } }, l)));
     clear(body);
     if (tab === 'vehiculos') renderPairCatalog(body, lists.filter((l) => ['vehiculo_marca', 'vehiculo_modelo'].includes(l.key)), {
-      update: 'Descarga de internet las marcas y modelos que falten y el logo de cada marca que no lo tenga (tarda un minuto)', title: '🚐 Marcas y modelos de vehículo' });
+      update: 'Descarga de internet las marcas y modelos que falten y el logo de cada marca que no lo tenga (tarda un minuto)', title: 'Marcas y modelos de vehículo', ico: '🚐' });
     else if (tab === 'aceites') renderPairCatalog(body, lists.filter((l) => ['aceite_marca', 'aceite'].includes(l.key)), {
-      update: 'Añade los aceites de la lista incluida en la aplicación que falten (se amplía con cada actualización)', title: '🛢 Aceites de motor',
+      update: 'Añade los aceites de la lista incluida en la aplicación que falten (se amplía con cada actualización)', title: 'Aceites de motor', ico: '🛢',
       info: 'Marcas de aceite y sus aceites con la viscosidad (Edge 5W-30): se eligen en los campos «Lista maestra» (p. ej. en Revisiones). El logo de cada marca se sube con 🖼.' });
     else renderSimpleCatalog(body, lists.find((l) => l.key === tab));
   };
-  clear(root, bar, body);
+  clear(root, head('Listas maestras', 'Lo que se puede elegir en los formularios. Renombrar o unificar un valor lo cambia también en los registros.'), bar, body);
   draw();
 }
+
+// ---------- piezas comunes de las listas maestras (filas como en Roles)
+const catRow = (av, title, meta, chips, actions, cls = '') => h('div.sec-row', { class: cls }, av, h('div.sec-t', h('strong', title), meta ? h('span', meta) : null, chips && chips.length ? h('div.sec-chips', chips) : null), h('div.sec-a', actions));
+const catInitials = (s) => String(s || '').split(/[\s·›()/,-]+/).filter((w) => /^\p{L}/u.test(w)).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '·';
+const catAv = (txt, logo, ico) => h('span.rl-av.cat-av', { 'aria-hidden': 'true' }, logo || ico || catInitials(txt));
+const headCard = (ico, title, sub, chips, actions) => h('div.card.rl-card.rl-headcard.cat-head', h('div.rl-head', h('span.rl-av.big.cat-av', { 'aria-hidden': 'true' }, ico),
+  h('div.rl-head-t', h('h2.ad-title', title), sub ? h('span.muted', sub) : null), h('div.rl-head-a', chips, actions)));
 
 /** Listas sencillas o largas: casas (por centro), municipios (por provincia) y medicamentos (vademécum). */
 async function renderSimpleCatalog(root, list) {
   const L = list.key;
+  const ICO = { casa: '🏠', municipio: '🏙', medicamento: '💊' }[L] || '📚';
   const info = {
     casa: 'Casas de acogida de cada centro: son las que se pueden elegir en las fichas y pre-ingresos de ese centro. Una casa que se cierra se desactiva (los registros la conservan).',
     municipio: 'Municipios de España por provincia (INE). Se eligen al escribir en los campos de ciudad o municipio.',
     medicamento: 'Vademécum: medicamentos comercializados en España (AEMPS · CIMA). Se eligen al escribir en los tratamientos, para que no se escriban mal.',
   }[L] || '';
-  const parentSel = h('select', { 'aria-label': list.parent_kind === 'center' ? 'Centro' : 'Provincia' });
+  let parents = [], parent = '', pfilter = '';
   const q = h('input', { type: 'search', placeholder: `Buscar ${list.singular}…`, 'aria-label': `Buscar ${list.singular}` });
-  const box = h('div'); const status = h('div.muted.small');
+  const box = h('div'); const status = h('div.muted.small', { role: 'status', 'aria-live': 'polite' });
+  const head0 = h('div');
   const tools = [];
   if (L === 'medicamento') {
-    const cimaBtn = h('button.btn', { title: 'Descarga del CIMA de la AEMPS los medicamentos comercializados que falten (tarda un par de minutos)' }, '⬇ Actualizar desde la AEMPS');
+    const cimaBtn = h('button.btn.sm', { title: 'Descarga del CIMA de la AEMPS los medicamentos comercializados que falten (tarda un par de minutos)' }, '⬇ Actualizar desde la AEMPS');
     const poll = async () => {
       try {
         const j = await api('/admin/catalog/medicamento/cima');
@@ -2108,45 +2118,50 @@ async function renderSimpleCatalog(root, list) {
     cimaBtn.onclick = async () => { try { await api('/admin/catalog/medicamento/cima', { method: 'POST' }); poll(); } catch (e) { toastErr(e); } };
     tools.push(cimaBtn); poll();
   }
-  clear(root, head(`📚 ${list.label}`, info, ...tools),
-    h('section.card.card-pad', h('div.row', { style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-      list.parent_kind ? parentSel : null, h('div.search', { style: { flex: 1, minWidth: '200px' } }, q),
-      h('button.btn.primary.sm', { onclick: add }, `＋ Añadir ${list.singular}`)), status, h('div', { style: { marginTop: '8px' } }, box)));
+  const pItems = h('div.rl-items');
+  const pSearch = h('input.rl-search', { type: 'search', placeholder: list.parent_kind === 'center' ? 'Buscar centro…' : 'Buscar provincia…', 'aria-label': 'Buscar', oninput: () => { pfilter = pSearch.value.toLowerCase(); drawParents(); } });
+  const editor = h('section.rl-editor', head0, h('div.card.rl-card', h('div.cat-tools', h('div.search', q), h('button.btn.primary.sm', { onclick: add }, `＋ Añadir ${list.singular}`)), status, box));
+  clear(root, list.parent_kind ? h('div.rl-layout', h('aside.rl-list.cat-side', pSearch, pItems), editor) : editor);
   if (list.parent_kind === 'center') {
     const cs = await api('/admin/centers');
     const cos = await api('/admin/companies').catch(() => []);
     const coName = Object.fromEntries((Array.isArray(cos) ? cos : cos.rows || []).map((c) => [c.id, c.name]));
-    const byCo = {};
-    for (const c of cs.filter((x) => !x.deleted_at)) (byCo[c.company_id] ||= []).push(c);
-    clear(parentSel, h('option', { value: '' }, '— Elige el centro —'), Object.entries(byCo).map(([co, list2]) => h('optgroup', { label: coName[co] || `Empresa ${co}` },
-      list2.map((c) => h('option', { value: c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`)))));
+    parents = cs.filter((x) => !x.deleted_at).map((c) => ({ value: String(c.id), label: `${c.code ? c.code + ' · ' : ''}${c.name}`, sub: coName[c.company_id] || '' }));
   } else if (list.parent_kind === 'provincia') {
     const ps = await api('/admin/catalog-provincias');
-    clear(parentSel, h('option', { value: '' }, '— Elige la provincia —'), ps.map((p) => h('option', { value: p.name }, `${p.name} (${p.ccaa})`)));
+    parents = ps.map((p) => ({ value: p.name, label: p.name, sub: p.ccaa }));
   }
-  try { const last = sessionStorage.getItem('catalogParent:' + L); if (last && [...parentSel.options].some((o) => o.value === last)) parentSel.value = last; } catch { /* nada */ }
-  parentSel.onchange = () => { try { sessionStorage.setItem('catalogParent:' + L, parentSel.value); } catch { /* nada */ } load(); };
+  try { const last = sessionStorage.getItem('catalogParent:' + L); if (last && parents.some((o) => o.value === last)) parent = last; } catch { /* nada */ }
+  const pLabel = (v) => (parents.find((o) => o.value === String(v)) || {}).label || v;
+  function drawParents() {
+    const pick = (v) => () => { parent = v; try { sessionStorage.setItem('catalogParent:' + L, v); } catch { /* nada */ } drawParents(); load(); if (window.innerWidth < 900) editor.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    clear(pItems, h('button.rl-item', { type: 'button', class: !parent ? 'on' : '', onclick: pick('') }, h('span.rl-av.cat-av', { 'aria-hidden': 'true' }, '🔍'),
+      h('span.rl-it', h('strong', 'Buscar en todas'), h('span', 'Escribe para buscar'))),
+    parents.filter((o) => !pfilter || `${o.label} ${o.sub}`.toLowerCase().includes(pfilter)).map((o) => h('button.rl-item', { type: 'button', class: o.value === parent ? 'on' : '', 'aria-current': o.value === parent ? 'true' : null, onclick: pick(o.value) },
+      catAv(o.label), h('span.rl-it', h('strong', o.label), o.sub ? h('span', o.sub) : null))));
+  }
+  if (list.parent_kind) drawParents();
   q.oninput = debounce(load, 250);
   async function load() {
-    if (list.parent_kind && !parentSel.value) { clear(box, h('div.muted', list.parent_kind === 'center' ? 'Elige un centro para ver sus casas.' : 'Elige una provincia (o escribe para buscar en todas).')); if (!q.value.trim()) return; }
+    clear(head0, headCard(parent ? catInitials(pLabel(parent)) : ICO, parent ? pLabel(parent) : list.label, info, null, tools));
+    if (list.parent_kind && !parent && !q.value.trim()) { clear(box, h('div.ap-empty', list.parent_kind === 'center' ? 'Elige un centro a la izquierda para ver sus casas.' : 'Elige una provincia a la izquierda (o escribe arriba para buscar en todas).')); return; }
     const params = new URLSearchParams({ q: q.value.trim(), limit: '300' });
-    if (list.parent_kind && parentSel.value) params.set('parent', parentSel.value);
+    if (list.parent_kind && parent) params.set('parent', parent);
     let rows;
     try { rows = await api(`/admin/catalog/${L}?${params}`); } catch (e) { return toastErr(e); }
-    const pLabel = (p) => (list.parent_kind === 'center' ? ([...parentSel.options].find((o) => o.value === String(p)) || {}).textContent || p : p);
-    clear(box, rows.length ? h('div.catalog-list', rows.map((it) => h('div.catalog-row', { style: it.active ? {} : { opacity: 0.55 } },
-      h('span.catalog-pick', h('strong', it.value), !parentSel.value && it.parent ? h('span.muted.small', ` ${pLabel(it.parent)}`) : null, it.active ? null : h('span.chip', { style: { marginLeft: '6px' } }, 'Desactivada')),
-      h('button.btn.sm.ghost', { title: 'Renombrar (también en los registros)', onclick: () => rename(it) }, '✎'),
-      h('button.btn.sm.ghost', { title: it.active ? 'Desactivar: deja de salir en los formularios' : 'Activar', onclick: () => toggle(it) }, it.active ? '⏸' : '▶'),
-      h('button.btn.sm.ghost', { title: 'Eliminar (solo si nadie la usa)', onclick: () => del(it) }, '🗑'))))
-      : h('div.muted', q.value.trim() ? 'Nada coincide' : `Todavía no hay ${list.label.toLowerCase()} aquí`),
-    rows.length >= 300 ? h('div.muted.small', 'Se muestran los 300 primeros: escribe para afinar') : null);
+    clear(box, rows.length ? h('div.sec-rows', rows.map((it) => catRow(catAv(it.value, null, L === 'medicamento' ? '💊' : null), it.value, !parent && it.parent ? pLabel(it.parent) : null,
+      it.active ? null : [h('span.chip', 'Desactivada')],
+      [h('button.btn.sm.ghost', { title: 'Renombrar (también en los registros)', 'aria-label': `Renombrar ${it.value}`, onclick: () => rename(it) }, '✎'),
+        h('button.btn.sm.ghost', { title: it.active ? 'Desactivar: deja de salir en los formularios' : 'Activar: vuelve a salir en los formularios', 'aria-label': `${it.active ? 'Desactivar' : 'Activar'} ${it.value}`, onclick: () => toggle(it) }, it.active ? 'Desactivar' : 'Activar'),
+        h('button.btn.sm.ghost', { title: 'Eliminar (solo si nadie la usa)', 'aria-label': `Eliminar ${it.value}`, onclick: () => del(it) }, '🗑')], it.active ? '' : 'off')))
+      : h('div.ap-empty', q.value.trim() ? 'Nada coincide' : `Todavía no hay ${list.label.toLowerCase()} aquí`),
+    rows.length >= 300 ? h('div.muted.small', { style: { marginTop: '8px' } }, 'Se muestran los 300 primeros: escribe para afinar') : null);
   }
   async function add() {
-    if (list.parent_kind && !parentSel.value) return toast(list.parent_kind === 'center' ? 'Elige primero el centro' : 'Elige primero la provincia', 'error');
+    if (list.parent_kind && !parent) return toast(list.parent_kind === 'center' ? 'Elige primero el centro' : 'Elige primero la provincia', 'error');
     const r = await promptDlg(`Nueva ${list.singular}`, [{ key: 'v', label: list.singular[0].toUpperCase() + list.singular.slice(1), value: q.value.trim() }]);
     if (!r || !r.v.trim()) return;
-    try { await api(`/admin/catalog/${L}`, { method: 'POST', body: { value: r.v.trim(), parent: parentSel.value } }); toast(`Añadida «${r.v.trim()}»`, 'ok'); load(); } catch (e) { toastErr(e); }
+    try { await api(`/admin/catalog/${L}`, { method: 'POST', body: { value: r.v.trim(), parent } }); toast(`Añadida «${r.v.trim()}»`, 'ok'); load(); } catch (e) { toastErr(e); }
   }
   async function rename(it) {
     const r = await promptDlg('Renombrar', [{ key: 'v', label: 'Nombre', value: it.value }]);
@@ -2170,10 +2185,10 @@ async function renderPairCatalog(root, lists, opts = {}) {
   const parentList = lists.find((l) => !l.parent) || lists[0];
   const childList = lists.find((l) => l.parent === parentList.key);
   let parents = [], children = [], unknownP = [], unknownC = [], current = null, filter = '';
-  const leftBox = h('div'), rightBox = h('div'), unkBox = h('div');
-  const search = h('input', { type: 'search', placeholder: `Buscar ${parentList.singular}…`, 'aria-label': `Buscar ${parentList.singular}`, oninput: debounce(() => { filter = search.value.toLowerCase(); drawLeft(); }, 150) });
+  const items = h('div.rl-items'), editor = h('section.rl-editor', { 'aria-live': 'polite' });
+  const search = h('input.rl-search', { type: 'search', placeholder: `Buscar ${parentList.singular}…`, 'aria-label': `Buscar ${parentList.singular}`, oninput: debounce(() => { filter = search.value.toLowerCase(); drawLeft(); }, 150) });
   const updStatus = h('div.muted.small', { role: 'status', 'aria-live': 'polite' });
-  const updBtn = opts.update ? h('button.btn', { title: opts.update }, '⬇ Actualizar') : null;
+  const updBtn = opts.update ? h('button.btn.sm', { title: opts.update }, '⬇ Actualizar') : null;
   if (updBtn) {
     const pollUpd = async (after) => {
       try {
@@ -2191,72 +2206,71 @@ async function renderPairCatalog(root, lists, opts = {}) {
     updBtn.onclick = async () => { try { await api(`/admin/catalog/${parentList.key}/update`, { method: 'POST', body: {} }); pollUpd(true); } catch (e) { toastErr(e); } };
     pollUpd(false);
   }
-  clear(root, head(opts.title || '📚 Listas maestras', opts.info || `${parentList.label}${childList ? ' y ' + childList.label.toLowerCase() : ''}: lo que se puede elegir en los formularios. Renombrar o unificar actualiza también los registros.`,
-    updBtn, h('button.btn', { onclick: importCsv }, '⬆ Importar CSV'),
-    h('button.btn', { title: 'Pone en los registros la escritura de la lista (RENAULT → Renault)', onclick: fixCase }, 'Aa Corregir mayúsculas')),
-  updStatus, unkBox,
-  h('div.catalog-grid', h('section.card.card-pad', h('div.row', h('h2', { style: { flex: 1 } }, parentList.label), h('button.btn.primary.sm', { onclick: () => addValue(parentList.key, '') }, `＋ Nueva ${parentList.singular}`)), h('div.search', { style: { margin: '8px 0' } }, search), leftBox),
-    h('section.card.card-pad', rightBox)));
+  const listTools = [updBtn, h('button.btn.sm', { onclick: importCsv }, '⬆ Importar CSV'),
+    h('button.btn.sm', { title: 'Pone en los registros la escritura de la lista (RENAULT → Renault)', onclick: fixCase }, 'Aa Corregir mayúsculas')];
+  clear(root, h('div.rl-layout', h('aside.rl-list.cat-side', h('div.ad-listbar', search, h('button.btn.primary.sm', { title: `Nueva ${parentList.singular}`, onclick: () => addValue(parentList.key, '') }, '＋')), items), editor));
 
   async function load() {
     [parents, unknownP] = await Promise.all([api(`/admin/catalog/${parentList.key}`), api(`/admin/catalog/${parentList.key}/unknown`)]);
     if (childList) [children, unknownC] = await Promise.all([api(`/admin/catalog/${childList.key}`), api(`/admin/catalog/${childList.key}/unknown`)]);
     if (current && !parents.some((p) => p.value === current)) current = null;
-    drawUnknown(); drawLeft(); drawRight();
+    drawLeft(); drawRight();
   }
-  const mergeSel = (opts, onPick, label) => {
-    const sel = h('select', { 'aria-label': label, style: { width: 'auto', maxWidth: '220px' } }, h('option', { value: '' }, 'Unificar con…'), opts.map((o) => h('option', { value: o }, o)));
+  const mergeSel = (opts2, onPick, label) => {
+    const sel = h('select.cat-merge', { 'aria-label': label }, h('option', { value: '' }, 'Unificar con…'), opts2.map((o) => h('option', { value: o }, o)));
     sel.addEventListener('change', () => { if (sel.value) onPick(sel.value); });
     return sel;
   };
-  function drawUnknown() {
-    if (!unknownP.length) return clear(unkBox);
-    clear(unkBox, h('section.card.card-pad', { style: { marginBottom: '14px' } },
-      h('h2', `⚠ ${parentList.label} escritas en los registros que no están en la lista (${unknownP.length})`),
-      h('p.muted.small', 'Vienen de datos antiguos o importados. Unifícalas con la correcta (se cambian en los registros) o añádelas a la lista.'),
-      unknownP.some((u) => u.suggest) ? h('div.row', { style: { marginBottom: '8px' } },
-        h('button.btn.primary.sm', { onclick: () => applySuggestions(parentList.key, unknownP.filter((u) => u.suggest)) }, `✔ Aplicar las ${unknownP.filter((u) => u.suggest).length} sugerencias`),
-        h('span.muted.small', 'Revisa la columna «Sugerencia»: lo que no quieras unificar, cámbialo a mano.')) : null,
-      h('div.table-wrap', { style: { maxHeight: '300px', overflowY: 'auto' } }, h('table.data', h('tbody', unknownP.slice(0, 300).map((u) => h('tr', { style: { cursor: 'default' } },
-        h('td', h('strong', u.value)), h('td.small.muted', `${u.n} registro${u.n === 1 ? '' : 's'}`),
-        h('td.small', u.suggest ? ['→ ', h('strong', u.suggest)] : h('span.muted', 'sin sugerencia')),
-        h('td.actions', h('div.btn-group', { style: { flexWrap: 'nowrap' } },
-          mergeSel(parents.map((p) => p.value), (to) => merge(parentList.key, u.value, to, ''), `Unificar ${u.value} con`),
-          h('button.btn.sm', { onclick: () => addValue(parentList.key, '', u.value) }, '＋ Añadir a la lista'))))))))));
-  }
+  const logoOf = (p) => (parentList.logos && p.logo ? catalogLogo(`${p.id}?v=${p.logo}`, 26) : null);
+  const nChildren = (v) => children.filter((c) => c.parent === v).length;
   function drawLeft() {
     const list = parents.filter((p) => !filter || p.value.toLowerCase().includes(filter));
-    const nChildren = (v) => children.filter((c) => c.parent === v).length;
-    clear(leftBox, list.length ? h('div.catalog-list', list.map((p) => h('div.catalog-row', { class: p.value === current ? 'on' : '' },
-      parentList.logos ? h('span.cat-logo-box', catalogLogo(p.logo ? `${p.id}?v=${p.logo}` : '')) : null,
-      h('button.catalog-pick', { type: 'button', onclick: () => { current = p.value; drawLeft(); drawRight(); } }, h('strong', p.value),
-        h('span.muted.small', ` ${childList ? nChildren(p.value) + ' ' + childList.singular + 's · ' : ''}${p.uses} en uso`)),
-      itemActions(parentList.key, p, parents.filter((x) => x.id !== p.id).map((x) => x.value), '')))) : h('p.muted', 'Sin resultados'));
+    const pick = (v) => () => { current = v; drawLeft(); drawRight(); if (window.innerWidth < 900) editor.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    clear(items, h('button.rl-item', { type: 'button', class: current === null ? 'on' : '', onclick: pick(null) }, h('span.rl-av.cat-av', { 'aria-hidden': 'true' }, opts.ico || '📚'),
+      h('span.rl-it', h('strong', 'Toda la lista'), h('span', `${parents.length} ${parentList.label.toLowerCase()}`)), unknownP.length ? h('span.sec-n.alert', { title: 'Escritas en los registros y no en la lista' }, String(unknownP.length)) : null),
+    list.length ? list.map((p) => h('button.rl-item', { type: 'button', class: p.value === current ? 'on' : '', 'aria-current': p.value === current ? 'true' : null, onclick: pick(p.value) },
+      catAv(p.value, logoOf(p)), h('span.rl-it', h('strong', p.value), h('span', `${childList ? `${nChildren(p.value)} ${childList.singular}s · ` : ''}${p.uses} en uso`)))) : h('div.ad-empty', 'Sin resultados'));
   }
   function drawRight() {
-    if (!childList) return clear(rightBox);
-    if (!current) return clear(rightBox, h('h2', childList.label), h('p.muted', `Elige una ${parentList.singular} para ver y editar sus ${childList.singular}s.`));
+    if (current === null) {
+      clear(editor, headCard(opts.ico || '📚', opts.title || parentList.label, opts.info || `${parentList.label}${childList ? ' y ' + childList.label.toLowerCase() : ''}: elige una ${parentList.singular} a la izquierda para ver y editar sus ${childList ? childList.singular + 's' : 'datos'}.`,
+        [h('span.chip', `${parents.length} ${parentList.label.toLowerCase()}`), childList ? h('span.chip', `${children.length} ${childList.label.toLowerCase()}`) : null], listTools),
+      updStatus.textContent ? h('div.card.rl-card', updStatus) : updStatus,
+      unknownP.length ? h('div.card.rl-card', h('h2.ad-h', `⚠ ${parentList.label} escritas en los registros que no están en la lista (${unknownP.length})`),
+        h('p.muted.small', 'Vienen de datos antiguos o importados. Unifícalas con la correcta (se cambian en los registros) o añádelas a la lista.'),
+        unknownP.some((u) => u.suggest) ? h('div.cat-tools', h('button.btn.primary.sm', { onclick: () => applySuggestions(parentList.key, unknownP.filter((u) => u.suggest)) }, `✔ Aplicar las ${unknownP.filter((u) => u.suggest).length} sugerencias`),
+          h('span.muted.small', 'Revisa cada sugerencia: lo que no quieras unificar, cámbialo a mano.')) : null,
+        h('div.sec-rows.cat-scroll', unknownP.slice(0, 300).map((u) => catRow(catAv(u.value), u.value, `${u.n} registro${u.n === 1 ? '' : 's'}`,
+          [u.suggest ? h('span.chip.ok', `→ ${u.suggest}`) : h('span.chip', 'sin sugerencia')],
+          [mergeSel(parents.map((p) => p.value), (to) => merge(parentList.key, u.value, to, ''), `Unificar ${u.value} con`),
+            h('button.btn.sm', { onclick: () => addValue(parentList.key, '', u.value) }, '＋ Añadir a la lista')], 'warn'))))
+        : h('div.card.rl-card', h('div.ap-empty', `✅ Todo lo escrito en los registros está en la lista. Elige una ${parentList.singular} a la izquierda.`)));
+      return;
+    }
+    const p = parents.find((x) => x.value === current);
     const list = children.filter((c) => c.parent === current);
     const unk = unknownC.filter((u) => u.parent.toLowerCase() === current.toLowerCase());
-    clear(rightBox, h('div.row', h('h2', { style: { flex: 1 } }, `${childList.label}: ${current}`), h('button.btn.primary.sm', { onclick: () => addValue(childList.key, current) }, `＋ Nuevo ${childList.singular}`)),
-      list.length ? h('div.catalog-list', { style: { marginTop: '8px' } }, list.map((c) => h('div.catalog-row', h('span.catalog-pick', h('strong', c.value), h('span.muted.small', ` ${c.uses} en uso`)),
-        itemActions(childList.key, c, list.filter((x) => x.id !== c.id).map((x) => x.value), current)))) : h('p.muted', `Todavía no hay ${childList.singular}s.`),
-      unk.length ? [h('h3', { style: { marginTop: '14px' } }, `⚠ Escritos en los registros y no en la lista (${unk.length})`),
-        unk.some((u) => u.suggest) ? h('button.btn.sm', { style: { margin: '6px 0' }, onclick: () => applySuggestions(childList.key, unk.filter((u) => u.suggest), current) }, `✔ Aplicar ${unk.filter((u) => u.suggest).length} sugerencias`) : null,
-        h('div.catalog-list', unk.map((u) => h('div.catalog-row', h('span.catalog-pick', h('strong', u.value), h('span.muted.small', ` ${u.n} en uso`)),
-          h('div.btn-group', { style: { flexWrap: 'nowrap' } }, mergeSel(list.map((x) => x.value), (to) => merge(childList.key, u.value, to, current), `Unificar ${u.value} con`),
-            h('button.btn.sm', { onclick: () => addValue(childList.key, current, u.value) }, '＋ Añadir')))))] : null);
+    clear(editor, headCard(logoOf(p) ? catalogLogo(`${p.id}?v=${p.logo}`, 40) : catInitials(p.value), p.value, `${parentList.singular[0].toUpperCase()}${parentList.singular.slice(1)} · ${p.uses ? `usada en ${p.uses} registro${p.uses === 1 ? '' : 's'}` : 'sin usar en ningún registro'}`,
+      childList ? h('span.chip', `${list.length} ${childList.singular}s`) : null, itemActions(parentList.key, p, parents.filter((x) => x.id !== p.id).map((x) => x.value), '')),
+    childList ? h('div.card.rl-card', h('div.cat-tools', h('h2.ad-h', childList.label), h('div.spacer'), h('button.btn.primary.sm', { onclick: () => addValue(childList.key, current) }, `＋ Nuevo ${childList.singular}`)),
+      list.length ? h('div.sec-rows.cat-scroll', list.map((c) => catRow(catAv(c.value), c.value, `${c.uses} en uso`, null, itemActions(childList.key, c, list.filter((x) => x.id !== c.id).map((x) => x.value), current))))
+        : h('div.ap-empty', `Todavía no hay ${childList.singular}s.`)) : null,
+    unk.length ? h('div.card.rl-card', h('h2.ad-h', `⚠ Escritos en los registros y no en la lista (${unk.length})`),
+      unk.some((u) => u.suggest) ? h('div.cat-tools', h('button.btn.sm', { onclick: () => applySuggestions(childList.key, unk.filter((u) => u.suggest), current) }, `✔ Aplicar ${unk.filter((u) => u.suggest).length} sugerencias`)) : null,
+      h('div.sec-rows', unk.map((u) => catRow(catAv(u.value), u.value, `${u.n} en uso`, u.suggest ? [h('span.chip.ok', `→ ${u.suggest}`)] : null,
+        [mergeSel(list.map((x) => x.value), (to) => merge(childList.key, u.value, to, current), `Unificar ${u.value} con`),
+          h('button.btn.sm', { onclick: () => addValue(childList.key, current, u.value) }, '＋ Añadir')], 'warn')))) : null);
   }
   function itemActions(listKey, it, others, parent) {
     const logoBtn = (lists.find((l) => l.key === listKey) || {}).logos ? h('button.btn.sm.ghost', { title: it.logo ? 'Cambiar o quitar el logo' : 'Subir el logo (PNG, JPG, WebP o GIF)', 'aria-label': `Logo de ${it.value}`,
       onclick: () => logoDlg(it) }, '🖼') : null;
-    return h('div.btn-group', { style: { flexWrap: 'nowrap' } }, logoBtn,
+    return [logoBtn,
       h('button.btn.sm.ghost', { title: 'Renombrar', 'aria-label': `Renombrar ${it.value}`, onclick: () => rename(it) }, '✎'),
       others.length ? mergeSel(others, (to) => merge(listKey, it.value, to, parent), `Unificar ${it.value} con`) : null,
       h('button.btn.sm.ghost', { title: 'Eliminar', 'aria-label': `Eliminar ${it.value}`, onclick: async () => {
         if (!(await confirmDlg(`¿Eliminar «${it.value}» de la lista?`, { danger: true }))) return;
         try { await api(`/admin/catalog/item/${it.id}`, { method: 'DELETE' }); toast('Eliminado', 'ok'); load(); } catch (e) { toastErr(e); }
-      } }, '🗑️'));
+      } }, '🗑️')];
   }
   function logoDlg(it) {
     const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onchange: async () => {
