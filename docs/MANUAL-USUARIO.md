@@ -522,8 +522,8 @@ menú, **Notificaciones oficiales** con el número de las que faltan por revisar
 - Cada una lleva su **tipo**: 🚗 Tráfico, 🏛 Hacienda, 👷 Seguridad Social y trabajo u 📁 Otras. **Solo ves los
   tipos que te han dado** (por ejemplo, quien lleva los vehículos ve solo las de Tráfico, no las de Hacienda), y solo
   te llegan avisos de esos.
-- Filtra por empresa, por tipo, por **Por revisar**, **Todas** o **Descartados**, por DEHú o BOE, o busca por
-  organismo, expediente…
+- A la izquierda buscas (organismo, expediente…) y filtras por **Por revisar**, **Todas** o **Descartados**, por DEHú o
+  BOE, por tipo y por empresa. Arriba a la derecha ves cuándo se consultó cada empresa y el botón **🔄 Consultar**.
 - Las de la DEHú muestran los **días que quedan para abrirla** (hay 10 días naturales; si nadie la abre, se entiende
   rechazada y el procedimiento sigue igual).
 - **📂 Abrir**: ⚠ al abrirla **te das por notificado** y desde ese momento corren los plazos (pagar con reducción,
