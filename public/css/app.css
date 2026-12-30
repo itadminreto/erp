@@ -2655,3 +2655,30 @@ img.ad-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 8px
 @media (max-width: 860px) { .aud-layout { grid-template-columns: 1fr; } .aud-side { max-height: none; position: static; } }
 .aud-pager2 label { display: inline-flex; align-items: center; gap: 6px; }
 .aud-pager2 select { width: auto; }
+
+/* ---------- Seguridad con el diseño de Roles ---------- */
+.rl-av.sec-av { background: var(--surface-2); font-size: 1rem; }
+.rl-item.on .rl-av.sec-av { background: var(--surface); }
+.rl-av.big.sec-av { background: var(--primary-2); font-size: 1.5rem; }
+.sec-list .rl-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec-n { flex: none; min-width: 24px; text-align: center; font-size: .75rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text); }
+.sec-n.zero { color: var(--muted); font-weight: 500; }
+.sec-n.alert { background: var(--danger); color: #fff; }
+.sec-rows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 8px; }
+.sec-rows:first-child { margin-top: 0; }
+.sec-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface); border-left: 3px solid transparent; }
+.sec-row:last-child { border-bottom: 0; }
+.sec-row.danger { border-left-color: var(--danger); }
+.sec-row.warn { border-left-color: var(--warn); }
+.sec-row.off { opacity: .6; }
+.sec-t { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.sec-t > span { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.sec-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.sec-chips .chip { font-size: .74rem; display: inline-flex; align-items: center; gap: 4px; }
+.sec-chips .chip img.flag { vertical-align: middle; }
+.sec-a { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.sec-main .ap-empty { margin-top: 4px; }
+.sec-main .rl-card > p.muted.small { margin: 0 0 8px; }
+.sec-rules .rl-opts { margin-top: 8px; }
+.sec-rules > p.muted.small { margin: 10px 0 0 !important; }
+@media (max-width: 700px) { .sec-row { grid-template-columns: auto minmax(0, 1fr); } .sec-a { grid-column: 1 / -1; justify-content: flex-start; } }

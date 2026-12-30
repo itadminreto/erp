@@ -1,13 +1,13 @@
 // Acceso desde fuera de la red y dominio (Active Directory):
 //  · accessScreen: lo que ve quien entra desde fuera con un dispositivo que no es de confianza (código o solicitud);
 //  · outsideCard / ldapCard: sus apartados en Ajustes;
-//  · devicesPanel: dispositivos de confianza, solicitudes y códigos (Seguridad).
-import { api, h, clear, toast, toastErr, modal, confirmDlg, fmtDateTime, state } from './core.js';
+//  · newCode: códigos para dar de alta dispositivos de confianza (la pantalla está en security.js).
+import { api, h, clear, toast, toastErr, modal, fmtDateTime, state } from './core.js';
 
 const COUNTRIES = 'AF AX AL DZ AS AD AO AI AQ AG AR AM AW AU AT AZ BS BH BD BB BY BE BZ BJ BM BT BO BQ BA BW BV BR IO BN BG BF BI CV KH CM CA KY CF TD CL CN CX CC CO KM CK CR HR CU CW CY CZ CI CD DK DJ DM DO EC EG SV GQ ER EE SZ ET FK FO FM FJ FI FR GF PF TF GA GM GE DE GH GI GR GL GD GP GU GT GG GN GW GY HT HM VA HN HK HU IS IN ID IR IQ IE IM IL IT JM JP JE JO KZ KE KI KW KG LA LV LB LS LR LY LI LT LU MO MG MW MY MV ML MT MH MQ MR MU YT MX MD MC MN ME MS MA MZ MM NA NR NP NL NC NZ NI NE NG NU NF KP MK MP NO OM PK PW PA PG PY PE PH PN PL PT PR QA CG RO RU RW RE BL SH KN LC MF PM VC WS SM ST SA SN RS SC SL SG SX SK SI SB SO ZA GS KR SS ES LK PS SD SR SJ SE CH SY TW TJ TZ TH TL TG TK TO TT TN TM TC TV TR UG UA AE GB UM US UY UZ VU VE VN VG VI WF EH YE ZM ZW'.split(' ');
 let dn = null;
 export const countryName = (cc) => { try { dn = dn || new Intl.DisplayNames(['es'], { type: 'region' }); return dn.of(cc) || cc; } catch { return cc; } };
-const flag = (cc) => h('img.flag', { src: `/vendor/flags/${String(cc).toLowerCase()}.svg`, alt: '', width: 18, height: 13, loading: 'lazy' });
+export const flag = (cc) => h('img.flag', { src: `/vendor/flags/${String(cc).toLowerCase()}.svg`, alt: '', width: 18, height: 13, loading: 'lazy' });
 const guessName = () => {
   const ua = navigator.userAgent;
   const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone/iPad' : /Windows/i.test(ua) ? 'Windows' : /Mac OS/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Dispositivo';
@@ -249,60 +249,8 @@ export function ldapCard(s, keepSaved) {
 }
 
 // ======================= Seguridad › Dispositivos de confianza =======================
-export async function devicesPanel(box) {
-  let d;
-  try { d = await api('/admin/access'); } catch (e) { clear(box, h('p.error', e.message)); return; }
-  const reload = () => devicesPanel(box);
-  const act = async (dev, action, label) => {
-    const days = action === 'approve' ? null : undefined;
-    if (action !== 'approve' && !(await confirmDlg(`¿${label} «${dev.name}»${dev.user_name ? ` de ${dev.user_name}` : ''}?`, { ok: label }))) return;
-    try { await api(`/admin/access/devices/${dev.id}/${action}`, { method: 'POST', body: days === null ? {} : {} }); toast('Hecho', 'ok'); reload(); } catch (e) { toastErr(e); }
-  };
-  const rename = async (dev) => {
-    const name = h('input', { value: dev.name, maxlength: 80 });
-    const m = modal({ title: 'Renombrar dispositivo', size: 'sm', content: fld('Nombre', name), footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'),
-      h('button.btn.primary', { onclick: async () => { try { await api(`/admin/access/devices/${dev.id}/rename`, { method: 'POST', body: { name: name.value } }); m.close(); reload(); } catch (e) { toastErr(e); } } }, 'Guardar')] });
-  };
-  const where = (x) => h('span.small', x.last_country ? flag(x.last_country) : null, ` ${x.last_ip || ''}${x.last_country ? ` · ${countryName(x.last_country)}` : ''}`);
-  const pend = d.devices.filter((x) => x.status === 'pending');
-  const act2 = d.devices.filter((x) => x.status === 'active');
-  const old = d.devices.filter((x) => !['pending', 'active'].includes(x.status));
-  const devRow = (x) => h('tr', { class: x.expired ? 'muted' : '' },
-    h('td', h('strong', x.name), h('div.muted.small', x.user_agent ? x.user_agent.slice(0, 80) : '')),
-    h('td', x.user_name ? h('span', x.user_name, h('div.muted.small', x.user_email || '')) : h('span.muted', 'Cualquier usuario')),
-    h('td', where(x), h('div.muted.small', x.last_seen_at ? `Última vez: ${fmtDateTime(x.last_seen_at)}` : '')),
-    h('td.small', x.via === 'request' ? '📨 Solicitud' : '🔑 Código', x.decided_by_name ? h('div.muted', `por ${x.decided_by_name}`) : null,
-      x.expires_at ? h('div', { class: x.expired ? 'error' : 'muted' }, `${x.expired ? 'Caducó' : 'Caduca'} ${fmtDateTime(x.expires_at)}`) : null),
-    h('td', h('div.btn-group', { style: { flexWrap: 'nowrap' } },
-      x.status === 'pending' ? [h('button.btn.sm.primary', { onclick: () => act(x, 'approve', 'Aprobar') }, '✔ Aprobar'), h('button.btn.sm', { onclick: () => act(x, 'deny', 'Rechazar') }, '✖ Rechazar')]
-        : x.status === 'active' ? [h('button.btn.sm.ghost', { onclick: () => rename(x) }, 'Renombrar'), h('button.btn.sm.danger', { onclick: () => act(x, 'revoke', 'Quitar la confianza a') }, 'Quitar confianza')]
-          : h('span.chip', { denied: 'Rechazado', revoked: 'Sin confianza' }[x.status] || x.status))));
-  const table = (list) => h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Dispositivo'), h('th', 'De'), h('th', 'Dónde'), h('th', 'Cómo'), h('th', ''))), h('tbody', list.map(devRow))));
-  const codeRow = (c) => h('tr', { class: c.active ? '' : 'muted' },
-    h('td', c.user_name || h('span.muted', 'Cualquier usuario'), c.note ? h('div.muted.small', c.note) : null),
-    h('td.num', `${c.uses}/${c.max_uses}`),
-    h('td.small', c.active ? `Caduca ${fmtDateTime(c.expires_at)}` : c.revoked_at ? 'Anulado' : c.uses >= c.max_uses ? 'Usado' : 'Caducado'),
-    h('td.small', c.created_by_name || '', h('div.muted', fmtDateTime(c.created_at))),
-    h('td', c.active ? h('button.btn.sm.ghost', { onclick: async () => { if (!(await confirmDlg('¿Anular este código? Ya no servirá.', { ok: 'Anular' }))) return; try { await api(`/admin/access/codes/${c.id}`, { method: 'DELETE' }); reload(); } catch (e) { toastErr(e); } } }, 'Anular') : null));
-  const me = d.me;
-  clear(box,
-    h('div.card', { style: { marginTop: '14px' } }, h('h2', `🔐 Solicitudes de acceso desde fuera${pend.length ? ` (${pend.length})` : ''}`),
-      pend.length ? table(pend) : h('p.muted', 'No hay solicitudes pendientes.')),
-    h('div.card', { style: { marginTop: '14px' } },
-      h('div.page-head', h('h2', `Dispositivos de confianza (${act2.length})`), h('div.btn-group',
-        me.device && me.device.ok ? h('span.chip.ok', `Este: ${me.device.name}`) : h('button.btn.sm', { title: 'Hacer de confianza (para ti) el dispositivo desde el que estás', onclick: async () => {
-          try { await api('/admin/access/devices/this', { method: 'POST', body: {} }); toast('Este dispositivo ya es de confianza', 'ok'); reload(); } catch (e) { toastErr(e); }
-        } }, '🔐 Confiar en este dispositivo'),
-        h('button.btn.sm.primary', { onclick: () => newCode(reload) }, '＋ Nuevo código'))),
-      act2.length ? table(act2) : h('p.muted', 'Todavía no hay dispositivos de confianza.'),
-      h('p.muted.small', `Tu conexión: ${me.ip} · ${me.internal ? 'red interna' : `desde fuera${me.country_name ? ` (${me.country_name})` : ''}`}. Las reglas (países, exigir dispositivo) están en Ajustes › Acceso desde fuera.`)),
-    h('div.card', { style: { marginTop: '14px' } }, h('h2', 'Códigos'),
-      d.codes.length ? h('div.table-wrap', h('table.table', h('thead', h('tr', h('th', 'Para'), h('th', 'Usos'), h('th', 'Estado'), h('th', 'Creado por'), h('th', ''))), h('tbody', d.codes.map(codeRow))))
-        : h('p.muted', 'Crea un código y dáselo a la persona: lo escribe en su dispositivo (o abre el enlace) y queda de confianza.')),
-    old.length ? h('details.card', { style: { marginTop: '14px' } }, h('summary', h('strong', `Rechazados y retirados (${old.length})`)), table(old)) : null);
-}
-
-async function newCode(done) {
+/** Nuevo código para dar de alta un dispositivo de confianza (Seguridad). */
+export async function newCode(done) {
   let users = [];
   try { users = await api('/admin/users'); } catch (e) { toastErr(e); return; }
   const user = h('select', h('option', { value: '' }, 'Cualquier usuario (el que entre en ese dispositivo)'), users.filter((u) => u.active && !u.deleted_at).map((u) => h('option', { value: u.id }, `${u.name} · ${u.email}`)));
