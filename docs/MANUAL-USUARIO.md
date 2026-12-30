@@ -350,7 +350,7 @@ No se puede modificar.
 
 Para pasar un registro a otro centro, elige el nuevo en **Centro de trabajo / coste** y pulsa **Guardar**. No se
 cambia en el momento: se envía un **traspaso** que el centro de destino tiene que **aceptar** (ver
-[apartado 10](#10-avisos-vencimientos-y-traspasos)). Mientras, sigue en tu centro. La pestaña **Traspasos** muestra
+[apartado 10](#10-avisos-vencimientos-y-traspasos)). Mientras, sigue en tu centro. El apartado **Traspasos** muestra
 los que ha tenido.
 
 ### Borrar y recuperar
@@ -478,7 +478,10 @@ del navegador puedes elegir «Guardar como PDF».
 
 ## 10. Avisos, vencimientos y traspasos
 
-En **Avisos** (menú de la izquierda) hay tres pestañas.
+En **Avisos** (menú de la izquierda) hay tres apartados, a la izquierda de la pantalla y cada uno con su número:
+**Avisos**, **Vencimientos** y **Traspasos** (en rojo si hay algo sin leer, vencido o por aceptar). Al elegir uno, a la
+derecha sale su cabecera con sus botones (en Avisos: **Sin leer** / **Todos** y **Marcar todo como leído**) y debajo
+su contenido.
 
 ### Avisos
 

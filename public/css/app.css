@@ -2699,3 +2699,16 @@ select.cat-merge { width: auto; max-width: 190px; font-size: .8rem; padding: 3px
 .cat-head .rl-head { flex-wrap: wrap; }
 .cat-head .rl-head-t { flex: 1 1 260px; min-width: 0; }
 .cat-head .rl-head-a { flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---------- Avisos con el diseño de Roles ---------- */
+.rl-av.av-av { background: var(--surface-2); font-size: 1rem; }
+.rl-item.on .rl-av.av-av { background: var(--surface); }
+.rl-av.big.av-av { background: var(--primary-2); font-size: 1.5rem; }
+.av-side .rl-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.av-main .rl-headcard .rl-head { flex-wrap: wrap; }
+.av-main .rl-head-t { flex: 1 1 220px; min-width: 0; }
+.av-main .rl-head-a, .av-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.av-main .av-help { margin: 12px 0 0; }
+.av-main .cal-head > h2, .av-main .cal-head .row > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.av-tr { display: flex; flex-direction: column; gap: 14px; }
+.av-tr > p.muted.small { margin: 0; }
