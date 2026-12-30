@@ -347,6 +347,11 @@ function fail(res, e) {
 const pwKeysOf = (req) => req.fields.filter((f) => f.type === 'password').map((f) => f.key);
 /** Vista de los datos para la auditoría: las firmas se registran como «Firmado (fecha)», no la imagen. */
 /** Tipos de documento admitidos y su extensión. */
+/**
+ * Política para los archivos subidos que se abren en el navegador: no pueden ejecutar nada ni cargar nada de fuera
+ * (aunque alguien consiguiera colar un archivo con código). Los PDF se dejan como estaban: los abre el visor del navegador.
+ */
+const FILE_CSP = (mime) => (mime === 'application/pdf' ? null : "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
 const DOC_TYPES = {
   'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'text/plain': 'txt', 'text/csv': 'csv',
   'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
@@ -785,7 +790,7 @@ const GROUPABLE = ['select', 'lookup', 'user', 'center', 'group', 'checkbox', 't
 function cleanWidget(w) {
   if (!w || !HOME_TYPES.includes(w.type)) return null;
   const s = (v, n = 100) => String(v ?? '').slice(0, n);
-  const o = { id: s(w.id || Math.random().toString(36).slice(2, 10), 20), type: w.type, size: ['sm', 'md', 'lg'].includes(w.size) ? w.size : (w.type === 'kpi' ? 'sm' : 'lg') };
+  const o = { id: /^[A-Za-z0-9_-]{1,20}$/.test(String(w.id || '')) ? String(w.id) : Math.random().toString(36).slice(2, 10), type: w.type, size: ['sm', 'md', 'lg'].includes(w.size) ? w.size : (w.type === 'kpi' ? 'sm' : 'lg') };
   if (w.title) o.title = s(w.title, 80);
   if (w.type === 'kpi') {
     Object.assign(o, { app: s(w.app, 60), metric: ['count', 'sum', 'avg', 'min', 'max'].includes(w.metric) ? w.metric : 'count', field: s(w.field, 50),
@@ -1023,9 +1028,11 @@ router.put('/:appKey/layout/:kind', wrap(async (req, res) => {
   if (req.body && req.body.reset) {
     await run('DELETE FROM user_layouts WHERE user_id = ? AND app_id = ? AND kind = ?', req.user.id, req.appDef.id, kind);
   } else {
+    const cfg = JSON.stringify(req.body || {});
+    if (cfg.length > 200000) throw httpError(400, 'Diseño demasiado grande');
     await run(`INSERT INTO user_layouts (user_id, app_id, kind, config) VALUES (?,?,?,?)
          ON DUPLICATE KEY UPDATE config = VALUES(config)`,
-      req.user.id, req.appDef.id, kind, JSON.stringify(req.body || {}));
+      req.user.id, req.appDef.id, kind, cfg);
   }
   res.json({ ok: true });
 }));
@@ -2077,6 +2084,7 @@ router.get('/:appKey/records/:id/files/:fid', wrap(async (req, res) => {
   // PDF e imágenes se abren en el navegador; el resto se descarga
   const inline = /^(application\/pdf|image\/)/.test(f.mime) && req.query.download !== '1';
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'archivo')}`);
+  if (FILE_CSP(f.mime)) res.setHeader('Content-Security-Policy', FILE_CSP(f.mime));
   res.setHeader('Cache-Control', 'private, max-age=86400'); // el id de una imagen no cambia de contenido
   res.send(content);
 }));
@@ -2928,4 +2936,4 @@ async function fichaToStays(appKey, keys) {
   }
   return n;
 }
-module.exports = { router, wrap, httpError, fail, sendSheet, bumpData, fichaToStays };
+module.exports = { FILE_CSP, router, wrap, httpError, fail, sendSheet, bumpData, fichaToStays };

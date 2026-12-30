@@ -267,6 +267,7 @@ router.get('/files/:id', wrap(async (req, res) => {
   const inline = INLINE.includes(f.mime) && req.query.download === undefined;
   res.setHeader('Content-Type', inline ? f.mime : 'application/octet-stream');
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  const csp = require('./routes/records').FILE_CSP(inline ? f.mime : 'application/octet-stream'); if (csp) res.setHeader('Content-Security-Policy', csp);
   res.setHeader('Cache-Control', 'private, max-age=3600');
   res.send(buf);
 }));

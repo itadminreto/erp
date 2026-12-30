@@ -286,7 +286,7 @@ export async function renderHomeDashboard(content, ctx) {
       const vals = r.series.map((x) => x.value); const hi = Math.max(...vals, 0); const lo = Math.min(...vals, 0); const span = hi - lo || 1;
       const pts = vals.map((v, i) => [(i / (vals.length - 1)) * 100, 36 - ((v - lo) / span) * 32]);
       const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-      const gid = 'g' + w.id;
+      const gid = 'g' + String(w.id).replace(/[^A-Za-z0-9_-]/g, '');
       spark = h('div.kpi2-spark', { role: 'img', 'aria-label': `Evolución: ${r.series.map((x) => fmtV(x.value)).join(', ')}`, title: r.series.map((x) => `${fmtDate(x.from)}: ${fmtV(x.value)}`).join('\n') });
       spark.innerHTML = `<svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>`
         + `<path d="${line} L100,40 L0,40 Z" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`

@@ -42,7 +42,7 @@ function client() {
       if (c.startsWith('erp_dev=')) devCookie = c.split(';')[0]; else cookie = c.split(';')[0];
     }
     const ct = res.headers.get('content-type') || '';
-    return { status: res.status, body: ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
+    return { status: res.status, headers: res.headers, body: ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
   };
   return { call, login: (email, password) => call('POST', '/login', { email, password }), cookie: () => cookie,
     from: (x) => { ip = x; }, dropDevice: () => { devCookie = ''; } };
@@ -551,6 +551,7 @@ test('campo Imagen: varias fotos, se sirven con permisos, se quitan y se borran 
   const imgs = r.body.data.fotos; assert.equal(imgs.length, 2); assert.ok(imgs[0].id && !imgs[0].b64);
   const file = await admin.call('GET', `/apps/vehiculos/records/${r.body.id}/files/${imgs[0].id}`);
   assert.equal(file.status, 200); assert.equal(file.body.subarray(1, 4).toString(), 'PNG');
+  assert.match(file.headers.get('content-security-policy'), /default-src 'none'.*sandbox/, 'los archivos subidos no pueden ejecutar nada');
   const list = await admin.call('GET', `/apps/vehiculos/records?q=FOTO-1`);
   assert.deepEqual(list.body.rows[0].data.fotos, { count: 2 }, 'el listado no lleva las imágenes');
   // el usuario del otro centro no puede verlas
@@ -4818,4 +4819,32 @@ test('acceso desde fuera: países, dispositivos de confianza, códigos y solicit
   assert.equal((await admin.call('PUT', '/admin/settings', { access_geo: '0', access_device: '0', access_device_any_country: '0', access_internal: '' })).status, 200);
   admin.from(null);
   assert.equal((await fr.call('GET', '/access/status')).body.allowed, true);
+});
+
+test('seguridad: envíos enormes sin sesión, cambio de contraseña, diseño y paneles', async () => {
+  await db.run('DELETE FROM security_blocks');
+  // sin sesión no se aceptan cuerpos grandes (nadie de fuera puede saturar el servidor) ni usuarios gigantes
+  const big = await fetch(base + '/api/login', { method: 'POST', headers: { 'X-Requested-With': 'erp', 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'x'.repeat(400000), password: 'y' }) });
+  assert.equal(big.status, 413);
+  const long = await client().login('x'.repeat(100000), 'y');
+  assert.ok([400, 401].includes(long.status), 'usuario larguísimo: error normal, no 500');
+  assert.equal((await fetch(base + '/api/health')).status, 200);
+  // cambio de contraseña: el fallo cuenta como intento y cierra las demás sesiones
+  await admin.call('POST', '/admin/users', { name: 'Clave', email: 'clave@test.com', password: 'clavepass1', must_change_password: false, assignments: [] });
+  const a1 = client(), a2 = client();
+  assert.equal((await a1.login('clave@test.com', 'clavepass1')).status, 200);
+  assert.equal((await a2.login('clave@test.com', 'clavepass1')).status, 200);
+  assert.equal((await a1.call('PUT', '/me', { current_password: 'mala', new_password: 'otraclave1' })).status, 400);
+  const blk = await db.get("SELECT failures FROM security_blocks WHERE kind = 'user' AND target = (SELECT id FROM users WHERE email = 'clave@test.com')");
+  assert.equal(Number(blk.failures), 1, 'el fallo cuenta');
+  assert.equal((await a1.call('PUT', '/me', { current_password: 'clavepass1', new_password: 'otraclave1' })).status, 200);
+  assert.equal((await a1.call('GET', '/me')).status, 200, 'la sesión que cambia sigue');
+  assert.equal((await a2.call('GET', '/me')).status, 401, 'las demás se cierran');
+  // diseño guardado: con límite de tamaño
+  assert.equal((await admin.call('PUT', '/apps/recados/layout/list', { cols: 'x'.repeat(300000) })).status, 400);
+  // paneles del inicio: el id solo letras, números, - y _
+  const w = (await admin.call('PUT', '/apps/_home', { widgets: [{ id: '"><img src=x>', type: 'note', text: 'a' }, { id: 'ok_1', type: 'note', text: 'b' }] })).body.widgets;
+  assert.match(w[0].id, /^[A-Za-z0-9_-]+$/); assert.equal(w[1].id, 'ok_1');
+  await admin.call('PUT', '/apps/_home', { reset: true });
+  await db.run('DELETE FROM security_blocks');
 });

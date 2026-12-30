@@ -649,6 +649,23 @@ Qué comprueba el servidor en cada cambio de datos:
   `GET /ldap/members`, `POST /ldap/import`.
   Todo queda en la auditoría (`entity = 'device'`).
 
+**Endurecimiento** (auditoría de intrusión del 30/12/2026):
+
+- **Tamaño de las peticiones**: con sesión se admiten JSON de hasta 80 MB (fotos); sin sesión, 256 KB (413 si se pasa),
+  salvo `POST /api/sync/delta` con `X-Sync-Key`. El usuario del inicio de sesión se corta a 254 caracteres y la contraseña
+  a 1.024: antes, un usuario de decenas de MB llegaba a la auditoría y rompía la conexión con MariaDB.
+- **Cambio de la propia contraseña** (`PUT /api/me`): la contraseña actual errónea cuenta para el bloqueo por intentos;
+  al cambiarla se cierran las demás sesiones de esa persona; no se puede con una clave de API.
+- **Archivos subidos** (fichas y chat): además de `nosniff` y de la lista de tipos admitidos, se sirven con
+  `Content-Security-Policy: default-src 'none'; … sandbox` (los PDF, con la política general), para que un archivo nunca
+  pueda ejecutar código en la página.
+- **Diseño guardado por persona** (`user_layouts`): máximo 200.000 caracteres. **Paneles del inicio**: el `id` solo admite
+  letras, números, `-` y `_`.
+- Revisado sin fallos: acceso sin sesión, CSRF, permisos por aplicación, empresa y centro (ver, editar, borrar, historial,
+  lote, exportar, buscar, totales, vencimientos), escalada en el perfil, inyección SQL (orden, búsqueda, centro,
+  condiciones, totales), inyección de HTML en listados, ficha, inicio, chat y avisos, archivos con tipo falso, rutas con
+  `..`, fuerza bruta (inicio de sesión, doble factor, códigos, QR, réplica, traslado), páginas públicas y cabeceras.
+
 ## 7. Lector de documentos (OCR)
 
 ![Lectura de un documento con la cámara](img/lector.png)
@@ -945,7 +962,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **156 pruebas** a fecha 29/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **157 pruebas** a fecha 30/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
   dispositivos de confianza…
 - GitHub Actions las pasa en cada envío a cualquier rama.
@@ -996,6 +1013,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 30/12/2026 | (pendiente) | Seguridad (auditoría de intrusión): JSON sin sesión limitado a 256 KB (antes 80 MB: cualquiera podía saturar el servidor) y usuario/contraseña del inicio de sesión acotados (un usuario enorme rompía la conexión con MariaDB); el cambio de la propia contraseña cuenta los fallos, cierra las demás sesiones y no se permite con clave de API; archivos subidos servidos con CSP `sandbox`; límite al diseño guardado y al id de los paneles. Nueva prueba de seguridad: 157 pruebas. |
 | 30/12/2026 | 575a88f | Inicio: casilla «Títulos por programa» al personalizar (`sections` en `user_home.config`, por defecto sí); sin títulos los paneles van seguidos en la rejilla. Paneles del TPV «Estado de las cajas» y «Últimos tickets» con el estilo de los demás: total grande (vendido hoy / suma del periodo), resumen de cajas (abiertas, sin cerrar, cerradas), filas con icono de estado, efectivo en cajón e importe a la derecha; devoluciones en rojo. Iconos store y wallet. 156 pruebas. |
 | 30/12/2026 | 62a971a | Inicio, paneles de totales y del TPV: nuevo ajuste «Gráfico» del desglose (`chart`: `bars` por defecto, `donut` circular con leyenda y «Otros», `columns`), guardado en la configuración del panel (`user_home.config`, limpiado en `cleanWidget` y `tpv.cleanHome`). Iconos chart-pie y chart-column en `iconos.svg`. Manual: apartado «Personalizar el inicio». 156 pruebas. |
 | 30/12/2026 | 1454c76 | Inicio, paneles de lista y de vencimientos con el mismo estilo que los de totales: cabecera con etiqueta e icono, total grande con las condiciones, filas con iniciales, título y datos debajo, y los campos de opciones como etiquetas de color (estado: abiertos en ámbar/azul, cerrados en verde/gris); en paneles estrechos las etiquetas pasan debajo. Vencimientos: incluye los ya vencidos, resumen («N vencidos», «N esta semana», «N más adelante»), fecha en bloque de color y botón «Hecho»; estado vacío con icono. 156 pruebas. |

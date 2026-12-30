@@ -19,7 +19,6 @@ const app = express();
 // Detrás de Nginx/Apache en la misma máquina: solo se confía en la cabecera X-Forwarded-For del proxy local.
 app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 'loopback' : false);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '80mb' })); // admite varias fotos en un mismo guardado
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -46,6 +45,10 @@ app.ready = (async () => {
 })();
 app.use((req, res, next) => app.ready.then(() => next(), next));
 app.use(loadUser);
+// cuerpo JSON: hasta 80 MB con sesión (varias fotos en un mismo guardado); sin sesión, como mucho 256 KB
+// (entrar, códigos, QR, réplica…), para que nadie de fuera pueda saturar el servidor con envíos enormes
+const jsonBig = express.json({ limit: '80mb' }), jsonSmall = express.json({ limit: '256kb' });
+app.use((req, res, next) => (req.user || (req.path === '/api/sync/delta' && req.headers['x-sync-key']) ? jsonBig : jsonSmall)(req, res, next));
 // acceso desde fuera de la red: país permitido y dispositivo de confianza (ver server/access.js)
 app.use(access.guard);
 
@@ -176,7 +179,8 @@ app.post('/api/access/request', wrap(async (req, res) => {
 }));
 app.post('/api/login', wrap(async (req, res) => {
   const { email = '', password = '' } = req.body || {};
-  const ident = String(email).trim();
+  const ident = String(email).trim().slice(0, 254); // un email no pasa de 254 caracteres
+  if (typeof password !== 'string' || password.length > 1024) throw httpError(400, 'Usuario o contraseña incorrectos');
   const ip = security.ipOf(req);
   const { u, via } = await checkCredentials(req, ident, password);
   // desde fuera, un dispositivo de confianza de otra persona no vale
@@ -280,13 +284,21 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
 }));
 app.put('/api/me', requireAuth, wrap(async (req, res) => {
   const { name, phone, current_password, new_password } = req.body || {};
-  if (name !== undefined) await run('UPDATE users SET name = ? WHERE id = ?', String(name).trim() || req.user.name, req.user.id);
-  if (phone !== undefined) await run('UPDATE users SET phone = ? WHERE id = ?', String(phone).trim(), req.user.id);
+  if (name !== undefined) await run('UPDATE users SET name = ? WHERE id = ?', String(name).trim().slice(0, 120) || req.user.name, req.user.id);
+  if (phone !== undefined) await run('UPDATE users SET phone = ? WHERE id = ?', String(phone).trim().slice(0, 40), req.user.id);
   if (new_password) {
     if (radius.usesRadius(await radius.radiusConfig(), req.user)) throw httpError(400, 'Tu contraseña se gestiona en el servidor RADIUS (la de la red de la organización): cámbiala allí.');
-    if (!verify(current_password || '', req.user.password_hash)) throw httpError(400, 'La contraseña actual no es correcta');
+    if (req.apiKey) throw httpError(403, 'La contraseña no se puede cambiar con una clave de API');
+    if (await security.blocked(security.ipOf(req), req.user.id)) throw httpError(429, 'Demasiados intentos fallidos: espera o pide al administrador que te desbloquee.');
+    if (!verify(String(current_password || ''), req.user.password_hash)) {
+      await security.failure(security.ipOf(req), req.user, `${req.user.email} (contraseña actual al cambiarla)`);
+      throw httpError(400, 'La contraseña actual no es correcta');
+    }
     if (String(new_password).length < 8) throw httpError(400, 'La nueva contraseña debe tener al menos 8 caracteres');
+    if (String(new_password).length > 1024) throw httpError(400, 'La nueva contraseña es demasiado larga');
     await run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hash(new_password), req.user.id);
+    // si alguien conocía la contraseña anterior, pierde sus sesiones abiertas (esta se mantiene)
+    await run('DELETE FROM sessions WHERE user_id = ? AND id <> ?', req.user.id, req.user.session_id || 0);
     await audit(req, { entity: 'users', entityId: req.user.id, action: 'password', summary: 'Cambio de contraseña propia' });
   }
   res.json({ ok: true });
