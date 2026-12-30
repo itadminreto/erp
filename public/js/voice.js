@@ -67,7 +67,7 @@ export async function renderVoice(root, key) {
   const fields = ordered.filter((f) => all || voiceKeys.includes(f.key) || (voiceKeys.length && f.required));
   const head = h('h1', `Recoger · ${meta.app.name}`);
   if (!meta.perms.create || !fields.length) {
-    clear(root, h('div.page-head', h('div.title', head)), h('div.card.empty', h('p', !meta.perms.create
+    clear(root, h('div.card.rl-card.app-headcard', h('div.page-head', h('div.title', h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, '📞'), h('div', head)))), h('div.card.empty', h('p', !meta.perms.create
       ? 'No tienes permiso para crear registros en esta aplicación.'
       : 'Esta aplicación no tiene configurado el asistente por voz. El super administrador lo configura en Apps y campos → Propiedades.')));
     return;
@@ -91,7 +91,7 @@ export async function renderVoice(root, key) {
   const stage = h('div.voice-stage');
   const keysHelp = h('p.muted.small', 'Teclas: Intro = siguiente · Esc = atrás · F2 = repetir la pregunta' + (canDictate ? ' · F3 = dictar' : '') + '. También puedes dictar con el dictado de Windows (tecla Windows + H).');
   clear(root,
-    h('div.page-head', h('div.title', h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, '📞'), h('div', head, h('div.muted.small', 'Asistente por voz: una pregunta cada vez')))),
+    h('div.card.rl-card.app-headcard', h('div.page-head', h('div.title', h('div.app-ico', { style: { background: meta.app.color + '22', color: meta.app.color } }, '📞'), h('div', head, h('div.muted.small', 'Asistente por voz: una pregunta cada vez'))))),
     h('div.card.voice', progress, stage,
       h('div.voice-opts', h('label.check', voiceCb, 'Leer en voz alta'), h('label.small.muted', { for: (rateSel.id = 'voice-rate') }, 'Velocidad'), rateSel), keysHelp));
 

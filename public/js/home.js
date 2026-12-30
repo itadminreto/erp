@@ -116,13 +116,16 @@ export async function renderHomeDashboard(content, ctx) {
   const now = new Date();
   const hello = now.getHours() < 6 ? 'Buenas noches' : now.getHours() < 14 ? 'Buenos días' : now.getHours() < 21 ? 'Buenas tardes' : 'Buenas noches';
   const today = now.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  // como en Roles: cabecera en tarjeta; a la izquierda el índice del inicio (programas y paneles, con su número) y a la derecha los paneles
+  const initials = state.me.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const index = h('div.rl-items');
+  const side = h('aside.rl-list.home-side', { 'aria-label': 'Índice del inicio' }, h('div.ad-group', 'En tu inicio'), index);
   clear(content,
-    h('div.home-hero',
-      h('div.home-hello', h('div.home-date', today.charAt(0).toUpperCase() + today.slice(1)),
-        h('h1', `${hello}, ${state.me.name.split(' ')[0]}`),
-        h('div.home-co', company ? `🏢 ${company.name}` : 'Sin empresa asignada')),
-      editBtn),
-    editBar, grid);
+    h('div.card.rl-card.rl-headcard.home-headcard', h('div.rl-head', h('span.rl-av.big.home-av', { 'aria-hidden': 'true' }, initials),
+      h('div.rl-head-t', h('div.home-date', today.charAt(0).toUpperCase() + today.slice(1)), h('h1.ad-title', `${hello}, ${state.me.name.split(' ')[0]}`),
+        h('span.muted', company ? `🏢 ${company.name}` : 'Sin empresa asignada')),
+      h('div.rl-head-a', editBtn))),
+    h('div.rl-layout.home-layout', side, h('section.rl-editor.home-main', editBar, grid)));
   let sorter = null;
 
   function draw() {
@@ -130,12 +133,20 @@ export async function renderHomeDashboard(content, ctx) {
     grid.classList.toggle('editing', editing);
     if (sorter) { sorter.destroy(); sorter = null; }
     // títulos de sección: agrupan los paneles seguidos de un mismo programa (Fichas, Pre-ingresos…) y los accesos
-    const items = []; let prev = null;
+    const items = [], entries = []; let prev = null;
     for (const w of widgets) {
       const sec = editing || !sections ? null : sectionOf(w);
-      if (sec && sec.key !== (prev && prev.key)) items.push(sec.el);
-      prev = sec; items.push(card(w));
+      if (sec && sec.key !== (prev && prev.key)) { items.push(sec.el); if (!entries.some((e) => e.key === sec.key)) entries.push({ key: sec.key, el: sec.el, ...sec.idx }); }
+      const el = card(w, () => { const e = entries.find((x) => x.el === el); if (e && e.btn) e.btn.remove(); });
+      const t = w.title || TYPES[w.type][1]; // paneles con el mismo nombre (notas repetidas…) salen una vez en el índice
+      if (!sec && !entries.some((e) => !e.el.classList.contains('dash-sec') && e.title === t)) entries.push({ key: w.id, el, title: t, av: typeIco(w.type), n: w.type === 'avisos' ? (state.notif ? state.notif.unread : 0) : null });
+      prev = sec; items.push(el);
     }
+    clear(index, entries.map((e) => (e.btn = h('button.rl-item', { type: 'button', onclick: () => e.el.isConnected && e.el.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+      h('span.rl-av.home-ix-av', { 'aria-hidden': 'true', style: e.color ? { background: e.color + '22' } : null }, e.av), h('span.rl-it', h('strong', e.title), e.sub ? h('span', e.sub) : null),
+      e.n ? h('span.sec-n', String(e.n)) : null))));
+    side.hidden = editing || !entries.length; // al personalizar, los paneles ocupan todo el ancho
+    if (side.parentNode) side.parentNode.classList.toggle('no-side', side.hidden);
     // al personalizar: una tarjeta más para añadir
     if (editing) items.push(h('button.dash-add', { type: 'button', onclick: () => addWidget() }, h('span.dash-add-ico', { 'aria-hidden': 'true' }, ico('plus')), h('strong', 'Añadir panel'),
       h('span.muted.small', 'Totales, listas, vencimientos, notas…')));
@@ -152,16 +163,16 @@ export async function renderHomeDashboard(content, ctx) {
   function sectionOf(w) {
     if (w.app && ['kpi', 'list', 'tpv'].includes(w.type)) {
       const a = (state.apps || []).find((x) => x.key === w.app);
-      if (!a) return { key: 'app:' + w.app, el: h('div.dash-sec') };
-      return { key: 'app:' + w.app, el: h('div.dash-sec', h('span.dash-sec-ico', { style: { background: (a.color || '#4f46e5') + '22' }, 'aria-hidden': 'true' }, a.icon || '📁'),
+      if (!a) return { key: 'app:' + w.app, el: h('div.dash-sec'), idx: { title: w.app, av: '📁' } };
+      return { key: 'app:' + w.app, idx: { title: a.name, av: a.icon || '📁', color: a.color || '#4f46e5', n: a.count || null }, el: h('div.dash-sec', h('span.dash-sec-ico', { style: { background: (a.color || '#4f46e5') + '22' }, 'aria-hidden': 'true' }, a.icon || '📁'),
         h('h2', a.name), h('span.dash-sec-line'), h('a.dash-sec-go', { href: '#/app/' + a.key }, `Abrir ${a.name.toLowerCase()} →`)) };
     }
-    if (w.type === 'apps') return { key: 'apps', el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '🗂'), h('h2', 'Tus aplicaciones'), h('span.dash-sec-line')) };
-    if (w.type === 'voice' && ctx.voiceButtons()) return { key: 'voice', el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '📞'), h('h2', 'Recogida por voz'), h('span.dash-sec-line')) };
+    if (w.type === 'apps') return { key: 'apps', idx: { title: 'Tus aplicaciones', av: '🗂' }, el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '🗂'), h('h2', 'Tus aplicaciones'), h('span.dash-sec-line')) };
+    if (w.type === 'voice' && ctx.voiceButtons()) return { key: 'voice', idx: { title: 'Recogida por voz', av: '📞' }, el: h('div.dash-sec', h('span.dash-sec-ico', { 'aria-hidden': 'true' }, '📞'), h('h2', 'Recogida por voz'), h('span.dash-sec-line')) };
     return null;
   }
 
-  function card(w) {
+  function card(w, onGone) {
     const body = h('div.dash-body');
     const el = h('section.dash-w', { class: `s-${w.size || 'lg'} t-${w.type}`, dataset: { id: w.id }, 'aria-label': w.title || TYPES[w.type][1] });
     const move = (d) => { const i = widgets.indexOf(w); const j = i + d; if (j < 0 || j >= widgets.length) return; widgets.splice(i, 1); widgets.splice(j, 0, w); save(); draw(); };
@@ -183,7 +194,7 @@ export async function renderHomeDashboard(content, ctx) {
     el.append(body);
     fill(w, body).catch((e) => {
       // sin empresa o sin esa aplicación (instalación recién hecha, programa sin instalar): fuera de la edición no se enseña
-      if (!editing && (!state.companyId || e.status === 404 || e.status === 403)) { el.remove(); return; }
+      if (!editing && (!state.companyId || e.status === 404 || e.status === 403)) { el.remove(); onGone && onGone(); return; }
       clear(body, h('p.muted.small', e.message || 'No disponible'));
     });
     return el;

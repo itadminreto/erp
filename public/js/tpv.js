@@ -170,7 +170,7 @@ export async function renderTpv(root, { company = null, flash = false } = {}) {
   }
 
   function paintNoTerminal() {
-    clear(root, h('div.page-head', h('h1', '🛒 TPV')),
+    clear(root, h('div.card.rl-card.app-headcard', h('div.page-head', h('div.title', h('div.app-ico', { 'aria-hidden': 'true', style: { background: 'var(--primary-2)', color: 'var(--primary)' } }, '🛒'), h('div', h('h1', 'TPV'), h('div.muted.small', 'Punto de venta: cobrar, devolver y cerrar la caja'))))),
       cfg.terminals_total ? h('div.card.empty.tpv-empty', h('p', h('strong', 'No tienes ninguna caja asignada.')),
         cfg.can.config ? [h('p.muted', 'Para vender en una caja, ponte en ella en «Quién vende en cada caja».'),
           h('div.row', { style: { justifyContent: 'center', gap: '8px' } }, h('button.btn.primary', { onclick: () => usersMatrix(() => renderTpv(root)) }, '👥 Quién vende en cada caja'), h('button.btn', { onclick: () => settingsDlg() }, '⚙ Configurar'))]

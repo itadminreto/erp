@@ -425,9 +425,9 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     clear(root, h('div.embed-bar', h('div.search', searchInp), stateSeg, h('div.spacer'), viewBtns, newBtn), activeBar, listCard, tlCard);
   } else {
     clear(root,
-      h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)),
-      subtabs,
-      toolbar,
+      // como en Roles: cabecera en tarjeta (con sus apartados debajo) y la barra de búsqueda y filtros en otra tarjeta
+      h('div.card.rl-card.app-headcard', h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)), subtabs),
+      h('div.card.rl-card.app-toolcard', toolbar),
       activeBar, bulkBar, listCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();

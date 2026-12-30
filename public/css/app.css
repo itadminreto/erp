@@ -2736,3 +2736,30 @@ select.cat-merge { width: auto; max-width: 190px; font-size: .8rem; padding: 3px
   .chat-head .chat-av.big { width: 40px; height: 40px; }
   .chat-head .rl-head-a { flex-wrap: nowrap; }
 }
+
+/* ---------- Inicio con el diseño de Roles: cabecera en tarjeta, índice a la izquierda y paneles a la derecha ---------- */
+.home-headcard { margin-bottom: 18px; }
+.home-headcard .rl-head { align-items: center; flex-wrap: wrap; }
+.home-headcard .rl-head-t { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.home-headcard h1.ad-title { font-size: 1.5rem; font-weight: 800; margin: 0; }
+.rl-av.big.home-av { width: 60px; height: 60px; font-size: 1.3rem; }
+.home-layout { grid-template-columns: 240px minmax(0, 1fr); }
+.home-side .rl-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-av.home-ix-av { background: var(--surface-2); font-size: 1rem; color: var(--primary); }
+.rl-av.home-ix-av .wt-ico { background: none; width: auto; height: auto; }
+.home-main .dash-sec { scroll-margin-top: 12px; }
+.home-main .dash-w { scroll-margin-top: 12px; }
+.home-layout.no-side { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 860px) { .home-side { display: none; } .home-layout { grid-template-columns: minmax(0, 1fr); } .rl-av.big.home-av { width: 48px; height: 48px; } .home-headcard .rl-head-t { flex: 1 1 180px; } .home-headcard .rl-head-a { width: 100%; } .home-headcard h1.ad-title { font-size: 1.25rem; } }
+
+/* ---------- Pantallas de cada aplicación con el diseño de Roles: cabecera y barra de filtros en tarjetas ---------- */
+.app-headcard { margin-bottom: 14px; padding-bottom: 0; }
+.app-headcard > .page-head { margin-bottom: 14px; }
+.app-headcard:not(:has(.app-subtabs)) { padding-bottom: 18px; }
+.app-headcard:not(:has(.app-subtabs)) > .page-head { margin-bottom: 0; }
+.app-headcard .app-ico { width: 52px; height: 52px; border-radius: 14px; font-size: 1.5rem; }
+.app-headcard .app-ico .i { width: 26px; height: 26px; }
+.app-headcard .app-subtabs { margin: 0 -18px; padding: 0 12px; border-top: 1px solid var(--border); border-bottom: 0; }
+.app-toolcard { margin-bottom: 14px; padding: 12px 14px; }
+.app-toolcard .toolbar { margin-bottom: 0; }
+@media (max-width: 760px) { .app-toolcard { padding: 8px 10px; } .app-headcard { padding: 14px 14px 0; } .app-headcard:not(:has(.app-subtabs)) { padding-bottom: 14px; } .app-headcard .app-subtabs { margin: 0 -14px; } }

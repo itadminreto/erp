@@ -95,7 +95,8 @@ ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administra
 La flecha **«** de arriba pliega el menú para dejar más sitio.
 
 **La pantalla de inicio** muestra tarjetas con un resumen: personas en programa, ingresos del mes, avisos, últimos
-registros… Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar** eliges qué
+registros… A la izquierda tienes el **índice** del inicio (cada programa y cada panel, con su número): pulsa uno y la
+pantalla baja hasta él. Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar** eliges qué
 tarjetas quieres ver y en qué orden; ese diseño es solo tuyo. Las ventas del TPV tienen su propio panel
 (**🛒 Ventas del TPV**, ver [apartado 13](#13-el-tpv-punto-de-venta)).
 
