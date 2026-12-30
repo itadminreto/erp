@@ -2458,3 +2458,27 @@ img.flag { width: 18px; height: 13px; vertical-align: -2px; border-radius: 2px; 
 .wf-chart button { display: inline-flex; align-items: center; gap: 6px; }
 .wf-chart .i { width: 15px; height: 15px; margin: 0; }
 .ch-donut-c small { max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; font-size: .72rem; }
+.dash-secsw { display: inline-flex; align-items: center; gap: 7px; font-size: .84rem; color: var(--muted); white-space: nowrap; cursor: pointer; margin-right: 4px; }
+.dash-secsw input { width: 16px; height: 16px; accent-color: var(--primary); margin: 0; }
+@media (max-width: 760px) { .dash-secsw span { font-size: .78rem; } }
+/* Inicio: paneles del TPV (cajas y tickets) */
+.tpv-it { --s: #64748b; }
+.tpv-it.ok { --s: #059669; } .tpv-it.danger { --s: #dc2626; } .tpv-it.off { --s: #94a3b8; } .tpv-it.ret { --s: #dc2626; } .tpv-it.sale { --s: var(--c); }
+.tpv-av { color: var(--s); background: color-mix(in srgb, var(--s) 12%, var(--surface)); }
+.tpv-av .i { width: 16px; height: 16px; margin: 0; }
+.tpv-st { font-size: .72rem; font-weight: 600; color: var(--s); }
+.tpv-diff { color: #b45309; }
+.tpv-side { align-items: flex-end; gap: 0; }
+.tpv-side b { font-size: .9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tpv-it.ret .tpv-side b { color: #b91c1c; }
+.tpv-side small { font-size: .7rem; color: var(--muted); white-space: nowrap; }
+.dl-main strong .dl-chip { margin-left: 6px; vertical-align: 1px; }
+.due-pill.ok { background: color-mix(in srgb, #059669 12%, var(--surface)); color: #047857; }
+@container (max-width: 420px) {
+  .dash-list2 .tpv-side { flex-direction: row; align-items: baseline; gap: 6px; }
+}
+.tpv-it .dl-main { gap: 2px; }
+@container (max-width: 420px) {
+  .dash-list2 .tpv-it.sale, .dash-list2 .tpv-it.ret { flex-wrap: nowrap; }
+  .dash-list2 .tpv-it.sale .dl-side, .dash-list2 .tpv-it.ret .dl-side { order: 0; flex-basis: auto; padding-left: 0; }
+}

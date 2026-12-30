@@ -111,6 +111,10 @@ inicio por defecto) y **✔ Listo**. Cada panel lleva arriba:
 
 Los cambios se guardan solos. Pulsa **✔ Listo** al terminar.
 
+La casilla **Títulos por programa** de la barra pone el nombre del programa (Vehículos, TPV…) encima de sus
+paneles. Cada título empieza una fila nueva, así que un panel solo de un programa ocupa su fila aunque sea pequeño.
+Desmárcala para que todos los paneles vayan seguidos, unos al lado de otros.
+
 ![Personalizar el inicio](img/manual-usuario/u62-inicio-personalizar.png)
 
 **＋ Añadir panel** abre una galería: arriba, los tipos de panel (totales de una aplicación, lista de registros,

@@ -1415,6 +1415,10 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   assert.equal(put.body.widgets.length, 2);
   assert.equal(put.body.widgets[0].evil, undefined); assert.equal(put.body.widgets[1].days, 365);
   assert.equal((await av1.call('GET', '/apps/_home')).body.widgets[0].title, 'Coste flota');
+  assert.equal(put.body.sections, true, 'títulos por programa por defecto'); assert.equal(put.body.widgets[0].chart, 'bars');
+  const put2 = await av1.call('PUT', '/apps/_home', { sections: false, widgets: [{ ...put.body.widgets[0], chart: 'donut' }, { type: 'kpi', app: 'vehiculos', chart: '<x>' }] });
+  assert.equal(put2.body.sections, false); assert.deepEqual(put2.body.widgets.map((w) => w.chart), ['donut', 'bars']);
+  assert.equal((await av1.call('GET', '/apps/_home')).body.sections, false);
   const src = (await av1.call('GET', '/apps/_home/sources')).body;
   assert.ok(src.find((a) => a.key === 'vehiculos').fields.some((f) => f.key === 'valor_compra' && f.type === 'importe'));
   assert.ok(src.some((a) => a.key === 'vehiculos_documentos' && /›/.test(a.name)), 'subapartados también');
