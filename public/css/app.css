@@ -2712,3 +2712,27 @@ select.cat-merge { width: auto; max-width: 190px; font-size: .8rem; padding: 3px
 .av-main .cal-head > h2, .av-main .cal-head .row > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .av-tr { display: flex; flex-direction: column; gap: 14px; }
 .av-tr > p.muted.small { margin: 0; }
+
+/* ---------- Comunicaciones con el diseño de Roles: lista en tarjeta a la izquierda, cabecera y conversación en tarjetas ---------- */
+.chat-page { grid-template-columns: 280px minmax(0, 1fr); gap: 18px; background: none; border: 0; box-shadow: none; overflow: visible; border-radius: 0; }
+.chat-page .chat-side.rl-list { position: static; max-height: none; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); }
+.chat-side .chat-list { flex: 1; overflow-y: auto; }
+.chat-item.rl-item { border-bottom: 0; padding: 8px 10px; }
+.chat-item.rl-item:hover { background: var(--surface-2); }
+.chat-item.rl-item.on { background: var(--primary-2); }
+.chat-item .chat-av { width: 34px; height: 34px; border-radius: 10px; }
+.chat-pane.rl-editor { gap: 14px; min-height: 0; }
+.chat-head.rl-headcard { padding: 14px 18px; border-bottom: 1px solid var(--border); flex: none; }
+.chat-head .rl-head { align-items: center; width: 100%; }
+.chat-head .rl-head-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-head .rl-head-t .ad-title, .chat-head .rl-head-t .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-head .rl-head-a { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.chat-av.big { width: 52px; height: 52px; border-radius: 14px; font-size: 1.1rem; }
+.chat-box { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0; }
+.chat-box .chat-scroll { border-radius: var(--radius) var(--radius) 0 0; }
+.chat-box.chat-empty { margin: 0; align-items: center; justify-content: center; text-align: center; }
+@media (max-width: 760px) {
+  .chat-page { gap: 10px; grid-template-columns: 1fr; }
+  .chat-head .chat-av.big { width: 40px; height: 40px; }
+  .chat-head .rl-head-a { flex-wrap: nowrap; }
+}

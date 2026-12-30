@@ -74,15 +74,15 @@ function pickRecord() {
 }
 
 export async function renderChat(root, query = new URLSearchParams(), onUnread = () => {}) {
-  const list = h('div.chat-list', { role: 'list' });
-  const search = h('input', { type: 'search', placeholder: 'Buscar conversación…', 'aria-label': 'Buscar conversación' });
-  const pane = h('section.chat-pane', { 'aria-label': 'Conversación' });
+  const list = h('div.chat-list.rl-items', { role: 'list' });
+  const search = h('input.rl-search', { type: 'search', placeholder: 'Buscar conversación…', 'aria-label': 'Buscar conversación' });
+  const pane = h('section.chat-pane.rl-editor', { 'aria-label': 'Conversación' });
   const page = h('div.chat-page');
   let convs = [], enabled = true, current = null, lastId = 0, firstId = 0, timer = null, listTimer = null, contacts = null;
 
   const newBtn = h('button.btn.primary', { onclick: () => startNew() }, '＋ Nueva');
-  clear(root, h('div.page-head', h('div.title', h('div', h('h1', '💬 Comunicaciones'), h('div.muted.small', 'Chat interno entre compañeros. Con quién puedes hablar depende de tu rol.'))), newBtn),
-    clear(page, h('aside.chat-side', h('div.chat-search', search), list), pane));
+  clear(root, h('div.page-head', h('div.title', h('div', h('h1', 'Comunicaciones'), h('div.muted.small', 'Chat interno entre compañeros. Con quién puedes hablar depende de tu rol.'))), newBtn),
+    clear(page, h('aside.chat-side.rl-list', search, list), pane));
 
   const alive = () => document.body.contains(page);
   const stop = () => { clearInterval(timer); clearInterval(listTimer); };
@@ -103,13 +103,13 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
       clear(list, h('div.empty.small', convs.length ? 'Nada coincide con la búsqueda.' : enabled ? h('span', 'Aún no tienes conversaciones. Pulsa ', h('strong', '＋ Nueva'), ' para empezar.') : 'Tu rol no tiene acceso a Comunicaciones.'));
       return;
     }
-    clear(list, shown.map((c) => h('button.chat-item', { role: 'listitem', class: current && current.id === c.id ? 'on' : '', 'aria-current': current && current.id === c.id ? 'true' : null,
+    clear(list, shown.map((c) => h('button.chat-item.rl-item', { role: 'listitem', class: current && current.id === c.id ? 'on' : '', 'aria-current': current && current.id === c.id ? 'true' : null,
       onclick: () => open(c.id) },
     avatar({ id: c.kind === 'group' ? c.id + 1000 : (c.members.find((m) => m.id !== state.me.id) || {}).id || c.id, name: c.title, group: c.kind === 'group' }),
     h('span.chat-item-main',
       h('span.chat-item-top', h('strong.chat-item-title', c.title), h('span.muted.small', c.last ? when(c.last.created_at) : '')),
       h('span.chat-item-last.muted.small', c.last ? `${c.last.user_id === state.me.id ? 'Tú: ' : ''}${c.last.body}` : (c.kind === 'group' ? `${c.members.length} miembros` : 'Sin mensajes'))),
-    c.unread ? h('span.count', { 'aria-label': `${c.unread} sin leer` }, String(c.unread)) : null)));
+    c.unread ? h('span.sec-n.alert', { 'aria-label': `${c.unread} sin leer` }, String(c.unread)) : null)));
   }
   search.oninput = drawList;
 
@@ -176,7 +176,9 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
       try { await api(`/chat/conversations/${c.id}/leave`, { method: 'POST' }); current = null; page.classList.remove('has-conv'); clear(pane, placeholder()); loadList(); } catch (e) { toastErr(e); }
     } }, c.kind === 'group' ? '🚪 Salir' : '✕'));
     const more = h('button.btn.sm.chat-more', { hidden: true, onclick: () => loadOlder() }, 'Ver mensajes anteriores');
-    clear(pane, h('header.chat-head', back, h('div.chat-head-t', h('h2', c.title), h('div.muted.small', sub)), h('div.btn-group', actions)), h('div.chat-scroll', more, msgs, seen), form);
+    const headAv = avatar({ id: c.kind === 'group' ? c.id + 1000 : (others[0] || {}).id || c.id, name: c.title, group: c.kind === 'group' }); headAv.classList.add('big');
+    clear(pane, h('header.card.rl-card.rl-headcard.chat-head', h('div.rl-head', back, headAv, h('div.rl-head-t.chat-head-t', h('h2.ad-title', c.title), h('span.muted', sub || (c.kind === 'group' ? 'Grupo' : ''))), h('div.rl-head-a', actions))),
+      h('div.card.chat-box', h('div.chat-scroll', more, msgs, seen), form));
 
     const bubble = (m) => {
       if (m.system) return h('div.chat-sys', { 'data-id': m.id }, m.body, ' · ', when(m.created_at));
@@ -306,7 +308,7 @@ export async function renderChat(root, query = new URLSearchParams(), onUnread =
     const ids = Array.isArray(r) ? r : r.ids;
     try { await api(`/chat/conversations/${c.id}/members`, { method: 'POST', body: { user_ids: ids } }); await loadList(); open(c.id); } catch (e) { toastErr(e); }
   }
-  const placeholder = () => h('div.chat-empty.muted', h('div', { style: { fontSize: '2.4rem' } }, '💬'), h('p', 'Elige una conversación o empieza una nueva.'));
+  const placeholder = () => h('div.card.chat-box.chat-empty.muted', h('div', { style: { fontSize: '2.4rem' } }, '💬'), h('p', 'Elige una conversación o empieza una nueva.'));
 
   clear(pane, placeholder());
   await loadList();
