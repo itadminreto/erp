@@ -2628,3 +2628,30 @@ img.ad-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 8px
 .ap-headcard .rl-head-a { align-items: flex-start; }
 .ap-card.rl-card { padding: 18px; }
 @media (max-width: 860px) { .apps-admin2 { grid-template-columns: 1fr; } .ap-nav2 { max-height: 320px; } }
+
+/* ---------- Auditoría con el diseño de Roles: filtros a la izquierda, eventos por días a la derecha ---------- */
+.aud-layout { grid-template-columns: 300px minmax(0, 1fr); }
+.aud-side .rl-item { padding: 6px 10px; }
+.rl-av.aud-cat-av { background: var(--surface-2); font-size: 1rem; }
+.rl-item.on .rl-av.aud-cat-av { background: var(--surface); }
+.rl-av.big.aud-cat-av { background: var(--primary-2); font-size: 1.5rem; }
+.aud-presets2 { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 4px; }
+.aud-presets2 .btn { border: 1px solid var(--border); border-radius: 999px; }
+.aud-presets2 .btn.on { background: var(--primary-2); color: var(--primary); border-color: var(--primary); font-weight: 600; }
+.aud-range2 { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; padding: 0 4px; }
+.aud-range2 input { width: 100%; min-width: 0; padding-left: 6px; padding-right: 4px; }
+.aud-grid2 { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; }
+.aud-grid2 .field { margin: 0; }
+.aud-grid2 select { width: 100%; }
+.aud-side > .btn.ghost { align-self: flex-start; margin: 4px; }
+.aud-headcard .rl-head-a { align-items: flex-start; }
+.aud-list2 { display: flex; flex-direction: column; gap: 14px; }
+.aud-list2.loading { opacity: .55; transition: opacity .15s; }
+.aud-daycard { padding: 0; overflow: hidden; }
+.aud-daycard .aud-day-h { border-top: 0; position: static; padding: 12px 18px; background: var(--surface); font-size: .95rem; }
+.aud-daycard .aud-ev:hover { background: var(--surface-2); }
+.aud-pager2 { flex-wrap: wrap; }
+.aud-pager2 .spacer { flex: 1; }
+@media (max-width: 860px) { .aud-layout { grid-template-columns: 1fr; } .aud-side { max-height: none; position: static; } }
+.aud-pager2 label { display: inline-flex; align-items: center; gap: 6px; }
+.aud-pager2 select { width: auto; }

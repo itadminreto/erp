@@ -1600,28 +1600,42 @@ export async function renderAudit(root) {
   } }, l));
   const preset = (l) => presetBtns.forEach((b) => b.classList.toggle('on', b.textContent === l));
   preset('Todo');
-  const catBar = h('div.aud-cats', { role: 'tablist', 'aria-label': 'Tipo de evento' });
-  const list = h('div.aud-list');
-  const pager = h('div.aud-pager');
+  const catBar = h('div.rl-items.aud-cats2', { role: 'tablist', 'aria-label': 'Tipo de evento' });
+  const list = h('div.aud-list2');
+  const pager = h('div.rl-savebar.aud-pager2');
+  const headCard = h('div.card.rl-card.rl-headcard.aud-headcard');
   const clearBtn = h('button.btn.sm.ghost', { type: 'button', onclick: () => renderAudit(root) }, '✕ Limpiar filtros');
+  search.className = 'rl-search';
+  const exportBtn = h('button.btn', { onclick: () => download('/admin/audit/export?' + qs() + '&format=xlsx', 'auditoria.xlsx'), title: 'Descarga lo que se ve con los filtros actuales' }, '⬇ Exportar a Excel');
 
-  clear(root, head('Auditoría', 'Quién hizo qué y cuándo: cambios en los datos, accesos, consultas de datos sensibles y envíos',
-    h('button.btn', { onclick: () => download('/admin/audit/export?' + qs() + '&format=xlsx', 'auditoria.xlsx'), title: 'Descarga lo que se ve con los filtros actuales' }, '⬇ Exportar a Excel')),
-  h('div.card.aud-filters',
-    h('div.aud-top', h('div.aud-search', h('span.aud-search-ico', { 'aria-hidden': 'true' }, '🔍'), search),
-      h('button.btn.aud-more', { type: 'button', 'aria-expanded': 'false', onclick: (e) => { const f = e.currentTarget.closest('.aud-filters'); const o = f.classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', String(o)); } }, '⚙ Filtros')),
-    h('div.aud-grid',
-      sel('user_id', users.map((u) => h('option', { value: u.id }, u.name + (u.deleted_at ? ' (eliminado)' : ''))), 'Todos', 'Usuario'),
-      companies.length > 1 ? sel('company_id', companies.map((c) => h('option', { value: c.id }, c.name)), 'Todas', 'Empresa') : null,
-      sel('app_id', apps.filter((a) => !a.parent_app_id).map((a) => h('option', { value: a.id }, a.name)), 'Todas', 'Aplicación'),
-      sel('action', Object.entries(ACTION_LABELS).sort((x, y) => x[1][0].localeCompare(y[1][0])).map(([k, [l]]) => h('option', { value: k }, l)), 'Todas', 'Acción'),
-      h('div.field.aud-range', h('label', 'Fechas (desde – hasta)'), h('div.aud-range-in', from, h('span.muted', '–'), to))),
-    h('div.aud-presets', h('span.muted.small', 'Periodo:'), presetBtns, h('div.spacer'), clearBtn)),
-  catBar, h('div.card.aud-card', list, pager));
+  // como en Roles: a la izquierda, buscar y filtrar (tipo de evento, periodo, quién y dónde); a la derecha, los eventos
+  clear(root, head('Auditoría', 'Quién hizo qué y cuándo: cambios en los datos, accesos, consultas de datos sensibles y envíos', exportBtn),
+    h('div.rl-layout.aud-layout',
+      h('aside.rl-list.aud-side', search,
+        h('div.ad-group', 'Tipo de evento'), catBar,
+        h('div.ad-group', 'Periodo'), h('div.aud-presets2', presetBtns), h('div.aud-range2', from, h('span.muted', '–'), to),
+        h('div.ad-group', 'Quién y dónde'),
+        h('div.aud-grid2',
+          sel('user_id', users.map((u) => h('option', { value: u.id }, u.name + (u.deleted_at ? ' (eliminado)' : ''))), 'Todos', 'Usuario'),
+          companies.length > 1 ? sel('company_id', companies.map((c) => h('option', { value: c.id }, c.name)), 'Todas', 'Empresa') : null,
+          sel('app_id', apps.filter((a) => !a.parent_app_id).map((a) => h('option', { value: a.id }, a.name)), 'Todas', 'Aplicación'),
+          sel('action', Object.entries(ACTION_LABELS).sort((x, y) => x[1][0].localeCompare(y[1][0])).map(([k, [l]]) => h('option', { value: k }, l)), 'Todas', 'Acción')),
+        clearBtn),
+      h('section.rl-editor.aud-main', { 'aria-live': 'polite' }, headCard, list, pager)));
 
   function drawCats(st) {
-    clear(catBar, AUDIT_CATS.filter(([k]) => k !== 'otros' || st.otros).map(([k, l, ico]) => h('button.aud-cat', { type: 'button', role: 'tab', 'aria-selected': String((q.cat || '') === k), class: (q.cat || '') === k ? 'on' : '',
-      onclick: () => { q.cat = k; reload(); } }, h('span', { 'aria-hidden': 'true' }, ico), ` ${l}`, h('span.aud-n', Number(k ? st[k] : st.total).toLocaleString('es-ES')))));
+    clear(catBar, AUDIT_CATS.filter(([k]) => k !== 'otros' || st.otros).map(([k, l, ico]) => {
+      const on = (q.cat || '') === k; const n = Number(k ? st[k] : st.total) || 0;
+      return h('button.rl-item', { type: 'button', role: 'tab', 'aria-selected': String(on), class: on ? 'on' : '', onclick: () => { q.cat = k; reload(); } },
+        h('span.rl-av.aud-cat-av', { 'aria-hidden': 'true' }, ico), h('span.rl-it', h('strong', l), h('span', `${n.toLocaleString('es-ES')} evento${n === 1 ? '' : 's'}`)));
+    }));
+    const [, l, ico] = AUDIT_CATS.find(([k]) => k === (q.cat || '')) || AUDIT_CATS[0];
+    const n = Number(q.cat ? st[q.cat] : st.total) || 0;
+    const who = q.user_id ? (users.find((u) => String(u.id) === String(q.user_id)) || {}).name : null;
+    const per = q.from || q.to ? `${q.from ? fmtDate(q.from) : 'el principio'} – ${q.to ? fmtDate(q.to) : 'hoy'}` : 'Todo el historial';
+    clear(headCard, h('div.rl-head', h('span.rl-av.big.aud-cat-av', { 'aria-hidden': 'true' }, ico),
+      h('div.rl-head-t', h('h2.ad-title', l), h('span.muted', `${n.toLocaleString('es-ES')} evento${n === 1 ? '' : 's'} · ${per}`)),
+      h('div.rl-head-a', who ? h('span.chip', `👤 ${who}`) : null, q.q ? h('span.chip', `🔍 «${q.q}»`) : null)));
   }
   function changesTable(a) {
     const vals = a.changes.map((ch) => { const k = String(ch.field ?? ''); return [k, fmtVal(a, k, ch.from), fmtVal(a, k, ch.to)]; });
@@ -1665,15 +1679,15 @@ export async function renderAudit(root) {
       drawCats(st);
       const groups = [];
       for (const a of r.rows) { const d = toLocal(a.ts); const k = dayKey(d); if (!groups.length || groups[groups.length - 1].k !== k) groups.push({ k, d, rows: [] }); groups[groups.length - 1].rows.push(a); }
-      clear(list, r.rows.length ? groups.map((g) => h('section.aud-day', h('h3.aud-day-h', dayLabel(g.d), h('span.muted.small', ` · ${g.rows.length} evento${g.rows.length === 1 ? '' : 's'}${r.total > q.size ? ' en esta página' : ''}`)), g.rows.map(eventRow)))
-        : h('div.empty', 'No hay eventos con estos filtros.'));
+      clear(list, r.rows.length ? groups.map((g) => h('section.card.aud-day.aud-daycard', h('h3.aud-day-h', dayLabel(g.d), h('span.muted.small', ` · ${g.rows.length} evento${g.rows.length === 1 ? '' : 's'}${r.total > q.size ? ' en esta página' : ''}`)), g.rows.map(eventRow)))
+        : h('div.card.empty', h('div.big', '🗂'), h('p', 'No hay eventos con estos filtros.')));
       const pages = Math.max(1, Math.ceil(r.total / q.size));
       const first = r.total ? (q.page - 1) * q.size + 1 : 0, last = Math.min(q.page * q.size, r.total);
       clear(pager, h('span.muted.small', r.total ? `Mostrando ${first.toLocaleString('es-ES')}–${last.toLocaleString('es-ES')} de ${Number(r.total).toLocaleString('es-ES')} eventos` : ''), h('div.spacer'),
         h('label.small.muted', 'Por página ', h('select', { onchange: (e) => { q.size = Number(e.target.value); reload(); } }, [25, 50, 100, 200].map((n) => h('option', { value: n, selected: n === q.size }, n)))),
-        h('button.btn.sm', { disabled: q.page <= 1, 'aria-label': 'Página anterior', onclick: () => { q.page--; load(); list.scrollIntoView({ block: 'start' }); } }, '‹'),
+        h('button.btn.sm', { disabled: q.page <= 1, 'aria-label': 'Página anterior', onclick: () => { q.page--; load(); headCard.scrollIntoView({ block: 'start' }); } }, '‹'),
         h('span.small', `${q.page} / ${pages}`),
-        h('button.btn.sm', { disabled: q.page >= pages, 'aria-label': 'Página siguiente', onclick: () => { q.page++; load(); list.scrollIntoView({ block: 'start' }); } }, '›'));
+        h('button.btn.sm', { disabled: q.page >= pages, 'aria-label': 'Página siguiente', onclick: () => { q.page++; load(); headCard.scrollIntoView({ block: 'start' }); } }, '›'));
     } catch (e) { toastErr(e); } finally { if (my === seq) list.classList.remove('loading'); }
   }
   load();
