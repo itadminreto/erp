@@ -509,6 +509,32 @@ Lo hace **con tus permisos**: si no puedes ver o añadir documentos en ese vehí
 
 ![Avisos de lo que se ha hecho con el correo](img/manual-usuario/u59-correo-avisos.png)
 
+### Notificaciones oficiales (DEHú y BOE) (📮)
+
+Si tu empresa tiene puesto su **certificado digital**, el ERP mira solo cada pocas horas la **DEHú** (donde dejan sus
+notificaciones la DGT, Hacienda, la Seguridad Social, los ayuntamientos…) y busca su NIF en el **Tablón Edictal del
+BOE** (donde se publican las que no se pudieron entregar). Cuando hay algo nuevo te llega un aviso con 📮 y, en el
+menú, **Notificaciones oficiales** con el número de las que faltan por revisar.
+
+![Bandeja de notificaciones oficiales](img/manual-usuario/u65-notificaciones-oficiales.png)
+
+- Arriba, cada empresa con la última consulta; **🔄 Consultar** mira en ese momento.
+- Filtra por **Por revisar**, **Tráfico**, **Todas** o **Descartados**, por DEHú o BOE, o busca por organismo,
+  expediente…
+- Las de la DEHú muestran los **días que quedan para abrirla** (hay 10 días naturales; si nadie la abre, se entiende
+  rechazada y el procedimiento sigue igual).
+- **📂 Abrir**: ⚠ al abrirla **te das por notificado** y desde ese momento corren los plazos (pagar con reducción,
+  identificar al conductor, recurrir). El ERP pide confirmación, guarda el documento y el **🧾 acuse** y apunta
+  quién la abrió. Si es una multa de Tráfico, la guarda en los Documentos del vehículo (**🚗 Ver multa**).
+- Los anuncios del BOE ya son públicos: **📄 Ver anuncio** abre el PDF, sin efectos.
+- **✓ Revisada** la quita de «Por revisar» cuando ya se ha hecho lo que tocaba.
+
+Quien administra el ERP lo configura en *Empresas › 📮*: sube el certificado (.p12 o .pfx con su contraseña), elige
+DEHú y/o BOE, cada cuánto se consulta, el responsable y a quién más avisar. Para la DEHú, la empresa tiene que estar
+dada de alta como **Gran Destinatario** en dehu.redsara.es con ese mismo certificado.
+
+![Configurar las notificaciones oficiales de una empresa](img/manual-usuario/u66-notificaciones-configurar.png)
+
 ### Avisos en el escritorio
 
 Si entras al ERP por **https**, el navegador puede enseñarte un aviso del sistema (abajo a la derecha en Windows)

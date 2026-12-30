@@ -14,6 +14,8 @@ erDiagram
   mail_boxes ||--o{ mail_rules : "reglas"
   mail_boxes ||--o{ mail_log : "correos mirados"
   mail_rules |o--o{ mail_log : "aplicada"
+  companies ||--o| oficial_cfg : "certificado, DEHu y BOE"
+  companies ||--o{ oficial_notices : "notificaciones oficiales"
   notify_rules {
     int id PK
     int app_id FK
@@ -40,4 +42,12 @@ erDiagram
     string match_from "remitente"
     string match_subject "asunto"
     string action "multa, itv, poliza, aviso"
+  }
+  oficial_notices {
+    int id PK
+    int company_id FK
+    string source "dehu, boe"
+    string ext_id
+    string state "pendiente, abierta, caducada..."
+    datetime expires_at "10 dias para abrir"
   }

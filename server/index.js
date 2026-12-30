@@ -278,6 +278,13 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
     brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché
     // trabajar sin conexión: ver lo ya abierto y guardar cambios que se envían al volver la red
     offline_mode: (await getSetting('offline_mode', '1')) !== '0',
+    // notificaciones oficiales (DEHú y BOE) de las empresas en las que es responsable o avisado: cuántas hay sin revisar
+    oficial: await (async () => {
+      const ids = await require('./oficial').companiesFor(u).catch(() => []);
+      if (!ids.length) return null;
+      const r = await get(`SELECT COUNT(*) n FROM oficial_notices WHERE company_id IN (${ids.map(() => '?').join(',')}) AND state <> 'descartado' AND done_at IS NULL`, ...ids);
+      return { pending: Number(r.n) };
+    })(),
     // servidor réplica: los cambios que se hagan aquí se pierden en la próxima sincronización
     replica: await (async () => { const c = await require('./ha').replicaCfg(); return c && c.enabled ? { last_ok_at: c.last_ok_at || null, interval: c.interval, source: u.is_superadmin ? c.url : null } : null; })(),
   });
@@ -521,6 +528,8 @@ app.get('/api/migration/jobs/:id', wrap(async (req, res) => {
 // ---------- API ----------
 app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin/mail', requireSuper, require('./routes/buzon'));
+// notificaciones oficiales de las empresas (DEHú con su certificado y Tablón Edictal del BOE)
+app.use('/api/oficial', requireAuth, require('./routes/oficial'));
 app.use('/api/admin/access', requireSuper, require('./routes/access'));
 app.use('/api/admin', requireSuper, adminRouter);
 app.use('/api/chat', requireAuth, require('./chat').router);
@@ -644,7 +653,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || undefined; // p. ej. 127.0.0.1 para escuchar solo detrás del proxy
 if (require.main === module) {
   app.ready
-    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); require('./buzon').start(); require('./geoip').startUpdater(async () => (await access.config(true)).geo); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
+    .then(() => { require('./backup').startScheduler(); require('./notify').startDateScheduler(); require('./storage').start(); require('./ha').start(); require('./search').start(); require('./chat').startMailer(); require('./auditkeep').start(); require('./datestatus').start(); require('./auth').startIdleSweeper(); require('./buzon').start(); require('./oficial').start(); require('./geoip').startUpdater(async () => (await access.config(true)).geo); return app.listen(PORT, HOST, () => console.log(`ERP escuchando en http://${HOST || 'localhost'}:${PORT} (MariaDB: ${db.DB_NAME})`)); })
     .catch((e) => { console.error('No se pudo conectar a MariaDB:', e.message); process.exit(1); });
 }
 module.exports = app;

@@ -164,7 +164,10 @@ crud('companies', 'companies', ['name', 'cif', 'address', 'email', 'phone', 'not
   // con qué correo está conectada para leer los buzones (Microsoft 365 / Google Workspace)
   decorate: async (rows) => {
     const mc = Object.fromEntries((await all('SELECT company_id, provider FROM mail_connect')).map((x) => [x.company_id, x.provider]));
-    return rows.map((r) => ({ ...r, mail_provider: mc[r.id] || null }));
+    // notificaciones oficiales: certificado, DEHú y BOE
+    const of = Object.fromEntries((await all('SELECT company_id, cert_pem IS NOT NULL has_cert, cert_until, dehu, boe FROM oficial_cfg')).map((x) => [x.company_id,
+      { cert: !!x.has_cert, cert_until: x.cert_until, dehu: !!x.dehu, boe: !!x.boe }]));
+    return rows.map((r) => ({ ...r, mail_provider: mc[r.id] || null, oficial: of[r.id] || null }));
   },
 });
 /** Miembros de los grupos de trabajo (usuarios). */

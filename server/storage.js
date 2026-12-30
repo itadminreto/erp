@@ -513,9 +513,11 @@ const cancelMove = () => { if (tasks.move && tasks.move.state === 'running') tas
  */
 async function collectGarbage({ graceDays = 35 } = {}) {
   await run(`UPDATE blobs b SET orphan_since = UTC_TIMESTAMP() WHERE orphan_since IS NULL
-    AND NOT EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash)`);
+    AND NOT EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) AND NOT EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash)
+    AND NOT EXISTS (SELECT 1 FROM oficial_notices o WHERE o.file_hash = b.hash OR o.acuse_hash = b.hash)`);
   await run(`UPDATE blobs b SET orphan_since = NULL WHERE orphan_since IS NOT NULL
-    AND (EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash))`);
+    AND (EXISTS (SELECT 1 FROM record_files f WHERE f.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM app_files a WHERE a.blob_hash = b.hash) OR EXISTS (SELECT 1 FROM chat_files c WHERE c.blob_hash = b.hash)
+    OR EXISTS (SELECT 1 FROM oficial_notices o WHERE o.file_hash = b.hash OR o.acuse_hash = b.hash))`);
   const old = await all('SELECT hash, store_id FROM blobs WHERE orphan_since < UTC_TIMESTAMP() - INTERVAL ? DAY LIMIT 5000', graceDays);
   let n = 0;
   for (const b of old) {

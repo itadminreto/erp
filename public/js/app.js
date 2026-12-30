@@ -9,6 +9,7 @@ import { renderApp } from './records.js';
 import { renderTpv } from './tpv.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
+import { renderOficial } from './oficial.js';
 import { accessScreen } from './access.js';
 import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
@@ -417,6 +418,7 @@ function drawNav() {
     state.chat && state.chat.enabled ? link('#/chat', '💬', 'Comunicaciones', state.chat.unread || null) : null,
     state.apps.length ? h('div.section', { role: 'heading', 'aria-level': '2' }, 'Aplicaciones') : null,
     state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count || null, a.color)), // el 0 no se muestra: solo ruido
+    state.me.oficial ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administraciones'), link('#/notificaciones', '📮', 'Notificaciones oficiales', state.me.oficial.pending || null)] : null,
     !state.me.is_superadmin && state.me.center_admin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administración'), link('#/seguridad', '🔒', 'Seguridad')] : null,
     state.me.is_superadmin ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Super admin'), link('#/seguridad', '🔒', 'Seguridad'),
       link('#/admin/companies', '🏢', 'Empresas'), link('#/admin/centers', '📍', 'Centros'), link('#/admin/groups', '🧑‍🤝‍🧑', 'Grupos de trabajo'), link('#/admin/casas', '🏠', 'Casas'), link('#/admin/users', '👥', 'Usuarios'),
@@ -448,6 +450,7 @@ async function routeInner() {
     if (a === 'app' && b) return await renderApp(content, b, refreshApps);
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);
+    if (a === 'notificaciones' && state.me.oficial) return await renderOficial(content);
     if (a === 'chat') return await renderChat(content, new URLSearchParams(query), setChatUnread);
     if (a === 'buscar') { history.replaceState(null, '', '#/'); setTimeout(() => openSearch(), 50); return renderHome(); }
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));

@@ -185,6 +185,9 @@ erp/
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
 | buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, aviso) |
+| dehu.js | Cliente del servicio web LEMA de la DEHú (SOAP con firma WS-Security del certificado de la empresa): Localiza, PeticionAcceso, ConsultaAcusePdf; lectura de certificados .p12/.pem |
+| teu.js | Búsqueda en el Tablón Edictal Único del BOE (suplemento de notificaciones) y descarga del PDF de cada anuncio |
+| oficial.js, routes/oficial.js | Notificaciones oficiales: certificado y opciones por empresa, consulta periódica de la DEHú y del BOE, avisos, abrir (comparecer), multa al vehículo |
 | internal.js | Llamadas a la propia API como un usuario (para la lectura del correo), por un servidor interno en 127.0.0.1 |
 | tpv.js, tpvcalc.js, escpos.js, tpvticket.js | TPV (punto de venta): tablas `tpv_*`, apps «Artículos» y «TPV», roles «TPV · Cajero/a» y «TPV · Encargado/a» (migración `migr_tpv_v1`), terminales, secciones de la registradora, apertura y cierre de caja, ventas, devoluciones por líneas, numeración por serie y año, huella encadenada y exportación a Excel por fechas (ver 5.7). `tpvcalc.js` hace los cálculos de importes e IVA y lo usa también el navegador (`/js/tpv-calc.js`, generado como módulo ES). `escpos.js` compone los tickets, el cierre y la apertura del cajón en ESC/POS y los manda a una impresora de red (TCP 9100). `tpvticket.js` es el diseño del ticket por bloques (plantilla de la empresa → renglones de ancho fijo → ESC/POS o HTML); el navegador lo recibe como `/js/tpv-ticket.js` |
 | donaciones.js | Certificado de donación en Recados: campos (fecha, bienes, valoración), plantilla «Certificado de donación» y botón de correo (`ensureDonaciones`, migración `migr_donaciones_v1`; `migr_donaciones_v2` le añade el hueco del sello y la firma). Solo se añade lo que falta: lo que se cambie después se respeta |
@@ -199,6 +202,7 @@ erp/
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
 | admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
 | buzon.js | Lectura del correo: conexión de la empresa (Empresas) y buzones con reglas y actividad de cada usuario (Usuarios › 📬 Correo) |
+| oficial.js | Notificaciones oficiales: configuración por empresa (Empresas › 📮) y bandeja `#/notificaciones` |
 | roles.js | «Roles y permisos» (`#/admin/roles`): lista de roles y editor con un nivel por aplicación (Sin acceso · Consultar · Trabajar · Completo; lo demás sale «Trabajar +»/«Consultar +»), detalle permiso a permiso agrupado, duplicar, y pestaña «Cuadro de permisos» (roles × aplicaciones). Usa la misma API (`/api/admin/roles`, que ahora devuelve `users` = usuarios activos con el rol) |
 | home.js, dossier.js, filters.js, search.js | Inicio configurable (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
 | notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
@@ -261,6 +265,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Aplicaciones | `apps` (`user_edited`, `layout_edited`), `fields` (`user_edited`), `entity_fields` (campos extra de empresas y centros), `app_reports`, `app_templates`, `app_files`, `catalog` (listas maestras; `logo` de las marcas en data URI) |
 | Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `qr_inputs` (datos enviados desde un QR, pendientes / aceptados / rechazados), `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
+| Notificaciones oficiales | `oficial_cfg` (certificado con la clave cifrada y opciones de cada empresa), `oficial_notices` (notificaciones de la DEHú y anuncios del BOE, con su estado) |
 | Lectura del correo | `mail_connect` (conexión de la empresa, secreto cifrado), `mail_boxes` (buzones de cada usuario), `mail_rules` (reglas), `mail_log` (correos mirados y lo que se hizo) |
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
@@ -789,6 +794,50 @@ da error.
   `GET /users`, `GET /users/:id`, `POST /users/:id/boxes`, `PUT|DELETE /boxes/:id`, `POST /boxes/:id/check`,
   `POST /boxes/:id/rules`, `PUT|DELETE /rules/:id`, `GET /boxes/:id/people`. Todo cambio queda en la auditoría.
 
+### 7.2 Notificaciones oficiales (DEHú y Tablón Edictal del BOE)
+
+Cada empresa puede tener su **certificado digital** (de representante de persona jurídica o sello de entidad). Con él el
+ERP consulta la **DEHú** (Dirección Electrónica Habilitada única: DGT, Agencia Tributaria, Seguridad Social,
+ayuntamientos adheridos…) y, con el NIF, busca en el **Tablón Edictal Único** del BOE los anuncios de notificaciones
+que no se pudieron entregar. Se configura en *Empresas › 📮* (solo super admin) y se trabaja en *Notificaciones
+oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empresa configurada.
+
+**Requisitos fuera del ERP:**
+
+- Dar de alta la empresa como **Gran Destinatario** en la DEHú (dehu.redsara.es, «Alta de Gran Destinatario» con la
+  declaración responsable), con el mismo certificado. Sin el alta la DEHú responde 4101/4102 y el ERP lo dice así.
+- Salida a Internet desde el servidor a `gd-dehuws.redsara.es` (DEHú; `se-gd-dehuws.redsara.es` para el entorno de
+  pruebas) y `www.boe.es` (puerto 443).
+
+**Cómo funciona por dentro** (`server/dehu.js`, `server/teu.js`, `server/oficial.js`, `server/routes/oficial.js`,
+`public/js/oficial.js`):
+
+- Certificado: se lee con `openssl pkcs12` (la contraseña va por variable de entorno, nunca en la línea de órdenes;
+  reintenta con `-legacy`). Se guarda el certificado y la **clave privada cifrada** con la clave de `APP_SECRET`; la
+  contraseña no se guarda. El NIF sale de `organizationIdentifier` (VATES-…) o `serialNumber` (IDCES-…). No se aceptan
+  certificados caducados; avisa a los 30, 15 y 3 días de caducar.
+- DEHú: servicio LEMA v2 (SOAP 1.1). Cada mensaje lleva WS-Security: `BinarySecurityToken` X.509, firma RSA-SHA512 con
+  resúmenes SHA-512 y `exc-c14n` del `Body` y del `Timestamp` (5 minutos). El XML se escribe ya canónico, así lo firmado
+  es lo enviado. Se envía con `Content-Length` y `Expect: 100-continue` (sin *chunked*); las respuestas pueden venir en
+  multipart (SwA o MTOM).
+- Cada *N* horas (1–24, por empresa) `Localiza` trae las pendientes (de 50 en 50, hasta 10 páginas). Las nuevas se
+  guardan en `oficial_notices` (`ext_id` = `codigoOrigen:identificador`), con fecha límite = puesta a disposición + 10
+  días naturales, y se avisa al responsable y a los elegidos (campana y correo si no están conectados). Las que dejan
+  de salir pasan a «caducada» (pasado el plazo: se entiende rechazada) o «abierta fuera» (se abrió por otra vía).
+- **Abrir** (`PeticionAcceso`, evento 1) es **comparecer**: la notificación queda practicada y empiezan los plazos.
+  Solo se hace cuando alguien pulsa «Abrir» (con confirmación) o, si la empresa lo activa, solo las de Tráfico. Se
+  guardan el documento y el acuse (`ConsultaAcusePdf`) en el almacén de archivos, y queda en la auditoría.
+- Si es de Tráfico y el documento es un PDF, se pasa por el lector de multas (`buzon.saveFine`, como el usuario
+  responsable): crea la multa en *Vehículos › Documentos* del vehículo de la matrícula.
+- BOE: cada 12 horas busca el NIF y los textos que se configuren (matrículas, nombre…) en
+  `www.boe.es/notificaciones/notificaciones.php` desde la última consulta buena (el buscador solo llega a unos 3
+  meses). Como el buscador es aproximado, se descarga el PDF de cada anuncio y se comprueba que el texto aparece
+  (`pdftotext` si está instalado; si no, el lector de documentos). Los que no lo llevan quedan «descartados».
+- En el servidor de réplica no se consulta nada.
+- API en `/api/oficial`: solo super admin `GET /config`, `GET|PUT /config/:empresa`, `POST|DELETE /config/:empresa/cert`;
+  con acceso a la empresa `POST /check/:empresa`, `GET /notices`, `POST /notices/:id/open`, `POST /notices/:id/multa`,
+  `POST /notices/:id/done`, `GET /notices/:id/file`, `GET /notices/:id/acuse`.
+
 ## 8. Instalación
 
 La guía paso a paso está en **[deploy/LEEME.md](../deploy/LEEME.md)**; para quien instala, el **[manual de instalación con pantallas](MANUAL-INSTALACION.md)** (capturas en `docs/img/manual/`, hechas con Playwright sobre una instalación vacía). El ERP se instala en **Ubuntu Server 24.04** (x86_64) de tres formas; las tres terminan ejecutando el mismo `deploy/instalar.sh` y dejan el servidor igual:
@@ -953,6 +1002,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 | `SMTP_*` | Correo por defecto (también en *Ajustes*); cada empresa puede tener el suyo en *Empresas* |
 | `GEOIP_URL` | Otra dirección para descargar la base de países (`{YYYY-MM}` se cambia por el mes) |
 | `MAIL_MS_LOGIN_URL`, `MAIL_MS_GRAPH_URL`, `MAIL_GOOGLE_TOKEN_URL`, `MAIL_GOOGLE_API_URL` | Solo para las pruebas: otras direcciones para Microsoft y Google en la lectura del correo |
+| `DEHU_URL`, `BOE_URL` | Solo para las pruebas: otra dirección para el servicio LEMA de la DEHú y para el BOE |
 
 ## 11. Pruebas
 
@@ -962,9 +1012,9 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **157 pruebas** a fecha 30/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **158 pruebas** a fecha 30/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
-  dispositivos de confianza…
+  dispositivos de confianza, las notificaciones oficiales (con una DEHú y un BOE simulados)…
 - GitHub Actions las pasa en cada envío a cualquier rama.
 - Antes de cada entrega también se revisa la interfaz con Playwright (pantallas, formularios y lectores con fotos reales).
 
@@ -997,7 +1047,7 @@ Revisión hecha el 13/12/2026:
    como correo por defecto para las empresas que no tengan el suyo (puede quedar vacío).
 4. Revisar *Ajustes → Copias de seguridad* (copia diaria y almacén externo) y hacer una copia completa de prueba.
 5. Activar el doble factor al menos para los super admin.
-6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo); si se usa la lectura del correo, login.microsoftonline.com y graph.microsoft.com (Microsoft 365) o oauth2.googleapis.com y gmail.googleapis.com (Google Workspace); con el acceso desde fuera por países, download.db-ip.com; con el dominio, los controladores por LDAPS (636). MariaDB (3306) y el lector (8765) solo escuchan en local.
+6. Comprobar que el cortafuegos solo deja pasar 80 y 443 (y SSH). De salida, para «Actualizar» las listas maestras: cima.aemps.es (vademécum) y raw.githubusercontent.com (marcas, modelos y logos de vehículo); si se usa la lectura del correo, login.microsoftonline.com y graph.microsoft.com (Microsoft 365) o oauth2.googleapis.com y gmail.googleapis.com (Google Workspace); con el acceso desde fuera por países, download.db-ip.com; con el dominio, los controladores por LDAPS (636); con las notificaciones oficiales, gd-dehuws.redsara.es y www.boe.es. MariaDB (3306) y el lector (8765) solo escuchan en local.
 7. Si se traen datos del servidor interno: *Ajustes → Llevar a otro servidor*.
 8. Si se abre el ERP a Internet (reenvío de puertos): en *Ajustes → Acceso desde fuera*, poner la red de la VPN si no
    es privada, elegir los países y exigir dispositivo de confianza. Comprobar desde fuera (p. ej. con los datos del
@@ -1006,6 +1056,8 @@ Revisión hecha el 13/12/2026:
 9. Con el dominio: `ldaps://` y el certificado de la entidad emisora; una cuenta de servicio sin privilegios.
 10. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
    iniciar sesión y el texto del aviso de la extensión (VPN).
+11. Notificaciones oficiales: dar de alta cada empresa como Gran Destinatario en la DEHú, subir su certificado en
+   *Empresas › 📮* y pulsar «Guardar y consultar ahora».
 
 ## 13. Registro de cambios
 
@@ -1013,6 +1065,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 30/12/2026 | (pendiente) | Notificaciones oficiales: certificado digital por empresa (*Empresas › 📮*; clave privada cifrada, contraseña sin guardar, aviso antes de caducar), consulta automática de la DEHú por el servicio LEMA (SOAP firmado con WS-Security) y búsqueda del NIF y otros textos en el Tablón Edictal Único del BOE comprobando el anuncio en su PDF. Bandeja *Notificaciones oficiales* (`#/notificaciones`): plazo de 10 días para abrir, abrir con confirmación (comparecencia) guardando documento y acuse, multas de Tráfico al vehículo por el lector de multas, revisadas. Módulos `server/dehu.js`, `server/teu.js`, `server/oficial.js`, `server/routes/oficial.js`, `public/js/oficial.js`; tablas `oficial_cfg` y `oficial_notices`. 158 pruebas. |
 | 30/12/2026 | 2b381ed | Seguridad (auditoría de intrusión): JSON sin sesión limitado a 256 KB (antes 80 MB: cualquiera podía saturar el servidor) y usuario/contraseña del inicio de sesión acotados (un usuario enorme rompía la conexión con MariaDB); el cambio de la propia contraseña cuenta los fallos, cierra las demás sesiones y no se permite con clave de API; archivos subidos servidos con CSP `sandbox`; límite al diseño guardado y al id de los paneles. Nueva prueba de seguridad: 157 pruebas. |
 | 30/12/2026 | 575a88f | Inicio: casilla «Títulos por programa» al personalizar (`sections` en `user_home.config`, por defecto sí); sin títulos los paneles van seguidos en la rejilla. Paneles del TPV «Estado de las cajas» y «Últimos tickets» con el estilo de los demás: total grande (vendido hoy / suma del periodo), resumen de cajas (abiertas, sin cerrar, cerradas), filas con icono de estado, efectivo en cajón e importe a la derecha; devoluciones en rojo. Iconos store y wallet. 156 pruebas. |
 | 30/12/2026 | 62a971a | Inicio, paneles de totales y del TPV: nuevo ajuste «Gráfico» del desglose (`chart`: `bars` por defecto, `donut` circular con leyenda y «Otros», `columns`), guardado en la configuración del panel (`user_home.config`, limpiado en `cleanWidget` y `tpv.cleanHome`). Iconos chart-pie y chart-column en `iconos.svg`. Manual: apartado «Personalizar el inicio». 156 pruebas. |
@@ -1608,6 +1661,72 @@ Avisos por fecha ya enviados (para no repetirlos).
 | `record_id` | int(11) | no | PRI |  |
 | `due` | varchar(10) | no | PRI |  |
 | `stage` | varchar(5) | no | PRI |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `oficial_cfg`
+
+Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_enc`, la clave privada cifrada; la contraseña no se guarda) y opciones: `dehu` (con `dehu_env` pro/se, cada `interval_h` horas, `auto_open` solo Tráfico), `boe` (con `terms`, textos que buscar además del NIF), responsable `user_id` y `notify_ids` (JSON). `last_*`: última consulta y último error.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `company_id` | int(11) | no | PRI |  |
+| `cert_pem` | text | sí |  |  |
+| `key_enc` | text | sí |  |  |
+| `cert_nif` | varchar(20) | sí |  |  |
+| `cert_subject` | varchar(500) | sí |  |  |
+| `cert_issuer` | varchar(500) | sí |  |  |
+| `cert_until` | datetime | sí |  |  |
+| `cert_warned` | int(11) | sí |  |  |
+| `dehu` | tinyint(1) | no |  | 0 |
+| `dehu_env` | varchar(4) | no |  | 'pro' |
+| `interval_h` | int(11) | no |  | 4 |
+| `auto_open` | tinyint(1) | no |  | 0 |
+| `boe` | tinyint(1) | no |  | 0 |
+| `terms` | text | sí |  |  |
+| `user_id` | int(11) | sí |  |  |
+| `notify_ids` | text | sí |  |  |
+| `last_dehu_at` | datetime | sí |  |  |
+| `last_dehu_error` | varchar(500) | sí |  |  |
+| `last_boe_at` | datetime | sí |  |  |
+| `last_boe_ok` | datetime | sí |  |  |
+| `last_boe_error` | varchar(500) | sí |  |  |
+| `updated_by` | int(11) | sí |  |  |
+| `updated_at` | datetime | no |  | current_timestamp() |
+
+#### Tabla `oficial_notices`
+
+Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrigen:identificador`, `kind` notificacion/comunicacion, `expires_at` = 10 días para abrirla) y cada anuncio del BOE (`ext_id` = BOE-N-…). `state`: pendiente, abierta, caducada, fuera (abierta por otra vía) o descartado (el anuncio no lleva el NIF). Documento y acuse en el almacén (`file_hash`, `acuse_hash`); `link_app`/`link_record`: la multa creada. Única por empresa, origen y `ext_id`.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `company_id` | int(11) | no | MUL |  |
+| `source` | varchar(5) | no |  |  |
+| `ext_id` | varchar(120) | no |  |  |
+| `origin` | varchar(20) | sí |  |  |
+| `kind` | varchar(15) | no |  |  |
+| `concepto` | varchar(500) | sí |  |  |
+| `descripcion` | varchar(1000) | sí |  |  |
+| `organismo` | varchar(300) | sí |  |  |
+| `organismo_raiz` | varchar(300) | sí |  |  |
+| `titular` | varchar(300) | sí |  |  |
+| `published_at` | datetime | sí |  |  |
+| `expires_at` | datetime | sí |  |  |
+| `traffic` | tinyint(1) | no |  | 0 |
+| `state` | varchar(12) | no | MUL | 'pendiente' |
+| `opened_at` | datetime | sí |  |  |
+| `opened_by` | int(11) | sí |  |  |
+| `file_hash` | char(64) | sí |  |  |
+| `file_name` | varchar(200) | sí |  |  |
+| `file_mime` | varchar(100) | sí |  |  |
+| `acuse_hash` | char(64) | sí |  |  |
+| `acuse_csv` | varchar(200) | sí |  |  |
+| `links` | text | sí |  |  |
+| `result` | varchar(1000) | sí |  |  |
+| `link_app` | varchar(64) | sí |  |  |
+| `link_record` | int(11) | sí |  |  |
+| `done_by` | int(11) | sí |  |  |
+| `done_at` | datetime | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
 
 #### Tabla `qr_inputs`

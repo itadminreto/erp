@@ -6,6 +6,7 @@ import { migrationCard, uploadChunked } from './migration.js';
 import { storageCard } from './storage.js';
 import { haCards } from './ha.js';
 import { mailConnectDialog, userMailDialog } from './buzon.js';
+import { oficialDialog } from './oficial.js';
 import { outsideCard, ldapCard, importFromDomain } from './access.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
@@ -145,6 +146,14 @@ export function renderCompanies(root, onChange) {
       { label: 'Lectura del correo', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.mail_provider ? '' : 'ghost',
         title: 'Conectar con Microsoft 365 o Google Workspace para que el ERP lea los buzones de los usuarios y aplique sus reglas',
         onclick: (e) => { e.stopPropagation(); mailConnectDialog(r, reload); } }, r.mail_provider ? `📬 ${{ m365: 'Microsoft 365', google: 'Google Workspace' }[r.mail_provider]}` : '📬 Conectar') },
+      { label: 'Notificaciones oficiales', render: (r, reload) => {
+        if (r.deleted_at) return null;
+        const o = r.oficial || {};
+        const on = [o.dehu ? 'DEHú' : null, o.boe ? 'BOE' : null].filter(Boolean);
+        const exp = o.cert_until && new Date(String(o.cert_until).replace(' ', 'T') + (String(o.cert_until).includes('Z') ? '' : 'Z')) < new Date(Date.now() + 30 * 86400e3);
+        return h('button.btn.sm', { class: on.length ? '' : 'ghost', title: 'Certificado digital de la empresa y consulta de la DEHú y del Tablón Edictal del BOE',
+          onclick: (e) => { e.stopPropagation(); oficialDialog(r, reload); } }, on.length ? `📮 ${on.join(' + ')}${exp ? ' ⚠' : ''}` : o.cert ? '🔑 Certificado' : '📮 Configurar');
+      } },
       { label: 'Donaciones', render: (r) => h('span.chip', { class: r.accepts_donations ? 'ok' : '' }, r.accepts_donations ? 'Acepta' : 'No acepta') },
       { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
     form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true },

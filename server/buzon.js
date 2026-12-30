@@ -550,4 +550,4 @@ function start() {
   timer = setInterval(tick, 60e3); timer.unref();
 }
 
-module.exports = { ACTIONS, PROVIDERS, MASK, connOf, connView, saveConn, testConn, listMessages, ruleMatches, cleanRule, checkBox, tick, start, isPdf };
+module.exports = { saveFine: doMulta, ACTIONS, PROVIDERS, MASK, connOf, connView, saveConn, testConn, listMessages, ruleMatches, cleanRule, checkBox, tick, start, isPdf };

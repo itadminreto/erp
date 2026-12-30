@@ -4848,3 +4848,192 @@ test('seguridad: envíos enormes sin sesión, cambio de contraseña, diseño y p
   await admin.call('PUT', '/apps/_home', { reset: true });
   await db.run('DELETE FROM security_blocks');
 });
+
+test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, abrir, multa, acuse) y BOE (NIF comprobado en el anuncio)', async () => {
+  const http = require('http');
+  const crypto = require('crypto');
+  const { execFileSync } = require('child_process');
+  const ocr = require('../server/ocr');
+  const A = (m, u, b, o = {}) => admin.call(m, u, b, { company: ids.company, ...o });
+  const me = (await A('GET', '/me')).body;
+  // certificado de prueba de representante de persona jurídica (NIF de la entidad en organizationIdentifier)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-cert-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem'), '-days', '400',
+    '-subj', '/C=ES/O=ASOCIACION PRUEBA/organizationIdentifier=VATES-G12345678/serialNumber=IDCES-12345678Z/CN=12345678Z JUAN PRUEBA (R: G12345678)'], { stdio: 'ignore' });
+  execFileSync('openssl', ['pkcs12', '-export', '-inkey', path.join(dir, 'k.pem'), '-in', path.join(dir, 'c.pem'), '-out', path.join(dir, 'c.p12'), '-passout', 'pass:clave-cert'], { stdio: 'ignore' });
+  const p12 = fs.readFileSync(path.join(dir, 'c.p12')).toString('base64');
+  const certPub = new crypto.X509Certificate(fs.readFileSync(path.join(dir, 'c.pem'))).publicKey;
+  fs.rmSync(dir, { recursive: true, force: true });
+  const veh = await A('POST', '/apps/vehiculos/records', { center_id: ids.c1, data: { matricula: '7788 KDT' } });
+  assert.equal(veh.status, 201);
+
+  // lector de documentos falso (el texto depende del PDF)
+  const LINES = {
+    multa: ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390777000333', 'Fecha de la denuncia: 14/11/2026 Hora: 10:45', 'Matrícula: 7788 KDT',
+      'Hecho denunciado: Circular a 70 km/h teniendo limitada la velocidad a 50 km/h', 'Importe: 100,00 €', 'Con reducción del 50 %: 50,00 €'],
+    boe1: ['ADMINISTRACIÓN LOCAL', 'AYUNTAMIENTO DE PRUEBA', 'Anuncio de notificación en procedimiento sancionador de tráfico', 'Interesado: G12345678', 'Plazo: 15 días hábiles'],
+    boe2: ['REGISTRO DE LA PROPIEDAD', 'Anuncio de notificación', 'Interesado: B99999999'],
+  };
+  const fakeOcr = http.createServer((req, res) => {
+    const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/salud') return res.end(JSON.stringify({ ok: true }));
+      const kind = (Buffer.concat(ch).toString('latin1').match(/%PDF-1\.4 (\w+)/) || [])[1];
+      res.end(JSON.stringify({ lineas: (LINES[kind] || ['nada']).map((t, i) => ({ t, c: 1, b: [0, i, 0, 0] })), fuente: 'pdf', ms: 1 }));
+    });
+  });
+  // DEHú falsa: comprueba cabeceras, firma (cuerpo y sello de tiempo) y contesta como el servicio LEMA
+  let pend = [
+    { id: 'dgt0001', origen: 2, concepto: 'Notificación de denuncia expediente 390777000333', org: 'Jefatura Provincial de Tráfico de Madrid', raiz: 'Dirección General de Tráfico', tipo: 2 },
+    { id: 'aeat001', origen: 1, concepto: 'Comunicación informativa', org: 'Agencia Estatal de Administración Tributaria', raiz: 'Ministerio de Hacienda', tipo: 1 },
+  ];
+  const seen = { calls: [], badSig: 0, opened: [] };
+  const mpBoundary = 'MIMEBoundary_xyz';
+  const fakeDehu = http.createServer((req, res) => {
+    const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
+      const xml = Buffer.concat(ch).toString('utf8');
+      const action = String(req.headers.soapaction || '').replace(/"/g, '').split('/').pop();
+      seen.calls.push({ action, expect: req.headers.expect, length: Number(req.headers['content-length']), chunked: !!req.headers['transfer-encoding'] });
+      // firma: el SignedInfo firmado con la clave del certificado y los resúmenes del cuerpo y del sello
+      const si = (xml.match(/<ds:SignedInfo[\s\S]*?<\/ds:SignedInfo>/) || [''])[0];
+      const sig = (xml.match(/<ds:SignatureValue>([^<]+)</) || [])[1] || '';
+      const body = (xml.match(/<soapenv:Body[\s\S]*<\/soapenv:Body>/) || [''])[0];
+      const bodyDigest = crypto.createHash('sha512').update(body).digest('base64');
+      const tok = (xml.match(/<wsse:BinarySecurityToken[^>]*>([^<]+)</) || [])[1] || '';
+      const ok = sig && crypto.verify('sha512', Buffer.from(si), certPub, Buffer.from(sig, 'base64')) && si.includes(bodyDigest)
+        && new crypto.X509Certificate(Buffer.from(tok, 'base64')).publicKey.export({ type: 'spki', format: 'der' }).equals(certPub.export({ type: 'spki', format: 'der' }));
+      const fault = (msg) => { res.statusCode = 500; res.setHeader('Content-Type', 'text/xml'); res.end(`<S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/"><S:Body><S:Fault><faultcode>Receiver</faultcode><faultstring>${msg}</faultstring></S:Fault></S:Body></S:Envelope>`); };
+      if (!ok) { seen.badSig++; return fault('1101 La firma o sello no son correctos'); }
+      const env = (inner) => `<?xml version="1.0"?><SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/"><SOAP-ENV:Body>${inner}</SOAP-ENV:Body></SOAP-ENV:Envelope>`;
+      const pdfPart = (cid, content) => `--${mpBoundary}\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: binary\r\nContent-ID: <${cid}>\r\n\r\n${content}\r\n`;
+      if (action === 'Localiza') {
+        if (!/<loc:nifTitular>G12345678<\/loc:nifTitular>/.test(xml)) return fault('4101 El NIF asociado al certificado usado no coincide');
+        res.setHeader('Content-Type', 'text/xml; charset=utf-8');
+        return res.end(env(`<ns1:RespuestaLocaliza xmlns:ns1="http://administracion.gob.es/punto-unico-notificaciones/respuestaLocaliza"><ns1:codigoRespuesta>200</ns1:codigoRespuesta>
+          <ns1:descripcionRespuesta>ok</ns1:descripcionRespuesta><ns1:nifPeticion>G12345678</ns1:nifPeticion><ns1:envios>${pend.map((p) => `<ns1:item>
+          <ns1:identificador>${p.id}</ns1:identificador><ns1:codigoOrigen>${p.origen}</ns1:codigoOrigen><ns1:concepto>${p.concepto}</ns1:concepto>
+          <ns1:organismoEmisor><ns1:codigoOrganismo>E00130901</ns1:codigoOrganismo><ns1:nombreOrganismo>${p.org}</ns1:nombreOrganismo></ns1:organismoEmisor>
+          <ns1:organismoEmisorRaiz><ns1:codigoOrganismo>E00003301</ns1:codigoOrganismo><ns1:nombreOrganismo>${p.raiz}</ns1:nombreOrganismo></ns1:organismoEmisorRaiz>
+          <ns1:fechaPuestaDisposicion>${new Date(Date.now() - 2 * 86400e3).toISOString().slice(0, 19)}+01:00</ns1:fechaPuestaDisposicion><ns1:tipoEnvio>${p.tipo}</ns1:tipoEnvio><ns1:vinculo>1</ns1:vinculo>
+          <ns1:titular><ns1:nombreTitular>ASOCIACION PRUEBA</ns1:nombreTitular><ns1:nifTitular>G12345678</ns1:nifTitular></ns1:titular></ns1:item>`).join('')}</ns1:envios>
+          <ns1:hayMasResultados>false</ns1:hayMasResultados></ns1:RespuestaLocaliza>`));
+      }
+      if (action === 'PeticionAcceso') {
+        const id = (xml.match(/<pac:identificador>([^<]+)</) || [])[1];
+        seen.opened.push({ id, nif: (xml.match(/<pac:nifReceptor>([^<]+)</) || [])[1], evento: (xml.match(/<pac:evento>([^<]+)</) || [])[1] });
+        pend = pend.filter((p) => p.id !== id);
+        res.setHeader('Content-Type', `multipart/related; type="text/xml"; boundary="${mpBoundary}"`);
+        return res.end(`--${mpBoundary}\r\nContent-Type: text/xml; charset=UTF-8\r\nContent-ID: <root>\r\n\r\n${env(`<ns1:RespuestaPeticionAcceso xmlns:ns1="http://administracion.gob.es/punto-unico-notificaciones/respuestaPeticionAcceso">
+          <codigoRespuesta>200</codigoRespuesta><descripcionRespuesta>ok</descripcionRespuesta><identificador>${id}</identificador><codigoOrigen>2</codigoOrigen>
+          <fechaEvento>${new Date().toISOString().slice(0, 19)}+01:00</fechaEvento><documento><nombre>notificacion-${id}.pdf</nombre><contenido href="cid:doc-${id}"/>
+          <mimeType>application/pdf</mimeType><csvResguardo>CSV-${id}</csvResguardo></documento></ns1:RespuestaPeticionAcceso>`)}\r\n${pdfPart(`doc-${id}`, '%PDF-1.4 multa\n')}--${mpBoundary}--\r\n`);
+      }
+      if (action === 'ConsultaAcusePdf') {
+        res.setHeader('Content-Type', `multipart/related; type="text/xml"; boundary="${mpBoundary}"`);
+        return res.end(`--${mpBoundary}\r\nContent-Type: text/xml\r\nContent-ID: <root>\r\n\r\n${env(`<rcap:RespuestaConsultaAcusePdf xmlns:rcap="http://administracion.gob.es/punto-unico-notificaciones/respuestaConsultaAcusePdf">
+          <rcap:codigoRespuesta>200</rcap:codigoRespuesta><rcap:descripcionRespuesta>ok</rcap:descripcionRespuesta><rcap:acusePdf><rcap:nombreAcuse>acuse.pdf</rcap:nombreAcuse>
+          <rcap:contenido href="cid:acuse1"/><rcap:mimeType>application/pdf</rcap:mimeType></rcap:acusePdf></rcap:RespuestaConsultaAcusePdf>`)}\r\n${pdfPart('acuse1', '%PDF-1.4 acuse\n')}--${mpBoundary}--\r\n`);
+      }
+      fault('1001 Operación desconocida');
+    });
+  });
+  // BOE falso: el buscador (aproximado: devuelve también un anuncio que no es de la empresa) y los PDF
+  const boeQueries = [];
+  const fakeBoe = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/notificaciones/notificaciones.php') {
+      const term = u.searchParams.get('dato[0]'); boeQueries.push({ term, from: u.searchParams.get('dato[4][0]') });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const item = (id, emisor, titulo) => `<li class="resultado-busqueda">
+      <p class="linea-dem">Suplemento de Notificaciones del Boletín Oficial del Estado <abbr title="número">núm.</abbr> 322, de 29/12/2026</p>
+      <p class="linea-pub">${emisor}</p><p>${titulo}</p>
+      <ul><li class="puntoPDF"><a href="/boe_n/dias/2026/12/29/not.php?id=${id}" title="PDF">PDF (Referencia ${id})</a></li></ul>
+    </li>`;
+      if (term === 'G12345678') return res.end(`<div class="listadoResult"><ul>${item('BOE-N-2026-900001', 'MADRID - Ayuntamiento de Prueba', 'Anuncio de notificación en procedimiento Sancionador de Tr&aacute;fico (Exp. 1/2026).')}
+        ${item('BOE-N-2026-900002', 'REGISTRO DE LA PROPIEDAD DE PRUEBA', 'Anuncio de notificación de 9 de diciembre de 2026.')}</ul></div>`);
+      return res.end('<p>No se han encontrado documentos que satisfagan sus criterios de búsqueda</p>');
+    }
+    const m = u.pathname.match(/not\.php$/) && u.searchParams.get('id');
+    if (m) { res.setHeader('Content-Type', 'application/pdf'); return res.end(`%PDF-1.4 ${m === 'BOE-N-2026-900001' ? 'boe1' : 'boe2'}\n`); }
+    res.statusCode = 404; res.end('no');
+  });
+  for (const s of [fakeOcr, fakeDehu, fakeBoe]) await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  Object.assign(process.env, { OCR_URL: `http://127.0.0.1:${fakeOcr.address().port}`, DEHU_URL: `http://127.0.0.1:${fakeDehu.address().port}/ws/v2/lema`, BOE_URL: `http://127.0.0.1:${fakeBoe.address().port}` });
+  ocr.reset();
+  try {
+    const C = `/oficial/config/${ids.company}`;
+    // solo el super admin configura; sin certificado no hay DEHú
+    assert.equal((await A('PUT', C, { dehu: true, user_id: me.id })).status, 400);
+    assert.equal((await A('POST', `${C}/cert`, { data: p12, password: 'mala' })).status, 400, 'contraseña mala');
+    const up = await A('POST', `${C}/cert`, { data: p12, password: 'clave-cert' });
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    assert.equal(up.body.cert.nif, 'G12345678'); assert.match(up.body.cert.subject, /JUAN PRUEBA/); assert.ok(up.body.cert.days_left > 300);
+    const row = await db.get('SELECT key_enc, cert_pem FROM oficial_cfg WHERE company_id = ?', ids.company);
+    assert.match(row.key_enc, /^enc:v1:/, 'la clave privada se guarda cifrada'); assert.ok(!/PRIVATE KEY/.test(row.key_enc));
+    assert.equal((await A('PUT', C, { dehu: true, boe: true })).status, 400, 'hace falta el responsable');
+    const cfg = await A('PUT', C, { dehu: true, boe: true, auto_open: false, user_id: me.id, terms: '7788KDT' });
+    assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
+    // un usuario cualquiera no ve ni configura nada
+    await admin.call('POST', '/admin/users', { name: 'Sin notif', email: 'sinnotif@test.com', password: 'sinnotif123', must_change_password: false, assignments: [] });
+    const other = client(); assert.equal((await other.login('sinnotif@test.com', 'sinnotif123')).status, 200);
+    assert.equal((await other.call('GET', C)).status, 403);
+    assert.equal((await other.call('POST', `/oficial/check/${ids.company}`)).status, 403);
+    assert.equal((await other.call('GET', '/me')).body.oficial, null);
+
+    // consultar ahora: DEHú (2 pendientes) y BOE (1 anuncio de verdad; el otro no lleva el NIF)
+    const chk = await A('POST', `/oficial/check/${ids.company}`);
+    assert.equal(chk.status, 200, JSON.stringify(chk.body));
+    assert.deepEqual(chk.body.dehu, { found: 2, new: 2 }); assert.equal(chk.body.boe.new, 1, JSON.stringify(chk.body.boe));
+    assert.equal(seen.badSig, 0, 'la firma WS-Security es válida');
+    assert.ok(seen.calls.every((c) => c.expect === '100-continue' && c.length > 0 && !c.chunked), 'Content-Length y Expect: 100-continue, sin chunked');
+    assert.deepEqual(boeQueries.map((q) => q.term).sort(), ['7788KDT', 'G12345678']);
+    let list = (await A('GET', '/oficial/notices?state=todas')).body;
+    assert.equal(list.rows.length, 3);
+    const dgt = list.rows.find((r) => r.ext_id === '2:dgt0001');
+    assert.ok(dgt.traffic); assert.equal(dgt.state, 'pendiente'); assert.equal(dgt.kind, 'notificacion'); assert.ok(dgt.expires_at);
+    assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').traffic, false);
+    const boe = list.rows.find((r) => r.source === 'boe');
+    assert.equal(boe.ext_id, 'BOE-N-2026-900001'); assert.ok(boe.traffic); assert.ok(boe.has_file); assert.match(boe.result, /G12345678/);
+    assert.equal((await A('GET', '/oficial/notices?state=descartados')).body.rows[0].ext_id, 'BOE-N-2026-900002', 'el anuncio sin el NIF queda descartado');
+    assert.equal(seen.opened.length, 0, 'no se abre nada solo');
+    const notes = (await A('GET', '/notifications')).body.items.filter((n) => n.kind === 'oficial');
+    assert.equal(notes.length, 3, JSON.stringify(notes.map((n) => n.title)));
+    assert.ok(notes.some((n) => /DEHú .*Jefatura Provincial de Tráfico/.test(n.title)));
+    assert.equal((await A('GET', '/me')).body.oficial.pending, 3);
+    // repetir no duplica
+    await A('POST', `/oficial/check/${ids.company}`);
+    assert.equal((await A('GET', '/oficial/notices?state=todas')).body.rows.length, 3);
+
+    // abrir la de Tráfico: queda notificada, se guarda el documento, el acuse y la multa en el vehículo
+    assert.equal((await other.call('POST', `/oficial/notices/${dgt.id}/open`)).status, 403);
+    const op = await A('POST', `/oficial/notices/${dgt.id}/open`);
+    assert.equal(op.status, 200, JSON.stringify(op.body));
+    assert.deepEqual(seen.opened[0], { id: 'dgt0001', nif: 'G12345678', evento: '1' });
+    assert.equal(op.body.row.state, 'abierta'); assert.ok(op.body.row.has_file); assert.ok(op.body.row.has_acuse); assert.equal(op.body.row.acuse_csv, 'CSV-dgt0001');
+    assert.match(op.body.result, /Multa 390777000333 de 7788 KDT/);
+    assert.equal(op.body.row.link_record, veh.body.id);
+    const doc = await A('GET', `/oficial/notices/${dgt.id}/file`);
+    assert.equal(doc.status, 200); assert.equal(doc.body.toString(), '%PDF-1.4 multa\n');
+    assert.equal((await A('GET', `/oficial/notices/${dgt.id}/acuse`)).body.toString(), '%PDF-1.4 acuse\n');
+    assert.equal((await A('POST', `/oficial/notices/${dgt.id}/open`)).status, 409, 'no se abre dos veces');
+    assert.equal((await A('POST', `/oficial/notices/${boe.id}/open`)).status, 400, 'los anuncios del BOE no se abren');
+    const fines = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body.rows;
+    assert.ok(fines.some((f) => f.data.multa_expediente === '390777000333'));
+    // la comunicación de Hacienda se abrió por otra vía: deja de estar pendiente
+    pend = [];
+    await A('POST', `/oficial/check/${ids.company}`);
+    list = (await A('GET', '/oficial/notices?state=todas')).body;
+    assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').state, 'fuera');
+    // marcar como revisada
+    assert.equal((await A('POST', `/oficial/notices/${boe.id}/done`, { done: true })).body.row.done_by_name, me.name);
+    assert.equal((await A('GET', '/me')).body.oficial.pending, 2);
+    // un certificado caducado no se acepta; quitarlo apaga la DEHú
+    const off = await A('DELETE', `${C}/cert`);
+    assert.equal(off.body.cert, null); assert.equal(off.body.dehu, false);
+  } finally {
+    for (const s of [fakeOcr, fakeDehu, fakeBoe]) s.close();
+    require('../server/internal').close();
+    for (const k of ['OCR_URL', 'DEHU_URL', 'BOE_URL']) delete process.env[k];
+    ocr.reset();
+  }
+});

@@ -537,6 +537,65 @@ async function init() {
     UNIQUE KEY uq_mlog (box_id, message_id),
     KEY idx_mlog_box (box_id, id)
   )`);
+  // Notificaciones oficiales de cada empresa: certificado digital (su clave, cifrada), DEHú y Tablón Edictal del BOE
+  await pool.query(`CREATE TABLE IF NOT EXISTS oficial_cfg (
+    company_id INT PRIMARY KEY,
+    cert_pem TEXT NULL,
+    key_enc TEXT NULL,
+    cert_nif VARCHAR(20) NULL,
+    cert_subject VARCHAR(500) NULL,
+    cert_issuer VARCHAR(500) NULL,
+    cert_until DATETIME NULL,
+    cert_warned INT NULL,
+    dehu TINYINT(1) NOT NULL DEFAULT 0,
+    dehu_env VARCHAR(4) NOT NULL DEFAULT 'pro',
+    interval_h INT NOT NULL DEFAULT 4,
+    auto_open TINYINT(1) NOT NULL DEFAULT 0,
+    boe TINYINT(1) NOT NULL DEFAULT 0,
+    terms TEXT NULL,
+    user_id INT NULL,
+    notify_ids TEXT NULL,
+    last_dehu_at DATETIME NULL,
+    last_dehu_error VARCHAR(500) NULL,
+    last_boe_at DATETIME NULL,
+    last_boe_ok DATETIME NULL,
+    last_boe_error VARCHAR(500) NULL,
+    updated_by INT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS oficial_notices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    company_id INT NOT NULL,
+    source VARCHAR(5) NOT NULL,
+    ext_id VARCHAR(120) NOT NULL,
+    origin VARCHAR(20) NULL,
+    kind VARCHAR(15) NOT NULL,
+    concepto VARCHAR(500) NULL,
+    descripcion VARCHAR(1000) NULL,
+    organismo VARCHAR(300) NULL,
+    organismo_raiz VARCHAR(300) NULL,
+    titular VARCHAR(300) NULL,
+    published_at DATETIME NULL,
+    expires_at DATETIME NULL,
+    traffic TINYINT(1) NOT NULL DEFAULT 0,
+    state VARCHAR(12) NOT NULL DEFAULT 'pendiente',
+    opened_at DATETIME NULL,
+    opened_by INT NULL,
+    file_hash CHAR(64) NULL,
+    file_name VARCHAR(200) NULL,
+    file_mime VARCHAR(100) NULL,
+    acuse_hash CHAR(64) NULL,
+    acuse_csv VARCHAR(200) NULL,
+    links TEXT NULL,
+    result VARCHAR(1000) NULL,
+    link_app VARCHAR(64) NULL,
+    link_record INT NULL,
+    done_by INT NULL,
+    done_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_ofn (company_id, source, ext_id),
+    KEY idx_ofn_state (state, company_id)
+  )`);
   // Acceso desde fuera de la red: dispositivos de confianza (también las solicitudes pendientes) y códigos para darlos de alta
   await pool.query(`CREATE TABLE IF NOT EXISTS trusted_devices (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1280,7 +1339,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'trusted_devices', 'access_codes', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates',
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'trusted_devices', 'access_codes', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates', 'oficial_cfg', 'oficial_notices',
   'tpv_terminals', 'tpv_terminal_users', 'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 
 const close = () => pool.end();
