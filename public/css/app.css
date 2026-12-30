@@ -2363,3 +2363,21 @@ img.flag { width: 18px; height: 13px; vertical-align: -2px; border-radius: 2px; 
   .dash-editbar .btn-group { flex: 1; justify-content: flex-end; }
   .dash-size { display: none; }
 }
+/* Inicio: contenido de los paneles de totales */
+.dash-add { align-self: start; }
+.kpi2-ico { color: var(--c); }
+.kpi2-ico .i { width: 19px; height: 19px; margin: 0; }
+.kpi2-bars { gap: 10px; margin-top: 6px; }
+.kpi2-bar-h { align-items: baseline; margin-bottom: 4px; font-size: .84rem; }
+.kpi2-lbl { color: var(--text); }
+.kpi2-num { display: inline-flex; align-items: baseline; gap: 6px; }
+.kpi2-num small { font-size: .72rem; font-weight: 500; color: var(--muted); min-width: 32px; text-align: right; }
+.kpi2-track { height: 4px; background: color-mix(in srgb, var(--c) 10%, var(--surface-2)); }
+.kpi2-bar:first-child .kpi2-track i { background: var(--c); }
+.kpi2-bar:not(:first-child) .kpi2-track i { background: color-mix(in srgb, var(--c) 70%, var(--surface)); }
+.kpi2-more { align-self: flex-start; border: 0; background: none; padding: 2px 0; color: var(--primary); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.kpi2-more:hover { text-decoration: underline; }
+.kpi2-zero { font-size: .76rem; color: var(--muted); }
+.kpi2-trend .muted { font-size: .78rem; }
+.kpi2-num { white-space: nowrap; flex: none; }
+.kpi2-bar-h .kpi2-lbl { flex: 1; min-width: 0; }

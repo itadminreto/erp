@@ -230,7 +230,10 @@ export async function renderHomeDashboard(content, ctx) {
   function kpiExtras(w, r, fmtV) {
     // comparación con el periodo anterior
     let trend = null;
-    if (r.prev !== undefined) {
+    if (r.prev !== undefined && !r.prev && r.value) {
+      // sin nada en el periodo anterior: no hay porcentaje que dar
+      trend = h('div.kpi2-trend', h('span.muted', `Sin datos en ${r.prev_label} para comparar`));
+    } else if (r.prev !== undefined && (r.prev || r.value)) {
       const diff = r.value - r.prev;
       const pct = r.prev ? (diff / Math.abs(r.prev)) * 100 : null;
       const dir = Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 ? 'up' : 'down';
@@ -240,7 +243,7 @@ export async function renderHomeDashboard(content, ctx) {
     }
     // minigráfica de los últimos 6 periodos
     let spark = null;
-    if (r.series && r.series.length > 1) {
+    if (r.series && r.series.length > 1 && r.series.filter((x) => Number(x.value)).length > 1) {
       const vals = r.series.map((x) => x.value); const hi = Math.max(...vals, 0); const lo = Math.min(...vals, 0); const span = hi - lo || 1;
       const pts = vals.map((v, i) => [(i / (vals.length - 1)) * 100, 36 - ((v - lo) / span) * 32]);
       const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
@@ -252,10 +255,31 @@ export async function renderHomeDashboard(content, ctx) {
       // punto final (aparte, para que no se deforme al estirar la gráfica)
       spark.append(h('i.kpi2-dot', { style: { left: `${pts[pts.length - 1][0]}%`, top: `${(pts[pts.length - 1][1] / 40) * 100}%` } }));
     }
-    const max2 = Math.max(...(r.groups || []).map((g) => Math.abs(g.value)), 1);
-    const bars = (r.groups || []).length ? h('div.kpi2-bars', r.groups.map((g) => h('div.kpi2-bar', { title: `${g.label}: ${fmtV(g.value)}` },
-      h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label), h('span.kpi2-num', fmtV(g.value))),
-      h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max2 * 100)}%` } }))))) : null;
+    // desglose: sin las filas a cero; las primeras a la vista y el resto con «Ver más»
+    const groups = (r.groups || []).filter((g) => Number(g.value));
+    const zeros = (r.groups || []).length - groups.length;
+    const max2 = Math.max(...groups.map((g) => Math.abs(g.value)), 1);
+    const total = groups.reduce((a, g) => a + Number(g.value), 0);
+    const share = w.metric === 'count' || w.metric === 'sum' || w.metric === undefined;
+    const first = { sm: 5, md: 8, lg: 12 }[w.size || 'sm'] || 5;
+    const row = (g, i) => h('div.kpi2-bar', { class: i >= first ? 'more' : '', hidden: i >= first, title: `${g.label}: ${fmtV(g.value)}` },
+      h('div.kpi2-bar-h', h('span.kpi2-lbl', g.label),
+        h('span.kpi2-num', fmtV(g.value), share && total > 0 ? h('small', `${num(g.value / total * 100, 0)} %`) : null)),
+      h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max2 * 100)}%` } })));
+    let bars = null;
+    if (groups.length) {
+      bars = h('div.kpi2-bars', groups.map(row));
+      const extra = groups.length - first;
+      if (extra > 0) {
+        const btn = h('button.kpi2-more', { type: 'button', 'aria-expanded': 'false', onclick: () => {
+          const open = btn.getAttribute('aria-expanded') !== 'true';
+          bars.querySelectorAll('.kpi2-bar.more').forEach((x) => { x.hidden = !open; });
+          btn.setAttribute('aria-expanded', String(open)); btn.textContent = open ? 'Ver menos' : `Ver ${extra} más`;
+        } }, `Ver ${extra} más`);
+        bars.append(btn);
+      }
+      if (zeros) bars.append(h('div.kpi2-zero', `${zeros} sin datos`));
+    } else if ((r.groups || []).length) bars = h('div.kpi2-zero', 'Ninguno tiene datos todavía');
     return { trend, spark, bars };
   }
 
