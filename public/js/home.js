@@ -1,13 +1,14 @@
 // Inicio configurable: cada usuario elige sus paneles (totales de una app, próximos vencimientos, avisos, accesos…),
 // los mueve arrastrando y los quita. Los datos respetan siempre sus permisos (solo cuenta lo que puede ver).
-import { api, h, clear, toast, toastErr, modal, confirmDlg, sortable, state, fmtDate, announce } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, sortable, state, fmtDate, announce, dropdown, debounce } from './core.js';
+import { ico } from './icons.js';
 import { avisosHomeCard } from './notifications.js';
 import { renderSystemPanel } from './system.js';
 import { filterTargets, conditionsEditor, toQS as condQS, describe as condText } from './filters.js';
 
 export const PERIODS = { '': 'Todo', today: 'Hoy', week: 'Esta semana', month: 'Este mes', prev_month: 'Mes anterior', year: 'Este año', last30: 'Últimos 30 días', next30: 'Próximos 30 días' };
 const METRICS = { count: 'Número de registros', sum: 'Suma de', avg: 'Media de', min: 'Mínimo de', max: 'Máximo de' };
-const SIZES = { sm: 'Pequeño', md: 'Mediano', lg: 'Ancho (toda la fila)' };
+const SIZES = { sm: 'Pequeño (¼)', md: 'Mediano (½)', lg: 'Ancho (fila entera)' };
 const TYPES = {
   kpi: ['📊', 'Total de una aplicación', 'Recuento, suma o media con periodo, condiciones y desglose: personas por casa, coste de vehículos…'],
   list: ['📋', 'Lista de registros', 'Los registros que cumplen unas condiciones: personas de una casa, pendientes de aceptar…'],
@@ -19,6 +20,12 @@ const TYPES = {
   system: ['🖥', 'Sistema', 'Base de datos, memoria, disco y sesiones (solo super admin).'],
   tpv: ['🛒', 'Ventas del TPV', 'Ventas, tickets y cajas: por caja, centro, usuario, forma de pago, IVA, sección, día u hora.'],
 };
+// icono de línea y color de cada tipo de panel (galería, marco al personalizar y configuración)
+const TYPE_LOOK = { kpi: ['chart-column', '#4f46e5'], list: ['list', '#0891b2'], due: ['calendar-clock', '#d97706'], avisos: ['bell', '#dc2626'],
+  apps: ['layout-grid', '#7c3aed'], voice: ['phone', '#059669'], note: ['sticky-note', '#ca8a04'], system: ['monitor', '#475569'], tpv: ['shopping-cart', '#16a34a'] };
+const typeIco = (t, big) => { const [n, c] = TYPE_LOOK[t] || ['layout-dashboard', '#4f46e5']; return h('span.wt-ico', { class: big ? 'big' : '', style: { '--c': c }, 'aria-hidden': 'true' }, ico(n)); };
+const SIZE_SHORT = { sm: ['¼', 'Pequeño (un cuarto de fila)'], md: ['½', 'Mediano (media fila)'], lg: ['1', 'Ancho (toda la fila)'] };
+const COLORS = ['#4f46e5', '#0891b2', '#0d9488', '#16a34a', '#ca8a04', '#d97706', '#dc2626', '#db2777', '#7c3aed', '#475569'];
 // panel del TPV: qué enseña, qué calcula y cómo se desglosa
 const TPV_VIEWS = { total: 'Totales (con desglose y comparación)', cajas: 'Estado de las cajas (abiertas, efectivo en el cajón, ventas de hoy)', tickets: 'Últimos tickets' };
 const TPV_METRICS = { net: 'Ventas netas (ventas − devoluciones)', sales: 'Ventas (sin restar devoluciones)', returns: 'Devoluciones', count: 'Número de tickets', avg: 'Ticket medio',
@@ -62,15 +69,15 @@ export async function renderHomeDashboard(content, ctx) {
   const save = async () => {
     try { const r = await api('/apps/_home', { method: 'PUT', body: { widgets } }); widgets = r.widgets; } catch (e) { toastErr(e); }
   };
-  const editBtn = h('button.btn', { onclick: () => { editing = !editing; draw(); announce(editing ? 'Personalizando el inicio: añade, mueve o quita paneles' : 'Inicio guardado'); } });
-  const addBtn = h('button.btn.primary', { onclick: () => addWidget() }, '＋ Añadir panel');
-  const resetBtn = h('button.btn.ghost', { onclick: async () => {
+  const setEditing = (on) => { editing = on; draw(); announce(editing ? 'Personalizando el inicio: añade, mueve o quita paneles' : 'Inicio guardado'); };
+  const editBtn = h('button.btn', { onclick: () => setEditing(true) }, '✎ Personalizar');
+  const reset = async () => {
     if (!(await confirmDlg('¿Volver al inicio por defecto? Se quitan tus paneles.'))) return;
     await api('/apps/_home', { method: 'PUT', body: { reset: true } }).catch(toastErr);
     widgets = await defaults(); draw();
-  } }, 'Restablecer');
+  };
   // super admin: los paneles de una app pasan a ser el inicio por defecto de quien use ese programa
-  const progBtn = h('button.btn.ghost', { title: 'Los paneles de una aplicación pasan a ser el inicio por defecto de quien tenga acceso a ella', onclick: async () => {
+  const progDefault = async () => {
     const keys = [...new Set(widgets.filter((w) => w.app).map((w) => w.app))];
     const src = (await sources()).filter((a) => keys.includes(a.key) && !a.parent);
     if (!src.length) return toast('Añade antes algún panel de totales o lista de una aplicación', 'error');
@@ -84,7 +91,18 @@ export async function renderHomeDashboard(content, ctx) {
           m.close(); sourcesCache = null; toast(`Guardado: ${r.widgets.length} panel${r.widgets.length === 1 ? '' : 'es'} por defecto`, 'ok');
         } catch (e) { toastErr(e); }
       } }, 'Guardar')] });
-  } }, '🏠 Usar como inicio de un programa');
+  };
+  const moreBtn = dropdown(h('button.btn', { title: 'Más opciones', 'aria-label': 'Más opciones del inicio' }, '⋯'), [
+    state.me.is_superadmin ? { label: '🏠 Usar como inicio de un programa…', onclick: progDefault } : null,
+    { label: '↺ Restablecer el inicio por defecto', onclick: reset, danger: true },
+  ]);
+  // barra fija mientras se personaliza
+  const editBar = h('div.dash-editbar', { role: 'region', 'aria-label': 'Personalizar el inicio' },
+    h('span.dash-editbar-ico', { 'aria-hidden': 'true' }, ico('layout-dashboard')),
+    h('div.grow', h('strong', 'Personalizando tu inicio'),
+      h('div.muted.small', 'Arrastra los paneles por el asa para ordenarlos. Los cambios se guardan solos.')),
+    h('div.btn-group', h('button.btn', { onclick: () => addWidget() }, '＋ Añadir panel'), moreBtn,
+      h('button.btn.primary', { onclick: () => setEditing(false) }, '✔ Listo')));
   // cabecera: saludo según la hora, fecha y empresa
   const now = new Date();
   const hello = now.getHours() < 6 ? 'Buenas noches' : now.getHours() < 14 ? 'Buenos días' : now.getHours() < 21 ? 'Buenas tardes' : 'Buenas noches';
@@ -94,14 +112,12 @@ export async function renderHomeDashboard(content, ctx) {
       h('div.home-hello', h('div.home-date', today.charAt(0).toUpperCase() + today.slice(1)),
         h('h1', `${hello}, ${state.me.name.split(' ')[0]}`),
         h('div.home-co', company ? `🏢 ${company.name}` : 'Sin empresa asignada')),
-      h('div.btn-group', addBtn, state.me.is_superadmin ? progBtn : null, resetBtn, editBtn)),
-    grid);
+      editBtn),
+    editBar, grid);
   let sorter = null;
 
   function draw() {
-    editBtn.textContent = editing ? '✔ Hecho' : '✎ Personalizar inicio';
-    editBtn.classList.toggle('primary', editing);
-    addBtn.hidden = !editing; resetBtn.hidden = !editing; progBtn.hidden = !editing;
+    editBtn.hidden = editing; editBar.hidden = !editing;
     grid.classList.toggle('editing', editing);
     if (sorter) { sorter.destroy(); sorter = null; }
     // títulos de sección: agrupan los paneles seguidos de un mismo programa (Fichas, Pre-ingresos…) y los accesos
@@ -111,11 +127,14 @@ export async function renderHomeDashboard(content, ctx) {
       if (sec && sec.key !== (prev && prev.key)) items.push(sec.el);
       prev = sec; items.push(card(w));
     }
+    // al personalizar: una tarjeta más para añadir
+    if (editing) items.push(h('button.dash-add', { type: 'button', onclick: () => addWidget() }, h('span.dash-add-ico', { 'aria-hidden': 'true' }, ico('plus')), h('strong', 'Añadir panel'),
+      h('span.muted.small', 'Totales, listas, vencimientos, notas…')));
     clear(grid, items);
-    if (!widgets.length) grid.append(h('div.card.empty', h('p', 'No tienes paneles.'), h('button.btn.primary', { onclick: () => { editing = true; addWidget(); } }, '＋ Añadir panel')));
+    if (!widgets.length && !editing) grid.append(h('div.card.empty', h('p', 'No tienes paneles.'), h('button.btn.primary', { onclick: () => { editing = true; addWidget(); } }, '＋ Añadir panel')));
     if (editing) {
       sorter = sortable(grid, { handle: '.dash-handle', draggable: '.dash-w', onEnd: () => {
-        const order = [...grid.children].map((el) => el.dataset.id);
+        const order = [...grid.children].map((el) => el.dataset.id).filter(Boolean);
         widgets.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)); save();
       } });
     }
@@ -138,13 +157,19 @@ export async function renderHomeDashboard(content, ctx) {
     const el = h('section.dash-w', { class: `s-${w.size || 'lg'} t-${w.type}`, dataset: { id: w.id }, 'aria-label': w.title || TYPES[w.type][1] });
     const move = (d) => { const i = widgets.indexOf(w); const j = i + d; if (j < 0 || j >= widgets.length) return; widgets.splice(i, 1); widgets.splice(j, 0, w); save(); draw(); };
     if (editing) {
-      el.append(h('div.dash-tools',
-        h('span.dash-handle', { title: 'Arrastra para mover', 'aria-hidden': 'true' }, '⠿'),
-        h('strong.grow', `${TYPES[w.type][0]} ${w.title || TYPES[w.type][1]}`),
-        h('button.btn.sm.ghost', { title: 'Subir', 'aria-label': 'Mover antes', onclick: () => move(-1) }, '↑'),
-        h('button.btn.sm.ghost', { title: 'Bajar', 'aria-label': 'Mover después', onclick: () => move(1) }, '↓'),
-        h('button.btn.sm', { title: 'Configurar', 'aria-label': `Configurar ${w.title || TYPES[w.type][1]}`, onclick: () => editWidget(w) }, '⚙'),
-        h('button.btn.sm.ghost', { title: 'Quitar', 'aria-label': `Quitar ${w.title || TYPES[w.type][1]}`, onclick: () => { widgets = widgets.filter((x) => x !== w); save(); draw(); } }, '✕')));
+      const name = w.title || TYPES[w.type][1];
+      const resize = (k) => { w.size = k; save(); draw(); };
+      const sizeSeg = h('div.dash-size', { role: 'group', 'aria-label': 'Tamaño' }, Object.entries(SIZE_SHORT).map(([k, [l, t]]) =>
+        h('button', { type: 'button', class: (w.size || 'lg') === k ? 'on' : '', title: t, 'aria-label': t, 'aria-pressed': String((w.size || 'lg') === k), onclick: () => resize(k) }, l)));
+      el.append(h('div.dash-ed-h',
+        h('span.dash-handle', { title: 'Arrastra para mover', 'aria-hidden': 'true' }, ico('grip-vertical')),
+        typeIco(w.type),
+        h('div.dash-ed-t', h('strong', { title: name }, name), name !== TYPES[w.type][1] ? h('span', TYPES[w.type][1]) : null),
+        sizeSeg,
+        h('button.btn.sm.ghost.dash-ib', { title: 'Configurar', 'aria-label': `Configurar ${name}`, onclick: () => editWidget(w) }, ico('settings')),
+        dropdown(h('button.btn.sm.ghost.dash-ib', { title: 'Más', 'aria-label': `Más opciones de ${name}` }, ico('ellipsis')), [
+          { label: '↑ Mover antes', onclick: () => move(-1) }, { label: '↓ Mover después', onclick: () => move(1) }, '-',
+          { label: '🗑 Quitar del inicio', danger: true, onclick: () => { widgets = widgets.filter((x) => x !== w); save(); draw(); toast(`Quitado: ${name}`, 'ok'); } }])));
     }
     el.append(body);
     fill(w, body).catch((e) => {
@@ -334,23 +359,43 @@ export async function renderHomeDashboard(content, ctx) {
     const sugg = progs.map((a) => ({ a, list: (a.home && a.home.length ? a.home : a.has_status ? [{ type: 'kpi', size: 'sm', app: a.key, metric: 'count', only_open: true, group_by: '_center', title: `${a.name}: ${(a.open_label || 'abiertos').toLowerCase()} por centro` }] : []) }))
       .filter((x) => x.list.length);
     const addOne = async (w0) => { m.close(); widgets.push({ ...w0, id: uid() }); await save(); draw(); toast(`Añadido: ${w0.title || TYPES[w0.type][1]}`, 'ok'); };
-    const suggBox = sugg.length ? h('div.stack', { style: { gap: '6px', marginTop: '6px' } }, h('h3', { style: { margin: '4px 0' } }, 'Sugeridos para tus programas'),
-      sugg.map(({ a, list }) => h('div', h('div.muted.small', `${a.icon || ''} ${a.name}`), h('div.row', { style: { gap: '6px', flexWrap: 'wrap', marginTop: '4px' } },
-        list.map((w0) => h('button.btn.sm', { onclick: () => addOne(w0) }, `${TYPES[w0.type][0]} ${w0.title || a.name}`)))))) : null;
-    const m = modal({ title: '＋ Añadir panel', size: 'sm',
-      content: h('div.stack', { style: { gap: '8px' } }, suggBox, sugg.length ? h('h3', { style: { margin: '8px 0 0' } }, 'O crea uno a tu medida') : null, Object.entries(TYPES).filter(([k]) => (k !== 'system' || state.me.is_superadmin) && (k !== 'tpv' || progs.some((a) => a.key === 'tpv'))).map(([k, [ico, name, desc]]) =>
-        h('button.btn.dash-type', { onclick: async () => {
-          m.close();
-          const w = { id: uid(), type: k, size: ['kpi', 'tpv'].includes(k) ? 'sm' : ['due', 'note', 'list'].includes(k) ? 'md' : 'lg', ...(k === 'tpv' ? { app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal' } : {}) };
-          if (['kpi', 'list', 'due', 'note', 'tpv'].includes(k)) { const ok = await editWidget(w, true); if (!ok) return; } else { widgets.push(w); await save(); draw(); }
-        } }, h('span.ico', { 'aria-hidden': 'true' }, ico), h('span', h('strong', name), h('br'), h('span.muted.small', desc))))) });
+    const newOf = async (k) => {
+      m.close();
+      const w = { id: uid(), type: k, size: ['kpi', 'tpv'].includes(k) ? 'sm' : ['due', 'note', 'list'].includes(k) ? 'md' : 'lg', ...(k === 'tpv' ? { app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal' } : {}) };
+      if (['kpi', 'list', 'due', 'note', 'tpv'].includes(k)) await editWidget(w, true); else { widgets.push(w); await save(); draw(); }
+    };
+    const have = new Set(widgets.map((w) => w.type));
+    const types = Object.entries(TYPES).filter(([k]) => (k !== 'system' || state.me.is_superadmin) && (k !== 'tpv' || progs.some((a) => a.key === 'tpv')));
+    const typeGrid = h('div.wg-grid', types.map(([k, [, name, desc]]) => h('button.wg-card', { type: 'button', onclick: () => newOf(k) },
+      typeIco(k, true), h('span.wg-txt', h('strong', name), h('span', desc), ['avisos', 'apps', 'voice', 'system'].includes(k) && have.has(k) ? h('span.wg-badge', '✔ Ya está en tu inicio') : null))));
+    const suggBox = sugg.length ? h('div.wg-sugg', sugg.map(({ a, list }) => h('div.wg-app',
+      h('div.wg-app-h', h('span.app-ico', { style: { background: (a.color || '#4f46e5') + '22', color: a.color || '#4f46e5' }, 'aria-hidden': 'true' }, a.icon || '📁'), h('strong', a.name)),
+      h('div.wg-chips', list.map((w0) => h('button.wg-chip', { type: 'button', title: 'Añadir al inicio', onclick: () => addOne(w0) },
+        typeIco(w0.type), h('span', w0.title || a.name), h('span.wg-plus', { 'aria-hidden': 'true' }, ico('plus')))))))) : null;
+    const m = modal({ title: '＋ Añadir panel', size: 'md',
+      content: h('div.stack', { style: { gap: '18px' } },
+        h('section', h('h3.wg-h', 'Crear un panel'), h('p.muted.small.wg-sub', 'Elige el tipo; después decides de qué aplicación, qué calcula y cómo se ve.'), typeGrid),
+        suggBox ? h('section', h('h3.wg-h', 'Listos para añadir'), h('p.muted.small.wg-sub', 'Paneles ya preparados para tus programas: se añaden con un clic y luego puedes cambiarlos.'), suggBox) : null) });
   }
 
   /** Configuración de un panel. Devuelve true si se guarda. */
   async function editWidget(w, isNew = false) {
     const fld = (l, el, help) => h('div.field', h('label', { for: el.id }, l), el, help ? h('div.help', help) : null);
     const title = h('input', { id: 'w-title', value: w.title || '', placeholder: 'Automático' });
-    const size = h('select', { id: 'w-size' }, Object.entries(SIZES).map(([k, l]) => h('option', { value: k, selected: (w.size || 'sm') === k }, l)));
+    let sizeV = w.size || 'sm';
+    const size = h('div.seg.wf-size', { role: 'group', 'aria-label': 'Tamaño' }, Object.entries(SIZES).map(([k, l]) => h('button', { type: 'button', class: sizeV === k ? 'on' : '', 'aria-pressed': String(sizeV === k), dataset: { v: k },
+      onclick: (e) => { sizeV = k; [...size.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === k); b.setAttribute('aria-pressed', String(b.dataset.v === k)); }); refresh(); } }, l)));
+    // color: muestras y, si se quiere, uno a medida
+    const colorPick = (cur, id) => {
+      const inp = h('input', { id, type: 'color', value: cur, title: 'Otro color', 'aria-label': 'Otro color' });
+      const box = h('div.wf-colors', { role: 'group', 'aria-label': 'Color' });
+      const paint = () => [...box.querySelectorAll('.wf-sw')].forEach((b) => { const on = b.dataset.c.toLowerCase() === inp.value.toLowerCase(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      box.append(...COLORS.map((c) => h('button.wf-sw', { type: 'button', style: { background: c }, dataset: { c }, title: c, 'aria-label': `Color ${c}`, onclick: () => { inp.value = c; paint(); refresh(); } })), inp);
+      inp.addEventListener('input', paint); setTimeout(paint);
+      box.input = inp; return box;
+    };
+    const sec = (t, ...kids) => h('section.wf-sec', h('h3', t), ...kids.filter(Boolean));
+    let refresh = () => {};
     let extra = []; let read = () => ({});
     if (w.type === 'kpi') {
       const src = (await sources()).filter((a) => a.key !== 'tpv'); // el TPV tiene su propio panel (🛒 Ventas del TPV)
@@ -367,7 +412,7 @@ export async function renderHomeDashboard(content, ctx) {
       const period = h('select', { id: 'w-period' }, Object.entries(PERIODS).map(([k, l]) => h('option', { value: k, selected: (w.period || '') === k }, l)));
       const onlyOpen = h('input', { type: 'checkbox', checked: !!w.only_open }); const openLbl = h('label.check', onlyOpen, 'Solo abiertos (sin los cerrados o dados de baja)');
       const unit = h('input', { id: 'w-unit', value: w.unit ?? '', placeholder: 'Ej.: €', maxLength: 10 });
-      const color = h('input', { id: 'w-color', type: 'color', value: w.color || '#4f46e5' });
+      const colorBox = colorPick(w.color || '#4f46e5', 'w-color'); const color = colorBox.input;
       const sync = (first) => {
         const a = src.find((x) => x.key === app.value) || src[0]; if (!a) return;
         const opt = (list, cur, none) => [none ? h('option', { value: '' }, none) : null, ...list.map((x) => h('option', { value: x.key, selected: x.key === cur }, x.label))];
@@ -385,10 +430,11 @@ export async function renderHomeDashboard(content, ctx) {
       };
       app.onchange = () => sync(false); metric.onchange = () => sync(false);
       field.onchange = () => { const a = src.find((x) => x.key === app.value); const f = a && a.fields.find((x) => x.key === field.value); if (f && ['decimal', 'importe'].includes(f.type) && !unit.value) unit.value = '€'; };
-      extra = [fld('Aplicación', app), fld('Qué calcular', metric), fld('Campo', field),
-        h('div.row', { style: { gap: '10px', alignItems: 'flex-end' } }, h('div.grow', fld('Periodo', period)), h('div.grow', fld('Según la fecha', dateF))),
-        condsBox, openLbl, fld('Desglose', groupBy, 'Muestra barras con los 10 mayores (30 si el panel es ancho). Ej.: por casa para ver cuántas personas hay en cada una.'),
-        h('div.row', { style: { gap: '10px' } }, h('div.grow', fld('Unidad', unit)), fld('Color', color))];
+      extra = [sec('Datos', fld('Aplicación', app), h('div.wf-2', fld('Qué calcular', metric), fld('Campo', field)),
+        h('div.wf-2', fld('Periodo', period), fld('Según la fecha', dateF))),
+        sec('Qué registros cuentan', condsBox, openLbl),
+        sec('Desglose', fld('Repartir en barras', groupBy, 'Las 10 mayores (30 si el panel es ancho). Ej.: por casa, para ver cuántas personas hay en cada una.')),
+        { look: [fld('Unidad', unit), h('div.field', h('label', 'Color'), colorBox)] }];
       setTimeout(() => sync(true));
       read = () => ({ app: app.value, metric: metric.value, field: metric.value === 'count' ? '' : field.value, period: period.value, date_field: dateF.value,
         filter_field: '', filter_value: '', conds: conds ? conds.value() : initConds, only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, unit: unit.value, color: color.value });
@@ -417,8 +463,8 @@ export async function renderHomeDashboard(content, ctx) {
           sortable2.map((f) => h('option', { value: f.key, selected: (first ? w.sort : '') === f.key }, f.label)));
       };
       app.onchange = () => syncL(false);
-      extra = [fld('Aplicación', app), condsBox, openLbl, h('div.field', h('label', 'Columnas (hasta 6)'), colsBox),
-        h('div.row', { style: { gap: '10px', alignItems: 'flex-end' } }, h('div.grow', fld('Ordenar por', sort)), h('div.grow', fld('Orden', dir))), fld('Cuántos mostrar', limit)];
+      extra = [sec('Datos', fld('Aplicación', app)), sec('Qué registros salen', condsBox, openLbl),
+        sec('Cómo se ven', h('div.field', h('label', 'Columnas (hasta 6)'), colsBox), h('div.wf-2', fld('Ordenar por', sort), fld('Orden', dir)), fld('Cuántos mostrar', limit))];
       setTimeout(() => syncL(true));
       read = () => ({ app: app.value, conds: conds ? conds.value() : (w.conds || []), only_open: onlyOpen.checked && !openLbl.hidden,
         columns: colChecks.filter(([cb]) => cb.checked).map(([cb]) => cb.value).slice(0, 6), sort: sort.value, dir: dir.value, limit: Number(limit.value) || 10 });
@@ -436,9 +482,9 @@ export async function renderHomeDashboard(content, ctx) {
       const termsBox = h('div.field', h('label', 'Cajas (terminales)'), h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px' } }, checks.map((x) => x[1])),
         h('div.help', 'Sin marcar ninguna: todas las que puedes ver (también las que se creen más adelante).'));
       const limit = h('input', { id: 'w-limit', type: 'number', min: 3, max: 50, value: w.limit || 10 });
-      const color = h('input', { id: 'w-color', type: 'color', value: w.color || '#16a34a' });
+      const colorBox = colorPick(w.color || '#16a34a', 'w-color'); const color = colorBox.input;
       const fMetric = fld('Qué calcular', metric); const fGroup = fld('Desglose', groupBy, 'Barras con cada caja, forma de pago, tipo de IVA…; la hora y el día salen en orden. Un panel ancho enseña más.');
-      const fPeriod = fld('Periodo', period); const fLimit = fld('Cuántos mostrar', limit); const fColor = fld('Color', color);
+      const fPeriod = fld('Periodo', period); const fLimit = fld('Cuántos mostrar', limit); const fColor = h('div.field', h('label', 'Color'), colorBox);
       const syncT = () => {
         const v = view.value;
         fMetric.hidden = fGroup.hidden = fColor.hidden = v !== 'total'; fPeriod.hidden = v === 'cajas'; fLimit.hidden = v !== 'tickets';
@@ -446,32 +492,53 @@ export async function renderHomeDashboard(content, ctx) {
         if (groupBy.selectedOptions[0] && groupBy.selectedOptions[0].disabled) groupBy.value = '';
       };
       view.onchange = syncT; metric.onchange = syncT; setTimeout(syncT);
-      extra = terms.length ? [fld('Qué mostrar', view), fMetric, fPeriod, fGroup, termsBox, centers.length > 1 ? fld('Centro', center) : null, fLimit, fColor].filter(Boolean)
+      extra = terms.length ? [sec('Datos', fld('Qué mostrar', view), fMetric, fPeriod, fGroup), sec('De qué cajas', termsBox, centers.length > 1 ? fld('Centro', center) : null), sec('Cómo se ve', fLimit), { look: [fColor] }]
         : [h('p.muted', 'Todavía no hay terminales en el TPV (o no puedes ver ninguno).')];
       read = () => ({ type: 'tpv', app: 'tpv', view: view.value, metric: metric.value, period: period.value, group_by: groupBy.value,
         terminals: checks.filter(([cb]) => cb.checked).map(([cb]) => Number(cb.value)), center: center.value ? Number(center.value) : null, limit: Number(limit.value) || 10, color: color.value });
     } else if (w.type === 'due') {
       const days = h('input', { id: 'w-days', type: 'number', min: 1, max: 365, value: w.days || 30 });
-      extra = [fld('Días hacia adelante', days, 'Se basan en los avisos por fecha de cada aplicación (Apps y campos → Avisos automáticos).')];
+      extra = [sec('Datos', fld('Días hacia adelante', days, 'Se basan en los avisos por fecha de cada aplicación (Apps y campos → Avisos automáticos).'))];
       read = () => ({ days: Number(days.value) || 30 });
     } else if (w.type === 'note') {
       const text = h('textarea', { id: 'w-text', rows: 5, value: w.text || '' });
-      extra = [fld('Texto', text)];
+      extra = [sec('Contenido', fld('Texto', text))];
       read = () => ({ text: text.value });
     }
+    // apariencia: título, tamaño y (según el tipo) unidad y color
+    const look = extra.filter((x) => x && x.look).flatMap((x) => x.look);
+    extra = extra.filter((x) => x && !x.look);
+    const lookSec = sec('Apariencia', fld('Título', title, 'Vacío: se pone solo.'), h('div.field', h('label', 'Tamaño'), size), look.length ? h('div.wf-2', ...look) : null);
+    // vista previa en vivo con los valores del formulario
+    const pvBody = h('div.dash-body');
+    const pvFrame = h('div.wf-pv-frame', h('section.dash-w', { class: 'pv' }, pvBody));
+    const t = asTpv(w).type;
+    const draft = () => { const v = read(); return { ...w, ...v, type: v.type || w.type, title: title.value.trim(), size: sizeV }; };
+    let pvN = 0;
+    refresh = debounce(async () => {
+      const d = draft(); const n = ++pvN;
+      pvFrame.dataset.size = d.size;
+      if (['kpi', 'list'].includes(d.type) && !d.app) return;
+      clear(pvBody, h('div.card.card-pad', h('div.kpi2-skel', h('span'), h('span'), h('span'))));
+      const tmp = h('div.dash-body');
+      try { await fill(d, tmp); if (n === pvN) clear(pvBody, ...tmp.childNodes); } catch (e) { if (n === pvN) clear(pvBody, h('div.card.card-pad.muted.small', e.message || 'Sin vista previa')); }
+    }, 450);
     return new Promise((done) => {
       let ok = false;
-      const m = modal({ title: `${TYPES[asTpv(w).type][0]} ${isNew ? 'Nuevo panel' : 'Panel'}: ${TYPES[asTpv(w).type][1]}`, size: 'sm',
-        content: h('div.stack', fld('Título', title), ...extra, fld('Tamaño', size)),
+      const form = h('div.wf-form', ...extra, lookSec);
+      form.addEventListener('input', () => refresh()); form.addEventListener('change', () => refresh());
+      const m = modal({ title: `${isNew ? 'Nuevo panel' : 'Configurar panel'} · ${TYPES[t][1]}`, size: 'lg',
+        content: h('div.wf', form, h('aside.wf-pv', h('div.wf-pv-h', h('span', 'Vista previa'), h('span.muted.small', 'con tus datos de ahora')), pvFrame)),
         footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
           const vals = read();
           if (w.type === 'kpi' && vals.metric !== 'count' && !vals.field) return toast('Elige el campo numérico (o «Número de registros»)', 'error');
           if (['kpi', 'list'].includes(w.type) && !vals.app) return toast('Elige la aplicación', 'error');
-          Object.assign(w, vals, { title: title.value.trim(), size: size.value });
+          Object.assign(w, vals, { title: title.value.trim(), size: sizeV });
           if (isNew) widgets.push(w);
           ok = true; m.close(); await save(); draw();
-        } }, 'Guardar')],
+        } }, isNew ? 'Añadir al inicio' : 'Guardar')],
         onClose: () => done(ok) });
+      setTimeout(() => refresh(), 600);
     });
   }
 

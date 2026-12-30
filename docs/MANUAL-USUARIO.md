@@ -95,9 +95,33 @@ ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administra
 La flecha **«** de arriba pliega el menú para dejar más sitio.
 
 **La pantalla de inicio** muestra tarjetas con un resumen: personas en programa, ingresos del mes, avisos, últimos
-registros… Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar inicio** eliges qué
+registros… Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar** eliges qué
 tarjetas quieres ver y en qué orden; ese diseño es solo tuyo. Las ventas del TPV tienen su propio panel
 (**🛒 Ventas del TPV**, ver [apartado 13](#13-el-tpv-punto-de-venta)).
+
+### Personalizar el inicio
+
+Pulsa **✎ Personalizar** (arriba a la derecha). Aparece una barra con **＋ Añadir panel**, **⋯** (restablecer el
+inicio por defecto) y **✔ Listo**. Cada panel lleva arriba:
+
+- el **asa** ⠿: arrástrala para ponerlo en otro sitio;
+- el **tamaño**: ¼ (un cuarto de fila), ½ (media fila) o 1 (la fila entera);
+- el **engranaje**: qué muestra el panel;
+- **⋯**: moverlo antes o después (sin arrastrar) y quitarlo del inicio.
+
+Los cambios se guardan solos. Pulsa **✔ Listo** al terminar.
+
+![Personalizar el inicio](img/manual-usuario/u62-inicio-personalizar.png)
+
+**＋ Añadir panel** abre una galería: arriba, los tipos de panel (totales de una aplicación, lista de registros,
+próximos vencimientos, nota…); debajo, paneles **listos para añadir** de tus programas, que se añaden con un clic.
+
+![Añadir un panel](img/manual-usuario/u63-inicio-anadir-panel.png)
+
+Al crear o configurar un panel, a la derecha se ve una **vista previa** con tus datos de ahora, que cambia a medida
+que eliges la aplicación, qué calcular, las condiciones, el tamaño o el color.
+
+![Configurar un panel con vista previa](img/manual-usuario/u64-inicio-configurar-panel.png)
 
 ### El menú de tu cuenta
 
@@ -687,7 +711,7 @@ ticket para verlo e imprimirlo.
 
 ![Ventas del TPV en el inicio](img/manual-usuario/u45-tpv-inicio.png)
 
-Para cambiarlos o añadir otros: **✎ Personalizar inicio** › **＋ Añadir panel** › **🛒 Ventas del TPV**.
+Para cambiarlos o añadir otros: **✎ Personalizar** › **＋ Añadir panel** › **🛒 Ventas del TPV**.
 
 ![Panel de ventas del TPV](img/manual-usuario/u46-tpv-panel.png)
 
