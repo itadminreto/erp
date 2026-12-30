@@ -1960,7 +1960,15 @@ test('certificado de donación: campos, plantilla editable y botón que la adjun
     // quitado en la revisión: no se adjunta
     const s2 = await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon`, { tpl_pdf: pdf, include_tpl: false });
     assert.deepEqual(s2.body.attachments, []);
+    // empresa que no acepta donaciones: ni el botón ni el envío
+    assert.equal((await admin.call('PUT', `/admin/companies/${ids.company}`, { accepts_donations: false })).status, 200);
+    assert.equal((await admin.call('GET', '/admin/companies')).body.find((c) => c.id === ids.company).accepts_donations, 0);
+    assert.ok(!JSON.parse((await admin.call('GET', '/apps/recados')).body.app.form_layout).items.some((x) => x.button && x.button.id === 'certdon'), 'sin botón');
+    assert.equal((await admin.call('POST', `/apps/recados/records/${r.id}/action/certdon`, { tpl_pdf: pdf })).status, 404);
+    await admin.call('PUT', `/admin/companies/${ids.company}`, { accepts_donations: true });
+    assert.ok(JSON.parse((await admin.call('GET', '/apps/recados')).body.app.form_layout).items.some((x) => x.button && x.button.id === 'certdon'), 'vuelve');
   } finally {
+    await admin.call('PUT', `/admin/companies/${ids.company}`, { accepts_donations: true });
     await admin.call('PUT', `/admin/apps/${rec.id}/design`, { items });
     await admin.call('PUT', '/admin/settings', { smtp_host: '' });
     await new Promise((ok) => smtp.close(ok));
@@ -2611,6 +2619,10 @@ test('todas mis empresas: listado, columna Empresa, abrir y exportar sin cambiar
   const porCentro = (await u.call('GET', `/apps/recados/records?q=Multi%20fibra&companies=all&center=${cc}`, undefined, { company: ids.company })).body;
   assert.deepEqual(porCentro.rows.map((r) => r.id), [enCoop.body.id]);
   assert.equal((await u.call('GET', `/apps/recados/records?q=Multi%20fibra&companies=all&center=${cc2}`, undefined, { company: ids.company })).body.rows.length, 0, 'un centro que no ve: nada');
+  // la misma sede en las dos empresas: se filtra por los dos centros a la vez
+  const ambos = (await u.call('GET', `/apps/recados/records?q=Multi%20fibra&companies=all&center=${ids.c1},${cc}`, undefined, { company: ids.company })).body;
+  assert.deepEqual(ambos.rows.map((r) => r.id).sort((a, b) => a - b), [enCoop.body.id, enA.body.id].sort((a, b) => a - b));
+  assert.equal((await u.call('GET', '/apps/recados/records?companies=all&center=abc', undefined, { company: ids.company })).body.rows.length, 0);
   // abrir un registro de la otra empresa sin cambiar de empresa (con sus permisos de allí)
   const one = await u.call('GET', `/apps/recados/records/${enCoop.body.id}`, undefined, { company: ids.company });
   assert.equal(one.status, 200); assert.equal(one.body.company_id, coop);

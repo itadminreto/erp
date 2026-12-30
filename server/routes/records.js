@@ -85,6 +85,20 @@ router.param('appKey', async (req, res, next, key) => {
     if (app.key === 'tpv_articulos' && !(await require('../tpv').tpvOptions(req.companyId)).donations) {
       req.fields = req.fields.filter((f) => !['origen', 'valor_donacion'].includes(f.key));
     }
+    // empresa que no acepta donaciones: sin el botón del certificado de donación (ni su casilla «al guardar»); es el
+    // botón de la instalación (id certdonacion) o cualquier botón de correo que adjunte la plantilla del certificado
+    if (app.form_layout && app.form_layout.includes('"button"')) {
+      const co = await get('SELECT accepts_donations FROM companies WHERE id = ?', req.companyId);
+      if (co && !Number(co.accepts_donations)) {
+        const don = require('../donaciones');
+        const tplIds = new Set((await all('SELECT id FROM app_templates WHERE app_id = ? AND name = ?', app.id, don.TEMPLATE_NAME)).map((t) => Number(t.id)));
+        try {
+          const lay = JSON.parse(app.form_layout);
+          lay.items = (lay.items || []).filter((x) => !(x && x.button && (x.button.id === don.BUTTON_ID || tplIds.has(Number(x.button.template_id)))));
+          req.appDef = { ...app, form_layout: JSON.stringify(lay) };
+        } catch { /* diseño ilegible: se deja como está */ }
+      }
+    }
     // un subapartado (p. ej. Revisiones de Vehículos) usa los permisos de su app padre, salvo que tenga permisos propios
     // (p. ej. Curso clínico dentro de Fichas): entonces, además, solo ve el título del registro padre quien puede ver la app padre
     if (app.parent_app_id) req.parentApp = await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id);
@@ -1162,7 +1176,11 @@ async function listQuery(req, q, needPerm = null) {
   where.push(vis.length ? `(${vis.join(' OR ')})` : '0');
   if (q.center) {
     if (q.center === 'none') where.push('r.center_id IS NULL');
-    else { where.push('r.center_id = ?'); params.push(Number(q.center)); }
+    else {
+      // varios centros separados por comas: la misma sede en varias empresas («Todas mis empresas»)
+      const ids = [...new Set(String(q.center).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+      where.push(ids.length ? `r.center_id IN (${ids.map(() => '?').join(',')})` : '0'); params.push(...ids);
+    }
   }
   if (q.q) {
     // Se busca solo en el texto visible de cada campo: nunca dentro de contraseñas cifradas, firmas o imágenes

@@ -181,14 +181,27 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // con «Todas mis empresas», los centros de todas ellas (agrupados por empresa); si no, los de la empresa activa
   let scopeCenters = null; // [{ id, name, centers }]
   const cName = (c) => `${c.code ? c.code + ' · ' : ''}${c.name}`;
-  const centerKnown = (id) => (st.allCo && scopeCenters ? scopeCenters.flatMap((x) => x.centers) : meta.centers).some((c) => String(c.id) === String(id));
+  // misma sede en varias empresas (mismo nombre): una sola opción con los centros de todas («12,34»)
+  const plainName = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const mergedCenters = () => {
+    const by = new Map();
+    for (const co of scopeCenters || []) for (const c of co.centers) {
+      const k = plainName(c.name) || `id${c.id}`;
+      if (!by.has(k)) by.set(k, { ids: [], name: c.name, codes: new Set(), cos: [] });
+      const g = by.get(k); g.ids.push(c.id); if (c.code) g.codes.add(c.code); if (!g.cos.includes(co.name)) g.cos.push(co.name);
+    }
+    return [...by.values()].map((g) => ({ id: g.ids.join(','), name: g.name, code: [...g.codes].join('/'), cos: g.cos }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  };
+  const centerKnown = (id) => (st.allCo && scopeCenters ? mergedCenters() : meta.centers).some((c) => String(c.id) === String(id));
   if (!st.allCo && st.center && st.center !== 'none' && !centerKnown(st.center)) st.center = '';
   if (st.center === 'none' && !meta.can_view_without_center) st.center = '';
   const centerSel = h('select', { 'aria-label': 'Filtrar por centro', style: { width: 'auto', maxWidth: '240px' }, onchange: (e) => { st.center = e.target.value; st.page = 1; load(); } });
   const fillCenterSel = () => {
     const opt = (c) => h('option', { value: c.id, selected: String(st.center) === String(c.id) }, cName(c));
     clear(centerSel, h('option', { value: '' }, 'Todos los centros'),
-      st.allCo && scopeCenters ? scopeCenters.map((co) => h('optgroup', { label: co.name }, co.centers.map(opt))) : meta.centers.map(opt),
+      st.allCo && scopeCenters ? mergedCenters().map((c) => h('option', { value: c.id, selected: String(st.center) === String(c.id), title: c.cos.join(', ') },
+        `${cName(c)}${(scopeCenters || []).length > 1 ? ` (${c.cos.length > 1 ? `${c.cos.length} empresas` : c.cos[0]})` : ''}`)) : meta.centers.map(opt),
       meta.can_view_without_center ? h('option', { value: 'none', selected: st.center === 'none' }, '(Sin centro)') : null);
   };
   /** Cambia entre los centros de la empresa activa y los de todas; si el centro elegido ya no está, se quita. Devuelve si cambió el filtro. */
@@ -476,7 +489,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   }
   function filterSummary() {
     const parts = [];
-    if (st.center) { const c = [...meta.centers, ...(scopeCenters || []).flatMap((x) => x.centers)].find((x) => String(x.id) === String(st.center)); parts.push(c ? c.name : 'Sin centro'); }
+    if (st.center) { const c = [...meta.centers, ...(scopeCenters ? mergedCenters() : [])].find((x) => String(x.id) === String(st.center)); parts.push(c ? c.name : 'Sin centro'); }
     if (st.q) parts.push(`búsqueda «${st.q}»`);
     if (advTargets) for (const c of st.adv) parts.push(condText(c, advTargets));
     return parts.join(' · ');

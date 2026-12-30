@@ -51,7 +51,10 @@ Funciones principales:
 - **Impresión**: informes configurables y un diseñador de plantillas PDF (con imágenes fijas, p. ej. el sello y la firma
   escaneados, a los que se les puede quitar el fondo blanco).
 - **Certificado de donación** (Recados): con la valoración de lo donado se genera desde una plantilla PDF editable y se
-  envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar».
+  envía por correo con un botón o con la casilla «Enviar certificado de donación» junto a «Guardar». Solo en las empresas
+  con **Acepta donaciones** (`companies.accepts_donations`, casilla en *Empresas*; por defecto sí): en las demás el
+  servidor quita del diseño el botón `certdonacion` y cualquier botón de correo que adjunte la plantilla «Certificado de
+  donación» (no sale, ni su casilla, y el envío da 404).
 - **Listas maestras con logo**: marcas y modelos de vehículo (botón «Actualizar» que descarga de internet las marcas,
   modelos y logos que falten, como el vademécum) y aceites de motor (marca → aceite con su viscosidad). El logo de la
   marca sale en la lista maestra, en el formulario y en el listado.
@@ -993,6 +996,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 30/12/2026 | (pendiente) | «Todas mis empresas»: una sede con el mismo nombre en varias empresas sale una sola vez en el filtro de centro y muestra los registros de esa sede en todas (`center` admite varios ids separados por comas). Empresas: casilla **Acepta donaciones** (`companies.accepts_donations`); si no, en Recados no sale «Enviar certificado de donación». 156 pruebas. |
 | 29/12/2026 | d125f86 | Listados con «🏢 Todas mis empresas»: el filtro de centro ya no se oculta; ofrece los centros que el usuario ve en cada empresa, agrupados por empresa (`GET /apps/:app/scope-centers`), y filtra por ellos (antes solo salían los de la empresa activa). Revisión de seguridad: `npm audit fix` (dependencias de desarrollo), aviso en *Acceso desde fuera* si se entra por http:// (activar HTTPS antes de abrir el puerto). 156 pruebas. |
 | 29/12/2026 | 897e5ec | Dominio: *Usuarios › 🏛️ Importar del dominio* lista las personas del grupo y da de alta a las elegidas con sus accesos (empresa › centro › casa › rol), en vez de crearlas solas al entrar. «Guardar y probar» propone el DN correcto del grupo cuando el escrito no existe. Aviso en *Ajustes* al usar `ldap://` sin cifrar (el texto anterior decía, mal, que no se enviaban contraseñas). Errores más claros si el DN de la cuenta de servicio no existe. 156 pruebas. |
 | 29/12/2026 | 8cc407a | Dominio y acceso desde fuera. **Dominio (Active Directory)**: entrar con la cuenta de Windows, solo las personas de un grupo (también por grupos anidados), con alta automática la primera vez (rol, empresa y centro por defecto); nuevo método de autenticación «Cuenta del dominio» y campo «Usuario del dominio» (`users.ad_username`). **Acceso desde fuera**: redes internas (VPN), países permitidos (base DB-IP) y dispositivos de confianza con código del administrador o solicitud y aprobación; pantalla de acceso para el dispositivo, apartados nuevos en *Ajustes* y en *Seguridad*. Módulos `server/ldap.js`, `server/geoip.js`, `server/access.js`, `server/routes/access.js` y `public/js/access.js`; tablas nuevas `trusted_devices` y `access_codes`; dependencia `ldapts` (y `ldapjs` solo para las pruebas). 156 pruebas. |
@@ -1376,6 +1380,7 @@ Empresas (organizaciones). Logo en data URI, correo propio (SMTP) en JSON.
 | `logo` | mediumtext | sí |  |  |
 | `extra` | longtext | sí |  |  |
 | `smtp` | text | sí |  |  |
+| `accepts_donations` | tinyint(1) | no |  | 1 |
 
 #### Tabla `due_done`
 

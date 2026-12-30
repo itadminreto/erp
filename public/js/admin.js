@@ -145,8 +145,10 @@ export function renderCompanies(root, onChange) {
       { label: 'Lectura del correo', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.mail_provider ? '' : 'ghost',
         title: 'Conectar con Microsoft 365 o Google Workspace para que el ERP lea los buzones de los usuarios y aplique sus reglas',
         onclick: (e) => { e.stopPropagation(); mailConnectDialog(r, reload); } }, r.mail_provider ? `📬 ${{ m365: 'Microsoft 365', google: 'Google Workspace' }[r.mail_provider]}` : '📬 Conectar') },
+      { label: 'Donaciones', render: (r) => h('span.chip', { class: r.accepts_donations ? 'ok' : '' }, r.accepts_donations ? 'Acepta' : 'No acepta') },
       { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
-    form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true }],
+    form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true },
+      { key: 'accepts_donations', label: 'Acepta donaciones (en Recados sale «Enviar certificado de donación»)', type: 'checkbox', value: true }],
   });
 }
 

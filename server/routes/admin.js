@@ -157,10 +157,10 @@ router.put('/entity-fields/:entity/:id', wrap(async (req, res) => {
 }));
 
 // ---------- empresas y centros ----------
-crud('companies', 'companies', ['name', 'cif', 'address', 'email', 'phone', 'notes', 'active'], {
+crud('companies', 'companies', ['name', 'cif', 'address', 'email', 'phone', 'notes', 'active', 'accepts_donations'], {
   orderBy: 'name',
-  listSql: "SELECT id, name, cif, address, email, phone, notes, active, created_at, deleted_at, extra, (logo IS NOT NULL) has_logo, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.host')) smtp_host, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.from')) smtp_from, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.user')) smtp_user FROM companies",
-  validate: (d, before) => { if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio'); if ('active' in d) d.active = bool(d.active); },
+  listSql: "SELECT id, name, cif, address, email, phone, notes, active, accepts_donations, created_at, deleted_at, extra, (logo IS NOT NULL) has_logo, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.host')) smtp_host, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.from')) smtp_from, JSON_UNQUOTE(JSON_EXTRACT(smtp, '$.user')) smtp_user FROM companies",
+  validate: (d, before) => { if ((!before || 'name' in d) && !String(d.name || '').trim()) throw httpError(400, 'El nombre es obligatorio'); if ('active' in d) d.active = bool(d.active); if ('accepts_donations' in d) d.accepts_donations = bool(d.accepts_donations); },
   // con qué correo está conectada para leer los buzones (Microsoft 365 / Google Workspace)
   decorate: async (rows) => {
     const mc = Object.fromEntries((await all('SELECT company_id, provider FROM mail_connect')).map((x) => [x.company_id, x.provider]));

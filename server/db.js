@@ -1228,6 +1228,7 @@ const MIGRATIONS = [
   // tablas, así que se conserva en las copias de seguridad, los traslados y la alta disponibilidad.
   'ALTER TABLE fields ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // campo creado o cambiado a mano
   'ALTER TABLE apps ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // ajustes de la app cambiados a mano
+  'ALTER TABLE companies ADD COLUMN IF NOT EXISTS accepts_donations TINYINT(1) NOT NULL DEFAULT 1', // si no, sin certificado de donación en Recados
   'ALTER TABLE apps ADD COLUMN IF NOT EXISTS layout_edited TINYINT(1) NOT NULL DEFAULT 0', // diseño del formulario / orden cambiados a mano
   'ALTER TABLE app_templates ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // plantilla PDF creada o cambiada a mano
 ];

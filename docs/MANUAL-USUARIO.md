@@ -169,6 +169,10 @@ Elige los valores que quieras (por ejemplo, **Prioridad: Alta**) y pulsa **Aplic
 cualquier campo: «Nacionalidad no es España», «Fecha de nacimiento, edad mínima 65»… **Limpiar** quita todos los
 filtros. Mientras hay un filtro puesto, el botón **Filtros** aparece marcado.
 
+Si trabajas en varias empresas, **🏢 Todas mis empresas** muestra los registros de todas a la vez. El filtro de centro
+ofrece entonces los centros de todas tus empresas; una sede con el mismo nombre en varias empresas (por ejemplo
+«Sede central») sale una sola vez, con «(2 empresas)», y muestra los registros de esa sede en todas ellas.
+
 ### Columnas
 
 ![Columnas visibles](img/manual-usuario/u07-columnas.png)
