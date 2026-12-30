@@ -121,7 +121,12 @@ const sizeOf = (p) => (!p ? 0 : typeof p === 'string' ? p.length : p instanceof 
 export async function api(path, opts = {}) {
   const { method = 'GET', raw = false, form, busy } = opts;
   const task = busy === false ? null : busyStart(typeof busy === 'string' ? busy : busyLabel(path, method, form), method === 'GET' && !raw ? { pill: 1500, bar: 350 } : {});
-  try { return await apiCall(path, opts, task); } finally { task && task.done(); }
+  try {
+    const out = await apiCall(path, opts, task);
+    // algo se ha guardado: las pantallas con «cambios sin guardar» (Ajustes) lo dan por guardado
+    if (method !== 'GET') window.dispatchEvent(new CustomEvent('erp-saved', { detail: { path, method } }));
+    return out;
+  } finally { task && task.done(); }
 }
 async function apiCall(path, { method = 'GET', body, raw = false, form, company, bg = false } = {}, task = null) {
   const headers = { 'X-Requested-With': 'erp' };

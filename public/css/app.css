@@ -2573,3 +2573,37 @@ img.ad-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 8px
 .ad-asg-empty { margin: 10px 0 0; }
 @media (max-width: 900px) { .ad-asg { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } .ad-asg-ico { display: none; } .ad-asg > button { grid-row: 1; grid-column: 3; } }
 @media (max-width: 700px) { .rl-head { flex-wrap: wrap; } .rl-head-t { flex-basis: calc(100% - 70px); } .rl-head-a { width: 100%; justify-content: flex-start; } }
+
+/* ---------- Ajustes con el diseño de Roles: lista con buscador, cabecera en tarjeta, interruptores y barra de guardar ---------- */
+.settings.settings2 { grid-template-columns: 300px minmax(0, 1fr); max-width: none; gap: 18px; }
+@media (max-width: 860px) { .settings.settings2 { grid-template-columns: 1fr; } }
+.set-item { text-decoration: none; color: var(--text); }
+.set-item .rl-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-av.set-av { background: var(--surface-2); font-size: 1rem; }
+.set-item.on .rl-av.set-av { background: var(--surface); }
+.rl-av.big.set-av { font-size: 1.5rem; background: var(--primary-2); }
+.set-state { display: inline-block; font-size: .75rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.set-state.on { background: var(--ok-bg); color: var(--ok); }
+.settings2 .set-body > .card { padding: 18px; }
+.settings2 .set-pane { gap: 14px; }
+/* opciones: tarjetas con el interruptor a la derecha, como las de Roles */
+.settings2 .set-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; border: 0; border-radius: 0; overflow: visible; }
+.settings2 .set-opt { flex-direction: row-reverse; justify-content: space-between; align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--surface-2); }
+.settings2 .set-opt + .set-opt { border-top: 1px solid var(--border); }
+.settings2 .set-opt input { margin-top: 0; }
+.settings2 .set-opt > span { flex: 1; }
+/* casillas como interruptores */
+.settings2 .set-body input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; width: 40px; height: 22px; margin: 0; border-radius: 999px; background: var(--border); position: relative; cursor: pointer; transition: background .15s; vertical-align: middle; border: 0; }
+.settings2 .set-body input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.settings2 .set-body input[type=checkbox]:checked { background: var(--primary); }
+.settings2 .set-body input[type=checkbox]:checked::after { transform: translateX(18px); }
+.settings2 .set-body input[type=checkbox]:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.settings2 .set-body input[type=checkbox]:disabled { opacity: .5; cursor: not-allowed; }
+.settings2 .set-body label.check { gap: 10px; }
+/* barra de guardar de cada tarjeta, fija abajo mientras la tarjeta está a la vista */
+.settings2 .set-body .card > .set-savebar { position: sticky; bottom: 0; z-index: 4; margin: 6px -6px -6px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
+.settings2 .set-savebar > .rl-state { margin-right: auto; }
+.settings2 .set-savebar > .spacer { display: none; }
+@media (max-width: 860px) { .settings2 .set-list { max-height: 300px; } }
+.settings2 .set-opts:has(> :not(.set-opt)) { grid-template-columns: 1fr; }
+.settings2 .set-opts > :not(.set-opt) { padding: 4px 12px 6px; }

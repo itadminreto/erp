@@ -1044,37 +1044,71 @@ export async function renderSettings(root, initial = '') {
     { group: 'Datos y servidor', id: 'traslado', icon: '🚚', title: 'Llevar a otro servidor', sub: 'Pasar la aplicación, con o sin datos, a un servidor nuevo', build: migrationCard },
   ];
   let cur = SECTIONS.find((x) => x.id === initial) || SECTIONS[0];
-  const pane = h('section.set-pane', { 'aria-live': 'polite' });
+  const pane = h('section.rl-editor.set-pane', { 'aria-live': 'polite' });
   const links = new Map();
-  const nav = h('nav.set-nav', { 'aria-label': 'Secciones de ajustes' },
-    [...new Set(SECTIONS.map((x) => x.group))].map((g) => h('div.set-group', h('div.set-group-t', g),
-      SECTIONS.filter((x) => x.group === g).map((x) => {
-        const a = h('a.set-link', { href: `#/admin/settings/${x.id}`, onclick: (e) => { e.preventDefault(); show(x, true); } },
-          h('span.set-ico', x.icon), h('span.set-lt', x.title), x.dot ? h('span.set-dot', { class: x.dot, title: x.dot === 'on' ? 'Activado' : 'Desactivado' }) : null);
-        links.set(x.id, a); return a;
-      }))));
-  function show(x, focus = false) {
-    cur = x;
-    for (const [id, a] of links) { a.classList.toggle('active', id === x.id); a.toggleAttribute('aria-current', id === x.id); }
-    history.replaceState(null, '', `#/admin/settings/${x.id}`);
-    const built = x.build();
-    clear(pane, h('header.set-head', h('div.set-head-ico', x.icon), h('div', h('h2', x.title), h('p.muted', x.sub))),
-      h('div.set-body', { class: Array.isArray(built) && built.length > 1 ? 'multi' : '' }, Array.isArray(built) ? built : [built]));
-    if (focus) { pane.querySelector('h2').setAttribute('tabindex', '-1'); pane.querySelector('h2').focus({ preventScroll: true }); if (innerWidth < 900) pane.scrollIntoView({ block: 'start' }); }
-    const l = links.get(x.id); l && l.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }
-  // los puntos de «activado» del menú siguen a lo guardado (sin recargar Ajustes)
+  // estado (activado / desactivado) de las secciones que lo tienen; sigue a lo guardado sin recargar Ajustes
   const DOTS = { general: () => s.offline_mode !== '0', correo: () => !!s.smtp_host, acceso: () => s.radius_enabled === '1' || s.totp_required_admins === '1',
     centralita: () => s.ami_enabled === '1', copias: () => s.backup_auto !== '0', dominio: () => s.ldap_enabled === '1', fuera: () => s.access_geo === '1' || s.access_device === '1' };
+  const stateChip = (x) => (DOTS[x.id] ? (DOTS[x.id]() ? h('span.set-state.on', 'Activado') : h('span.set-state', 'Desactivado')) : null);
+  // ---------- lista de secciones (como la de Roles): buscador, grupos, icono, título, explicación y estado
+  const q = h('input.rl-search', { type: 'search', placeholder: 'Buscar ajuste…', 'aria-label': 'Buscar ajuste', oninput: () => paintNav() });
+  const navItems = h('div.rl-items');
+  const nav = h('nav.rl-list.set-list', { 'aria-label': 'Secciones de ajustes' }, q, navItems);
+  function paintNav() {
+    const w = q.value.trim().toLowerCase();
+    const list = SECTIONS.filter((x) => !w || `${x.group} ${x.title} ${x.sub}`.toLowerCase().includes(w));
+    links.clear();
+    const out = []; let last = null;
+    for (const x of list) {
+      if (x.group !== last) { out.push(h('div.ad-group', x.group)); last = x.group; }
+      const a = h('a.rl-item.set-item', { href: `#/admin/settings/${x.id}`, class: x.id === cur.id ? 'on' : '', 'aria-current': x.id === cur.id ? 'page' : null, onclick: (e) => { e.preventDefault(); show(x, true); } },
+        h('span.rl-av.set-av', { 'aria-hidden': 'true' }, x.icon), h('span.rl-it', h('strong', x.title), h('span', x.sub)),
+        DOTS[x.id] ? h('span.set-dot', { class: DOTS[x.id]() ? 'on' : 'off', title: DOTS[x.id]() ? 'Activado' : 'Desactivado' }) : null);
+      links.set(x.id, a); out.push(a);
+    }
+    clear(navItems, out, list.length ? null : h('p.muted.small.ad-empty', 'Ningún ajuste coincide.'));
+  }
+  // ---------- barra de guardar de cada tarjeta: fija abajo y con «cambios sin guardar»
+  function wireSaveBars() {
+    for (const c of pane.querySelectorAll('.set-body > .card')) {
+      const bars = [...c.querySelectorAll(':scope > .set-foot, :scope > .row:has(> .btn.primary):last-child')];
+      if (!bars.length) continue;
+      const bar = bars[bars.length - 1];
+      bar.classList.add('set-savebar');
+      const st = h('span.rl-state', '✓ Guardado'); bar.prepend(st);
+      const mark = (e) => { if (bar.contains(e.target) || e.target.type === 'file' || e.target.type === 'search') return; st.className = 'rl-state dirty'; st.textContent = '● Cambios sin guardar'; c.dataset.dirty = '1'; };
+      c.addEventListener('input', mark); c.addEventListener('change', mark);
+    }
+  }
+  const clean = () => {
+    if (!document.body.contains(pane)) { window.removeEventListener('erp-saved', clean); return; }
+    for (const st of pane.querySelectorAll('.set-savebar .rl-state.dirty')) { st.className = 'rl-state'; st.textContent = '✓ Guardado'; delete st.closest('.card').dataset.dirty; }
+  };
+  window.addEventListener('erp-saved', clean);
+  async function show(x, focus = false) {
+    if (x.id !== cur.id && pane.querySelector('.card[data-dirty]') && !(await confirmDlg(`Hay cambios sin guardar en «${cur.title}». ¿Descartarlos?`, { ok: 'Descartar', danger: true }))) return;
+    cur = x;
+    for (const [id, a] of links) { a.classList.toggle('on', id === x.id); if (id === x.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    history.replaceState(null, '', `#/admin/settings/${x.id}`);
+    const built = x.build();
+    clear(pane, h('div.card.rl-card.rl-headcard.set-headcard', h('div.rl-head', h('span.rl-av.big.set-av', { 'aria-hidden': 'true' }, x.icon),
+      h('div.rl-head-t', h('h2.ad-title', x.title), h('span.muted', x.sub)), h('div.rl-head-a', h('span.chip', x.group), stateChip(x)))),
+    h('div.set-body', { class: Array.isArray(built) && built.length > 1 ? 'multi' : '' }, Array.isArray(built) ? built : [built]));
+    wireSaveBars();
+    if (focus) { const t = pane.querySelector('h2'); t.setAttribute('tabindex', '-1'); t.focus({ preventScroll: true }); if (innerWidth < 860) pane.scrollIntoView({ block: 'start' }); }
+  }
   const dots = () => {
     if (!document.body.contains(nav)) { window.removeEventListener('erp-settings-dots', dots); return; }
     for (const [id, fn] of Object.entries(DOTS)) {
       const d = links.get(id) && links.get(id).querySelector('.set-dot');
-      if (d) { const v = on(fn()); d.className = `set-dot ${v}`; d.title = v === 'on' ? 'Activado' : 'Desactivado'; }
+      if (d) { const v = fn() ? 'on' : 'off'; d.className = `set-dot ${v}`; d.title = v === 'on' ? 'Activado' : 'Desactivado'; }
     }
+    const chip = pane.querySelector('.set-headcard .set-state'); const n = stateChip(cur);
+    if (chip && n) chip.replaceWith(n);
   };
   window.addEventListener('erp-settings-dots', dots);
-  clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.settings', nav, pane));
+  paintNav();
+  clear(root, head('Ajustes', 'Configuración de la plataforma, la seguridad, las integraciones y los datos'), h('div.rl-layout.settings.settings2', nav, pane));
   show(cur);
 }
 
