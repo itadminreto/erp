@@ -170,8 +170,9 @@ cualquier campo: «Nacionalidad no es España», «Fecha de nacimiento, edad mí
 filtros. Mientras hay un filtro puesto, el botón **Filtros** aparece marcado.
 
 Si trabajas en varias empresas, **🏢 Todas mis empresas** muestra los registros de todas a la vez. El filtro de centro
-ofrece entonces los centros de todas tus empresas; una sede con el mismo nombre en varias empresas (por ejemplo
-«Sede central») sale una sola vez, con «(2 empresas)», y muestra los registros de esa sede en todas ellas.
+ofrece entonces los centros de todas tus empresas. Una sede que está en varias empresas con el mismo **código** o el
+mismo **nombre** (por ejemplo «Santander») sale una sola vez, con «(2 empresas)», y muestra los registros de esa sede en
+todas ellas.
 
 ### Columnas
 
