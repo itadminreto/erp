@@ -824,6 +824,14 @@ oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empres
   guardan en `oficial_notices` (`ext_id` = `codigoOrigen:identificador`), con fecha límite = puesta a disposición + 10
   días naturales, y se avisa al responsable y a los elegidos (campana y correo si no están conectados). Las que dejan
   de salir pasan a «caducada» (pasado el plazo: se entiende rechazada) o «abierta fuera» (se abrió por otra vía).
+- **Solo consultar** (`oficial_cfg.read_only`, sí por defecto, pensado para las pruebas): el ERP solo llama a
+  `Localiza`, que no cambia nada en la DEHú; nunca llama a `PeticionAcceso` (ni a mano ni sola): `POST /open` da 409.
+- **Tipos y quién ve qué**: cada notificación lleva `category` (`trafico`, `hacienda`, `social`, `otras`), puesto por
+  el organismo (nombres claros: DGT/Jefatura de Tráfico, Agencia Tributaria/Hacienda, Seguridad Social/TGSS/SEPE…) y,
+  si no, por el texto (primero Tráfico) y el texto del PDF. `oficial_cfg.access` = `{ idUsuario: [tipos] }`. El super
+  admin y el responsable lo ven todo; los demás solo sus tipos, en la lista, el contador de `/api/me`, las descargas y
+  las acciones (403 si no), y solo reciben los avisos de sus tipos (los fallos y la caducidad del certificado, solo
+  el responsable). El responsable puede cambiar el tipo (`POST /notices/:id/category`, queda en la auditoría).
 - **Abrir** (`PeticionAcceso`, evento 1) es **comparecer**: la notificación queda practicada y empiezan los plazos.
   Solo se hace cuando alguien pulsa «Abrir» (con confirmación) o, si la empresa lo activa, solo las de Tráfico. Se
   guardan el documento y el acuse (`ConsultaAcusePdf`) en el almacén de archivos, y queda en la auditoría.
@@ -836,7 +844,7 @@ oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empres
 - En el servidor de réplica no se consulta nada.
 - API en `/api/oficial`: solo super admin `GET /config`, `GET|PUT /config/:empresa`, `POST|DELETE /config/:empresa/cert`;
   con acceso a la empresa `POST /check/:empresa`, `GET /notices`, `POST /notices/:id/open`, `POST /notices/:id/multa`,
-  `POST /notices/:id/done`, `GET /notices/:id/file`, `GET /notices/:id/acuse`.
+  `POST /notices/:id/done`, `POST /notices/:id/category`, `GET /notices/:id/file`, `GET /notices/:id/acuse`.
 
 ## 8. Instalación
 
@@ -1065,6 +1073,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 30/12/2026 | (pendiente) | Notificaciones oficiales: modo **solo consultar** por empresa (`oficial_cfg.read_only`, sí por defecto): el ERP nunca abre nada en la DEHú, ni a mano ni solo. **Tipos** de notificación (`oficial_notices.category`: Tráfico, Hacienda, Seguridad Social y trabajo, Otras) por el organismo y el texto, y **quién ve cada tipo** (`oficial_cfg.access`): el responsable y el super admin todo, los demás solo lo suyo (lista, contador, archivos, acciones y avisos); el responsable puede cambiar el tipo. Filtro por tipo en la bandeja y en la campana (`kind=oficial`). Corregido: «ora» marcaba como Tráfico textos con «ahora», «deudora»… 158 pruebas. |
 | 30/12/2026 | 69dcd5c | Notificaciones oficiales: certificado digital por empresa (*Empresas › 📮*; clave privada cifrada, contraseña sin guardar, aviso antes de caducar), consulta automática de la DEHú por el servicio LEMA (SOAP firmado con WS-Security) y búsqueda del NIF y otros textos en el Tablón Edictal Único del BOE comprobando el anuncio en su PDF. Bandeja *Notificaciones oficiales* (`#/notificaciones`): plazo de 10 días para abrir, abrir con confirmación (comparecencia) guardando documento y acuse, multas de Tráfico al vehículo por el lector de multas, revisadas. Módulos `server/dehu.js`, `server/teu.js`, `server/oficial.js`, `server/routes/oficial.js`, `public/js/oficial.js`; tablas `oficial_cfg` y `oficial_notices`. 158 pruebas. |
 | 30/12/2026 | 2b381ed | Seguridad (auditoría de intrusión): JSON sin sesión limitado a 256 KB (antes 80 MB: cualquiera podía saturar el servidor) y usuario/contraseña del inicio de sesión acotados (un usuario enorme rompía la conexión con MariaDB); el cambio de la propia contraseña cuenta los fallos, cierra las demás sesiones y no se permite con clave de API; archivos subidos servidos con CSP `sandbox`; límite al diseño guardado y al id de los paneles. Nueva prueba de seguridad: 157 pruebas. |
 | 30/12/2026 | 575a88f | Inicio: casilla «Títulos por programa» al personalizar (`sections` en `user_home.config`, por defecto sí); sin títulos los paneles van seguidos en la rejilla. Paneles del TPV «Estado de las cajas» y «Últimos tickets» con el estilo de los demás: total grande (vendido hoy / suma del periodo), resumen de cajas (abiertas, sin cerrar, cerradas), filas con icono de estado, efectivo en cajón e importe a la derecha; devoluciones en rojo. Iconos store y wallet. 156 pruebas. |
@@ -1665,7 +1674,7 @@ Avisos por fecha ya enviados (para no repetirlos).
 
 #### Tabla `oficial_cfg`
 
-Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_enc`, la clave privada cifrada; la contraseña no se guarda) y opciones: `dehu` (con `dehu_env` pro/se, cada `interval_h` horas, `auto_open` solo Tráfico), `boe` (con `terms`, textos que buscar además del NIF), responsable `user_id` y `notify_ids` (JSON). `last_*`: última consulta y último error.
+Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_enc`, la clave privada cifrada; la contraseña no se guarda) y opciones: `dehu` (con `dehu_env` pro/se, cada `interval_h` horas, `read_only` solo consultar —nunca abrir—, `auto_open` solo Tráfico), `boe` (con `terms`, textos que buscar además del NIF), responsable `user_id` (lo ve todo) y `access` (JSON `{ idUsuario: [tipos] }`: quién ve cada tipo; `notify_ids` es lo anterior, todos los tipos). `last_*`: última consulta y último error.
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1692,10 +1701,12 @@ Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_
 | `last_boe_error` | varchar(500) | sí |  |  |
 | `updated_by` | int(11) | sí |  |  |
 | `updated_at` | datetime | no |  | current_timestamp() |
+| `read_only` | tinyint(1) | no |  | 1 |
+| `access` | text | sí |  |  |
 
 #### Tabla `oficial_notices`
 
-Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrigen:identificador`, `kind` notificacion/comunicacion, `expires_at` = 10 días para abrirla) y cada anuncio del BOE (`ext_id` = BOE-N-…). `state`: pendiente, abierta, caducada, fuera (abierta por otra vía) o descartado (el anuncio no lleva el NIF). Documento y acuse en el almacén (`file_hash`, `acuse_hash`); `link_app`/`link_record`: la multa creada. Única por empresa, origen y `ext_id`.
+Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrigen:identificador`, `kind` notificacion/comunicacion, `expires_at` = 10 días para abrirla) y cada anuncio del BOE (`ext_id` = BOE-N-…). `category`: trafico, hacienda, social u otras (quién la ve). `state`: pendiente, abierta, caducada, fuera (abierta por otra vía) o descartado (el anuncio no lleva el NIF). Documento y acuse en el almacén (`file_hash`, `acuse_hash`); `link_app`/`link_record`: la multa creada. Única por empresa, origen y `ext_id`.
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1728,6 +1739,7 @@ Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrig
 | `done_by` | int(11) | sí |  |  |
 | `done_at` | datetime | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
+| `category` | varchar(12) | no |  |  |
 
 #### Tabla `qr_inputs`
 

@@ -4971,8 +4971,15 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     const row = await db.get('SELECT key_enc, cert_pem FROM oficial_cfg WHERE company_id = ?', ids.company);
     assert.match(row.key_enc, /^enc:v1:/, 'la clave privada se guarda cifrada'); assert.ok(!/PRIVATE KEY/.test(row.key_enc));
     assert.equal((await A('PUT', C, { dehu: true, boe: true })).status, 400, 'hace falta el responsable');
-    const cfg = await A('PUT', C, { dehu: true, boe: true, auto_open: false, user_id: me.id, terms: '7788KDT' });
+    // quien lleva los vehículos solo ve Tráfico
+    const roles = (await admin.call('GET', '/admin/roles')).body.roles;
+    const vu = await admin.call('POST', '/admin/users', { name: 'Flota', email: 'flota-of@test.com', password: 'flotaof123', must_change_password: false, assignments: [{ company_id: ids.company, center_id: ids.c1, role_id: roles[0].id }] });
+    assert.equal(vu.status, 201, JSON.stringify(vu.body));
+    const fleet = client(); assert.equal((await fleet.login('flota-of@test.com', 'flotaof123')).status, 200);
+    const cfg = await A('PUT', C, { dehu: true, boe: true, auto_open: true, user_id: me.id, terms: '7788KDT', access: { [vu.body.id]: ['trafico', 'nada'], 999999: ['hacienda'] } });
     assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
+    assert.equal(cfg.body.read_only, true, 'por defecto, solo consultar'); assert.equal(cfg.body.auto_open, false, 'en solo consultar no se abre nada solo');
+    assert.deepEqual(cfg.body.access, { [vu.body.id]: ['trafico'] }, 'tipos válidos y usuarios que existen');
     // un usuario cualquiera no ve ni configura nada
     await admin.call('POST', '/admin/users', { name: 'Sin notif', email: 'sinnotif@test.com', password: 'sinnotif123', must_change_password: false, assignments: [] });
     const other = client(); assert.equal((await other.login('sinnotif@test.com', 'sinnotif123')).status, 200);
@@ -4990,12 +4997,34 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     let list = (await A('GET', '/oficial/notices?state=todas')).body;
     assert.equal(list.rows.length, 3);
     const dgt = list.rows.find((r) => r.ext_id === '2:dgt0001');
-    assert.ok(dgt.traffic); assert.equal(dgt.state, 'pendiente'); assert.equal(dgt.kind, 'notificacion'); assert.ok(dgt.expires_at);
+    assert.ok(dgt.traffic); assert.equal(dgt.category, 'trafico'); assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').category, 'hacienda'); assert.equal(dgt.state, 'pendiente'); assert.equal(dgt.kind, 'notificacion'); assert.ok(dgt.expires_at);
     assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').traffic, false);
     const boe = list.rows.find((r) => r.source === 'boe');
     assert.equal(boe.ext_id, 'BOE-N-2026-900001'); assert.ok(boe.traffic); assert.ok(boe.has_file); assert.match(boe.result, /G12345678/);
     assert.equal((await A('GET', '/oficial/notices?state=descartados')).body.rows[0].ext_id, 'BOE-N-2026-900002', 'el anuncio sin el NIF queda descartado');
     assert.equal(seen.opened.length, 0, 'no se abre nada solo');
+    // Flota ve solo lo de Tráfico (la DGT y el anuncio del ayuntamiento), no lo de Hacienda
+    const fl = (await fleet.call('GET', '/oficial/notices?state=todas', undefined, { company: ids.company })).body;
+    assert.deepEqual(fl.rows.map((r) => r.ext_id).sort(), ['2:dgt0001', 'BOE-N-2026-900001'], JSON.stringify(fl.rows.map((r) => [r.ext_id, r.category])));
+    assert.deepEqual(Object.keys(fl.cats), ['trafico']); assert.equal(fl.companies[0].full, false);
+    assert.equal((await fleet.call('GET', '/me')).body.oficial.pending, 2);
+    const aeatId = list.rows.find((r) => r.ext_id === '1:aeat001').id;
+    assert.equal((await fleet.call('POST', `/oficial/notices/${aeatId}/done`, { done: true })).status, 403, 'no toca lo de Hacienda');
+    assert.equal((await fleet.call('POST', `/oficial/notices/${aeatId}/category`, { category: 'trafico' })).status, 403);
+    assert.equal((await fleet.call('POST', `/oficial/notices/${dgt.id}/category`, { category: 'otras' })).status, 403, 'el tipo lo cambia el responsable');
+    const fNotes = (await fleet.call('GET', '/notifications', undefined, { company: ids.company })).body.items.filter((n) => n.kind === 'oficial');
+    assert.equal(fNotes.length, 2, 'solo le avisan de lo suyo'); assert.ok(!fNotes.some((n) => /Tributaria/.test(n.title)));
+    // el responsable cambia el tipo y deja de verse/verlo
+    assert.equal((await A('POST', `/oficial/notices/${boe.id}/category`, { category: 'otras' })).body.row.category, 'otras');
+    assert.equal((await fleet.call('GET', '/oficial/notices?state=todas')).body.rows.length, 1);
+    assert.equal((await fleet.call('GET', `/oficial/notices/${boe.id}/file`)).status, 403);
+    await A('POST', `/oficial/notices/${boe.id}/category`, { category: 'trafico' });
+    // solo consultar: no se abre nada (ni a mano)
+    const ro = await A('POST', `/oficial/notices/${dgt.id}/open`);
+    assert.equal(ro.status, 409); assert.match(ro.body.error, /solo consultar/);
+    assert.equal(seen.opened.length, 0);
+    assert.equal((await A('PUT', C, { dehu: true, boe: true, read_only: false, user_id: me.id, terms: '7788KDT' })).body.read_only, false);
+    assert.deepEqual((await A('GET', C)).body.access, { [vu.body.id]: ['trafico'] }, 'sin «access» se queda como estaba');
     const notes = (await A('GET', '/notifications')).body.items.filter((n) => n.kind === 'oficial');
     assert.equal(notes.length, 3, JSON.stringify(notes.map((n) => n.title)));
     assert.ok(notes.some((n) => /DEHú .*Jefatura Provincial de Tráfico/.test(n.title)));

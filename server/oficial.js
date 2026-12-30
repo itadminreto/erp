@@ -16,8 +16,27 @@ const httpError = (status, msg) => Object.assign(new Error(msg), { status });
 const sqlDt = (d) => new Date(d).toISOString().slice(0, 19).replace('T', ' ');
 const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const DEHU_DAYS = 10; // días naturales para abrir una notificación en la DEHú; después se entiende rechazada
-const TRAFFIC = /trafico|circulacion|seguridad vial|multa|denuncia|sancion(?:ador)? de trafico|jefatura (?:provincial|central) de trafico|\bdgt\b|policia local|guardia urbana|ora\b|estacionamiento/;
+const TRAFFIC = /trafico|circulacion|seguridad vial|multa|denuncia|sancion(?:ador)? de trafico|jefatura (?:provincial|central) de trafico|\bdgt\b|policia local|guardia urbana|\bora\b|estacionamiento/;
 const isTraffic = (...s) => TRAFFIC.test(fold(s.join(' ')));
+
+// ---------- tipos de notificación (quién ve qué) ----------
+const CATS = { trafico: 'Tráfico', hacienda: 'Hacienda y tributos', social: 'Seguridad Social y trabajo', otras: 'Otras Administraciones' };
+const CAT_KEYS = Object.keys(CATS);
+// por el organismo: solo nombres claros
+const ORG = [['trafico', /trafico|\bdgt\b|jefatura (?:provincial|central)/], ['hacienda', /agencia (?:estatal de administracion )?tributaria|\baeat\b|ministerio de hacienda|hacienda (?:publica|foral|tributaria)|tributs|hisenda|agencia tributaria/],
+  ['social', /seguridad social|\btgss\b|\binss\b|\bsepe\b|servicio publico de empleo|inspeccion de trabajo|\bfogasa\b|\bmutua\b|ministerio de trabajo/]];
+// por el texto: primero Tráfico (una multa municipal sale como «recaudación» a veces), luego lo demás
+const TEXT = [['trafico', TRAFFIC], ['hacienda', /tribut|impuesto|\biva\b|\birpf\b|catastro|recaudacion|liquidacion|apremio|\bibi\b|plusvalia/],
+  ['social', /seguridad social|cotizacion|afiliacion|prestacion|desempleo|incapacidad temporal|trabajador/]];
+/** Tipo de una notificación por su organismo y su texto (y, si hace falta, el texto del PDF). */
+function classify(org, text, extra = '') {
+  const o = fold(org); const t = fold(text);
+  for (const [k, re] of ORG) if (re.test(o)) return k;
+  for (const [k, re] of TEXT) if (re.test(t)) return k;
+  const x = fold(extra).slice(0, 6000);
+  if (x) for (const [k, re] of [...ORG, ...TEXT]) if (re.test(x)) return k;
+  return 'otras';
+}
 const normId = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // ---------- configuración de cada empresa ----------
@@ -25,6 +44,19 @@ async function cfgRow(companyId) {
   return get('SELECT * FROM oficial_cfg WHERE company_id = ?', companyId);
 }
 const ids = (v) => { try { return [...new Set((JSON.parse(v || '[]') || []).map(Number).filter(Boolean))]; } catch { return []; } };
+/** Quién ve cada tipo: { idUsuario: ['trafico', …] } (lo viejo, «avisar a», veía todo). */
+function accessOf(r) {
+  const out = new Map();
+  let a = null;
+  try { a = r && r.access ? JSON.parse(r.access) : null; } catch { a = null; }
+  if (a && typeof a === 'object') {
+    for (const [k, v] of Object.entries(a)) {
+      const cats = (Array.isArray(v) ? v : []).filter((c) => CAT_KEYS.includes(c));
+      if (Number(k) && cats.length) out.set(Number(k), cats);
+    }
+  } else for (const id of ids(r && r.notify_ids)) out.set(id, [...CAT_KEYS]);
+  return out;
+}
 const termsOf = (v) => String(v || '').split(/\r?\n/).map((t) => t.replace(/#.*$/, '').trim()).filter((t) => t.length >= 4).slice(0, 30);
 
 function cfgView(r, company) {
@@ -35,8 +67,8 @@ function cfgView(r, company) {
     cert: c.cert_pem ? { subject: c.cert_subject, nif: c.cert_nif, issuer: c.cert_issuer, valid_to: until ? until.toISOString() : null,
       expired: until ? until < new Date() : false, days_left: until ? Math.floor((until - Date.now()) / 86400e3) : null,
       nif_mismatch: !!(company.cif && c.cert_nif && normId(company.cif) !== normId(c.cert_nif)) } : null,
-    dehu: !!c.dehu, dehu_env: c.dehu_env || 'pro', interval_h: c.interval_h || 4, auto_open: !!c.auto_open,
-    boe: !!c.boe, terms: c.terms || '', user_id: c.user_id || null, notify_ids: ids(c.notify_ids),
+    dehu: !!c.dehu, dehu_env: c.dehu_env || 'pro', interval_h: c.interval_h || 4, read_only: r ? !!c.read_only : true, auto_open: !!c.auto_open && !(r ? c.read_only : true),
+    boe: !!c.boe, terms: c.terms || '', user_id: c.user_id || null, access: Object.fromEntries(accessOf(c)), cats: CATS,
     last_dehu_at: c.last_dehu_at || null, last_dehu_error: c.last_dehu_error || null,
     last_boe_at: c.last_boe_at || null, last_boe_error: c.last_boe_error || null,
   };
@@ -59,10 +91,24 @@ async function saveCfg(companyId, b, userId) {
   if ((b.dehu || b.boe) && !uid) throw httpError(400, 'Elige el usuario responsable: recibe los avisos y con sus permisos se guardan las multas');
   if (b.dehu && !cur.cert_pem) throw httpError(400, 'Para la DEHú hace falta el certificado digital de la empresa');
   if (b.boe && !normId(cur.cert_nif || company.cif) && !termsOf(b.terms).length) throw httpError(400, 'Para buscar en el BOE hace falta el NIF de la empresa (en su ficha o en el certificado)');
-  const notifyIds = [...new Set((Array.isArray(b.notify_ids) ? b.notify_ids : []).map(Number).filter(Boolean))].slice(0, 30);
-  await run(`UPDATE oficial_cfg SET dehu = ?, dehu_env = ?, interval_h = ?, auto_open = ?, boe = ?, terms = ?, user_id = ?, notify_ids = ?, updated_by = ?, updated_at = UTC_TIMESTAMP()
-    WHERE company_id = ?`, b.dehu ? 1 : 0, b.dehu_env === 'se' ? 'se' : 'pro', Math.min(Math.max(Number(b.interval_h) || 4, 1), 24), b.auto_open ? 1 : 0,
-  b.boe ? 1 : 0, String(b.terms || '').slice(0, 2000), uid, JSON.stringify(notifyIds), userId || null, company.id);
+  // quién ve cada tipo: { idUsuario: [tipos] } (sin tipos = no ve nada); si no viene, se queda como estaba
+  let access = null;
+  if (b.access && typeof b.access === 'object') {
+    const a = {};
+    for (const [k, v] of Object.entries(b.access).slice(0, 200)) {
+      const cats = [...new Set((Array.isArray(v) ? v : []).filter((c) => CAT_KEYS.includes(c)))];
+      if (Number(k) && Number(k) !== uid && cats.length) a[Number(k)] = cats;
+    }
+    if (Object.keys(a).length > 60) throw httpError(400, 'Como mucho 60 personas');
+    const want = Object.keys(a).map(Number);
+    const okIds = want.length ? new Set((await all(`SELECT id FROM users WHERE active = 1 AND deleted_at IS NULL AND id IN (${want.map(() => '?').join(',')})`, ...want)).map((u) => u.id)) : new Set();
+    for (const k of want) if (!okIds.has(k)) delete a[k];
+    access = JSON.stringify(a);
+  }
+  const readOnly = 'read_only' in b ? !!b.read_only : !!cur.read_only;
+  await run(`UPDATE oficial_cfg SET dehu = ?, dehu_env = ?, interval_h = ?, read_only = ?, auto_open = ?, boe = ?, terms = ?, user_id = ?, access = COALESCE(?, access), updated_by = ?, updated_at = UTC_TIMESTAMP()
+    WHERE company_id = ?`, b.dehu ? 1 : 0, b.dehu_env === 'se' ? 'se' : 'pro', Math.min(Math.max(Number(b.interval_h) || 4, 1), 24), readOnly ? 1 : 0, b.auto_open && !readOnly ? 1 : 0,
+  b.boe ? 1 : 0, String(b.terms || '').slice(0, 2000), uid, access, userId || null, company.id);
   return cfgView(await cfgRow(company.id), company);
 }
 
@@ -92,17 +138,39 @@ function dehuCfg(r) {
 }
 
 // ---------- quién lo ve ----------
-/** Empresas cuyas notificaciones puede ver el usuario: todas (super admin) o en las que es responsable o avisado. */
-async function companiesFor(user) {
-  const rows = await all('SELECT company_id, user_id, notify_ids FROM oficial_cfg WHERE dehu = 1 OR boe = 1 OR cert_pem IS NOT NULL');
-  if (user.is_superadmin) return rows.map((r) => r.company_id);
-  return rows.filter((r) => r.user_id === user.id || ids(r.notify_ids).includes(user.id)).map((r) => r.company_id);
+/**
+ * Lo que puede ver el usuario en cada empresa: `cats` null = todo (super admin o responsable), si no los tipos que
+ * tenga marcados.
+ */
+async function scopeFor(user) {
+  const rows = await all('SELECT company_id, user_id, notify_ids, access FROM oficial_cfg WHERE dehu = 1 OR boe = 1 OR cert_pem IS NOT NULL');
+  const out = [];
+  for (const r of rows) {
+    if (user.is_superadmin || r.user_id === user.id) { out.push({ company_id: r.company_id, cats: null }); continue; }
+    const cats = accessOf(r).get(user.id);
+    if (cats && cats.length) out.push({ company_id: r.company_id, cats });
+  }
+  return out;
 }
-const recipients = (r) => [...new Set([r.user_id, ...ids(r.notify_ids)].filter(Boolean))];
+async function companiesFor(user) { return (await scopeFor(user)).map((s) => s.company_id); }
+/** Condición SQL de lo que se ve (para `oficial_notices` con el alias dado). */
+function scopeSql(scope, a = 'n') {
+  if (!scope.length) return { sql: '0', args: [] };
+  const parts = []; const args = [];
+  for (const s of scope) {
+    if (!s.cats) { parts.push(`${a}.company_id = ?`); args.push(s.company_id); } else {
+      parts.push(`(${a}.company_id = ? AND ${a}.category IN (${s.cats.map(() => '?').join(',')}))`); args.push(s.company_id, ...s.cats);
+    }
+  }
+  return { sql: `(${parts.join(' OR ')})`, args };
+}
+const canSee = (scope, n) => scope.some((s) => s.company_id === n.company_id && (!s.cats || s.cats.includes(n.category)));
+/** A quién se avisa: el responsable y, si es de un tipo, quien vea ese tipo (sin tipo, solo el responsable). */
+const recipients = (r, cat) => [...new Set([r.user_id, ...(cat ? [...accessOf(r)].filter(([, c]) => c.includes(cat)).map(([id]) => id) : [])].filter(Boolean))];
 
-async function notifyCompany(r, n) {
+async function notifyCompany(r, n, cat = null) {
   const { notify } = require('./notify');
-  const list = recipients(r);
+  const list = recipients(r, cat);
   const ok = list.length ? (await all(`SELECT id FROM users WHERE active = 1 AND deleted_at IS NULL AND id IN (${list.map(() => '?').join(',')})`, ...list)).map((u) => u.id) : [];
   if (ok.length) await notify(ok, { company_id: r.company_id, kind: 'oficial', ...n }, { email: 'offline' });
   return ok.length;
@@ -141,12 +209,13 @@ async function checkDehu(companyId, { manual = false } = {}) {
       seen.add(ext);
       const pub = e.fecha ? new Date(e.fecha) : new Date();
       const kind = e.tipoEnvio === '1' ? 'comunicacion' : 'notificacion';
-      const traffic = isTraffic(e.organismo, e.organismo_raiz, e.concepto, e.descripcion);
-      const ins = await run(`INSERT IGNORE INTO oficial_notices (company_id, source, ext_id, origin, kind, concepto, descripcion, organismo, organismo_raiz, titular, published_at, expires_at, traffic, state)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pendiente')`, companyId, 'dehu', ext, String(e.codigoOrigen || '').slice(0, 20), kind, e.concepto.slice(0, 500),
+      const category = classify(`${e.organismo || ''} ${e.organismo_raiz || ''}`, `${e.concepto || ''} ${e.descripcion || ''}`);
+      const traffic = category === 'trafico';
+      const ins = await run(`INSERT IGNORE INTO oficial_notices (company_id, source, ext_id, origin, kind, concepto, descripcion, organismo, organismo_raiz, titular, published_at, expires_at, traffic, category, state)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pendiente')`, companyId, 'dehu', ext, String(e.codigoOrigen || '').slice(0, 20), kind, e.concepto.slice(0, 500),
       (e.descripcion || '').slice(0, 1000), (e.organismo || '').slice(0, 300), (e.organismo_raiz || '').slice(0, 300), `${e.titular}${e.titular_nif ? ` (${e.titular_nif})` : ''}`.slice(0, 300),
-      sqlDt(pub), kind === 'notificacion' ? sqlDt(new Date(pub.getTime() + DEHU_DAYS * 86400e3)) : null, traffic ? 1 : 0);
-      if (ins.changes) fresh.push({ id: Number(ins.lastInsertRowid), ...e, kind, traffic, pub });
+      sqlDt(pub), kind === 'notificacion' ? sqlDt(new Date(pub.getTime() + DEHU_DAYS * 86400e3)) : null, traffic ? 1 : 0, category);
+      if (ins.changes) fresh.push({ id: Number(ins.lastInsertRowid), ...e, kind, traffic, category, pub });
     }
     // las pendientes que ya no salen: caducadas (no se abrieron a tiempo) o abiertas por otra vía (sede, DEHú web)
     const gone = await all("SELECT id, ext_id, expires_at FROM oficial_notices WHERE company_id = ? AND source = 'dehu' AND state = 'pendiente'", companyId);
@@ -158,7 +227,7 @@ async function checkDehu(companyId, { manual = false } = {}) {
     }
     for (const f of fresh) {
       let auto = null;
-      if (r.auto_open && f.traffic && f.kind === 'notificacion') {
+      if (r.auto_open && !r.read_only && f.traffic && f.kind === 'notificacion') {
         auto = await openNotice(f.id, null, { auto: true }).catch((e) => ({ error: e.message }));
       }
       const left = f.kind === 'notificacion' ? `Tienes hasta el ${new Date(f.pub.getTime() + DEHU_DAYS * 86400e3).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' })} para abrirla.` : '';
@@ -167,7 +236,7 @@ async function checkDehu(companyId, { manual = false } = {}) {
         body: auto && !auto.error ? `${f.concepto} · Abierta automáticamente (Tráfico). ${auto.result || ''}`
           : `${f.concepto}${f.descripcion ? ` · ${f.descripcion}` : ''}. ${auto && auto.error ? `No se ha podido abrir sola: ${auto.error}. ` : ''}${left}`,
         ...(auto && auto.link_app ? { link_app: auto.link_app, link_record: auto.link_record } : {}),
-      });
+      }, f.category);
     }
     await run('UPDATE oficial_cfg SET last_dehu_at = UTC_TIMESTAMP(), last_dehu_error = NULL WHERE company_id = ?', companyId);
     return { found: list.length, new: fresh.length };
@@ -191,6 +260,8 @@ async function openNotice(id, user, { auto = false } = {}) {
   if (n.source !== 'dehu') throw httpError(400, 'Los anuncios del BOE no se abren: ya están publicados');
   if (n.state !== 'pendiente') throw httpError(409, 'Esta notificación ya no está pendiente');
   const r = await cfgRow(n.company_id);
+  // modo solo consultar (pruebas): nunca se abre nada desde el ERP, así sigue pendiente en la DEHú como estaba
+  if (r.read_only) throw httpError(409, 'La empresa está en modo «solo consultar»: el ERP no abre notificaciones. Ábrela en dehu.redsara.es o quita ese modo en Empresas › Notificaciones oficiales');
   const company = await companyOf(n.company_id);
   const cfg = dehuCfg(r);
   const info = dehu.certInfo(r.cert_pem);
@@ -249,21 +320,22 @@ async function checkBoe(companyId, { manual = false } = {}) {
         const text = await pdfText(buf);
         // el buscador del BOE es aproximado: solo cuenta si el NIF (o el texto buscado) está de verdad en el anuncio
         const found = text === null ? null : normId(text).includes(normId(term));
-        const traffic = isTraffic(it.emisor, it.titulo, text || '');
+        const category = classify(it.emisor, it.titulo, text || '');
+        const traffic = category === 'trafico';
         const hash = found === false ? null : await keepFile(buf);
-        const ins = await run(`INSERT IGNORE INTO oficial_notices (company_id, source, ext_id, origin, kind, concepto, organismo, published_at, traffic, state, file_hash, file_name, file_mime, result, links)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, companyId, 'boe', it.id, it.boletin, 'edicto', it.titulo.slice(0, 500), it.emisor.slice(0, 300),
-        it.fecha ? `${it.fecha} 00:00:00` : sqlDt(new Date()), traffic ? 1 : 0, found === false ? 'descartado' : 'pendiente', hash, hash ? `${it.id}.pdf` : null, hash ? 'application/pdf' : null,
+        const ins = await run(`INSERT IGNORE INTO oficial_notices (company_id, source, ext_id, origin, kind, concepto, organismo, published_at, traffic, category, state, file_hash, file_name, file_mime, result, links)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, companyId, 'boe', it.id, it.boletin, 'edicto', it.titulo.slice(0, 500), it.emisor.slice(0, 300),
+        it.fecha ? `${it.fecha} 00:00:00` : sqlDt(new Date()), traffic ? 1 : 0, category, found === false ? 'descartado' : 'pendiente', hash, hash ? `${it.id}.pdf` : null, hash ? 'application/pdf' : null,
         found === false ? `El buscador lo devolvía con «${term}», pero el anuncio no lo contiene` : found === null ? `No se ha podido leer el PDF para comprobar que sale «${term}» (instala poppler-utils): revísalo` : `Sale «${term}» en el anuncio`,
         JSON.stringify([{ name: 'Anuncio en el BOE', link: teu.publicUrl(it) }]));
-        if (ins.changes && found !== false) fresh.push({ ...it, term, traffic });
+        if (ins.changes && found !== false) fresh.push({ ...it, term, traffic, category });
       }
     }
     for (const f of fresh) {
       await notifyCompany(r, {
         title: `📰 BOE · ${company.name}: anuncio de notificación de ${f.emisor || 'una Administración'}`.slice(0, 300),
         body: `${f.titulo} (${f.id}, publicado el ${String(f.fecha || '').split('-').reverse().join('/')}). Un anuncio en el Tablón Edictal cuenta como notificación: revisa el plazo que indica.`,
-      });
+      }, f.category);
     }
     await run('UPDATE oficial_cfg SET last_boe_at = UTC_TIMESTAMP(), last_boe_ok = UTC_TIMESTAMP(), last_boe_error = NULL WHERE company_id = ?', companyId);
     return { terms: terms.length, new: fresh.length };
@@ -301,17 +373,25 @@ async function tick() {
       if (mark === undefined || Number(c.cert_warned) === mark) continue;
       const company = await companyOf(c.company_id).catch(() => null);
       if (!company) continue;
-      await notifyCompany(c, { title: `🔑 ${company.name}: el certificado digital caduca ${days < 0 ? 'ya ha caducado' : `en ${days} día${days === 1 ? '' : 's'}`}`,
+      await notifyCompany(c, { title: `🔑 ${company.name}: el certificado digital ${days < 0 ? 'ha caducado' : `caduca en ${days} día${days === 1 ? '' : 's'}`}`,
         body: 'Renuévalo y súbelo en Empresas → Notificaciones oficiales; sin él no se pueden consultar las notificaciones de la DEHú.' });
       await run('UPDATE oficial_cfg SET cert_warned = ? WHERE company_id = ?', mark, c.company_id);
     }
   } catch (e) { console.warn('Notificaciones oficiales:', e.message); } finally { busy = false; }
 }
 let timer = null;
+/** Pone el tipo a las notificaciones guardadas antes de que existiera. */
+async function backfill() {
+  for (const n of await all("SELECT id, organismo, organismo_raiz, concepto, descripcion FROM oficial_notices WHERE category = '' LIMIT 5000")) {
+    const c = classify(`${n.organismo || ''} ${n.organismo_raiz || ''}`, `${n.concepto || ''} ${n.descripcion || ''}`);
+    await run('UPDATE oficial_notices SET category = ?, traffic = ? WHERE id = ?', c, c === 'trafico' ? 1 : 0, n.id);
+  }
+}
 function start() {
   if (timer) return;
+  backfill().catch((e) => console.warn('Notificaciones oficiales (tipos):', e.message));
   setTimeout(tick, 90e3).unref();
   timer = setInterval(tick, 10 * 60e3); timer.unref();
 }
 
-module.exports = { cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, tick, start, isTraffic, pdfText, DEHU_DAYS };
+module.exports = { CATS, classify, scopeFor, scopeSql, canSee, cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, tick, start, isTraffic, pdfText, DEHU_DAYS };

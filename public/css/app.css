@@ -2521,3 +2521,12 @@ img.flag { width: 18px; height: 13px; vertical-align: -2px; border-radius: 2px; 
   .of-src { font-size: 1.2rem; }
   .of-acts { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; min-width: 0; }
 }
+.of-acc { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.of-acc th, .of-acc td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: center; }
+.of-acc th:first-child, .of-acc td:first-child { text-align: left; }
+.of-acc th { font-weight: 600; font-size: .8rem; white-space: nowrap; }
+.of-cfg .of-people { max-height: 260px; display: block; padding: 0; }
+button.of-cat { cursor: pointer; border: 1px dashed var(--border); }
+.of-cats { display: grid; gap: 8px; }
+.of-ro { text-align: center; padding: 4px 0; }
+.of-bar > select { width: auto; flex: 1 1 200px; max-width: 320px; }

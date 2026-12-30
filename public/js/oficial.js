@@ -3,6 +3,9 @@
 // - renderOficial: la bandeja con lo recibido (super admin y responsables o avisados de cada empresa).
 import { api, h, clear, toast, toastErr, modal, confirmDlg, fmtDate, fmtDateTime, announce, state } from './core.js';
 
+// tipos de notificación (cada persona ve solo los suyos)
+const CAT_ICO = { trafico: '🚗', hacienda: '🏛', social: '👷', otras: '📁' };
+const CAT_SHORT = { trafico: 'Tráfico', hacienda: 'Hacienda', social: 'Seg. Social y trabajo', otras: 'Otras' };
 const fld = (l, el, help) => h('div.field', h('label', l), el, help ? h('div.help', help) : null);
 const readB64 = (file) => new Promise((resolve, reject) => {
   const fr = new FileReader();
@@ -52,35 +55,49 @@ export async function oficialDialog(company, after) {
   const env = h('select', h('option', { value: 'pro', selected: s.dehu_env !== 'se' }, 'Producción (dehu.redsara.es)'),
     h('option', { value: 'se', selected: s.dehu_env === 'se' }, 'Pruebas (se-dehu.redsara.es)'));
   const every = h('select', [1, 2, 4, 8, 12, 24].map((n) => h('option', { value: n, selected: Number(s.interval_h) === n }, n === 1 ? 'Cada hora' : `Cada ${n} horas`)));
+  const ro = h('input', { type: 'checkbox', checked: s.read_only });
   const auto = h('input', { type: 'checkbox', checked: s.auto_open });
   const boe = h('input', { type: 'checkbox', checked: s.boe });
   const terms = h('textarea', { rows: 3, value: s.terms, placeholder: 'Uno por línea: otros NIF o matrículas (p. ej. 1234ABC). Opcional.' });
   const resp = h('select', { 'aria-label': 'Usuario responsable' }, h('option', { value: '' }, '— Elige —'),
     users.map((u) => h('option', { value: u.id, selected: s.user_id === u.id }, `${u.name} · ${u.email}`)));
-  const filter = h('input', { type: 'search', placeholder: 'Buscar persona…', 'aria-label': 'Buscar persona para avisar' });
-  const picked = new Set(s.notify_ids);
+  const filter = h('input', { type: 'search', placeholder: 'Buscar persona…', 'aria-label': 'Buscar persona' });
+  const cats = Object.keys(s.cats);
+  // quién ve cada tipo: { id: Set(tipos) }
+  const acc = new Map(Object.entries(s.access || {}).map(([k, v]) => [Number(k), new Set(v)]));
   const list = h('div.of-people');
   const drawPeople = () => {
     const q = filter.value.trim().toLowerCase();
-    clear(list, users.filter((u) => !q || `${u.name} ${u.email}`.toLowerCase().includes(q) || picked.has(u.id)).slice(0, 60).map((u) => h('label.check',
-      h('input', { type: 'checkbox', checked: picked.has(u.id), onchange: (e) => { if (e.target.checked) picked.add(u.id); else picked.delete(u.id); } }), `${u.name}`, h('span.muted.small', ` ${u.email}`))));
+    const respId = Number(resp.value) || null;
+    const shown = users.filter((u) => u.id !== respId && (acc.has(u.id) || (q && `${u.name} ${u.email}`.toLowerCase().includes(q)))).slice(0, 80);
+    clear(list, h('table.of-acc',
+      h('thead', h('tr', h('th', 'Persona'), cats.map((c) => h('th', { title: s.cats[c] }, h('span', { 'aria-hidden': 'true' }, CAT_ICO[c]), ` ${CAT_SHORT[c]}`)))),
+      h('tbody',
+        respId ? h('tr.muted', h('td', `${(users.find((u) => u.id === respId) || {}).name || ''} (responsable)`), cats.map(() => h('td', { title: 'El responsable lo ve todo' }, '✔'))) : null,
+        shown.map((u) => h('tr', h('td', u.name, h('div.muted.small', u.email)), cats.map((c) => h('td', h('input', { type: 'checkbox', 'aria-label': `${u.name}: ${s.cats[c]}`, checked: !!(acc.get(u.id) && acc.get(u.id).has(c)),
+          onchange: (e) => { const set = acc.get(u.id) || new Set(); if (e.target.checked) set.add(c); else set.delete(c); acc.set(u.id, set); } }))))),
+        !shown.length ? h('tr', h('td', { colspan: cats.length + 1 }, h('span.muted.small', 'Busca arriba a la persona para darle acceso a algún tipo.'))) : null)));
   };
   filter.oninput = drawPeople;
+  resp.onchange = drawPeople;
   const dehuOpts = h('div.stack.of-sub');
   const boeOpts = h('div.stack.of-sub');
   const sync = () => {
     dehu.disabled = !s.cert && !dehu.checked;
+    auto.disabled = ro.checked; if (ro.checked) auto.checked = false;
     dehuOpts.hidden = !dehu.checked; boeOpts.hidden = !boe.checked;
   };
-  dehu.onchange = sync; boe.onchange = sync;
+  dehu.onchange = sync; boe.onchange = sync; ro.onchange = sync;
   dehuOpts.append(
     h('div.two-col', fld('Entorno', env), fld('Consultar', every)),
+    h('label.check', ro, h('strong', '🔒 Solo consultar (modo pruebas)'), ' — el ERP mira y avisa, pero no abre nunca ninguna notificación: en la DEHú siguen pendientes como estaban'),
     h('label.check', auto, 'Abrir solas las notificaciones de Tráfico y guardarlas como multa en el vehículo'),
     h('div.mbx-note', '⚖️ Abrir una notificación en la DEHú la da por NOTIFICADA: desde ese momento corren los plazos (pagar con reducción, identificar al conductor, recurrir). Si nadie la abre en 10 días naturales, se entiende rechazada y el procedimiento sigue igualmente. Por eso, salvo lo de Tráfico si lo marcas, el ERP solo avisa y es una persona quien decide abrirla.'));
   boeOpts.append(fld('Buscar también', terms, `Siempre se busca el NIF ${s.cert && s.cert.nif ? s.cert.nif : s.company_cif || '(pon el CIF en la ficha de la empresa)'}. El BOE solo deja buscar en los 3 últimos meses; se mira dos veces al día.`));
 
   const body = () => ({ dehu: dehu.checked, dehu_env: env.value, interval_h: Number(every.value), auto_open: auto.checked, boe: boe.checked, terms: terms.value,
-    user_id: resp.value ? Number(resp.value) : null, notify_ids: [...picked] });
+    read_only: ro.checked, user_id: resp.value ? Number(resp.value) : null,
+    access: Object.fromEntries([...acc].filter(([, v]) => v.size).map(([k, v]) => [k, [...v]])) });
   const save = async () => { s = await api(`/oficial/config/${company.id}`, { method: 'PUT', body: body() }); return s; };
   const status = (label, at, err) => (at ? h('div.small', { class: err ? 'of-warn' : 'muted' }, `${label}: ${err ? `⚠ ${err}` : `✔ última consulta ${fmtDateTime(at)}`}`) : null);
 
@@ -94,9 +111,9 @@ export async function oficialDialog(company, after) {
       dehuOpts,
       h('label.check', boe, h('strong', 'BOE · Tablón Edictal Único'), ' — anuncios de notificaciones que no se pudieron entregar'),
       boeOpts),
-    h('section.of-sec', h('h3', '3. Quién se entera'),
-      fld('Responsable', resp, 'Recibe los avisos y, con sus permisos, se guardan las multas en Documentos del vehículo.'),
-      fld('Avisar también a', h('div', filter, list))),
+    h('section.of-sec', h('h3', '3. Quién ve cada tipo'),
+      fld('Responsable', resp, 'Lo ve todo, recibe todos los avisos y, con sus permisos, se guardan las multas en Documentos del vehículo.'),
+      fld('Personas y tipos', h('div', filter, list), 'Cada persona solo ve (y solo recibe aviso de) los tipos marcados. Por ejemplo, quien lleva los vehículos: solo 🚗 Tráfico. El tipo lo pone el ERP por el organismo y el texto; el responsable lo puede cambiar si se equivoca.')),
     h('section.of-sec', h('h3', 'Requisitos'),
       h('ul.small.of-req',
         h('li', 'Para la DEHú por servicio web, la empresa tiene que darse de alta como «Gran Destinatario» en dehu.redsara.es (apartado Gran Destinatario, con firma de la declaración responsable) con el mismo NIF del certificado.'),
@@ -118,7 +135,7 @@ export async function oficialDialog(company, after) {
 }
 
 // ---------- bandeja ----------
-const flt = { company: '', source: '', state: 'pendientes', q: '' };
+const flt = { company: '', source: '', state: 'pendientes', cat: '', q: '' };
 const SRC = { dehu: { label: 'DEHú', ico: '📮' }, boe: { label: 'BOE', ico: '📰' } };
 const STATE = {
   pendiente: ['Pendiente', 'warn'], abierta: ['Abierta', 'ok'], caducada: ['Caducada', 'danger'], fuera: ['Abierta por otra vía', ''], descartado: ['Descartado', ''],
@@ -138,12 +155,14 @@ export async function renderOficial(root) {
     h('div.muted.small', 'DEHú y Tablón Edictal del BOE de tus empresas: lo que llega, los plazos y lo que se ha hecho con cada una'))));
   const companiesBar = h('div.of-cos');
   const coSel = h('select', { 'aria-label': 'Empresa', onchange: () => { flt.company = coSel.value; load(); } });
+  const catSel = h('select', { 'aria-label': 'Tipo', onchange: () => { flt.cat = catSel.value; load(); } });
   const q = h('input', { type: 'search', placeholder: 'Buscar organismo, concepto, expediente…', value: flt.q, 'aria-label': 'Buscar' });
   let t = null; q.oninput = () => { clearTimeout(t); t = setTimeout(() => { flt.q = q.value; load(); }, 300); };
   const seg = (key, opts) => h('div.seg', { role: 'group' }, opts.map(([v, l]) => h('button', { class: flt[key] === v ? 'on' : '', 'aria-pressed': String(flt[key] === v),
     onclick: (e) => { flt[key] = v; e.currentTarget.parentNode.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }); load(); } }, l)));
-  const bar = h('div.of-bar', coSel,
-    seg('state', [['pendientes', 'Por revisar'], ['trafico', '🚗 Tráfico'], ['todas', 'Todas'], ['descartados', 'Descartados']]),
+  if (flt.state === 'trafico') { flt.state = 'pendientes'; flt.cat = 'trafico'; }
+  const bar = h('div.of-bar', coSel, catSel,
+    seg('state', [['pendientes', 'Por revisar'], ['todas', 'Todas'], ['descartados', 'Descartados']]),
     seg('source', [['', 'DEHú y BOE'], ['dehu', '📮 DEHú'], ['boe', '📰 BOE']]), q);
   clear(root, head, companiesBar, h('div.card.card-pad', bar, list));
 
@@ -151,9 +170,13 @@ export async function renderOficial(root) {
     let d;
     try { d = await api(`/oficial/notices?${new URLSearchParams(flt)}`); } catch (e) { clear(list, h('p.muted', e.message)); return; }
     if (state.me.oficial) state.me.oficial.pending = d.pending;
+    clear(catSel, h('option', { value: '' }, 'Todos los tipos'), Object.entries(d.cats || {}).map(([k, l]) => h('option', { value: k, selected: flt.cat === k }, `${CAT_ICO[k]} ${l}`)));
+    catSel.hidden = Object.keys(d.cats || {}).length < 2;
     clear(coSel, h('option', { value: '' }, 'Todas las empresas'), d.companies.map((c) => h('option', { value: c.id, selected: String(c.id) === String(flt.company) }, c.name)));
     clear(companiesBar, d.companies.map((c) => h('div.of-co',
       h('strong', c.name),
+      c.dehu && c.read_only ? h('span.chip.sm', { title: 'Modo solo consultar: el ERP no abre ninguna notificación' }, '🔒 Solo consultar') : null,
+      !c.full ? h('span.small.muted', { title: 'Los tipos que puedes ver en esta empresa' }, `Ves: ${c.cats.map((k) => `${CAT_ICO[k]} ${CAT_SHORT[k]}`).join(', ')}`) : null,
       c.dehu ? h('span.small', { class: c.last_dehu_error ? 'of-warn' : 'muted', title: c.last_dehu_error || '' }, `📮 DEHú ${c.last_dehu_error ? '⚠ error' : c.last_dehu_at ? `· ${fmtDateTime(c.last_dehu_at)}` : '· sin consultar'}`) : null,
       c.boe ? h('span.small', { class: c.last_boe_error ? 'of-warn' : 'muted', title: c.last_boe_error || '' }, `📰 BOE ${c.last_boe_error ? '⚠ error' : c.last_boe_at ? `· ${fmtDateTime(c.last_boe_at)}` : '· sin consultar'}`) : null,
       h('button.btn.sm.ghost', { title: 'Consultar ahora la DEHú y el BOE de esta empresa', onclick: async (ev) => {
@@ -183,7 +206,8 @@ export async function renderOficial(root) {
       h('div.of-main',
         h('div.of-top',
           h('strong.of-org', n.organismo || 'Administración'),
-          n.traffic ? h('span.chip.sm', { title: 'Parece de Tráfico (multa o sanción)' }, '🚗 Tráfico') : null,
+          n.category ? h(n.can_edit ? 'button.chip.sm.of-cat' : 'span.chip.sm', { title: n.can_edit ? 'Tipo de notificación (quién la ve): pulsa para cambiarlo' : 'Tipo de notificación',
+            onclick: n.can_edit ? () => changeCat(n) : undefined }, `${CAT_ICO[n.category] || ''} ${CAT_SHORT[n.category] || n.category}`) : null,
           h('span.chip.sm', { class: stCls }, stLabel), deadline(n),
           done ? h('span.chip.sm.ok', { title: `Revisada por ${n.done_by_name || ''} el ${fmtDateTime(n.done_at)}` }, '✓ Revisada') : null),
         h('div.of-concept', n.concepto || ''),
@@ -197,7 +221,8 @@ export async function renderOficial(root) {
         ].filter(Boolean).join(' · ')),
         n.result ? h('div.small.of-result', n.result) : null),
       h('div.of-acts',
-        n.source === 'dehu' && n.state === 'pendiente' ? h('button.btn.sm.primary', { onclick: async (ev) => {
+        n.source === 'dehu' && n.state === 'pendiente' && n.read_only ? h('span.small.muted.of-ro', { title: 'La empresa está en modo «solo consultar»: el ERP no abre notificaciones. Se puede abrir en dehu.redsara.es.' }, '🔒 Solo consultar') : null,
+        n.source === 'dehu' && n.state === 'pendiente' && !n.read_only ? h('button.btn.sm.primary', { onclick: async (ev) => {
           const ok = await confirmDlg(h('div.stack', h('p', h('strong', 'Al abrirla, la notificación queda practicada (notificada) a todos los efectos.')),
             h('p', 'Desde hoy empiezan a contar los plazos para pagar, identificar al conductor o recurrir. Queda registrado quién la ha abierto.'),
             h('p.muted.small', `${n.organismo}: ${n.concepto}`)), { ok: 'Abrir y darme por notificado', title: 'Abrir notificación de la DEHú' });
@@ -212,6 +237,13 @@ export async function renderOficial(root) {
         } }, '🚗 Ver multa') : n.has_file && n.source === 'dehu' && n.state === 'abierta' ? h('button.btn.sm', { title: 'Leer la multa y guardarla en Documentos del vehículo', onclick: (ev) => act(ev, `/oficial/notices/${n.id}/multa`, null, 'Guardada como multa') }, '🚗 Guardar como multa') : null,
         n.state !== 'descartado' ? h('button.btn.sm.ghost', { onclick: (ev) => act(ev, `/oficial/notices/${n.id}/done`, { done: !done }, done ? 'Vuelve a estar por revisar' : 'Marcada como revisada') }, done ? '↩ Por revisar' : '✓ Revisada') : null));
     return el;
+  }
+  function changeCat(n) {
+    const m = modal({ title: 'Tipo de notificación', content: h('div.stack',
+      h('p.muted.small', 'Según el tipo, la ven unas personas u otras (y solo a ellas les llega el aviso).'),
+      h('div.of-cats', Object.entries(CAT_SHORT).map(([k, l]) => h('button.btn', { class: n.category === k ? 'primary' : '', onclick: async () => {
+        try { await api(`/oficial/notices/${n.id}/category`, { method: 'POST', body: { category: k } }); m.close(); toast(`Tipo: ${l}`, 'ok'); load(); } catch (e) { toastErr(e); }
+      } }, `${CAT_ICO[k]} ${l}`)))) });
   }
   await load();
 }

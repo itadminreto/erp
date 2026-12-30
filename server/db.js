@@ -596,6 +596,10 @@ async function init() {
     UNIQUE KEY uq_ofn (company_id, source, ext_id),
     KEY idx_ofn_state (state, company_id)
   )`);
+  // modo solo consultar (no abrir nunca nada en la DEHú: por defecto sí), quién ve cada tipo y tipo de cada notificación
+  await pool.query('ALTER TABLE oficial_cfg ADD COLUMN IF NOT EXISTS read_only TINYINT(1) NOT NULL DEFAULT 1');
+  await pool.query('ALTER TABLE oficial_cfg ADD COLUMN IF NOT EXISTS access TEXT NULL');
+  await pool.query("ALTER TABLE oficial_notices ADD COLUMN IF NOT EXISTS category VARCHAR(12) NOT NULL DEFAULT ''");
   // Acceso desde fuera de la red: dispositivos de confianza (también las solicitudes pendientes) y códigos para darlos de alta
   await pool.query(`CREATE TABLE IF NOT EXISTS trusted_devices (
     id INT AUTO_INCREMENT PRIMARY KEY,

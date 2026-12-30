@@ -519,21 +519,32 @@ menú, **Notificaciones oficiales** con el número de las que faltan por revisar
 ![Bandeja de notificaciones oficiales](img/manual-usuario/u65-notificaciones-oficiales.png)
 
 - Arriba, cada empresa con la última consulta; **🔄 Consultar** mira en ese momento.
-- Filtra por **Por revisar**, **Tráfico**, **Todas** o **Descartados**, por DEHú o BOE, o busca por organismo,
-  expediente…
+- Cada una lleva su **tipo**: 🚗 Tráfico, 🏛 Hacienda, 👷 Seguridad Social y trabajo u 📁 Otras. **Solo ves los
+  tipos que te han dado** (por ejemplo, quien lleva los vehículos ve solo las de Tráfico, no las de Hacienda), y solo
+  te llegan avisos de esos.
+- Filtra por empresa, por tipo, por **Por revisar**, **Todas** o **Descartados**, por DEHú o BOE, o busca por
+  organismo, expediente…
 - Las de la DEHú muestran los **días que quedan para abrirla** (hay 10 días naturales; si nadie la abre, se entiende
   rechazada y el procedimiento sigue igual).
 - **📂 Abrir**: ⚠ al abrirla **te das por notificado** y desde ese momento corren los plazos (pagar con reducción,
   identificar al conductor, recurrir). El ERP pide confirmación, guarda el documento y el **🧾 acuse** y apunta
   quién la abrió. Si es una multa de Tráfico, la guarda en los Documentos del vehículo (**🚗 Ver multa**).
 - Los anuncios del BOE ya son públicos: **📄 Ver anuncio** abre el PDF, sin efectos.
-- **✓ Revisada** la quita de «Por revisar» cuando ya se ha hecho lo que tocaba.
+- **✓ Revisada** la quita de «Por revisar» cuando ya se ha hecho lo que tocaba. Es solo del ERP: en la DEHú no cambia
+  nada.
+- Si la empresa está en **🔒 Solo consultar** (el modo de pruebas, puesto de entrada), el ERP solo mira y avisa: no
+  sale el botón Abrir y en la DEHú todo sigue pendiente como estaba. Consultar no marca nada como leído.
+- El responsable de la empresa puede **cambiar el tipo** pulsando en la etiqueta (🚗 Tráfico, 🏛 Hacienda…) si el ERP
+  se ha equivocado; así deja de verla quien no debe.
 
 Quien administra el ERP lo configura en *Empresas › 📮*: sube el certificado (.p12 o .pfx con su contraseña), elige
-DEHú y/o BOE, cada cuánto se consulta, el responsable y a quién más avisar. Para la DEHú, la empresa tiene que estar
-dada de alta como **Gran Destinatario** en dehu.redsara.es con ese mismo certificado.
+DEHú y/o BOE, cada cuánto se consulta, si se queda en **solo consultar**, el responsable (lo ve todo) y **quién ve
+cada tipo**. Para la DEHú, la empresa tiene que estar dada de alta como **Gran Destinatario** en dehu.redsara.es con
+ese mismo certificado.
 
 ![Configurar las notificaciones oficiales de una empresa](img/manual-usuario/u66-notificaciones-configurar.png)
+
+![Quién ve cada tipo de notificación](img/manual-usuario/u67-notificaciones-quien-ve.png)
 
 ### Avisos en el escritorio
 
