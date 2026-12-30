@@ -121,6 +121,13 @@ próximos vencimientos, nota…); debajo, paneles **listos para añadir** de tus
 Al crear o configurar un panel, a la derecha se ve una **vista previa** con tus datos de ahora, que cambia a medida
 que eliges la aplicación, qué calcular, las condiciones, el tamaño o el color.
 
+Si repartes el total (por centro, por casa, por caja…), en **Gráfico** eliges cómo se dibuja:
+
+- **Barras**: una fila por grupo, con su valor y su porcentaje del total;
+- **Circular**: un anillo con cada grupo en un color, el porcentaje del mayor en el centro y la leyenda debajo
+  (o al lado, si el panel es ancho); los grupos pequeños se juntan en «Otros»;
+- **Columnas**: una columna por grupo, útil para comparar o para ver las horas y los días del TPV en orden.
+
 ![Configurar un panel con vista previa](img/manual-usuario/u64-inicio-configurar-panel.png)
 
 ### El menú de tu cuenta

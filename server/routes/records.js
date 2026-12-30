@@ -790,7 +790,7 @@ function cleanWidget(w) {
   if (w.type === 'kpi') {
     Object.assign(o, { app: s(w.app, 60), metric: ['count', 'sum', 'avg', 'min', 'max'].includes(w.metric) ? w.metric : 'count', field: s(w.field, 50),
       period: s(w.period, 12), date_field: s(w.date_field, 50), only_open: !!w.only_open, group_by: s(w.group_by, 50),
-      filter_field: s(w.filter_field, 50), filter_value: s(w.filter_value, 200), unit: s(w.unit, 10), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '',
+      filter_field: s(w.filter_field, 50), filter_value: s(w.filter_value, 200), chart: ['donut', 'columns'].includes(w.chart) ? w.chart : 'bars', unit: s(w.unit, 10), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '',
       conds: cleanConds(w.conds) });
   }
   if (w.type === 'list') { // lista de registros: «Personas en la Casa Norte», «Pre-ingresos pendientes»…

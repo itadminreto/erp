@@ -1325,7 +1325,7 @@ function cleanHome(w) {
     period: String(w.period ?? 'today').slice(0, 12), group_by: HOME_GROUPS.includes(w.group_by) ? w.group_by : '',
     terminals: (Array.isArray(w.terminals) ? w.terminals : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50),
     center: Number.isInteger(Number(w.center)) && Number(w.center) > 0 ? Number(w.center) : null,
-    limit: Math.min(Math.max(Number(w.limit) || 10, 3), 50), color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '' };
+    limit: Math.min(Math.max(Number(w.limit) || 10, 3), 50), chart: ['donut', 'columns'].includes(w.chart) ? w.chart : 'bars', color: /^#[0-9a-f]{6}$/i.test(w.color || '') ? w.color : '' };
   if (GROUP_LEVEL[o.group_by] === 'pay' && ['base', 'tax', 'units'].includes(o.metric)) o.group_by = '';
   return o;
 }

@@ -24,6 +24,12 @@ const TYPES = {
 const TYPE_LOOK = { kpi: ['chart-column', '#4f46e5'], list: ['list', '#0891b2'], due: ['calendar-clock', '#d97706'], avisos: ['bell', '#dc2626'],
   apps: ['layout-grid', '#7c3aed'], voice: ['phone', '#059669'], note: ['sticky-note', '#ca8a04'], system: ['monitor', '#475569'], tpv: ['shopping-cart', '#16a34a'] };
 const typeIco = (t, big) => { const [n, c] = TYPE_LOOK[t] || ['layout-dashboard', '#4f46e5']; return h('span.wt-ico', { class: big ? 'big' : '', style: { '--c': c }, 'aria-hidden': 'true' }, ico(n)); };
+const CHARTS = { bars: 'Barras', donut: 'Circular', columns: 'Columnas' };
+const CHART_PAL = ['#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#ef4444'];
+const chartColor = (w, i) => (i === 0 ? (w.color || '#4f46e5') : CHART_PAL[(i - 1) % CHART_PAL.length]);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+/** 1.234 → «1,2 mil»; 1.234.567 → «1,2 M»: para las etiquetas de las columnas. */
+const compact = (v) => { const a = Math.abs(v); return a >= 1e6 ? `${num(v / 1e6, 1)} M` : a >= 1e4 ? `${num(v / 1e3, 0)} mil` : num(v, a < 10 && v % 1 ? 1 : 0); };
 const SIZE_SHORT = { sm: ['¼', 'Pequeño (un cuarto de fila)'], md: ['½', 'Mediano (media fila)'], lg: ['1', 'Ancho (toda la fila)'] };
 const COLORS = ['#4f46e5', '#0891b2', '#0d9488', '#16a34a', '#ca8a04', '#d97706', '#dc2626', '#db2777', '#7c3aed', '#475569'];
 // panel del TPV: qué enseña, qué calcula y cómo se desglosa
@@ -226,6 +232,36 @@ export async function renderHomeDashboard(content, ctx) {
       bars,
       h('div.kpi2-foot', h('span', context), h('a', { href: '#/app/' + w.app, 'aria-label': `Abrir ${src.name}`, onclick: () => openWith(w) }, `${src.name} →`)));
   }
+  /** Gráfico circular (anillo) del desglose: el total en el centro y la leyenda con valor y %; lo que no cabe va a «Otros». */
+  function donut(w, groups, total, fmtV, first) {
+    const pos = groups.filter((g) => g.value > 0);
+    const top = pos.slice(0, Math.min(first, 7));
+    const rest = pos.slice(top.length).reduce((a, g) => a + g.value, 0);
+    const parts = [...top.map((g, i) => ({ ...g, color: chartColor(w, i) })), ...(rest > 0 ? [{ label: `Otros (${pos.length - top.length})`, value: rest, color: '#94a3b8' }] : [])];
+    const sum = parts.reduce((a, g) => a + g.value, 0) || 1;
+    const R = 42, C = 2 * Math.PI * R, gap = parts.length > 1 ? 1.2 : 0;
+    let off = 0;
+    const segs = parts.map((g) => {
+      const len = (g.value / sum) * C;
+      const seg = `<circle r="${R}" cx="50" cy="50" fill="none" stroke="${g.color}" stroke-width="13" stroke-dasharray="${Math.max(len - gap, 0.01).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"><title>${esc(g.label)}: ${esc(fmtV(g.value))}</title></circle>`;
+      off += len; return seg;
+    }).join('');
+    const ring = h('div.ch-donut', { role: 'img', 'aria-label': parts.map((g) => `${g.label}: ${fmtV(g.value)}`).join(', ') });
+    ring.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle r="${R}" cx="50" cy="50" fill="none" stroke="var(--surface-2)" stroke-width="13"/><g transform="rotate(-90 50 50)">${segs}</g></svg>`;
+    ring.append(h('div.ch-donut-c', h('b', `${num(parts[0].value / (total || sum) * 100, 0)} %`), h('small', { title: parts[0].label }, parts[0].label)));
+    return h('div.ch-wrap.donut', ring, h('ul.ch-legend', parts.map((g) => h('li', { title: `${g.label}: ${fmtV(g.value)}` },
+      h('i', { style: { background: g.color } }), h('span.ch-l', g.label), h('span.ch-v', fmtV(g.value)), h('small', `${num(g.value / (total || sum) * 100, 0)} %`)))));
+  }
+  /** Gráfico de columnas del desglose, en el orden que llega (horas y días en orden). */
+  function columns(w, groups, fmtV, first) {
+    const list = groups.slice(0, Math.max(first, 6));
+    const hi = Math.max(...list.map((g) => Math.abs(g.value)), 1);
+    return h('div.ch-cols', { role: 'img', 'aria-label': list.map((g) => `${g.label}: ${fmtV(g.value)}`).join(', '), style: { '--n': list.length } },
+      list.map((g, i) => h('div.ch-col', { title: `${g.label}: ${fmtV(g.value)}` },
+        h('span.ch-col-v', compact(g.value)),
+        h('span.ch-col-bar', h('i', { style: { height: `${Math.max(3, Math.abs(g.value) / hi * 100)}%`, background: i === 0 ? 'var(--c)' : 'color-mix(in srgb, var(--c) 62%, var(--surface))' } })),
+        h('span.ch-col-l', g.label))));
+  }
   /** Comparación con el periodo anterior, minigráfica y barras del desglose de un panel de totales. */
   function kpiExtras(w, r, fmtV) {
     // comparación con el periodo anterior
@@ -267,7 +303,10 @@ export async function renderHomeDashboard(content, ctx) {
         h('span.kpi2-num', fmtV(g.value), share && total > 0 ? h('small', `${num(g.value / total * 100, 0)} %`) : null)),
       h('span.kpi2-track', h('i', { style: { width: `${Math.max(2, Math.abs(g.value) / max2 * 100)}%` } })));
     let bars = null;
-    if (groups.length) {
+    const chart = CHARTS[w.chart] ? w.chart : 'bars';
+    if (groups.length && chart === 'donut') bars = donut(w, groups, total, fmtV, first);
+    else if (groups.length && chart === 'columns') bars = columns(w, groups, fmtV, first);
+    else if (groups.length) {
       bars = h('div.kpi2-bars', groups.map(row));
       const extra = groups.length - first;
       if (extra > 0) {
@@ -444,6 +483,15 @@ export async function renderHomeDashboard(content, ctx) {
         suggBox ? h('section', h('h3.wg-h', 'Listos para añadir'), h('p.muted.small.wg-sub', 'Paneles ya preparados para tus programas: se añaden con un clic y luego puedes cambiarlos.'), suggBox) : null) });
   }
 
+/** Elegir el gráfico del desglose: barras, circular o columnas (botones con dibujo). */
+function chartPick(cur) {
+  let v = CHARTS[cur] ? cur : 'bars';
+  const look = { bars: 'chart-bar', donut: 'chart-pie', columns: 'chart-column' };
+  const box = h('div.seg.wf-chart', { role: 'group', 'aria-label': 'Gráfico' }, Object.entries(CHARTS).map(([k, l]) => h('button', { type: 'button', class: v === k ? 'on' : '', 'aria-pressed': String(v === k), dataset: { v: k },
+    onclick: () => { v = k; [...box.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === k); b.setAttribute('aria-pressed', String(b.dataset.v === k)); }); box.dispatchEvent(new Event('change', { bubbles: true })); } }, ico(look[k]), l)));
+  box.value = () => v;
+  return box;
+}
   /** Configuración de un panel. Devuelve true si se guarda. */
   async function editWidget(w, isNew = false) {
     const fld = (l, el, help) => h('div.field', h('label', { for: el.id }, l), el, help ? h('div.help', help) : null);
@@ -479,6 +527,7 @@ export async function renderHomeDashboard(content, ctx) {
       const onlyOpen = h('input', { type: 'checkbox', checked: !!w.only_open }); const openLbl = h('label.check', onlyOpen, 'Solo abiertos (sin los cerrados o dados de baja)');
       const unit = h('input', { id: 'w-unit', value: w.unit ?? '', placeholder: 'Ej.: €', maxLength: 10 });
       const colorBox = colorPick(w.color || '#4f46e5', 'w-color'); const color = colorBox.input;
+      let syncChart = null;
       const sync = (first) => {
         const a = src.find((x) => x.key === app.value) || src[0]; if (!a) return;
         const opt = (list, cur, none) => [none ? h('option', { value: '' }, none) : null, ...list.map((x) => h('option', { value: x.key, selected: x.key === cur }, x.label))];
@@ -489,21 +538,26 @@ export async function renderHomeDashboard(content, ctx) {
         clear(groupBy, h('option', { value: '' }, 'Sin desglose'), h('option', { value: '_center', selected: gcur === '_center' }, 'Por centro'),
           h('option', { value: '_region', selected: gcur === '_region' }, 'Por comunidad autónoma (de la casa)'), opt(grp, gcur).map((o) => { if (o) o.textContent = 'Por ' + o.textContent.toLowerCase(); return o; }));
         drawConds(first);
+        if (typeof syncChart === 'function') syncChart();
         openLbl.hidden = !a.has_status;
         openLbl.lastChild.textContent = a.open_label ? `Solo ${a.open_label.toLowerCase()}` : 'Solo abiertos (sin los cerrados o dados de baja)';
         field.parentElement && (field.parentElement.hidden = metric.value === 'count');
         if (first && !unit.value && w.unit === undefined) unit.value = '';
       };
+      const chart = chartPick(w.chart);
+      const chartF = h('div.field', h('label', 'Gráfico'), chart);
+      syncChart = () => { chartF.hidden = !groupBy.value; };
+      groupBy.addEventListener('change', syncChart); setTimeout(syncChart);
       app.onchange = () => sync(false); metric.onchange = () => sync(false);
       field.onchange = () => { const a = src.find((x) => x.key === app.value); const f = a && a.fields.find((x) => x.key === field.value); if (f && ['decimal', 'importe'].includes(f.type) && !unit.value) unit.value = '€'; };
       extra = [sec('Datos', fld('Aplicación', app), h('div.wf-2', fld('Qué calcular', metric), fld('Campo', field)),
         h('div.wf-2', fld('Periodo', period), fld('Según la fecha', dateF))),
         sec('Qué registros cuentan', condsBox, openLbl),
-        sec('Desglose', fld('Repartir en barras', groupBy, 'Las 10 mayores (30 si el panel es ancho). Ej.: por casa, para ver cuántas personas hay en cada una.')),
+        sec('Desglose', fld('Repartir por', groupBy, 'Ej.: por casa, para ver cuántas personas hay en cada una. Un panel más ancho enseña más.'), chartF),
         { look: [fld('Unidad', unit), h('div.field', h('label', 'Color'), colorBox)] }];
       setTimeout(() => sync(true));
       read = () => ({ app: app.value, metric: metric.value, field: metric.value === 'count' ? '' : field.value, period: period.value, date_field: dateF.value,
-        filter_field: '', filter_value: '', conds: conds ? conds.value() : initConds, only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, unit: unit.value, color: color.value });
+        filter_field: '', filter_value: '', conds: conds ? conds.value() : initConds, only_open: onlyOpen.checked && !openLbl.hidden, group_by: groupBy.value, chart: chart.value(), unit: unit.value, color: color.value });
     } else if (w.type === 'list') {
       const src = (await sources()).filter((a) => !a.parent && a.key !== 'tpv');
       const app = h('select', { id: 'w-app' }, src.map((a) => h('option', { value: a.key, selected: a.key === w.app }, `${a.icon || ''} ${a.name}`)));
@@ -550,17 +604,18 @@ export async function renderHomeDashboard(content, ctx) {
       const limit = h('input', { id: 'w-limit', type: 'number', min: 3, max: 50, value: w.limit || 10 });
       const colorBox = colorPick(w.color || '#16a34a', 'w-color'); const color = colorBox.input;
       const fMetric = fld('Qué calcular', metric); const fGroup = fld('Desglose', groupBy, 'Barras con cada caja, forma de pago, tipo de IVA…; la hora y el día salen en orden. Un panel ancho enseña más.');
+      const chart = chartPick(w.chart); const fChart = h('div.field', h('label', 'Gráfico'), chart);
       const fPeriod = fld('Periodo', period); const fLimit = fld('Cuántos mostrar', limit); const fColor = h('div.field', h('label', 'Color'), colorBox);
       const syncT = () => {
         const v = view.value;
-        fMetric.hidden = fGroup.hidden = fColor.hidden = v !== 'total'; fPeriod.hidden = v === 'cajas'; fLimit.hidden = v !== 'tickets';
+        fMetric.hidden = fGroup.hidden = fColor.hidden = v !== 'total'; fChart.hidden = v !== 'total' || !groupBy.value; fPeriod.hidden = v === 'cajas'; fLimit.hidden = v !== 'tickets';
         [...groupBy.options].forEach((o) => { o.disabled = o.value === 'method' && TPV_NO_PAY.includes(metric.value); });
         if (groupBy.selectedOptions[0] && groupBy.selectedOptions[0].disabled) groupBy.value = '';
       };
-      view.onchange = syncT; metric.onchange = syncT; setTimeout(syncT);
-      extra = terms.length ? [sec('Datos', fld('Qué mostrar', view), fMetric, fPeriod, fGroup), sec('De qué cajas', termsBox, centers.length > 1 ? fld('Centro', center) : null), sec('Cómo se ve', fLimit), { look: [fColor] }]
+      view.onchange = syncT; metric.onchange = syncT; groupBy.addEventListener('change', syncT); setTimeout(syncT);
+      extra = terms.length ? [sec('Datos', fld('Qué mostrar', view), fMetric, fPeriod, fGroup, fChart), sec('De qué cajas', termsBox, centers.length > 1 ? fld('Centro', center) : null), sec('Cómo se ve', fLimit), { look: [fColor] }]
         : [h('p.muted', 'Todavía no hay terminales en el TPV (o no puedes ver ninguno).')];
-      read = () => ({ type: 'tpv', app: 'tpv', view: view.value, metric: metric.value, period: period.value, group_by: groupBy.value,
+      read = () => ({ type: 'tpv', app: 'tpv', view: view.value, metric: metric.value, period: period.value, group_by: groupBy.value, chart: chart.value(),
         terminals: checks.filter(([cb]) => cb.checked).map(([cb]) => Number(cb.value)), center: center.value ? Number(center.value) : null, limit: Number(limit.value) || 10, color: color.value });
     } else if (w.type === 'due') {
       const days = h('input', { id: 'w-days', type: 'number', min: 1, max: 365, value: w.days || 30 });
