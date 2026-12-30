@@ -197,12 +197,12 @@ erp/
 | Módulo | Qué hace |
 |---|---|
 | app.js | Arranque, acceso, menú y rutas (`#/app/<clave>/<id>`, `#/admin/...`) |
-| core.js | Llamadas a la API, creación de elementos, ventanas y avisos |
+| core.js | Llamadas a la API, creación de elementos, ventanas y avisos (`fieldInput()`: el control de un campo, común a `promptDlg` y las fichas de administración) |
 | records.js | Listado, formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
-| admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin |
+| admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin. Empresas, Centros, Casas y Grupos de trabajo comparten `simpleEntity()`: lista a la izquierda y ficha por tarjetas a la derecha con barra de guardar (el mismo diseño que Roles, clases `rl-*` y `ad-*`) |
 | buzon.js | Lectura del correo: conexión de la empresa (Empresas) y buzones con reglas y actividad de cada usuario (Usuarios › 📬 Correo) |
-| oficial.js | Notificaciones oficiales: configuración por empresa (Empresas › 📮) y bandeja `#/notificaciones` |
+| oficial.js | Notificaciones oficiales: configuración por empresa (ficha de la empresa › 📮) y bandeja `#/notificaciones` |
 | roles.js | «Roles y permisos» (`#/admin/roles`): lista de roles y editor con un nivel por aplicación (Sin acceso · Consultar · Trabajar · Completo; lo demás sale «Trabajar +»/«Consultar +»), detalle permiso a permiso agrupado, duplicar, y pestaña «Cuadro de permisos» (roles × aplicaciones). Usa la misma API (`/api/admin/roles`, que ahora devuelve `users` = usuarios activos con el rol) |
 | home.js, dossier.js, filters.js, search.js | Inicio configurable (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
 | notifications.js, transfers.js, live.js, chat.js | Avisos, traspasos, tiempo real y chat |
@@ -723,7 +723,7 @@ primera regla que encaje: leer el PDF de una **multa**, de un **informe de la IT
 guardarlo en el vehículo, o solo **avisar en la campana**. De momento lo configura el super admin desde **Usuarios ›
 📬 Correo**; más adelante cada usuario podrá hacer sus propias reglas.
 
-**1. Conexión de la empresa** (*Empresas › columna «Lectura del correo» › 📬 Conectar*). Una sola «aplicación de
+**1. Conexión de la empresa** (*Empresas › (la empresa) › tarjeta «Imagen, correo y conexiones» › 📬 Lectura del correo*). Una sola «aplicación de
 empresa» por empresa, aprobada por quien administra el correo:
 
 ![Conexión con Microsoft 365](img/correo-conexion.png)
@@ -799,7 +799,7 @@ da error.
 Cada empresa puede tener su **certificado digital** (de representante de persona jurídica o sello de entidad). Con él el
 ERP consulta la **DEHú** (Dirección Electrónica Habilitada única: DGT, Agencia Tributaria, Seguridad Social,
 ayuntamientos adheridos…) y, con el NIF, busca en el **Tablón Edictal Único** del BOE los anuncios de notificaciones
-que no se pudieron entregar. Se configura en *Empresas › 📮* (solo super admin) y se trabaja en *Notificaciones
+que no se pudieron entregar. Se configura en *Empresas › (la empresa) › 📮* (solo super admin) y se trabaja en *Notificaciones
 oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empresa configurada.
 
 **Requisitos fuera del ERP:**
@@ -1065,7 +1065,7 @@ Revisión hecha el 13/12/2026:
 10. Subir el logo de la organización y elegir su color en *Ajustes → Pantalla de acceso*; ahí también el aviso legal al
    iniciar sesión y el texto del aviso de la extensión (VPN).
 11. Notificaciones oficiales: dar de alta cada empresa como Gran Destinatario en la DEHú, subir su certificado en
-   *Empresas › 📮* y pulsar «Guardar y consultar ahora».
+   *Empresas › (la empresa) › 📮* y pulsar «Guardar y consultar ahora».
 
 ## 13. Registro de cambios
 
@@ -1073,6 +1073,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 30/12/2026 | (pendiente) | Administración: **Empresas**, **Centros**, **Casas** y **Grupos de trabajo** con el mismo diseño que Roles y permisos: lista con buscador y papelera a la izquierda (agrupada por empresa, con logo o iniciales) y ficha a la derecha por tarjetas (nombre e interruptores Activo/Donaciones, Datos, Datos adicionales) con la barra «Guardar» fija abajo y aviso de cambios sin guardar. La empresa reúne en una tarjeta logo, correo de envío, lectura del correo y notificaciones oficiales; los miembros del grupo se eligen con buscador y pastillas (antes Ctrl+clic). Sin cambios en la API. 158 pruebas. |
 | 30/12/2026 | 2205f3e | Notificaciones oficiales: modo **solo consultar** por empresa (`oficial_cfg.read_only`, sí por defecto): el ERP nunca abre nada en la DEHú, ni a mano ni solo. **Tipos** de notificación (`oficial_notices.category`: Tráfico, Hacienda, Seguridad Social y trabajo, Otras) por el organismo y el texto, y **quién ve cada tipo** (`oficial_cfg.access`): el responsable y el super admin todo, los demás solo lo suyo (lista, contador, archivos, acciones y avisos); el responsable puede cambiar el tipo. Filtro por tipo en la bandeja y en la campana (`kind=oficial`). Corregido: «ora» marcaba como Tráfico textos con «ahora», «deudora»… 158 pruebas. |
 | 30/12/2026 | 69dcd5c | Notificaciones oficiales: certificado digital por empresa (*Empresas › 📮*; clave privada cifrada, contraseña sin guardar, aviso antes de caducar), consulta automática de la DEHú por el servicio LEMA (SOAP firmado con WS-Security) y búsqueda del NIF y otros textos en el Tablón Edictal Único del BOE comprobando el anuncio en su PDF. Bandeja *Notificaciones oficiales* (`#/notificaciones`): plazo de 10 días para abrir, abrir con confirmación (comparecencia) guardando documento y acuse, multas de Tráfico al vehículo por el lector de multas, revisadas. Módulos `server/dehu.js`, `server/teu.js`, `server/oficial.js`, `server/routes/oficial.js`, `public/js/oficial.js`; tablas `oficial_cfg` y `oficial_notices`. 158 pruebas. |
 | 30/12/2026 | 2b381ed | Seguridad (auditoría de intrusión): JSON sin sesión limitado a 256 KB (antes 80 MB: cualquiera podía saturar el servidor) y usuario/contraseña del inicio de sesión acotados (un usuario enorme rompía la conexión con MariaDB); el cambio de la propia contraseña cuenta los fallos, cierra las demás sesiones y no se permite con clave de API; archivos subidos servidos con CSP `sandbox`; límite al diseño guardado y al id de los paneles. Nueva prueba de seguridad: 157 pruebas. |

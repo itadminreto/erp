@@ -537,7 +537,7 @@ menú, **Notificaciones oficiales** con el número de las que faltan por revisar
 - El responsable de la empresa puede **cambiar el tipo** pulsando en la etiqueta (🚗 Tráfico, 🏛 Hacienda…) si el ERP
   se ha equivocado; así deja de verla quien no debe.
 
-Quien administra el ERP lo configura en *Empresas › 📮*: sube el certificado (.p12 o .pfx con su contraseña), elige
+Quien administra el ERP lo configura en *Empresas › (la empresa) › 📮 Notificaciones oficiales*: sube el certificado (.p12 o .pfx con su contraseña), elige
 DEHú y/o BOE, cada cuánto se consulta, si se queda en **solo consultar**, el responsable (lo ve todo) y **quién ve
 cada tipo**. Para la DEHú, la empresa tiene que estar dada de alta como **Gran Destinatario** en dehu.redsara.es con
 ese mismo certificado.

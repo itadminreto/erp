@@ -1,5 +1,5 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy, noticeText } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fieldInput, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy, noticeText } from './core.js';
 import { editReport } from './reports.js';
 import { templatesBox } from './tpl.js';
 import { migrationCard, uploadChunked } from './migration.js';
@@ -11,98 +11,181 @@ import { outsideCard, ldapCard, importFromDomain } from './access.js';
 
 const head = (title, sub, ...actions) => h('div.page-head', h('div.title', h('div', h('h1', title), sub ? h('div.muted.small', sub) : null)), h('div.btn-group', actions));
 
-/** Muestra el valor de un campo dinámico como texto. */
-function fmtExtra(f, v, usersById = {}) {
-  if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) return '';
-  switch (f.type) {
-    case 'checkbox': return v ? 'Sí' : 'No';
-    case 'date': return fmtDate(v);
-    case 'datetime': return fmtDateTime(v);
-    case 'multiselect': return v.join(', ');
-    case 'user': return usersById[v] ? usersById[v].name : `#${v}`;
-    case 'iban': return String(v).replace(/(.{4})/g, '$1 ').trim();
-    case 'decimal': return Number(v).toLocaleString('es-ES', { maximumFractionDigits: 2 });
-    case 'miles': case 'importe': return Number(v).toLocaleString('es-ES', { minimumFractionDigits: f.type === 'importe' ? 2 : 0, maximumFractionDigits: f.type === 'importe' ? 2 : 0, useGrouping: 'always' }) + (f.type === 'importe' ? ' €' : '');
-    default: return String(v);
-  }
-}
+const initials = (s) => String(s || '?').split(/[\s·›-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const swEl = (checked, label) => {
+  const input = h('input', { type: 'checkbox', role: 'switch', checked: !!checked, 'aria-label': label });
+  return { input, el: h('label.rl-switch', input, h('span.rl-sw', { 'aria-hidden': 'true' })) };
+};
 
-/** Tabla CRUD genérica con papelera para entidades simples. `entity` activa sus campos dinámicos (empresas, centros). */
-async function simpleEntity(root, { title, sub, path, columns, form, newLabel, onChange, entity }) {
-  let extraFields = [], users = [], usersById = {};
-  if (entity) {
-    [extraFields, users] = await Promise.all([api(`/admin/entity-fields/${entity}`), api('/admin/users')]);
-    usersById = Object.fromEntries(users.map((u) => [u.id, u]));
-    // columnas de los campos dinámicos marcados «mostrar en el listado», antes de la columna Estado
-    const pos = columns.findIndex((c) => c.label === 'Estado');
-    const extraCols = extraFields.filter((f) => f.show_in_list).map((f) => ({ label: f.label,
-      render: (r) => { const t = fmtExtra(f, (r.extra || {})[f.key], usersById); return f.type === 'iban' && t ? h('span.mono', t) : t; } }));
-    columns = pos < 0 ? [...columns, ...extraCols] : [...columns.slice(0, pos), ...extraCols, ...columns.slice(pos)];
-  }
-  const X = 'x:'; // prefijo interno de los campos dinámicos en el formulario
-  const extraForm = () => extraFields.map((f, i) => ({
-    key: X + f.key, label: f.label, type: f.type === 'user' ? 'select' : f.type, help: f.help || '', required: f.required,
-    section: i === 0 ? 'Datos adicionales' : undefined, full: ['full', 'xl'].includes(f.width), max_length: f.max_length,
+/**
+ * Ficha de administración con papelera (empresas, centros, casas, grupos de trabajo), con el mismo diseño que Roles:
+ * a la izquierda la lista con buscador; a la derecha la ficha por tarjetas (cabecera con el nombre e interruptores,
+ * datos, datos adicionales y las tarjetas propias de cada pantalla) y la barra de guardar fija abajo.
+ * - `form`: campos (o función que los da). `name` va en la cabecera; los `checkbox` son interruptores (con `desc` e `ico`);
+ *   el tipo `people` elige personas con pastillas; el resto va a la tarjeta «Datos».
+ * - `itemSub(r)`: segunda línea en la lista; `groupOf(r)`: agrupa la lista (p. ej. por empresa); `avatar(r, big)`: imagen propia.
+ * - `cards(r, reload)`: tarjetas propias de un registro ya guardado (p. ej. logo y conexiones de la empresa).
+ * - `entity`: activa sus campos dinámicos («Datos adicionales»).
+ */
+async function simpleEntity(root, { title, sub, path, form, newLabel, onChange, entity, noun = 'registro', itemSub, groupOf, avatar, cards, namePlaceholder = 'Nombre', dataTitle = 'Datos' }) {
+  let extraFields = [], users = [];
+  if (entity) [extraFields, users] = await Promise.all([api(`/admin/entity-fields/${entity}`), api('/admin/users')]);
+  const extraForm = () => extraFields.map((f) => ({
+    key: f.key, label: f.label, type: f.type === 'user' ? 'select' : f.type, help: f.help || '', required: f.required, full: ['full', 'xl'].includes(f.width), max_length: f.max_length,
     options: f.type === 'user' ? [{ value: '', label: '—' }, ...users.map((u) => ({ value: u.id, label: u.name }))]
       : f.type === 'select' ? [{ value: '', label: '—' }, ...(f.options.choices || []).map((c) => ({ value: c, label: c }))]
       : f.type === 'multiselect' ? (f.options.choices || []).map((c) => ({ value: c, label: c })) : undefined,
   }));
-  let trash = false;
-  const tableBox = h('div.card');
-  const trashCb = h('input', { type: 'checkbox', onchange: (e) => { trash = e.target.checked; trashLbl.classList.toggle('on', trash); load(); } });
-  const trashLbl = h('label.check.trash-toggle', trashCb, '🗑️ Ver papelera');
-  let filter = '';
-  clear(root, head(title, sub, h('button.btn.primary', { onclick: () => edit(null) }, '＋ ' + newLabel)),
-    h('div.toolbar', h('div.search', h('input', { type: 'search', placeholder: 'Buscar…', oninput: debounce((e) => { filter = e.target.value.toLowerCase(); draw(); }, 200) })), trashLbl),
-    tableBox);
-  let rows = [];
-  async function load() { try { rows = await api(`/admin/${path}${trash ? '?trash=1' : ''}`); draw(); } catch (e) { toastErr(e); } }
-  function draw() {
-    const list = rows.filter((r) => !filter || JSON.stringify(r).toLowerCase().includes(filter));
-    clear(tableBox, list.length ? h('div.table-wrap', h('table.data',
-      h('thead', h('tr', columns.map((c) => h('th.nosort', c.label)), h('th.nosort', h('span.sr-only', 'Acciones')))),
-      h('tbody', list.map((r) => h('tr', { class: r.deleted_at ? 'deleted' : '', onclick: () => !r.deleted_at && edit(r) },
-        columns.map((c) => h('td', c.render ? c.render(r, load) : r[c.key] ?? '')),
-        h('td.actions', { onclick: (e) => e.stopPropagation() }, r.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(r) }, `Editar ${r.name || r.code || ''}`), r.deleted_at
-          ? h('button.btn.sm.ok', { onclick: async () => { await api(`/admin/${path}/${r.id}/restore`, { method: 'POST' }); toast('Restaurado', 'ok'); load(); onChange && onChange(); } }, '↩ Restaurar')
-          : h('button.btn.sm.ghost', { title: 'Papelera', 'aria-label': `Enviar ${r.name || r.code || ''} a la papelera`, onclick: async () => {
-            if (!(await confirmDlg('¿Enviar a la papelera? Podrás restaurarlo después.', { danger: true }))) return;
-            try { await api(`/admin/${path}/${r.id}`, { method: 'DELETE' }); toast('Enviado a la papelera', 'ok'); load(); onChange && onChange(); } catch (e) { toastErr(e); }
-          } }, '🗑️')))))))
-      : h('div.empty', h('div.big', '📭'), h('p', 'Sin registros')));
+
+  let rows = []; let trash = false; let current = null; let dirty = false;
+  const q = h('input.rl-search', { type: 'search', placeholder: 'Buscar…', 'aria-label': `Buscar ${noun}`, oninput: () => paintItems() });
+  const trashBtn = h('button.btn.sm.ghost.ad-trash', { type: 'button', 'aria-pressed': 'false', onclick: () => guard(async () => {
+    trash = !trash; trashBtn.classList.toggle('on', trash); trashBtn.setAttribute('aria-pressed', String(trash)); current = null; await load();
+  }) }, '🗑 Papelera');
+  const items = h('div.rl-items', { role: 'list' });
+  const editor = h('section.rl-editor', { 'aria-live': 'polite' });
+  const newBtn = h('button.btn.primary', { onclick: () => guard(() => { if (trash) { trash = false; trashBtn.classList.remove('on'); trashBtn.setAttribute('aria-pressed', 'false'); } current = 'new'; dirty = true; paintItems(); paintEditor(); setTimeout(() => { const n = editor.querySelector('.rl-name'); if (n) n.focus(); }, 30); }) }, '＋ ' + newLabel);
+  clear(root, head(title, sub, newBtn), h('div.rl-layout', h('aside.rl-list', h('div.ad-listbar', q, trashBtn), items), editor));
+
+  async function guard(go) {
+    if (dirty && !(await confirmDlg(`Hay cambios sin guardar${current === 'new' ? ` en ${newLabel.toLowerCase()}` : ''}. ¿Descartarlos?`, { ok: 'Descartar', danger: true }))) return;
+    dirty = false; await go();
   }
-  async function edit(r, prev = null) {
-    const fields = [...(typeof form === 'function' ? await form(r) : form), ...extraForm()];
-    const current = (f) => (f.key.startsWith(X) ? (r && r.extra ? r.extra[f.key.slice(X.length)] : undefined) : r ? r[f.key] : undefined);
-    const v = await promptDlg(r ? `Editar · ${r.name}` : newLabel, fields.map((f) => ({ ...f, value: prev ? prev[f.key] : r ? current(f) : f.value })));
-    if (!v) return;
-    const body = { extra: {} };
-    for (const [k, val] of Object.entries(v)) { if (k.startsWith(X)) body.extra[k.slice(X.length)] = val; else body[k] = val; }
-    if (!entity) delete body.extra;
-    try {
-      if (r) await api(`/admin/${path}/${r.id}`, { method: 'PUT', body });
-      else await api(`/admin/${path}`, { method: 'POST', body });
-      toast('Guardado', 'ok'); load(); onChange && onChange();
-    } catch (e) { toastErr(e); edit(r, v); } // si falla, se reabre con lo escrito para corregirlo
+  async function load(keep) {
+    try { rows = await api(`/admin/${path}${trash ? '?trash=1' : ''}`); } catch (e) { toastErr(e); return; }
+    if (trash) rows = rows.filter((r) => r.deleted_at);
+    if (keep !== undefined) current = keep;
+    if (current !== 'new' && !rows.some((r) => r.id === current)) current = rows[0] ? rows[0].id : null;
+    paintItems(); paintEditor();
+  }
+  const av = (r, big) => (avatar && avatar(r, big)) || h('span.rl-av', { class: big ? 'big' : '', 'aria-hidden': 'true' }, initials(r ? r.name : '+'));
+
+  function paintItems() {
+    const words = q.value.trim().toLowerCase();
+    const list = rows.filter((r) => !words || JSON.stringify(r).toLowerCase().includes(words));
+    const out = [];
+    if (current === 'new') out.push(h('div.rl-item.on', h('span.rl-av', '＋'), h('span.rl-it', h('strong', newLabel), h('span', 'Sin guardar'))));
+    let last = null;
+    for (const r of list) {
+      const g = groupOf ? groupOf(r) : null;
+      if (g && g !== last) { out.push(h('div.ad-group', g)); last = g; }
+      out.push(h('button.rl-item', { type: 'button', role: 'listitem', class: `${r.id === current ? 'on' : ''} ${r.active === 0 || r.active === false ? 'off' : ''}`, 'aria-current': r.id === current ? 'true' : null,
+        onclick: () => { if (r.id !== current) guard(() => { current = r.id; paintItems(); paintEditor(); }); } },
+      av(r), h('span.rl-it', h('strong', r.name), h('span', itemSub ? itemSub(r) : '')),
+      r.deleted_at ? h('span.ad-flag', { title: 'En la papelera' }, '🗑') : r.active === 0 || r.active === false ? h('span.ad-flag', { title: 'Inactivo' }, '⏸') : null));
+    }
+    if (!list.length && current !== 'new') out.push(h('p.muted.small.ad-empty', trash ? 'La papelera está vacía.' : words ? 'Nada coincide.' : 'Todavía no hay registros.'));
+    clear(items, out);
+  }
+
+  const saveBar = h('div.rl-savebar');
+  const touch = () => { if (!dirty) { dirty = true; paintSave(); } };
+  let doSave = null;
+  function paintSave() {
+    clear(saveBar, h('span.rl-state', { class: dirty ? 'dirty' : '' }, dirty ? '● Cambios sin guardar' : '✓ Guardado'), h('div.spacer'),
+      dirty && current !== 'new' ? h('button.btn', { onclick: () => { dirty = false; paintEditor(); } }, 'Descartar') : null,
+      current === 'new' ? h('button.btn', { onclick: () => { dirty = false; current = rows[0] ? rows[0].id : null; paintItems(); paintEditor(); } }, 'Cancelar') : null,
+      h('button.btn.primary', { disabled: !dirty, onclick: () => doSave && doSave() }, current === 'new' ? 'Crear' : 'Guardar'));
+  }
+
+  async function paintEditor() {
+    const r = current === 'new' ? null : rows.find((x) => x.id === current);
+    if (!r && current !== 'new') { clear(editor, h('div.card.empty', h('div.big', trash ? '🗑' : '📭'), h('p', trash ? 'La papelera está vacía.' : 'Todavía no hay registros.'), trash ? null : h('button.btn.primary', { onclick: () => newBtn.click() }, '＋ ' + newLabel))); return; }
+    // en la papelera: solo se ve y se restaura
+    if (r && r.deleted_at) {
+      clear(editor, h('div.card.rl-card', h('div.rl-head', av(r, true), h('div.rl-head-t', h('h2.ad-title', r.name), h('span.muted', itemSub ? itemSub(r) : '')),
+        h('div.rl-head-a', h('span.chip.warn', `En la papelera desde ${fmtDate(r.deleted_at)}`),
+          h('button.btn.ok', { onclick: async () => { try { await api(`/admin/${path}/${r.id}/restore`, { method: 'POST' }); toast('Restaurado', 'ok'); trash = false; trashBtn.classList.remove('on'); trashBtn.setAttribute('aria-pressed', 'false'); await load(r.id); onChange && onChange(); } catch (e) { toastErr(e); } } }, '↩ Restaurar')))));
+      return;
+    }
+    const fields = typeof form === 'function' ? await form(r) : form;
+    const val = (f) => (r ? r[f.key] : f.value);
+    const reads = {};
+    const nameF = fields.find((f) => f.key === 'name');
+    const name = h('input.rl-name', { value: r ? r.name : '', placeholder: namePlaceholder, maxlength: 200, 'aria-label': nameF ? nameF.label.replace(/\s*\*$/, '') : 'Nombre' });
+    reads.name = () => name.value;
+    // interruptores (los checkbox)
+    const sws = fields.filter((f) => f.type === 'checkbox').map((f) => {
+      const s2 = swEl(r ? r[f.key] : f.value, f.label);
+      reads[f.key] = () => s2.input.checked;
+      return h('label.rl-opt', h('span.rl-opt-ico', { 'aria-hidden': 'true' }, f.ico || '⚙'), h('div.rl-opt-t', h('strong', f.label), f.desc ? h('span', f.desc) : null), s2.el);
+    });
+    const fieldNode = (f, value, store, key) => {
+      if (f.type === 'people') { const pk = peoplePicker(f.options, value || []); store[key] = pk.read; return h('div.field.ad-full', h('label', f.label), pk.el, f.help ? h('div.help', f.help) : null); }
+      const { input, read } = fieldInput({ ...f, value });
+      store[key] = read;
+      if (f.type === 'checkbox') return h('label.check', input, f.label);
+      return h('div.field', { class: f.type === 'textarea' || f.full ? 'ad-full' : '' }, h('label', { for: input.id }, f.label.replace(/\s*\*$/, ''), /\*\s*$/.test(f.label) || f.required ? h('span.req', '*') : null), input, f.help ? h('div.help', f.help) : null);
+    };
+    const dataFields = fields.filter((f) => f.key !== 'name' && f.type !== 'checkbox');
+    const dataNodes = dataFields.map((f) => fieldNode(f, val(f), reads, f.key));
+    const extraReads = {};
+    const extraNodes = extraForm().map((f) => fieldNode(f, r && r.extra ? r.extra[f.key] : undefined, extraReads, f.key));
+    const del = async () => {
+      if (!(await confirmDlg(`¿Enviar «${r.name}» a la papelera? Podrás restaurarlo después.`, { danger: true, ok: 'A la papelera' }))) return;
+      try { await api(`/admin/${path}/${r.id}`, { method: 'DELETE' }); toast('Enviado a la papelera', 'ok'); dirty = false; current = null; await load(); onChange && onChange(); } catch (e) { toastErr(e); }
+    };
+    doSave = async () => {
+      if (!name.value.trim()) { toast('Ponle un nombre', 'error'); name.focus(); return; }
+      const body = Object.fromEntries(Object.entries(reads).map(([k, rd]) => [k, rd()]));
+      if (entity) body.extra = Object.fromEntries(Object.entries(extraReads).map(([k, rd]) => [k, rd()]));
+      try {
+        const out = r ? await api(`/admin/${path}/${r.id}`, { method: 'PUT', body }) : await api(`/admin/${path}`, { method: 'POST', body });
+        toast(r ? 'Guardado' : 'Creado', 'ok'); dirty = false; await load(out && out.id ? out.id : current); onChange && onChange();
+      } catch (e) { toastErr(e); }
+    };
+    dirty = current === 'new';
+    const own = r && cards ? cards(r, async () => { await load(r.id); onChange && onChange(); }) : [];
+    const formCards = [
+      h('div.card.rl-card.rl-headcard',
+        h('div.rl-head', av(r, true), h('div.rl-head-t', name, h('span.muted.small.ad-sub', r ? (itemSub ? itemSub(r) : '') : `${newLabel}: rellena los datos y pulsa «Crear»`)),
+          h('div.rl-head-a', r ? null : h('span.chip.warn', 'Nuevo'), r ? h('button.btn.sm.ghost', { onclick: del, title: 'Enviar a la papelera', 'aria-label': `Enviar ${r.name} a la papelera` }, '🗑') : null)),
+        sws.length ? h('div.rl-opts', sws) : null),
+      dataNodes.length ? h('div.card.rl-card', h('h2.ad-h', dataTitle), h('div.ad-grid', dataNodes)) : null,
+      extraNodes.length ? h('div.card.rl-card', h('h2.ad-h', 'Datos adicionales'), h('p.muted.small', 'Campos propios (Apps y campos › Datos maestros).'), h('div.ad-grid', extraNodes)) : null].filter(Boolean);
+    // cualquier cambio en la ficha la marca como pendiente de guardar (las tarjetas propias guardan solas)
+    for (const c of formCards) { c.addEventListener('input', touch); c.addEventListener('change', touch); }
+    clear(editor, formCards, saveBar, own);
+    paintSave();
   }
   load();
 }
 
-/** Celda con el logo de la empresa y botones para subirlo, cambiarlo o quitarlo. */
-function logoCell(r, after) {
+/** Elegir personas con pastillas y buscador (miembros de un grupo). */
+function peoplePicker(options, value) {
+  const picked = new Set((value || []).map(String));
+  const q2 = h('input', { type: 'search', placeholder: 'Buscar persona para añadir…', 'aria-label': 'Buscar persona' });
+  const box = h('div.rl-pills.ad-people');
+  const el = h('div.ad-picker', q2, box);
+  const paint = () => {
+    const w = q2.value.trim().toLowerCase();
+    const list = options.filter((o) => picked.has(String(o.value)) || (w && o.label.toLowerCase().includes(w))).slice(0, 60);
+    clear(box, list.map((o) => h('button.rl-pill', { type: 'button', class: picked.has(String(o.value)) ? 'on' : '', 'aria-pressed': String(picked.has(String(o.value))),
+      onclick: () => { if (picked.has(String(o.value))) picked.delete(String(o.value)); else picked.add(String(o.value)); el.dispatchEvent(new Event('change', { bubbles: true })); paint(); } }, o.label)),
+    !list.length ? h('span.muted.small', w ? 'Nadie coincide.' : 'Sin nadie. Busca arriba para añadir.') : null);
+  };
+  q2.oninput = paint; paint();
+  return { el, read: () => [...picked].map(Number) };
+}
+
+/** Logo de la empresa: vista previa y botones para subirlo, cambiarlo o quitarlo. */
+function logoTile(r, after) {
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onchange: async () => {
     if (!file.files[0]) return;
     const fd = new FormData(); fd.append('file', file.files[0]);
     try { await api(`/admin/companies/${r.id}/logo`, { method: 'POST', form: fd }); toast('Logo actualizado', 'ok'); after(); } catch (e) { toastErr(e); }
   } });
-  return h('div.row', { style: { flexWrap: 'nowrap', gap: '6px' }, onclick: (e) => e.stopPropagation() }, file,
-    r.has_logo && r.active && !r.deleted_at ? h('img.logo-thumb', { src: `/api/companies/${r.id}/logo?v=${Date.now()}`, alt: 'Logo' }) : null,
-    r.deleted_at ? null : h('button.btn.sm', { title: 'PNG, JPG, WebP o GIF · máx. 2 MB', onclick: () => file.click() }, r.has_logo ? 'Cambiar' : '🖼 Subir logo'),
-    r.has_logo && !r.deleted_at ? h('button.btn.sm.ghost', { title: 'Quitar logo', onclick: async () => {
-      if (!(await confirmDlg('¿Quitar el logo de la empresa?'))) return;
-      try { await api(`/admin/companies/${r.id}/logo`, { method: 'DELETE' }); after(); } catch (e) { toastErr(e); }
-    } }, '✕') : null);
+  return h('div.rl-opt.ad-tile', file,
+    r.has_logo && r.active ? h('img.ad-logo', { src: `/api/companies/${r.id}/logo?v=${Date.now()}`, alt: '' }) : h('span.rl-opt-ico', { 'aria-hidden': 'true' }, '🖼'),
+    h('div.rl-opt-t', h('strong', 'Logo'), h('span', r.has_logo ? 'Sale en los documentos y en el selector de empresa.' : 'Sin logo. PNG, JPG, WebP o GIF, máx. 2 MB.')),
+    h('div.ad-tile-a', h('button.btn.sm', { type: 'button', onclick: () => file.click() }, r.has_logo ? 'Cambiar' : 'Subir'),
+      r.has_logo ? h('button.btn.sm.ghost', { type: 'button', title: 'Quitar logo', onclick: async () => {
+        if (!(await confirmDlg('¿Quitar el logo de la empresa?'))) return;
+        try { await api(`/admin/companies/${r.id}/logo`, { method: 'DELETE' }); after(); } catch (e) { toastErr(e); }
+      } }, 'Quitar') : null));
 }
+const tile = (ico, title, status, btn, onclick, on) => h('div.rl-opt.ad-tile', { class: on ? 'on' : '' }, h('span.rl-opt-ico', { 'aria-hidden': 'true' }, ico),
+  h('div.rl-opt-t', h('strong', title), h('span', status)), h('div.ad-tile-a', h('button.btn.sm', { type: 'button', class: on ? '' : 'primary', onclick }, btn)));
 
 /** Correo de envío propio de la empresa: servidor SMTP, usuario, contraseña y remitente; con prueba. */
 async function companyMail(r, after) {
@@ -138,42 +221,44 @@ async function companyMail(r, after) {
 
 export function renderCompanies(root, onChange) {
   return simpleEntity(root, {
-    title: 'Empresas', sub: 'Entorno multi-empresa: cada empresa tiene sus centros, usuarios y datos separados', path: 'companies', newLabel: 'Nueva empresa', onChange, entity: 'companies',
-    columns: [{ label: 'Logo', render: (r, reload) => logoCell(r, async () => { await reload(); onChange && onChange(); }) },
-      { key: 'name', label: 'Nombre' }, { key: 'cif', label: 'CIF' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Teléfono' },
-      { label: 'Correo de envío', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.smtp_host ? '' : 'ghost', title: r.smtp_host ? `${r.smtp_host}${r.smtp_user ? ` · ${r.smtp_user}` : ''}` : 'Usa el correo por defecto de Ajustes',
-        onclick: (e) => { e.stopPropagation(); companyMail(r, reload); } }, r.smtp_host ? `✉️ ${r.smtp_from || r.smtp_user || r.smtp_host}` : '✉️ Por defecto') },
-      { label: 'Lectura del correo', render: (r, reload) => r.deleted_at ? null : h('button.btn.sm', { class: r.mail_provider ? '' : 'ghost',
-        title: 'Conectar con Microsoft 365 o Google Workspace para que el ERP lea los buzones de los usuarios y aplique sus reglas',
-        onclick: (e) => { e.stopPropagation(); mailConnectDialog(r, reload); } }, r.mail_provider ? `📬 ${{ m365: 'Microsoft 365', google: 'Google Workspace' }[r.mail_provider]}` : '📬 Conectar') },
-      { label: 'Notificaciones oficiales', render: (r, reload) => {
-        if (r.deleted_at) return null;
-        const o = r.oficial || {};
-        const on = [o.dehu ? 'DEHú' : null, o.boe ? 'BOE' : null].filter(Boolean);
-        const exp = o.cert_until && new Date(String(o.cert_until).replace(' ', 'T') + (String(o.cert_until).includes('Z') ? '' : 'Z')) < new Date(Date.now() + 30 * 86400e3);
-        return h('button.btn.sm', { class: on.length ? '' : 'ghost', title: 'Certificado digital de la empresa y consulta de la DEHú y del Tablón Edictal del BOE',
-          onclick: (e) => { e.stopPropagation(); oficialDialog(r, reload); } }, on.length ? `📮 ${on.join(' + ')}${exp ? ' ⚠' : ''}` : o.cert ? '🔑 Certificado' : '📮 Configurar');
-      } },
-      { label: 'Donaciones', render: (r) => h('span.chip', { class: r.accepts_donations ? 'ok' : '' }, r.accepts_donations ? 'Acepta' : 'No acepta') },
-      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Inactiva') }],
-    form: [{ key: 'name', label: 'Nombre *' }, { key: 'cif', label: 'CIF / NIF' }, { key: 'address', label: 'Dirección' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono' }, { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true },
-      { key: 'accepts_donations', label: 'Acepta donaciones (en Recados sale «Enviar certificado de donación»)', type: 'checkbox', value: true }],
+    title: 'Empresas', sub: 'Entorno multi-empresa: cada empresa tiene sus centros, usuarios y datos separados', path: 'companies', newLabel: 'Nueva empresa', noun: 'empresa', onChange, entity: 'companies',
+    namePlaceholder: 'Nombre de la empresa',
+    itemSub: (r) => [r.cif, r.active ? null : 'Inactiva'].filter(Boolean).join(' · ') || 'Sin CIF',
+    avatar: (r, big) => (r && r.has_logo && r.active && !r.deleted_at ? h('img.rl-av.ad-av-img', { class: big ? 'big' : '', src: `/api/companies/${r.id}/logo`, alt: '' }) : null),
+    form: [{ key: 'name', label: 'Nombre *' },
+      { key: 'cif', label: 'CIF / NIF', placeholder: 'G12345678' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'phone', label: 'Teléfono', type: 'phone' },
+      { key: 'address', label: 'Dirección', full: true }, { key: 'notes', label: 'Notas', type: 'textarea' },
+      { key: 'active', label: 'Activa', type: 'checkbox', value: true, ico: '✅', desc: 'Inactiva: no se puede elegir ni trabajar con ella (los datos se conservan).' },
+      { key: 'accepts_donations', label: 'Acepta donaciones', type: 'checkbox', value: true, ico: '🎁', desc: 'En Recados sale «Enviar certificado de donación».' }],
+    cards: (r, reload) => {
+      const o = r.oficial || {};
+      const on = [o.dehu ? 'DEHú' : null, o.boe ? 'BOE' : null].filter(Boolean);
+      const exp = o.cert_until && new Date(String(o.cert_until).replace(' ', 'T') + (String(o.cert_until).includes('Z') ? '' : 'Z')) < new Date(Date.now() + 30 * 86400e3);
+      return [h('div.card.rl-card', h('h2.ad-h', 'Imagen, correo y conexiones'), h('p.muted.small', 'Se guardan al momento, cada una en su ventana.'),
+        h('div.rl-opts',
+          logoTile(r, reload),
+          tile('✉️', 'Correo de envío', r.smtp_host ? `${r.smtp_from || r.smtp_user || r.smtp_host}` : 'Usa el correo por defecto de Ajustes.', r.smtp_host ? 'Cambiar' : 'Configurar', () => companyMail(r, reload), !!r.smtp_host),
+          tile('📬', 'Lectura del correo', r.mail_provider ? { m365: 'Conectada con Microsoft 365', google: 'Conectada con Google Workspace' }[r.mail_provider] : 'Sin conectar: el ERP no lee los buzones.', r.mail_provider ? 'Cambiar' : 'Conectar', () => mailConnectDialog(r, reload), !!r.mail_provider),
+          tile('📮', 'Notificaciones oficiales', on.length ? `${on.join(' + ')}${exp ? ' · ⚠ el certificado caduca pronto' : ''}` : o.cert ? 'Certificado subido; sin consultar.' : 'DEHú y Tablón Edictal del BOE.', on.length || o.cert ? 'Cambiar' : 'Configurar', () => oficialDialog(r, reload), !!on.length)))];
+    },
   });
 }
 
+const KIND_LABEL = { trabajo: 'Centro de trabajo', coste: 'Centro de coste', ambos: 'Trabajo y coste' };
 export async function renderCenters(root) {
   const companies = await api('/admin/companies');
   return simpleEntity(root, {
-    title: 'Centros de trabajo / coste', sub: 'Los registros de cada aplicación se asignan a un centro y los permisos pueden limitarse por centro', path: 'centers', newLabel: 'Nuevo centro', entity: 'centers',
-    columns: [{ key: 'company_name', label: 'Empresa' }, { key: 'code', label: 'Código' }, { key: 'name', label: 'Nombre' },
-      { label: 'Tipo', render: (r) => h('span.chip', { trabajo: 'Centro de trabajo', coste: 'Centro de coste', ambos: 'Trabajo y coste' }[r.kind] || r.kind) },
-      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activo' : 'Inactivo') }],
+    title: 'Centros de trabajo / coste', sub: 'Los registros de cada aplicación se asignan a un centro y los permisos pueden limitarse por centro', path: 'centers', newLabel: 'Nuevo centro', noun: 'centro', entity: 'centers',
+    namePlaceholder: 'Nombre del centro', groupOf: (r) => r.company_name,
+    itemSub: (r) => [r.code, KIND_LABEL[r.kind] || r.kind, r.active ? null : 'Inactivo'].filter(Boolean).join(' · '),
     form: [
+      { key: 'name', label: 'Nombre *' },
       { key: 'company_id', label: 'Empresa *', type: 'select', options: companies.map((c) => ({ value: c.id, label: c.name })), value: companies[0] && companies[0].id },
-      { key: 'code', label: 'Código', placeholder: 'CC01' }, { key: 'name', label: 'Nombre *' },
-      { key: 'kind', label: 'Tipo', type: 'select', value: 'trabajo', options: [{ value: 'trabajo', label: 'Centro de trabajo' }, { value: 'coste', label: 'Centro de coste' }, { value: 'ambos', label: 'Trabajo y coste' }] },
+      { key: 'code', label: 'Código', placeholder: 'CC01' },
+      { key: 'kind', label: 'Tipo', type: 'select', value: 'trabajo', options: Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label })) },
       { key: 'address', label: 'Dirección' },
-      { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activo', type: 'checkbox', value: true }],
+      { key: 'notes', label: 'Notas', type: 'textarea' },
+      { key: 'active', label: 'Activo', type: 'checkbox', value: true, ico: '✅', desc: 'Inactivo: no se elige en los registros nuevos (los que ya lo tienen lo conservan).' }],
   });
 }
 
@@ -184,36 +269,36 @@ export async function renderHouses(root) {
   const live = centers.filter((c) => !c.deleted_at);
   return simpleEntity(root, {
     title: 'Casas', sub: 'Cada casa es de un centro: en las fichas y pre-ingresos solo se ofrecen las casas del centro. Al renombrar una casa se cambia en todos los registros; una casa que se cierra se desactiva (los registros la conservan).',
-    path: 'houses', newLabel: 'Nueva casa', entity: 'houses',
-    columns: [{ key: 'company_name', label: 'Empresa' }, { label: 'Centro', render: (r) => `${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}` },
-      { key: 'name', label: 'Casa' }, { key: 'region', label: 'Comunidad autónoma' },
-      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activa' : 'Cerrada') }],
+    path: 'houses', newLabel: 'Nueva casa', noun: 'casa', entity: 'houses', namePlaceholder: 'Nombre de la casa (p. ej. Casa Norte)',
+    groupOf: (r) => r.company_name,
+    itemSub: (r) => [`${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}`, r.region, r.active ? null : 'Cerrada'].filter(Boolean).join(' · '),
     form: [
+      { key: 'name', label: 'Nombre *' },
       { key: 'center_id', label: 'Centro *', type: 'select', value: live[0] && live[0].id,
         options: live.map((c) => ({ value: c.id, label: `${c.company_name ? c.company_name + ' · ' : ''}${c.code ? c.code + ' · ' : ''}${c.name}` })) },
-      { key: 'name', label: 'Nombre *', placeholder: 'Ej.: Casa Norte' },
-      { key: 'region', label: 'Comunidad autónoma', type: 'select', value: '', options: [{ value: '', label: '—' }, ...regions.map((r) => ({ value: r, label: r }))] },
-      { key: 'address', label: 'Dirección' },
-      { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activa', type: 'checkbox', value: true }],
+      { key: 'region', label: 'Comunidad autónoma', type: 'select', value: '', options: [{ value: '', label: '—' }, ...regions.map((x) => ({ value: x, label: x }))] },
+      { key: 'address', label: 'Dirección', full: true },
+      { key: 'notes', label: 'Notas', type: 'textarea' },
+      { key: 'active', label: 'Abierta', type: 'checkbox', value: true, ico: '🏠', desc: 'Cerrada: no se ofrece en las fichas nuevas (las que ya la tienen la conservan).' }],
   });
 }
 
 export async function renderWorkGroups(root) {
   const [centers, users] = await Promise.all([api('/admin/centers'), api('/admin/users')]);
   return simpleEntity(root, {
-    title: 'Grupos de trabajo', sub: 'Cada sede (centro) tiene sus grupos para asignarles trabajos (campo «Grupo de trabajo» de las apps). Campos adicionales: Apps y campos → Datos maestros.',
-    path: 'work_groups', newLabel: 'Nuevo grupo', entity: 'work_groups',
-    columns: [{ key: 'company_name', label: 'Empresa' }, { label: 'Sede', render: (r) => `${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}` },
-      { key: 'code', label: 'Código' }, { key: 'name', label: 'Nombre' },
-      { label: 'Miembros', render: (r) => h('span', { style: { whiteSpace: 'normal' } }, (r.member_names || []).join(', ') || h('span.muted', 'Sin miembros')) },
-      { label: 'Estado', render: (r) => h('span.chip', { class: r.active ? 'ok' : '' }, r.active ? 'Activo' : 'Inactivo') }],
+    title: 'Grupos de trabajo', sub: 'Cada sede (centro) tiene sus grupos para asignarles trabajos (campo «Grupo de trabajo» de las apps)',
+    path: 'work_groups', newLabel: 'Nuevo grupo', noun: 'grupo', entity: 'work_groups', namePlaceholder: 'Nombre del grupo',
+    groupOf: (r) => r.company_name,
+    itemSub: (r) => [`${r.center_code ? r.center_code + ' · ' : ''}${r.center_name}`, `${(r.member_names || []).length} miembro${(r.member_names || []).length === 1 ? '' : 's'}`, r.active ? null : 'Inactivo'].filter(Boolean).join(' · '),
     form: [
+      { key: 'name', label: 'Nombre *' },
       { key: 'center_id', label: 'Sede (centro) *', type: 'select', value: centers[0] && centers[0].id,
         options: centers.map((c) => ({ value: c.id, label: `${c.company_name} › ${c.code ? c.code + ' · ' : ''}${c.name}` })) },
-      { key: 'code', label: 'Código', placeholder: 'G01' }, { key: 'name', label: 'Nombre *' },
-      { key: 'members', label: 'Miembros', type: 'multiselect', value: [], options: users.filter((u) => u.active).map((u) => ({ value: u.id, label: u.name })),
-        help: 'Ctrl+clic para marcar varios. Los miembros ven los trabajos asignados al grupo en «Míos».' },
-      { key: 'notes', label: 'Notas', type: 'textarea' }, { key: 'active', label: 'Activo', type: 'checkbox', value: true }],
+      { key: 'code', label: 'Código', placeholder: 'G01' },
+      { key: 'members', label: 'Miembros', type: 'people', value: [], options: users.filter((u) => u.active).map((u) => ({ value: u.id, label: u.name })),
+        help: 'Los miembros ven los trabajos asignados al grupo en «Míos».' },
+      { key: 'notes', label: 'Notas', type: 'textarea' },
+      { key: 'active', label: 'Activo', type: 'checkbox', value: true, ico: '✅', desc: 'Inactivo: no se elige en los trabajos nuevos.' }],
   });
 }
 

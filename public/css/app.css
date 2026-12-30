@@ -2530,3 +2530,32 @@ button.of-cat { cursor: pointer; border: 1px dashed var(--border); }
 .of-cats { display: grid; gap: 8px; }
 .of-ro { text-align: center; padding: 4px 0; }
 .of-bar > select { width: auto; flex: 1 1 200px; max-width: 320px; }
+
+/* ---------- Fichas de administración (Empresas, Centros, Casas, Grupos de trabajo): mismo diseño que Roles ---------- */
+.ad-listbar { display: flex; gap: 6px; align-items: center; }
+.ad-listbar .rl-search { flex: 1; min-width: 0; }
+.ad-trash { white-space: nowrap; }
+.ad-trash.on { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.ad-group { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; padding: 10px 10px 2px; }
+.rl-item.off .rl-it strong { color: var(--muted); font-weight: 500; }
+.rl-item.off .rl-av { filter: grayscale(1); opacity: .6; }
+.ad-flag { font-size: .8rem; opacity: .8; }
+.ad-empty { padding: 8px 10px; }
+img.rl-av.ad-av-img { object-fit: contain; background: #fff; border: 1px solid var(--border); padding: 3px; }
+.ad-title { margin: 4px 0 0; font-size: 1.25rem; }
+.ad-sub { padding-left: 1px; }
+.ad-h { margin: 0 0 4px; font-size: 1.05rem; }
+.ad-h + .muted.small { margin: 0 0 10px; }
+.ad-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin-top: 10px; }
+.ad-grid .field { margin: 0; }
+.ad-grid .ad-full { grid-column: 1 / -1; }
+.ad-grid > label.check { align-self: end; min-height: 34px; }
+label.rl-opt { cursor: pointer; }
+.ad-picker { display: flex; flex-direction: column; gap: 8px; }
+.ad-people { min-height: 32px; }
+.ad-tile { grid-template-columns: auto minmax(0, 1fr) auto; }
+.ad-tile.on { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); }
+.ad-tile .rl-opt-t span { overflow-wrap: anywhere; }
+.ad-tile-a { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+img.ad-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid var(--border); }
+@media (max-width: 700px) { .ad-grid { grid-template-columns: 1fr; } }
