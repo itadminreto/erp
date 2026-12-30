@@ -1,5 +1,5 @@
 // Panel de super administración: empresas, centros, usuarios, roles/políticas, aplicaciones y campos, ajustes y auditoría.
-import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fieldInput, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, a11yOn, copy, noticeText } from './core.js';
+import { api, h, clear, toast, toastErr, modal, confirmDlg, promptDlg, fieldInput, fmtDate, fmtDateTime, download, debounce, sortable, PERM_LABELS, ACTION_LABELS, copy, noticeText } from './core.js';
 import { editReport } from './reports.js';
 import { templatesBox } from './tpl.js';
 import { migrationCard, uploadChunked } from './migration.js';
@@ -306,53 +306,101 @@ export async function renderWorkGroups(root) {
 export async function renderUsers(root) {
   const [companies, centers, rolesData, houses] = await Promise.all([api('/admin/companies'), api('/admin/centers'), api('/admin/roles'), api('/admin/houses').catch(() => [])]);
   const roles = rolesData.roles;
-  let trash = false, filter = '', users = [];
-  const box = h('div.card');
-  const trashLbl = h('label.check.trash-toggle', h('input', { type: 'checkbox', onchange: (e) => { trash = e.target.checked; trashLbl.classList.toggle('on', trash); load(); } }), '🗑️ Ver papelera');
-  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol', h('div.btn-group', h('button.btn', { title: 'Dar de alta a personas del grupo del dominio (Active Directory)', onclick: () => importFromDomain({ companies, centers, houses, roles }, load) }, '🏛️ Importar del dominio'), h('button.btn.primary', { onclick: () => edit(null) }, '＋ Nuevo usuario'))),
-    h('div.toolbar', h('div.search', h('input', { type: 'search', placeholder: 'Buscar usuario…', oninput: debounce((e) => { filter = e.target.value.toLowerCase(); draw(); }, 200) })), trashLbl), box);
-  let mail = {};
-  async function load() { [users, mail] = await Promise.all([api('/admin/users' + (trash ? '?trash=1' : '')), api('/admin/mail/users').catch(() => ({}))]); draw(); }
-  function draw() {
-    const list = users.filter((u) => !filter || `${u.name} ${u.email}`.toLowerCase().includes(filter));
-    clear(box, h('div.table-wrap', h('table.data', h('thead', h('tr', ['Nombre', 'Email', 'Teléfono', 'Accesos', 'Último acceso', 'Estado', ''].map((t) => h('th.nosort', t)))),
-      h('tbody', list.map((u) => h('tr', { class: u.deleted_at ? 'deleted' : '', onclick: () => !u.deleted_at && edit(u) },
-        h('td', h('strong', u.name), u.is_superadmin ? h('span.chip.warn', { style: { marginLeft: '6px' } }, 'Super admin') : null, u.totp_enabled ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Verificación en dos pasos activada' }, '🔐') : u.totp_required ? h('span.chip.warn', { style: { marginLeft: '6px' }, title: 'Tiene que configurar la verificación en dos pasos al entrar' }, '🔐 Pendiente') : null,
-          u.accessible ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Modo accesible activado' }, '♿ Accesible') : null,
-          u.auth_method === 'local' ? h('span.chip', { style: { marginLeft: '6px' }, title: 'Entra siempre con la contraseña local del ERP' }, '🔑 Local') : null,
-          u.auth_method === 'ldap' || u.ad_username ? h('span.chip', { style: { marginLeft: '6px' }, title: `Cuenta del dominio${u.ad_username ? `: ${u.ad_username}` : ''}` }, '🏛️ Dominio') : null),
-        h('td', u.email), h('td', u.phone || ''),
-        h('td', { style: { whiteSpace: 'normal' } }, u.assignments.map((a) => h('span.chip', { style: { margin: '2px' } }, `${a.company_name} › ${a.center_name || 'Todos'}${a.house_name ? ` › 🏠 ${a.house_name}` : ''} › ${a.role_name}`))),
-        h('td.small', fmtDateTime(u.last_login)),
-        h('td', h('span.chip', { class: u.active ? 'ok' : '' }, u.active ? 'Activo' : 'Inactivo')),
-        h('td.actions', { onclick: (e) => e.stopPropagation() }, u.deleted_at || !a11yOn() ? null : h('button.btn.sm.ghost.sr-only-focusable', { type: 'button', onclick: () => edit(u) }, `Editar ${u.name}`),
-          u.deleted_at ? null : h('button.btn.sm.ghost', { class: mail[u.id] && mail[u.id].errors ? 'mbx-err' : '', title: mail[u.id] ? `${mail[u.id].boxes} buzón${mail[u.id].boxes === 1 ? '' : 'es'} de correo con reglas${mail[u.id].errors ? ' (con errores)' : ''}` : 'Leer su correo y hacer cosas según reglas (multas, ITV, seguros, avisos)',
-            'aria-label': `Correo automático de ${u.name}`, onclick: () => userMailDialog(u, load) }, mail[u.id] ? `📬 ${mail[u.id].boxes}${mail[u.id].errors ? ' ⚠' : ''}` : '📬 Correo'),
-          u.deleted_at ? null : h('button.btn.sm.ghost', { title: 'Nuevo usuario con los mismos accesos (roles, empresas, centros), grupos y terminales del TPV', 'aria-label': `Copiar a ${u.name}`, onclick: () => edit(null, u) }, '⧉ Copiar'), u.deleted_at
-          ? h('button.btn.sm.ok', { onclick: async () => { await api(`/admin/users/${u.id}/restore`, { method: 'POST' }); load(); } }, '↩ Restaurar')
-          : h('button.btn.sm.ghost', { 'aria-label': `Enviar a ${u.name} a la papelera`, onclick: async () => { if (await confirmDlg(`¿Enviar a ${u.name} a la papelera? Perderá el acceso.`, { danger: true })) { try { await api(`/admin/users/${u.id}`, { method: 'DELETE' }); load(); } catch (e) { toastErr(e); } } } }, '🗑️'))))))));
+  let users = [], mail = {}, trash = false, current = null, copyFrom = null, dirty = false, doSave = null;
+
+  // ---------- estructura: lista a la izquierda y ficha a la derecha (como Roles)
+  const q = h('input.rl-search', { type: 'search', placeholder: 'Buscar usuario…', 'aria-label': 'Buscar usuario', oninput: () => paintItems() });
+  const compF = h('select.ad-filter', { 'aria-label': 'Filtrar por empresa', onchange: () => paintItems() }, h('option', { value: '' }, 'Todas las empresas'),
+    companies.filter((c) => !c.deleted_at).map((c) => h('option', { value: c.id }, c.name)), h('option', { value: 'none' }, 'Sin accesos'));
+  const trashBtn = h('button.btn.sm.ghost.ad-trash', { type: 'button', 'aria-pressed': 'false', onclick: () => guard(async () => { trash = !trash; trashBtn.classList.toggle('on', trash); trashBtn.setAttribute('aria-pressed', String(trash)); current = null; await load(); }) }, '🗑 Papelera');
+  const count = h('div.ad-count.muted.small');
+  const items = h('div.rl-items', { role: 'list' });
+  const editor = h('section.rl-editor', { 'aria-live': 'polite' });
+  const startNew = (src = null) => guard(() => {
+    if (trash) { trash = false; trashBtn.classList.remove('on'); trashBtn.setAttribute('aria-pressed', 'false'); load(); }
+    current = 'new'; copyFrom = src; paintItems(); paintEditor(); setTimeout(() => { const n = editor.querySelector('.rl-name'); if (n) n.focus(); }, 30);
+  });
+  clear(root, head('Usuarios', 'Los usuarios son comunes a todas las aplicaciones y empresas; su acceso se define con asignaciones empresa + centro (y, si se quiere, una casa del centro) + rol',
+    h('button.btn', { title: 'Dar de alta a personas del grupo del dominio (Active Directory)', onclick: () => importFromDomain({ companies, centers, houses, roles }, load) }, '🏛️ Importar del dominio'),
+    h('button.btn.primary', { onclick: () => startNew() }, '＋ Nuevo usuario')),
+  h('div.rl-layout', h('aside.rl-list', h('div.ad-listbar', q, trashBtn), compF, count, items), editor));
+
+  async function guard(go) {
+    if (dirty && !(await confirmDlg(`Hay cambios sin guardar${current === 'new' ? ' en el usuario nuevo' : ''}. ¿Descartarlos?`, { ok: 'Descartar', danger: true }))) return;
+    dirty = false; await go();
   }
-  /** u: el usuario que se edita (null = nuevo); src: el usuario que se copia (todo menos nombre, email, teléfono y contraseña). */
-  function edit(u, src = null) {
-    const base = u || src;
+  async function load(keep) {
+    try { [users, mail] = await Promise.all([api('/admin/users' + (trash ? '?trash=1' : '')), api('/admin/mail/users').catch(() => ({}))]); } catch (e) { toastErr(e); return; }
+    if (trash) users = users.filter((u) => u.deleted_at);
+    if (keep !== undefined) current = keep;
+    if (current !== 'new' && !users.some((u) => u.id === current)) current = users[0] ? users[0].id : null;
+    paintItems(); paintEditor();
+  }
+  const flags = (u) => [u.is_superadmin ? ['🛡️', 'Super administrador'] : null, u.totp_enabled ? ['🔐', 'Verificación en dos pasos activada'] : u.totp_required ? ['⏳', 'Tiene que configurar la verificación en dos pasos'] : null,
+    u.auth_method === 'ldap' || u.ad_username ? ['🏛️', 'Cuenta del dominio'] : null, u.auth_method === 'local' ? ['🔑', 'Siempre contraseña local'] : null, u.accessible ? ['♿', 'Modo accesible'] : null,
+    mail[u.id] ? ['📬', `${mail[u.id].boxes} buzón${mail[u.id].boxes === 1 ? '' : 'es'} de correo con reglas${mail[u.id].errors ? ' (con errores)' : ''}`] : null].filter(Boolean);
+  function paintItems() {
+    const words = q.value.trim().toLowerCase(); const cf = compF.value;
+    const list = users.filter((u) => (!words || `${u.name} ${u.email} ${u.phone || ''} ${u.ad_username || ''} ${u.assignments.map((x) => `${x.company_name} ${x.center_name || ''} ${x.house_name || ''} ${x.role_name}`).join(' ')}`.toLowerCase().includes(words))
+      && (!cf || (cf === 'none' ? !u.assignments.length : u.assignments.some((x) => String(x.company_id) === cf))));
+    count.textContent = `${list.length} usuario${list.length === 1 ? '' : 's'}${trash ? ' en la papelera' : ''}`;
+    clear(items, current === 'new' ? h('div.rl-item.on', h('span.rl-av', '＋'), h('span.rl-it', h('strong', copyFrom ? `Copia de ${copyFrom.name}` : 'Usuario nuevo'), h('span', 'Sin guardar'))) : null,
+      list.map((u) => h('button.rl-item', { type: 'button', role: 'listitem', class: `${u.id === current ? 'on' : ''} ${u.active ? '' : 'off'}`, 'aria-current': u.id === current ? 'true' : null,
+        onclick: () => { if (u.id !== current) guard(() => { current = u.id; copyFrom = null; paintItems(); paintEditor(); }); } },
+      h('span.rl-av', { 'aria-hidden': 'true', class: u.is_superadmin ? 'ad-av-super' : '' }, initials(u.name)),
+      h('span.rl-it', h('strong', u.name), h('span', u.assignments.length ? `${u.assignments.length} acceso${u.assignments.length === 1 ? '' : 's'} · ${[...new Set(u.assignments.map((x) => x.role_name))].join(', ')}` : u.is_superadmin ? 'Super administrador' : 'Sin accesos')),
+      h('span.rl-flags', u.deleted_at ? h('span', { title: 'En la papelera' }, '🗑') : !u.active ? h('span', { title: 'Inactivo' }, '⏸') : flags(u).slice(0, 2).map(([i, t]) => h('span', { title: t }, i))))),
+      !list.length && current !== 'new' ? h('p.muted.small.ad-empty', trash ? 'La papelera está vacía.' : 'Ningún usuario coincide.') : null);
+  }
+
+  const saveBar = h('div.rl-savebar');
+  const touch = () => { if (!dirty) { dirty = true; paintSave(); } };
+  function paintSave() {
+    clear(saveBar, h('span.rl-state', { class: dirty ? 'dirty' : '' }, dirty ? '● Cambios sin guardar' : '✓ Guardado'), h('div.spacer'),
+      dirty && current !== 'new' ? h('button.btn', { onclick: () => { dirty = false; paintEditor(); } }, 'Descartar') : null,
+      current === 'new' ? h('button.btn', { onclick: () => { dirty = false; current = users[0] ? users[0].id : null; copyFrom = null; paintItems(); paintEditor(); } }, 'Cancelar') : null,
+      h('button.btn.primary', { disabled: !dirty, onclick: () => doSave && doSave() }, current === 'new' ? 'Crear usuario' : 'Guardar'));
+  }
+
+  function paintEditor() {
+    const u = current === 'new' ? null : users.find((x) => x.id === current);
+    if (!u && current !== 'new') { clear(editor, h('div.card.empty', h('div.big', trash ? '🗑' : '👤'), h('p', trash ? 'La papelera está vacía.' : 'Todavía no hay usuarios.'), trash ? null : h('button.btn.primary', { onclick: () => startNew() }, '＋ Nuevo usuario'))); return; }
+    if (u && u.deleted_at) {
+      clear(editor, h('div.card.rl-card', h('div.rl-head', h('span.rl-av.big', { 'aria-hidden': 'true' }, initials(u.name)), h('div.rl-head-t', h('h2.ad-title', u.name), h('span.muted', u.email)),
+        h('div.rl-head-a', h('span.chip.warn', `En la papelera desde ${fmtDate(u.deleted_at)}`),
+          h('button.btn.ok', { onclick: async () => { try { await api(`/admin/users/${u.id}/restore`, { method: 'POST' }); toast('Usuario restaurado', 'ok'); trash = false; trashBtn.classList.remove('on'); trashBtn.setAttribute('aria-pressed', 'false'); await load(u.id); } catch (e) { toastErr(e); } } }, '↩ Restaurar')))));
+      return;
+    }
+    const src = u ? null : copyFrom; const base = u || src;
+    const name = h('input.rl-name', { value: u ? u.name : '', placeholder: 'Nombre y apellidos', maxlength: 150, 'aria-label': 'Nombre' });
     const f = {
-      name: h('input', { value: u ? u.name : '' }), email: h('input', { type: 'email', value: u ? u.email : '' }), phone: h('input', { type: 'tel', value: u ? u.phone || '' : '' }),
-      password: h('input', { type: 'password', autocomplete: 'new-password', placeholder: u ? 'Dejar vacío para no cambiar' : 'Mínimo 8 caracteres' }),
-      is_superadmin: h('input', { type: 'checkbox', checked: base ? !!base.is_superadmin : false }),
-      accessible: h('input', { type: 'checkbox', checked: base ? !!base.accessible : false }),
-      totp_required: h('input', { type: 'checkbox', checked: base ? !!base.totp_required : false }),
-      auth_method: h('select', h('option', { value: '', selected: !base || !['local', 'ldap'].includes(base.auth_method) }, 'Según Ajustes (RADIUS o dominio, si están activados)'),
+      email: h('input', { id: 'us-email', type: 'email', value: u ? u.email : '', autocomplete: 'off' }), phone: h('input', { id: 'us-phone', type: 'tel', value: u ? u.phone || '' : '' }),
+      password: h('input', { id: 'us-pass', type: 'password', autocomplete: 'new-password', placeholder: u ? 'Dejar vacío para no cambiar' : 'Mínimo 8 caracteres' }),
+      auth_method: h('select', { id: 'us-auth' }, h('option', { value: '', selected: !base || !['local', 'ldap'].includes(base.auth_method) }, 'Según Ajustes (RADIUS o dominio, si están activados)'),
         h('option', { value: 'ldap', selected: base && base.auth_method === 'ldap' }, 'Cuenta del dominio (Active Directory)'),
         h('option', { value: 'local', selected: base && base.auth_method === 'local' }, 'Siempre contraseña local del ERP')),
-      ad_username: h('input', { value: u ? u.ad_username || '' : '', placeholder: 'Usuario de Windows (p. ej. ana.lopez)', autocomplete: 'off' }),
-      radius_username: h('input', { value: u ? u.radius_username || '' : '', placeholder: 'Si es distinto del email (p. ej. ana.lopez)', autocomplete: 'off' }),
-      active: h('input', { type: 'checkbox', checked: u ? !!u.active : true }),
-      must_change_password: h('input', { type: 'checkbox', checked: u ? !!u.must_change_password : true }),
+      ad_username: h('input', { id: 'us-ad', value: u ? u.ad_username || '' : '', placeholder: 'Usuario de Windows (p. ej. ana.lopez)', autocomplete: 'off' }),
+      radius_username: h('input', { id: 'us-radius', value: u ? u.radius_username || '' : '', placeholder: 'Si es distinto del email (p. ej. ana.lopez)', autocomplete: 'off' }),
     };
-    const asgList = h('div.stack');
+    const sw = {
+      active: swEl(u ? u.active : true, 'Activo'), is_superadmin: swEl(base ? base.is_superadmin : false, 'Super administrador'),
+      must_change_password: swEl(u ? u.must_change_password : true, 'Debe cambiar la contraseña'), accessible: swEl(base ? base.accessible : false, 'Modo accesible'),
+      totp_required: swEl(base ? base.totp_required : false, 'Verificación en dos pasos obligatoria'),
+    };
+    const opt = (key, ico, title, desc, extra) => h('label.rl-opt', h('span.rl-opt-ico', { 'aria-hidden': 'true' }, ico), h('div.rl-opt-t', h('strong', title), h('span', desc)), sw[key].el, extra || null);
+    const totpReset = u && u.totp_enabled ? h('div.rl-opt-detail', h('span.chip.ok', '🔐 Ya la tiene configurada'), h('button.btn.sm', { type: 'button', onclick: async (e) => {
+      e.preventDefault();
+      if (!(await confirmDlg(`¿Quitar la verificación en dos pasos a ${u.name}? (p. ej., ha perdido el móvil y los códigos de recuperación). Podrá volver a activarla en «Mi cuenta».`, { ok: 'Quitar', danger: true }))) return;
+      try { await api(`/admin/users/${u.id}/totp-reset`, { method: 'POST' }); toast('Doble factor quitado', 'ok'); await load(u.id); } catch (err) { toastErr(err); }
+    } }, 'Quitar')) : null;
+
+    // accesos: empresa › centro › casa › rol
+    const asgList = h('div.ad-asgs');
+    const asgEmpty = h('p.muted.small.ad-asg-empty', 'Sin accesos: no ve ninguna aplicación (salvo que sea super administrador).');
+    const syncEmpty = () => { asgEmpty.hidden = !!asgList.querySelector('.ad-asg'); };
     const addAsg = (a = {}) => {
-      const comp = h('select', companies.map((c) => h('option', { value: c.id, selected: a.company_id === c.id }, c.name)));
-      const cen = h('select');
+      const comp = h('select', { 'aria-label': 'Empresa' }, companies.filter((c) => !c.deleted_at || c.id === a.company_id).map((c) => h('option', { value: c.id, selected: a.company_id === c.id }, c.name)));
+      const cen = h('select', { 'aria-label': 'Centro' });
       const fillCenters = () => clear(cen, h('option', { value: '' }, 'Todos los centros'), centers.filter((c) => String(c.company_id) === comp.value).map((c) => h('option', { value: c.id, selected: a.center_id === c.id }, `${c.code ? c.code + ' · ' : ''}${c.name}`)));
       // casa (opcional): el rol vale solo para las personas de esa casa del centro
       const hou = h('select', { 'aria-label': 'Casa', title: 'Solo en una casa del centro (opcional)' });
@@ -363,38 +411,60 @@ export async function renderUsers(root) {
       };
       comp.onchange = () => { fillCenters(); fillHouses(); }; fillCenters();
       cen.onchange = fillHouses; fillHouses();
-      const role = h('select', roles.map((r) => h('option', { value: r.id, selected: a.role_id === r.id }, r.name)));
-      const row = h('div.row.asg', { style: { flexWrap: 'nowrap' } }, comp, cen, hou, role, h('button.btn.icon.ghost', { onclick: () => row.remove() }, '✕'));
+      const role = h('select', { 'aria-label': 'Rol' }, roles.map((r) => h('option', { value: r.id, selected: a.role_id === r.id }, r.name)));
+      const row = h('div.ad-asg', h('span.ad-asg-ico', { 'aria-hidden': 'true' }, '🏢'),
+        h('div.ad-asg-f', h('label', 'Empresa'), comp), h('div.ad-asg-f', h('label', 'Centro'), cen), h('div.ad-asg-f', h('label', 'Casa'), hou), h('div.ad-asg-f', h('label', 'Rol'), role),
+        h('button.btn.icon.ghost', { type: 'button', title: 'Quitar este acceso', 'aria-label': 'Quitar este acceso', onclick: () => { row.remove(); syncEmpty(); touch(); } }, '✕'));
       row.get = () => ({ company_id: comp.value, center_id: cen.value || null, house_id: hou.value || null, role_id: role.value });
-      asgList.append(row);
+      asgList.append(row); syncEmpty();
     };
-    (base ? base.assignments : []).forEach(addAsg);
-    const m = modal({
-      title: u ? `Usuario · ${u.name}` : src ? `Nuevo usuario (copia de ${src.name})` : 'Nuevo usuario', size: '',
-      content: h('div.stack',
-        src ? h('div.copy-note', `Se copian los accesos (empresa, centro, casa y rol), las opciones de abajo, los grupos de trabajo y los terminales del TPV de ${src.name}. Escribe el nombre, el email y la contraseña del usuario nuevo.`) : null,
-        h('div.two-col', h('div.field', h('label', 'Nombre *'), f.name), h('div.field', h('label', 'Email (usuario de acceso) *'), f.email),
-          h('div.field', h('label', 'Teléfono (para WhatsApp/SMS)'), f.phone), h('div.field', h('label', u ? 'Nueva contraseña (local)' : 'Contraseña inicial (local)'), f.password,
-            h('div.help', 'No hace falta si entra con RADIUS o con el dominio.')),
-          h('div.field', h('label', 'Autenticación'), f.auth_method), h('div.field', h('label', 'Usuario RADIUS'), f.radius_username),
-          h('div.field', h('label', 'Usuario del dominio'), f.ad_username, h('div.help', 'Si entra con su cuenta de Windows y no coincide con su correo. Se rellena solo la primera vez que entra.'))),
-        h('div.row', h('label.check', f.active, 'Activo'), h('label.check', f.must_change_password, 'Debe cambiar la contraseña'), h('label.check', f.is_superadmin, 'Super administrador'),
-          h('label.check', { title: 'Activa el modo para lector de pantalla y teclado, firma escribiendo el nombre y las opciones de ♿ Accesibilidad' }, f.accessible, '♿ Usuario invidente (modo accesible)')),
-        h('div.field', h('label.check', f.totp_required, '🔐 Verificación en dos pasos (doble factor) obligatoria'),
-          h('div.help', u && u.totp_enabled ? 'Ya la tiene configurada.' : 'La próxima vez que entre se le pedirá configurarla con una app de autenticación del móvil (Google Authenticator, Microsoft Authenticator…) y no podrá seguir sin hacerlo. Mientras esté marcada no podrá desactivarla.')),
-        u && u.totp_enabled ? h('div.row', h('span.chip.ok', '🔐 Verificación en dos pasos activada'), h('button.btn.sm', { onclick: async (e) => {
-          if (!(await confirmDlg(`¿Quitar la verificación en dos pasos a ${u.name}? (p. ej., ha perdido el móvil y los códigos de recuperación). Podrá volver a activarla en «Mi cuenta».`, { ok: 'Quitar', danger: true }))) return;
-          try { await api(`/admin/users/${u.id}/totp-reset`, { method: 'POST' }); u.totp_enabled = 0; e.target.closest('.row').remove(); toast('Doble factor quitado', 'ok'); load(); } catch (err) { toastErr(err); }
-        } }, 'Quitar')) : null,
-        h('div', h('h3', 'Accesos (empresa › centro › casa › rol)'), h('p.muted.small', 'Un usuario puede tener varios roles en distintas empresas y centros. "Todos los centros" da acceso a toda la empresa. Si eliges una casa, el rol vale solo para las personas de esa casa (fichas y sus apartados); en los pre-ingresos vale para su centro.')),
-        asgList, h('div', h('button.btn.sm', { onclick: () => addAsg() }, '＋ Añadir acceso'))),
-      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
-        const body = { name: f.name.value, email: f.email.value, phone: f.phone.value, is_superadmin: f.is_superadmin.checked, accessible: f.accessible.checked, auth_method: f.auth_method.value, radius_username: f.radius_username.value, ad_username: f.ad_username.value, active: f.active.checked, must_change_password: f.must_change_password.checked, totp_required: f.totp_required.checked, assignments: [...asgList.querySelectorAll('.asg')].map((r) => r.get()) };
-        if (f.password.value) body.password = f.password.value;
-        if (src) body.copy_from = src.id;
-        try { if (u) await api(`/admin/users/${u.id}`, { method: 'PUT', body }); else await api('/admin/users', { method: 'POST', body }); toast('Usuario guardado', 'ok'); m.close(); load(); } catch (e) { toastErr(e); }
-      } }, 'Guardar')],
-    });
+    (base ? base.assignments : []).forEach(addAsg); syncEmpty();
+
+    const del = async () => {
+      if (!(await confirmDlg(`¿Enviar a ${u.name} a la papelera? Perderá el acceso.`, { danger: true, ok: 'A la papelera' }))) return;
+      try { await api(`/admin/users/${u.id}`, { method: 'DELETE' }); toast('Usuario en la papelera', 'ok'); dirty = false; current = null; await load(); } catch (e) { toastErr(e); }
+    };
+    doSave = async () => {
+      if (!name.value.trim()) { toast('Escribe el nombre', 'error'); name.focus(); return; }
+      const body = { name: name.value, email: f.email.value, phone: f.phone.value, auth_method: f.auth_method.value, radius_username: f.radius_username.value, ad_username: f.ad_username.value,
+        ...Object.fromEntries(Object.entries(sw).map(([k, x]) => [k, x.input.checked])), assignments: [...asgList.querySelectorAll('.ad-asg')].map((r) => r.get()) };
+      if (f.password.value) body.password = f.password.value;
+      if (src) body.copy_from = src.id;
+      try {
+        const out = u ? await api(`/admin/users/${u.id}`, { method: 'PUT', body }) : await api('/admin/users', { method: 'POST', body });
+        toast('Usuario guardado', 'ok'); dirty = false; copyFrom = null; await load(out && out.id ? out.id : current);
+      } catch (e) { toastErr(e); }
+    };
+    dirty = current === 'new';
+    const field = (label, input, help, req) => h('div.field', h('label', { for: input.id }, label, req ? h('span.req', '*') : null), input, help ? h('div.help', help) : null);
+    const m = u && mail[u.id];
+    const cards = [
+      h('div.card.rl-card.rl-headcard',
+        h('div.rl-head', h('span.rl-av.big', { 'aria-hidden': 'true', class: base && base.is_superadmin ? 'ad-av-super' : '' }, u ? initials(u.name) : '＋'),
+          h('div.rl-head-t', name, h('span.muted.small.ad-sub', u ? `Último acceso: ${u.last_login ? fmtDateTime(u.last_login) : 'nunca'}` : src ? `Copia de ${src.name}` : 'Usuario nuevo: rellena los datos y pulsa «Crear usuario»')),
+          h('div.rl-head-a', u ? null : h('span.chip.warn', 'Nuevo'),
+            u ? h('button.btn.sm', { type: 'button', class: m && m.errors ? 'mbx-err' : '', title: 'Leer su correo y hacer cosas según reglas (multas, ITV, seguros, avisos)', onclick: () => userMailDialog(u, () => load(u.id)) }, m ? `📬 Correo (${m.boxes}${m.errors ? ' ⚠' : ''})` : '📬 Correo') : null,
+            u ? h('button.btn.sm', { type: 'button', title: 'Nuevo usuario con los mismos accesos (roles, empresas, centros), grupos y terminales del TPV', onclick: () => startNew(u) }, '⧉ Copiar') : null,
+            u ? h('button.btn.sm.ghost', { type: 'button', onclick: del, title: 'Enviar a la papelera', 'aria-label': `Enviar a ${u.name} a la papelera` }, '🗑') : null)),
+        src ? h('div.copy-note.ad-note', `Se copian los accesos (empresa, centro, casa y rol), las opciones, los grupos de trabajo y los terminales del TPV de ${src.name}. Escribe el nombre, el email y la contraseña del usuario nuevo.`) : null,
+        h('div.rl-opts',
+          opt('active', '✅', 'Activo', 'Inactivo: no puede entrar (se conservan sus datos).'),
+          opt('is_superadmin', '🛡️', 'Super administrador', 'Ve y administra todo, en todas las empresas.'),
+          opt('must_change_password', '🔁', 'Debe cambiar la contraseña', 'Al entrar se le pide una nueva (solo contraseña local).'),
+          opt('accessible', '♿', 'Usuario invidente (modo accesible)', 'Lector de pantalla y teclado, firma escribiendo el nombre y opciones de ♿ Accesibilidad.'),
+          opt('totp_required', '🔐', 'Verificación en dos pasos obligatoria', u && u.totp_enabled ? 'Mientras esté marcada no podrá desactivarla.' : 'Al entrar tendrá que configurarla con una app del móvil (Google o Microsoft Authenticator…).', totpReset))),
+      h('div.card.rl-card', h('h2.ad-h', 'Datos de contacto'), h('div.ad-grid',
+        field('Email (usuario de acceso)', f.email, null, true), field('Teléfono (para WhatsApp/SMS)', f.phone))),
+      h('div.card.rl-card', h('h2.ad-h', 'Inicio de sesión'), h('div.ad-grid',
+        field('Autenticación', f.auth_method), field(u ? 'Nueva contraseña (local)' : 'Contraseña inicial (local)', f.password, 'No hace falta si entra con RADIUS o con el dominio.'),
+        field('Usuario del dominio', f.ad_username, 'Si entra con su cuenta de Windows y no coincide con su correo. Se rellena solo la primera vez que entra.'), field('Usuario RADIUS', f.radius_username))),
+      h('div.card.rl-card',
+        h('div.rl-perm-head', h('div', h('h2.ad-h', 'Accesos'), h('p.muted.small', 'Empresa › centro › casa › rol. Puede tener varios roles en distintas empresas y centros. «Todos los centros» da acceso a toda la empresa. Si eliges una casa, el rol vale solo para las personas de esa casa (fichas y sus apartados); en los pre-ingresos vale para su centro.')),
+          h('button.btn.sm', { type: 'button', onclick: () => { addAsg(); touch(); } }, '＋ Añadir acceso')),
+        asgEmpty, asgList)];
+    for (const c of cards) { c.addEventListener('input', touch); c.addEventListener('change', touch); }
+    clear(editor, cards, saveBar);
+    paintSave();
   }
   load();
 }
