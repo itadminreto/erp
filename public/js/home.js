@@ -356,12 +356,45 @@ export async function renderHomeDashboard(content, ctx) {
       return f.type === 'checkbox' ? (v === true || v === 'true' ? 'Sí' : 'No') : String(v);
     };
     const lbl = (k) => (k === '_center' ? 'Centro' : byKey[k].label);
-    clear(body, h('div.card.card-pad.dash-list',
-      h('div.row', { style: { alignItems: 'baseline' } }, h('h2', { style: { flex: 1 } }, `${src.icon || '📋'} ${w.title || src.name}`), h('span.chip', `${r.total}`)),
-      r.rows.length ? h('div.table-wrap', h('table.tbl', h('thead', h('tr', cols.map((k) => h('th', lbl(k))))),
-        h('tbody', r.rows.map((row) => h('tr', { tabindex: 0, style: { cursor: 'pointer' }, onclick: () => { location.hash = `#/app/${w.app}/${row.id}`; },
-          onkeydown: (e) => { if (e.key === 'Enter') location.hash = `#/app/${w.app}/${row.id}`; } }, cols.map((k) => h('td', cell(row, k)))))))) : h('p.muted', 'No hay registros que cumplan las condiciones.'),
-      h('div.kpi2-foot', h('span', r.total > r.rows.length ? `${r.rows.length} de ${r.total}` : ''), h('a', { href: '#/app/' + w.app, onclick: () => openWith(w) }, 'Ver todos →'))));
+    // color de una opción (el fijo de la opción; en el estado, abiertos en ámbar/azul y cerrados en verde/gris)
+    const PAL = ['#10b981', '#0ea5e9', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
+    const closedVals = (meta.closed_values || []).map((x) => String(x).toLowerCase());
+    const optColor = (f, v) => {
+      if (f.options.colors && f.options.colors[v]) return f.options.colors[v];
+      const ch = f.options.choices || [];
+      if (f.key === meta.app.status_field && closedVals.length) {
+        const closed = ch.filter((c) => closedVals.includes(c.toLowerCase())), opn = ch.filter((c) => !closedVals.includes(c.toLowerCase()));
+        if (closed.includes(v)) return ['#10b981', '#94a3b8', '#64748b'][closed.indexOf(v) % 3];
+        return ['#f59e0b', '#0ea5e9', '#8b5cf6', '#ec4899'][Math.max(0, opn.indexOf(v)) % 4];
+      }
+      const i = ch.indexOf(v); return i < 0 ? '#94a3b8' : PAL[i % PAL.length];
+    };
+    const color = src.color || meta.app.color || '#4f46e5';
+    const [main, ...rest] = cols;
+    const chipKeys = rest.filter((k) => k !== '_center' && byKey[k] && byKey[k].type === 'select');
+    const subKeys = rest.filter((k) => !chipKeys.includes(k));
+    const initials = (t) => String(t || '?').trim().split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x)).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || '·';
+    const open = (row) => { location.hash = `#/app/${w.app}/${row.id}`; };
+    const item = (row) => {
+      const title = cell(row, main) || `Nº ${row.number}`;
+      const sub = subKeys.map((k) => { const v = cell(row, k); return v ? h('span', { title: lbl(k) }, v) : null; }).filter(Boolean);
+      const chips = chipKeys.map((k) => { const v = cell(row, k); return v ? h('span.dl-chip', { style: { '--c': optColor(byKey[k], v) }, title: lbl(k) }, v) : null; }).filter(Boolean);
+      return h('li.dl-item', { tabindex: 0, role: 'link', 'aria-label': `Abrir ${title}`, onclick: () => open(row), onkeydown: (e) => { if (e.key === 'Enter') open(row); } },
+        h('span.dl-av', { 'aria-hidden': 'true' }, initials(title)),
+        h('div.dl-main', h('strong', { title }, title), sub.length ? h('div.dl-sub', sub) : null),
+        chips.length ? h('div.dl-side', chips) : null,
+        h('span.dl-go', { 'aria-hidden': 'true' }, ico('chevron-down')));
+    };
+    let condTxt = [];
+    if ((w.conds || []).length) { try { const t = await filterTargets(meta); condTxt = w.conds.map((c) => condText(c, t)).filter(Boolean); } catch { /* nada */ } }
+    const context = [...condTxt, w.only_open ? `solo ${(src.open_label || 'abiertos').toLowerCase()}` : ''].filter(Boolean).join(' · ');
+    clear(body, h('div.card.kpi2.dash-list2', { style: { '--c': color } },
+      h('div.kpi2-top', h('div.kpi2-label', w.title || src.name), h('span.kpi2-ico', { 'aria-hidden': 'true' }, src.icon || '📋')),
+      h('div.dl-count', h('span.kpi2-value', num(r.total, 0)), h('span.muted', `registro${r.total === 1 ? '' : 's'}${context ? ' · ' + context : ''}`)),
+      r.rows.length ? h('ul.dl-list', r.rows.map(item))
+        : h('div.dl-empty', h('span.dl-empty-ico', { 'aria-hidden': 'true' }, ico('inbox')), h('span', 'No hay registros que cumplan las condiciones.')),
+      h('div.kpi2-foot', h('span', r.total > r.rows.length ? `Mostrando ${r.rows.length} de ${num(r.total, 0)}` : r.total ? 'Todos' : ''),
+        h('a', { href: '#/app/' + w.app, onclick: () => openWith(w) }, `Ver todos →`))));
   }
 
   async function fillDue(w, body) {
@@ -370,10 +403,19 @@ export async function renderHomeDashboard(content, ctx) {
     const to = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const r = await api(`/apps/_due?from=${iso(today)}&to=${iso(to)}`);
-    clear(body, h('div.card.card-pad',
-      h('div.row', h('h2', { style: { flex: 1 } }, `📅 ${w.title || `Vencimientos en los próximos ${days} días`}${r.items.length ? ` (${r.items.length})` : ''}`), h('a.btn.sm', { href: '#/avisos?cal=1' }, 'Calendario')),
-      r.items.length ? h('div.due-list', dueGroups(r.items.slice(0, 12), () => fillDue(w, body))) : h('p.muted', 'Nada vence en ese plazo.'),
-      r.items.length > 12 ? h('a.small', { href: '#/avisos?tab=vencimientos' }, `Ver los ${r.items.length} →`) : null));
+    // los vencidos también (el aviso sigue hasta que se marca como hecho)
+    const past = await api(`/apps/_due?from=2000-01-01&to=${iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))}`).catch(() => ({ items: [] }));
+    const items = [...(past.items || []), ...r.items];
+    const n = (f) => items.filter(f).length;
+    const late = n((x) => x.days < 0), week = n((x) => x.days >= 0 && x.days <= 7), later = n((x) => x.days > 7);
+    clear(body, h('div.card.kpi2.dash-due', { style: { '--c': '#d97706' } },
+      h('div.kpi2-top', h('div.kpi2-label', w.title || `Vencimientos · próximos ${days} días`), h('span.kpi2-ico', { 'aria-hidden': 'true' }, ico('calendar-clock'))),
+      h('div.dl-count', h('span.kpi2-value', num(items.length, 0)), h('span.muted', items.length === 1 ? 'vencimiento' : 'vencimientos')),
+      items.length ? h('div.due-sum', late ? h('span.due-pill.danger', `${late} vencido${late === 1 ? '' : 's'}`) : null,
+        week ? h('span.due-pill.warn', `${week} esta semana`) : null, later ? h('span.due-pill', `${later} más adelante`) : null) : null,
+      items.length ? h('ul.dl-list.due-home', items.slice(0, 8).map((it) => dueItem(it, () => fillDue(w, body))))
+        : h('div.dl-empty', h('span.dl-empty-ico', { 'aria-hidden': 'true' }, ico('circle-check')), h('span', 'Nada vence en ese plazo.')),
+      h('div.kpi2-foot', h('span', items.length > 8 ? `Mostrando 8 de ${items.length}` : ''), h('a', { href: '#/avisos?cal=1' }, 'Calendario →'))));
   }
 
   async function addWidget() {
@@ -577,6 +619,20 @@ const dueCls = (it) => (it.days < 0 ? 'danger' : it.days <= 7 ? 'warn' : '');
  * Vencimientos agrupados por registro (un vehículo con varias fechas sale una sola vez, con cada fecha debajo).
  * Cada línea dice qué vence (campo y apartado), cuándo y la fecha.
  */
+/** Un vencimiento en el panel del inicio: fecha en bloque, qué vence y de qué ficha, cuándo y «Hecho». */
+function dueItem(it, after) {
+  const d = new Date(it.date + 'T00:00:00');
+  const mon = d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
+  const go = () => openDue(it);
+  const what = [it.field_label || it.rule, it.item_title, it.center].filter(Boolean).join(' · ');
+  return h('li.dl-item.due-it', { class: dueCls(it), tabindex: 0, role: 'link', 'aria-label': `${it.main_title || it.title}: ${what}, ${dueWhen(it)}`,
+    onclick: go, onkeydown: (e) => { if (e.key === 'Enter') go(); }, title: `Aviso «${it.rule}»` },
+    h('span.due-date', { 'aria-hidden': 'true' }, h('b', String(d.getDate())), h('small', mon)),
+    h('div.dl-main', h('strong', { title: it.main_title || it.title }, it.main_title || it.title), h('span.due-when', dueWhen(it)), h('div.dl-sub', h('span', { title: what }, what))),
+    it.can_done ? h('button.due-ok', { type: 'button', title: 'Marcar como hecho', 'aria-label': `Marcar como hecho: ${it.field_label || it.rule} de ${it.main_title || it.title}`,
+      onclick: (e) => { e.stopPropagation(); markDone(it, after); } }, ico('check')) : null);
+}
+
 export function dueGroups(items, after) {
   const groups = new Map();
   for (const it of items) {
