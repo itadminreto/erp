@@ -2607,3 +2607,24 @@ img.ad-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 8px
 @media (max-width: 860px) { .settings2 .set-list { max-height: 300px; } }
 .settings2 .set-opts:has(> :not(.set-opt)) { grid-template-columns: 1fr; }
 .settings2 .set-opts > :not(.set-opt) { padding: 4px 12px 6px; }
+
+/* ---------- Aplicaciones y campos con el diseño de Roles ---------- */
+.apps-admin2 { grid-template-columns: 300px minmax(0, 1fr); }
+.ap-nav2 .ap-list { display: flex; flex-direction: column; gap: 2px; }
+.ap-nav2 .ad-group { display: flex; gap: 4px; align-items: baseline; }
+.ap-nav2 .ap-hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ap-item { text-decoration: none; color: var(--text); position: relative; }
+.ap-item .rl-it span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-av.ap-av { font-size: 1rem; background: color-mix(in srgb, var(--ac, var(--primary)) 16%, transparent); }
+.rl-av.big.ap-av { font-size: 1.5rem; }
+.ap-item .grip { position: absolute; left: -2px; top: 50%; transform: translateY(-50%); cursor: grab; color: var(--muted); opacity: 0; font-size: 12px; user-select: none; transition: opacity .15s; }
+.ap-nav2:hover .ap-item .grip, .ap-item .grip:focus { opacity: .7; }
+.ap-item.sub-app { margin-left: 20px; width: calc(100% - 20px); padding-top: 5px; padding-bottom: 5px; }
+.ap-item.sub-app .rl-av { width: 28px; height: 28px; border-radius: 8px; font-size: .85rem; }
+.ap-item .ap-sub { position: absolute; left: -14px; color: var(--muted); font-size: 12px; }
+.ap-item.inactive .rl-it strong { color: var(--muted); text-decoration: line-through; }
+.ap-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.ap-chips:empty { display: none; }
+.ap-headcard .rl-head-a { align-items: flex-start; }
+.ap-card.rl-card { padding: 18px; }
+@media (max-width: 860px) { .apps-admin2 { grid-template-columns: 1fr; } .ap-nav2 { max-height: 320px; } }

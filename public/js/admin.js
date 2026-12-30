@@ -499,13 +499,13 @@ export async function renderAppsAdmin(root, onChange) {
   const sideEnt = h('div.ap-list');
   const detail = h('section.ap-detail', { 'aria-live': 'polite' });
   let tab = 'campos';   // pestaña abierta: se mantiene al pasar de una app a otra
-  const filter = h('input.ap-filter', { type: 'search', placeholder: 'Buscar aplicación…', 'aria-label': 'Buscar aplicación', oninput: () => drawSide() });
+  const filter = h('input.rl-search', { type: 'search', placeholder: 'Buscar aplicación…', 'aria-label': 'Buscar aplicación', oninput: () => drawSide() });
   clear(root, head('Aplicaciones y campos', 'Crea aplicaciones y sus campos sin programar',
     h('button.btn', { title: 'Importar la estructura de una app desde un fichero .json exportado de otra instalación', onclick: importStructureDlg }, '⬆ Importar estructura'),
     h('button.btn.primary', { onclick: () => newApp() }, '＋ Nueva aplicación')),
-  h('div.apps-admin', h('nav.set-nav.ap-nav', { 'aria-label': 'Aplicaciones' }, filter,
-    h('div.set-group', h('div.set-group-t', 'Aplicaciones', h('span.ap-hint', { title: 'Arrastra ⋮⋮ para cambiar el orden del menú' }, 'arrastra para ordenar')), side),
-    h('div.set-group', h('div.set-group-t', 'Datos maestros'), sideEnt)), detail));
+  h('div.rl-layout.apps-admin2', h('nav.rl-list.ap-nav2', { 'aria-label': 'Aplicaciones' }, filter,
+    h('div.ad-group', 'Aplicaciones', h('span.ap-hint', { title: 'Arrastra ⋮⋮ para cambiar el orden del menú' }, '· arrastra ⋮⋮ para ordenar')), side,
+    h('div.ad-group', 'Datos maestros'), sideEnt), detail));
 
   async function reload() { apps = await api('/admin/apps'); await loadEnt(); draw(); onChange && onChange(); }
   // fila de un campo: nombre y marcas a la izquierda, tipo y clave en columnas, editar a la derecha
@@ -519,16 +519,17 @@ export async function renderAppsAdmin(root, onChange) {
     h('code.fld-key', f.key),
     h('button.btn.sm', { onclick: onEdit }, 'Editar'));
   const fieldHead = () => h('div.fld-head', { 'aria-hidden': 'true' }, h('span'), h('span', 'Campo'), h('span', 'Tipo'), h('span', 'Clave interna'), h('span'));
-  const navItem = (on, kids, { go, ...attrs } = {}) => h('a.set-link.ap-link', { href: '#', 'aria-current': on ? 'true' : null, ...attrs, class: (on ? 'active ' : '') + (attrs.class || ''),
+  const navItem = (on, kids, { go, ...attrs } = {}) => h('a.rl-item.ap-item', { href: '#', 'aria-current': on ? 'true' : null, ...attrs, class: (on ? 'on ' : '') + (attrs.class || ''),
     onclick: (e) => { e.preventDefault(); if (e.target.closest('.grip')) return; go(); if (innerWidth < 900) detail.scrollIntoView({ block: 'start' }); } }, kids);
-  const entItem = (e) => navItem(current === 'e:' + e, [h('span.set-ico', ENT[e].icon), h('span.set-lt', ENT[e].name), h('span.ap-count', `${entFields[e].filter((f) => f.active).length}`)],
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const entItem = (e) => navItem(current === 'e:' + e, [h('span.rl-av.ap-av', { 'aria-hidden': 'true' }, ENT[e].icon), h('span.rl-it', h('strong', ENT[e].name), h('span', plural(entFields[e].filter((f) => f.active).length, 'campo adicional', 'campos adicionales')))],
     { go: () => { current = 'e:' + e; draw(); } });
-  const pane = (icon, iconBg, title, sub, chips, actions) => h('header.ap-head',
-    h('div.set-head-ico', { style: iconBg ? { background: iconBg } : null }, icon),
-    h('div.ap-head-t', h('h2', title, chips), sub ? h('p.muted', sub) : null), h('div.ap-actions', actions));
+  const pane = (icon, iconBg, title, sub, chips, actions) => h('header.card.rl-card.rl-headcard.ap-headcard', h('div.rl-head',
+    h('span.rl-av.big.ap-av', { style: iconBg ? { background: iconBg } : null, 'aria-hidden': 'true' }, icon),
+    h('div.rl-head-t', h('h2.ad-title', title), sub ? h('span.muted', sub) : null, h('div.ap-chips', chips)), h('div.rl-head-a', actions)));
   const tabsBar = (list, panels) => {
     if (!list.some((t) => t.id === tab)) tab = list[0].id;
-    const bar = h('div.tabs.ap-tabs', { role: 'tablist' });
+    const bar = h('div.tabs.ap-tabs.rl-tabs', { role: 'tablist' });
     const body = h('div.ap-panel');
     const show = () => {
       clear(bar, list.map((t) => h('button.tab', { role: 'tab', class: t.id === tab ? 'active' : '', 'aria-selected': String(t.id === tab), onclick: () => { tab = t.id; show(); } },
@@ -545,7 +546,7 @@ export async function renderAppsAdmin(root, onChange) {
     const list = h('div.sort-list', entFields[e].map((f) => fieldRow(f, () => editField(target, f))));
     sortable(list, { handle: '.grip', onEnd: () => api(`/admin/entity-fields/${e}/order`, { method: 'PUT', body: { ids: [...list.children].map((x) => x.dataset.id) } }).then(reload).catch(toastErr) });
     clear(detail, pane(ENT[e].icon, null, ENT[e].name, ENT[e].desc, h('span.chip', 'Datos maestros'), []),
-      h('div.card.card-pad.stack.ap-card',
+      h('div.card.card-pad.stack.ap-card.rl-card',
         h('p.ap-note', 'Los datos básicos (nombre, código, dirección…) son fijos. Aquí añades los que necesites: aparecerán en el formulario bajo «Datos adicionales» y, si lo marcas, como columna del listado.'),
         h('div.ap-bar', h('strong', `${entFields[e].length} campo(s) adicionales`), h('div.spacer'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
         entFields[e].length ? [fieldHead(), list] : h('div.ap-empty', 'Todavía no hay campos adicionales.'),
@@ -566,10 +567,12 @@ export async function renderAppsAdmin(root, onChange) {
     const hit = (a) => !q || a.name.toLowerCase().includes(q) || a.key.includes(q);
     // al buscar: la app que coincide o cuyo subapartado coincide (con ese subapartado)
     const shown = ordered.filter((a) => hit(a) || (!a.parent_app_id && apps.some((c) => c.parent_app_id === a.id && hit(c))) || (a.parent_app_id && hit(apps.find((p) => p.id === a.parent_app_id) || a)));
-    clear(side, shown.map((a) => navItem(a.id === current,
-      [a.parent_app_id ? h('span.ap-sub', { 'aria-hidden': 'true' }, '↳') : h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'), h('span.set-ico', a.icon), h('span.set-lt', a.name),
-        a.active ? null : h('span.tag.off', 'Off'), h('span.ap-count', `${a.fields.filter((f) => f.active).length}`)],
-      { class: (a.id === current ? 'active' : '') + (a.parent_app_id ? ' sub-app' : '') + (a.active ? '' : ' inactive'), dataset: { id: a.id }, go: () => { current = a.id; draw(); } })),
+    clear(side, shown.map((a) => { const nSubs = apps.filter((c) => c.parent_app_id === a.id).length; const nF = a.fields.filter((f) => f.active).length; return navItem(a.id === current,
+      [a.parent_app_id ? h('span.ap-sub', { 'aria-hidden': 'true' }, '↳') : h('span.grip', { title: 'Arrastra para ordenar' }, '⋮⋮'),
+        h('span.rl-av.ap-av', { style: { '--ac': a.color || '#4f46e5' }, 'aria-hidden': 'true' }, a.icon),
+        h('span.rl-it', h('strong', a.name), h('span', [plural(nF, 'campo', 'campos'), nSubs ? plural(nSubs, 'subapartado', 'subapartados') : null].filter(Boolean).join(' · '))),
+        a.active ? null : h('span.tag.off', 'Off')],
+      { class: (a.id === current ? 'on' : '') + (a.parent_app_id ? ' sub-app' : '') + (a.active ? '' : ' inactive'), dataset: { id: a.id }, go: () => { current = a.id; draw(); } }); }),
       shown.length ? null : h('p.muted.small', { style: { padding: '4px 10px' } }, 'Ninguna coincide.'));
     if (!q) sortable(side, { handle: '.grip', onEnd: () => api('/admin/apps-order', { method: 'PUT', body: { ids: [...side.children].map((e) => e.dataset.id) } }).then(reload) });
     clear(sideEnt, Object.keys(ENT).filter((e) => !q || ENT[e].name.toLowerCase().includes(q)).map(entItem));
@@ -605,12 +608,12 @@ export async function renderAppsAdmin(root, onChange) {
         } }, a.doc_reader ? '🧾 Revisar la lectura de facturas' : '🧾 Leer facturas en esta app') : null));
     more.addEventListener('toggle', () => { if (more.open) setTimeout(() => document.addEventListener('click', (e) => { if (!more.contains(e.target)) more.open = false; }, { once: true }), 0); });
     const activeN = a.fields.filter((f) => f.active).length;
-    const fieldsPanel = h('div.card.card-pad.stack.ap-card',
+    const fieldsPanel = h('div.card.card-pad.stack.ap-card.rl-card',
       h('div.ap-bar', h('strong', `${activeN} campo(s) activos`), a.fields.length > activeN ? h('span.muted.small', ` · ${a.fields.length - activeN} desactivado(s)`) : null,
         h('div.spacer'), h('a.btn.sm', { href: `#/admin/design/${a.id}` }, '🎨 Diseñar formulario'), h('button.btn.primary.sm', { onclick: () => editField(target, null) }, '＋ Añadir campo')),
       a.fields.length ? [fieldHead(), fieldsList] : h('div.ap-empty', 'Todavía no hay campos. Empieza con «＋ Añadir campo».'),
       h('p.muted.small', 'Los campos no se borran: se desactivan para conservar los datos históricos. La clave interna no cambia aunque modifiques la etiqueta.'));
-    const card = (...k) => h('div.card.card-pad.stack.ap-card', ...k);
+    const card = (...k) => h('div.card.card-pad.stack.ap-card.rl-card', ...k);
     const box = (el) => { el.classList.add('ap-box'); return el; };
     const tabs = [{ id: 'campos', label: 'Campos', count: activeN }, { id: 'avisos', label: '🔔 Avisos' }, { id: 'informes', label: '📄 Informes' }, { id: 'plantillas', label: '🖨 Plantillas PDF' }];
     if (!a.parent_app_id) tabs.push({ id: 'clientes', label: '👤 Clientes' });
