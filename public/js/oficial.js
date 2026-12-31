@@ -215,9 +215,10 @@ export async function renderOficial(root) {
 
   function row(n) {
     const [stLabel, stCls] = STATE[n.state] || [n.state, ''];
+    // ev puede ser el evento o directamente el botón (tras una confirmación, ev.currentTarget ya es null)
     const act = async (ev, url, body, okMsg) => {
-      const b = ev.currentTarget; b.disabled = true;
-      try { const r = await api(url, { method: 'POST', body, busy: 'Un momento…' }); toast(r.result || okMsg, 'ok'); load(okMsg); } catch (e) { toastErr(e); b.disabled = false; }
+      const b = ev && ev.nodeType === 1 ? ev : ev && (ev.currentTarget || ev.target && ev.target.closest('button')); if (b) b.disabled = true;
+      try { const r = await api(url, { method: 'POST', body: body || {}, busy: 'Un momento…' }); toast(r.result || okMsg, 'ok'); load(okMsg); } catch (e) { toastErr(e); if (b) b.disabled = false; }
     };
     const done = !!n.done_at;
     const el = h('article.of-item', { class: `${n.source} ${done ? 'done' : ''} ${n.state === 'pendiente' && !done ? 'todo' : ''}` },
@@ -242,10 +243,11 @@ export async function renderOficial(root) {
       h('div.of-acts',
         n.source === 'dehu' && n.state === 'pendiente' && n.read_only ? h('span.small.muted.of-ro', { title: 'La empresa está en modo «solo consultar»: el ERP no abre notificaciones. Se puede abrir en dehu.redsara.es.' }, '🔒 Solo consultar') : null,
         n.source === 'dehu' && n.state === 'pendiente' && !n.read_only ? h('button.btn.sm.primary', { onclick: async (ev) => {
+          const btn = ev.currentTarget;
           const ok = await confirmDlg(h('div.stack', h('p', h('strong', 'Al abrirla, la notificación queda practicada (notificada) a todos los efectos.')),
             h('p', 'Desde hoy empiezan a contar los plazos para pagar, identificar al conductor o recurrir. Queda registrado quién la ha abierto.'),
             h('p.muted.small', `${n.organismo}: ${n.concepto}`)), { ok: 'Abrir y darme por notificado', title: 'Abrir notificación de la DEHú' });
-          if (ok) act(ev, `/oficial/notices/${n.id}/open`, null, 'Notificación abierta');
+          if (ok) act(btn, `/oficial/notices/${n.id}/open`, null, 'Notificación abierta');
         } }, '📂 Abrir') : null,
         n.has_file ? h('a.btn.sm', { href: `/api/oficial/notices/${n.id}/file`, target: '_blank', rel: 'noopener' }, n.source === 'boe' ? '📄 Ver anuncio' : '📄 Documento') : null,
         n.has_acuse ? h('a.btn.sm.ghost', { href: `/api/oficial/notices/${n.id}/acuse`, target: '_blank', rel: 'noopener' }, '🧾 Acuse') : null,
