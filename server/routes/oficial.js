@@ -105,6 +105,12 @@ router.post('/notices/:id/open', wrap(async (req, res) => {
   const out = await of.openNotice(n.id, req.user);
   res.json({ ...out, row: await rowOf(req, n.id) });
 }));
+// documento de una ya realizada (abierta por otra vía): no cambia nada en la DEHú
+router.post('/notices/:id/realizada', wrap(async (req, res) => {
+  const n = await noticeFor(req);
+  const out = await of.fetchDone(n.id, req.user);
+  res.json({ ...out, row: await rowOf(req, n.id) });
+}));
 router.post('/notices/:id/multa', wrap(async (req, res) => {
   const n = await noticeFor(req);
   const out = await of.toFine(n.id, req.user);

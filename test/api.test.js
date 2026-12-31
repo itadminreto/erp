@@ -4930,6 +4930,17 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
           <fechaEvento>${new Date().toISOString().slice(0, 19)}+01:00</fechaEvento><documento><nombre>notificacion-${id}.pdf</nombre><contenido href="cid:doc-${id}"/>
           <mimeType>application/pdf</mimeType><csvResguardo>CSV-${id}</csvResguardo></documento></ns1:RespuestaPeticionAcceso>`)}\r\n${pdfPart(`doc-${id}`, '%PDF-1.4 multa\n')}--${mpBoundary}--\r\n`);
       }
+      if (action === 'ConsultaRealizadas') {
+        // otro servicio (/ws/v1/realizadas): el documento de las ya realizadas, sin comparecer
+        const id = (xml.match(/<cre:identificador>([^<]+)</) || [])[1];
+        seen.realizadas = [...(seen.realizadas || []), { id, url: req.url, nif: (xml.match(/<cre:nifPeticion>([^<]+)</) || [])[1] }];
+        res.setHeader('Content-Type', `multipart/related; type="text/xml"; boundary="${mpBoundary}"`);
+        return res.end(`--${mpBoundary}\r\nContent-Type: text/xml\r\nContent-ID: <root>\r\n\r\n${env(`<cre:RespuestaConsultaRealizadas xmlns:cre="http://administracion.gob.es/punto-unico-notificaciones/consultaRealizadas">
+          <cre:codigoRespuesta>200</cre:codigoRespuesta><cre:descripcionRespuesta>OK</cre:descripcionRespuesta><cre:identificador>${id}</cre:identificador><cre:codigoOrigen>1</cre:codigoOrigen>
+          <cre:fechaEvento>${new Date().toISOString().slice(0, 19)}+01:00</cre:fechaEvento><cre:documento><cre:nombre>realizada-${id}.pdf</cre:nombre>
+          <cre:contenido><cre:contenido contentType="application/pdf"><xop:Include xmlns:xop="http://www.w3.org/2004/08/xop/include" href="cid:real-${id}"/></cre:contenido><cre:tipoMIME>application/pdf</cre:tipoMIME></cre:contenido>
+          <cre:mimeType>application/pdf</cre:mimeType></cre:documento></cre:RespuestaConsultaRealizadas>`)}\r\n${pdfPart(`real-${id}`, '%PDF-1.4 hacienda\n')}--${mpBoundary}--\r\n`);
+      }
       if (action === 'ConsultaAcusePdf') {
         res.setHeader('Content-Type', `multipart/related; type="text/xml"; boundary="${mpBoundary}"`);
         return res.end(`--${mpBoundary}\r\nContent-Type: text/xml\r\nContent-ID: <root>\r\n\r\n${env(`<rcap:RespuestaConsultaAcusePdf xmlns:rcap="http://administracion.gob.es/punto-unico-notificaciones/respuestaConsultaAcusePdf">
@@ -5056,7 +5067,14 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     assert.equal(empty.status, 200, JSON.stringify(empty.body));
     assert.deepEqual(empty.body.dehu, { found: 0, new: 0 }, 'sin nada pendiente (código 1216) no es un error');
     list = (await A('GET', '/oficial/notices?state=todas')).body;
-    assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').state, 'fuera');
+    const aeat = list.rows.find((r) => r.ext_id === '1:aeat001');
+    assert.equal(aeat.state, 'fuera');
+    // su documento se trae solo de las ya realizadas (otro servicio, sin comparecer)
+    assert.deepEqual(seen.realizadas.map((x) => [x.id, x.url, x.nif]), [['aeat001', '/ws/v1/realizadas', 'G12345678']]);
+    assert.ok(aeat.has_file, JSON.stringify(aeat)); assert.match(aeat.result, /Documento traído de la DEHú/);
+    assert.equal((await A('GET', `/oficial/notices/${aeat.id}/file`)).body.toString(), '%PDF-1.4 hacienda\n');
+    assert.equal((await A('POST', `/oficial/notices/${aeat.id}/realizada`)).status, 409, 'ya tiene su documento');
+    assert.equal((await A('POST', `/oficial/notices/${boe.id}/realizada`)).status, 400, 'el BOE no');
     // marcar como revisada
     assert.equal((await A('POST', `/oficial/notices/${boe.id}/done`, { done: true })).body.row.done_by_name, me.name);
     assert.equal((await A('GET', '/me')).body.oficial.pending, 2);

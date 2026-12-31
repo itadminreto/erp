@@ -249,13 +249,15 @@ export async function renderOficial(root) {
             h('p.muted.small', `${n.organismo}: ${n.concepto}`)), { ok: 'Abrir y darme por notificado', title: 'Abrir notificación de la DEHú' });
           if (ok) act(btn, `/oficial/notices/${n.id}/open`, null, 'Notificación abierta');
         } }, '📂 Abrir') : null,
+        n.source === 'dehu' && ['fuera', 'caducada'].includes(n.state) && !n.has_file ? h('button.btn.sm', { title: 'Descarga el documento de la DEHú. No cambia nada allí: ya estaba realizada.',
+          onclick: (ev) => act(ev, `/oficial/notices/${n.id}/realizada`, null, 'Documento traído de la DEHú') }, '📥 Traer documento') : null,
         n.has_file ? h('a.btn.sm', { href: `/api/oficial/notices/${n.id}/file`, target: '_blank', rel: 'noopener' }, n.source === 'boe' ? '📄 Ver anuncio' : '📄 Documento') : null,
         n.has_acuse ? h('a.btn.sm.ghost', { href: `/api/oficial/notices/${n.id}/acuse`, target: '_blank', rel: 'noopener' }, '🧾 Acuse') : null,
         n.links.filter((l) => /^https:\/\//.test(l.link || '')).map((l) => h('a.btn.sm.ghost', { href: l.link, target: '_blank', rel: 'noopener noreferrer' }, `🔗 ${l.name || 'Enlace'}`)),
         n.link_app && n.link_record ? h('button.btn.sm', { onclick: () => {
           try { sessionStorage.setItem('openRec', JSON.stringify({ app: n.link_app, id: n.link_record })); } catch { /* nada */ }
           location.hash = '#/app/' + n.link_app;
-        } }, '🚗 Ver multa') : n.has_file && n.source === 'dehu' && n.state === 'abierta' ? h('button.btn.sm', { title: 'Leer la multa y guardarla en Documentos del vehículo', onclick: (ev) => act(ev, `/oficial/notices/${n.id}/multa`, null, 'Guardada como multa') }, '🚗 Guardar como multa') : null,
+        } }, '🚗 Ver multa') : n.has_file && n.source === 'dehu' && ['abierta', 'fuera', 'caducada'].includes(n.state) ? h('button.btn.sm', { title: 'Leer la multa y guardarla en Documentos del vehículo', onclick: (ev) => act(ev, `/oficial/notices/${n.id}/multa`, null, 'Guardada como multa') }, '🚗 Guardar como multa') : null,
         n.state !== 'descartado' ? h('button.btn.sm.ghost', { onclick: (ev) => act(ev, `/oficial/notices/${n.id}/done`, { done: !done }, done ? 'Vuelve a estar por revisar' : 'Marcada como revisada') }, done ? '↩ Por revisar' : '✓ Revisada') : null));
     return el;
   }

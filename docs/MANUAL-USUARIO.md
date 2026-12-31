@@ -533,6 +533,9 @@ menú, **Notificaciones oficiales** con el número de las que faltan por revisar
 - **📂 Abrir**: ⚠ al abrirla **te das por notificado** y desde ese momento corren los plazos (pagar con reducción,
   identificar al conductor, recurrir). El ERP pide confirmación, guarda el documento y el **🧾 acuse** y apunta
   quién la abrió. Si es una multa de Tráfico, la guarda en los Documentos del vehículo (**🚗 Ver multa**).
+- **Abierta por otra vía**: alguien la abrió fuera del ERP (en la web de la DEHú, en la sede del organismo…). El ERP
+  trae solo su documento de la DEHú (si no puede, sale **📥 Traer documento** para reintentarlo). Esto **no cambia
+  nada** en la DEHú: la notificación ya estaba hecha. Si es una multa, la guarda también en el vehículo.
 - Los anuncios del BOE ya son públicos: **📄 Ver anuncio** abre el PDF, sin efectos.
 - **✓ Revisada** la quita de «Por revisar» cuando ya se ha hecho lo que tocaba. Es solo del ERP: en la DEHú no cambia
   nada.

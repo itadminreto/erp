@@ -824,6 +824,11 @@ oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empres
   guardan en `oficial_notices` (`ext_id` = `codigoOrigen:identificador`), con fecha límite = puesta a disposición + 10
   días naturales, y se avisa al responsable y a los elegidos (campana y correo si no están conectados). Las que dejan
   de salir pasan a «caducada» (pasado el plazo: se entiende rechazada) o «abierta fuera» (se abrió por otra vía).
+- **Documento de las ya realizadas**: al pasar a «abierta fuera» (o con `POST /api/oficial/notices/:id/realizada`,
+  botón «📥 Traer documento») se llama a `ConsultaRealizadas` en el servicio `/ws/v1/realizadas` (mismo servidor que
+  `/ws/v2/lema`), que devuelve el documento de una notificación ya aceptada/rechazada o una comunicación ya leída sin
+  comparecer ni cambiar nada en la DEHú (por eso vale también en «solo consultar»). Si es de Tráfico se guarda como
+  multa en el vehículo.
 - **Solo consultar** (`oficial_cfg.read_only`, sí por defecto, pensado para las pruebas): el ERP solo llama a
   `Localiza`, que no cambia nada en la DEHú; nunca llama a `PeticionAcceso` (ni a mano ni sola): `POST /open` da 409.
 - **Tipos y quién ve qué**: cada notificación lleva `category` (`trafico`, `hacienda`, `social`, `otras`), puesto por
@@ -843,7 +848,7 @@ oficiales* (`#/notificaciones`), visible para quien tenga acceso a alguna empres
   (`pdftotext` si está instalado; si no, el lector de documentos). Los que no lo llevan quedan «descartados».
 - En el servidor de réplica no se consulta nada.
 - API en `/api/oficial`: solo super admin `GET /config`, `GET|PUT /config/:empresa`, `POST|DELETE /config/:empresa/cert`;
-  con acceso a la empresa `POST /check/:empresa`, `GET /notices`, `POST /notices/:id/open`, `POST /notices/:id/multa`,
+  con acceso a la empresa `POST /check/:empresa`, `GET /notices`, `POST /notices/:id/open`, `POST /notices/:id/multa`, `POST /notices/:id/realizada`,
   `POST /notices/:id/done`, `POST /notices/:id/category`, `GET /notices/:id/file`, `GET /notices/:id/acuse`.
 
 ## 8. Instalación
@@ -1073,6 +1078,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 31/12/2026 | (pendiente) | DEHú: documento de las notificaciones **abiertas por otra vía** (web de la DEHú, sede…). Con el servicio `ConsultaRealizadas` (`/ws/v1/realizadas`), que no comparece ni cambia nada en la DEHú, el ERP trae el PDF solo cuando una deja de estar pendiente; si es de Tráfico la guarda como multa en el vehículo. Botón «📥 Traer documento» para reintentarlo (`POST /api/oficial/notices/:id/realizada`) y «Guardar como multa» también en estas. Lectura del contenido en línea anidado (`<contenido><contenido>…`). 158 pruebas. |
 | 31/12/2026 | f397d1a | Notificaciones oficiales: el botón **📂 Abrir** no hacía nada. Tras la ventana de confirmación se leía `ev.currentTarget`, que el navegador ya ha vaciado (null), y fallaba antes de llamar al servidor. Ahora se guarda el botón antes de confirmar. Además, las acciones sin datos (Abrir, Guardar como multa) mandaban el cuerpo `null`, que el servidor rechazaba («"null" is not valid JSON»); ahora mandan `{}`. 158 pruebas. |
 | 31/12/2026 | 945e20c | DEHú: la respuesta **1216** («el número de página solicitado excede el máximo de páginas») ya no es un error. La DEHú la da cuando la empresa no tiene nada pendiente (cero páginas) o cuando se acaban las páginas; ahora se toma como «no hay más» y la consulta termina bien (y las que estaban pendientes y ya no salen pasan a «abierta por otra vía»). La DEHú falsa de las pruebas contesta igual. 158 pruebas. |
 | 30/12/2026 | 54bdfdb | **Inicio** y el resto de pantallas con el mismo diseño que Roles y permisos. Inicio: cabecera en tarjeta (iniciales, saludo, fecha, empresa y Personalizar) e índice a la izquierda con cada programa y panel (con su número) que lleva hasta él; al personalizar y en el móvil los paneles ocupan todo el ancho. Pantallas de cada aplicación (Vehículos, Fichas…): cabecera en tarjeta con el icono grande, los botones y sus apartados debajo, y la barra de búsqueda y filtros en otra tarjeta. TPV (sin caja) y Recoger por voz: cabecera en tarjeta. Sin cambios en la API. 158 pruebas. |

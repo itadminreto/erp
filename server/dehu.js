@@ -93,6 +93,7 @@ const NS = {
   loc: 'http://administracion.gob.es/punto-unico-notificaciones/localiza',
   pac: 'http://administracion.gob.es/punto-unico-notificaciones/peticionAcceso',
   pcap: 'http://administracion.gob.es/punto-unico-notificaciones/consultaAcusePdf',
+  cre: 'http://administracion.gob.es/punto-unico-notificaciones/consultaRealizadas',
 };
 const ACTION = 'https://administracionelectronica.gob.es/notifica/ws/lema/';
 const C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
@@ -140,6 +141,8 @@ function envelope(bodyXml, cert) {
 // ---------- transporte ----------
 const ENDPOINTS = { pro: 'https://gd-dehuws.redsara.es/ws/v2/lema', se: 'https://se-gd-dehuws.redsara.es/ws/v2/lema' };
 const endpoint = (env) => process.env.DEHU_URL || ENDPOINTS[env === 'se' ? 'se' : 'pro'];
+// las ya realizadas (aceptadas, rechazadas o leídas) van por otro servicio: /ws/v1/realizadas
+const endpointRealizadas = (env) => endpoint(env).replace(/\/ws\/v2\/lema\/?$/, '/ws/v1/realizadas');
 
 /** POST con Content-Length y «Expect: 100-continue» (lo pide la DEHú); devuelve { status, headers, body: Buffer }. */
 function post(url, action, xml, { timeout = 60000 } = {}) {
@@ -201,8 +204,8 @@ function blocks(xml, name) {
 const tag = (xml, name) => { const b = blocks(xml, name)[0]; return b ? unesc(b.inner.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')).trim() : ''; };
 
 /** Llama a una operación; si la DEHú devuelve un error (SOAP Fault o código ≠ 200), lanza su texto. */
-async function call(cfg, action, bodyXml) {
-  const res = await post(endpoint(cfg.env), action, envelope(bodyXml, cfg.cert));
+async function call(cfg, action, bodyXml, url = endpoint(cfg.env)) {
+  const res = await post(url, action, envelope(bodyXml, cfg.cert));
   const { xml, parts } = splitMultipart(res);
   const fault = blocks(xml, 'Fault')[0];
   if (fault || res.status >= 400) {
@@ -256,8 +259,9 @@ async function localiza(cfg, { nif, since = null, maxPages = 10 } = {}) {
 function attachmentOf(block, parts) {
   const href = (/href="cid:([^"]+)"/i.exec(block) || [])[1];
   if (href) { const k = decodeURIComponent(href); return parts.get(k) || parts.get(`<${k}>`) || [...parts.entries()].find(([c]) => c.includes(k))?.[1] || null; }
-  const inner = tag(block, 'contenido');
-  if (inner && /^[A-Za-z0-9+/=\s]+$/.test(inner)) return Buffer.from(inner.replace(/\s+/g, ''), 'base64');
+  // en línea: el <contenido> (puede ir dentro de otro <contenido>, como en ConsultaRealizadas) que solo lleva base64
+  const inner = (/<(?:[\w-]+:)?contenido(?:\s[^>]*)?>([A-Za-z0-9+/=\s]+)<\//.exec(block) || [])[1];
+  if (inner && inner.trim()) return Buffer.from(inner.replace(/\s+/g, ''), 'base64');
   return null;
 }
 
@@ -270,6 +274,11 @@ async function peticionAcceso(cfg, env, receptor) {
     ['identificador', env.identificador], ['codigoOrigen', env.codigoOrigen], ['nifReceptor', receptor.nif], ['nombreReceptor', receptor.name],
     ['evento', '1'], ['concepto', env.concepto],
   ]));
+  return docOf(xml, parts);
+}
+
+/** Documento, anexos, fecha y CSV de una respuesta de PeticionAcceso o ConsultaRealizadas. */
+function docOf(xml, parts) {
   const doc = blocks(xml, 'documento')[0];
   const out = { fecha: tag(xml, 'fechaEvento'), csv: tag(xml, 'csvResguardo'), acuse_ref: tag(xml, 'referenciaPdfAcuse'), doc: null, anexos: [] };
   if (doc) {
@@ -282,6 +291,18 @@ async function peticionAcceso(cfg, env, receptor) {
   return out;
 }
 
+/**
+ * Contenido de una notificación YA REALIZADA (aceptada o rechazada) o de una comunicación ya leída. No comparece ni
+ * cambia nada en la DEHú: sirve para traer el documento de las que se abrieron por otra vía (web de la DEHú, sede…).
+ */
+async function consultaRealizadas(cfg, env, receptor) {
+  const { xml, parts } = await call(cfg, 'ConsultaRealizadas', op('cre', 'ConsultaRealizadas', [
+    ['identificador', env.identificador], ['codigoOrigen', env.codigoOrigen], ['nifPeticion', receptor.nif], ['nombrePeticion', receptor.name],
+    ['concepto', env.concepto],
+  ]), endpointRealizadas(cfg.env));
+  return docOf(xml, parts);
+}
+
 /** El acuse en PDF de una comparecencia (por su CSV o su referencia). */
 async function acusePdf(cfg, env, nif, { csv, ref }) {
   const { xml, parts } = await call(cfg, 'ConsultaAcusePdf', op('pcap', 'ConsultaAcusePdf', [
@@ -292,4 +313,4 @@ async function acusePdf(cfg, env, nif, { csv, ref }) {
   return a ? { name: tag(a.inner, 'nombreAcuse') || 'acuse.pdf', buffer: attachmentOf(a.inner, parts) } : null;
 }
 
-module.exports = { readCertificate, certInfo, envelope, op, localiza, peticionAcceso, acusePdf, splitMultipart, blocks, tag, ENDPOINTS, endpoint };
+module.exports = { readCertificate, certInfo, envelope, op, localiza, peticionAcceso, consultaRealizadas, acusePdf, splitMultipart, blocks, tag, ENDPOINTS, endpoint };

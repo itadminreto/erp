@@ -224,6 +224,8 @@ async function checkDehu(companyId, { manual = false } = {}) {
       const exp = g.expires_at && new Date(String(g.expires_at).replace(' ', 'T') + 'Z') < new Date();
       await run('UPDATE oficial_notices SET state = ?, result = ? WHERE id = ?', exp ? 'caducada' : 'fuera', exp
         ? `No se abrió en ${DEHU_DAYS} días: se entiende rechazada (el procedimiento sigue)` : 'Ya no está pendiente en la DEHú: se abrió por otra vía (sede electrónica o la web de la DEHú)', g.id);
+      // traer su documento de las ya realizadas (no cambia nada en la DEHú); si falla, queda el botón para reintentarlo
+      await fetchDone(g.id, null).catch(() => {});
     }
     for (const f of fresh) {
       let auto = null;
@@ -299,6 +301,51 @@ async function toFine(id, user) {
   const done = await require('./buzon').saveFine({ user_id: actor, company_id: n.company_id }, buf, { name: n.file_name || 'multa.pdf' });
   await run('UPDATE oficial_notices SET result = ?, link_app = ?, link_record = ? WHERE id = ?', done.msg.slice(0, 1000), done.link_app || null, done.link_record || null, id);
   return { ok: true, result: done.msg, link_app: done.link_app, link_record: done.link_record };
+}
+
+/**
+ * Documento de una notificación que ya no está pendiente (abierta por otra vía o caducada): ConsultaRealizadas.
+ * NO comparece ni cambia su estado en la DEHú, así que se puede hacer también en el modo «solo consultar».
+ * Si es de Tráfico y trae un PDF, se guarda además como multa en el vehículo.
+ */
+async function fetchDone(id, user) {
+  const n = await get('SELECT * FROM oficial_notices WHERE id = ?', id);
+  if (!n) throw httpError(404, 'Notificación no encontrada');
+  if (n.source !== 'dehu') throw httpError(400, 'Solo las notificaciones de la DEHú');
+  if (!['fuera', 'caducada'].includes(n.state)) throw httpError(409, n.state === 'pendiente' ? 'Sigue pendiente: hay que abrirla' : 'Esta notificación ya tiene su documento');
+  if (n.file_hash) throw httpError(409, 'Ya tiene su documento');
+  const r = await cfgRow(n.company_id);
+  if (!r || !r.cert_pem) throw httpError(400, 'La empresa no tiene certificado');
+  const company = await companyOf(n.company_id);
+  const cfg = dehuCfg(r);
+  const info = dehu.certInfo(r.cert_pem);
+  const [codigoOrigen, ...rest] = n.ext_id.split(':');
+  let res;
+  try {
+    res = await dehu.consultaRealizadas(cfg, { identificador: rest.join(':'), codigoOrigen, concepto: n.concepto },
+      { nif: normId(r.cert_nif || company.cif), name: (info.org || company.name || info.subject).slice(0, 200) });
+  } catch (e) {
+    await run('UPDATE oficial_notices SET result = ? WHERE id = ?', `${n.result ? n.result.split(' · No se ha podido traer')[0] + ' · ' : ''}No se ha podido traer el documento: ${e.message}`.slice(0, 1000), id);
+    throw e;
+  }
+  if (!res.doc || !res.doc.buffer) {
+    const links = res.doc && res.doc.link ? [{ name: res.doc.name, link: res.doc.link }] : [];
+    for (const a of res.anexos) if (a.link) links.push(a);
+    if (!links.length) throw httpError(502, 'La DEHú no ha devuelto el documento');
+    await run('UPDATE oficial_notices SET links = ? WHERE id = ?', JSON.stringify(links).slice(0, 4000), id);
+    return { ok: true, result: 'La DEHú da el documento como enlace' };
+  }
+  const hash = await keepFile(res.doc.buffer);
+  const links = [];
+  for (const a of res.anexos) if (a.link) links.push(a);
+  const base = n.state === 'caducada' ? `No se abrió en ${DEHU_DAYS} días: se entiende rechazada` : 'Abierta por otra vía (sede electrónica o la web de la DEHú)';
+  await run('UPDATE oficial_notices SET file_hash = ?, file_name = ?, file_mime = ?, links = COALESCE(?, links), opened_at = COALESCE(opened_at, ?), result = ? WHERE id = ?',
+    hash, String(res.doc.name || 'notificacion.pdf').slice(0, 200), String(res.doc.mime || 'application/pdf').slice(0, 100), links.length ? JSON.stringify(links).slice(0, 4000) : null,
+    res.fecha ? sqlDt(new Date(res.fecha)) : null, `${base}. Documento traído de la DEHú${user ? ` por ${user.name}` : ''}.`.slice(0, 1000), id);
+  if (n.traffic && /pdf/i.test(res.doc.mime || 'application/pdf')) {
+    return toFine(id, user).catch((e) => ({ ok: true, result: `Documento traído. No se ha guardado como multa: ${e.message}` }));
+  }
+  return { ok: true, result: 'Documento traído de la DEHú' };
 }
 
 // ---------- BOE ----------
@@ -394,4 +441,4 @@ function start() {
   timer = setInterval(tick, 10 * 60e3); timer.unref();
 }
 
-module.exports = { CATS, classify, scopeFor, scopeSql, canSee, cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, tick, start, isTraffic, pdfText, DEHU_DAYS };
+module.exports = { CATS, classify, scopeFor, scopeSql, canSee, cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, fetchDone, tick, start, isTraffic, pdfText, DEHU_DAYS };
