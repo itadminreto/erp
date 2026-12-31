@@ -4908,6 +4908,8 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
       const pdfPart = (cid, content) => `--${mpBoundary}\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: binary\r\nContent-ID: <${cid}>\r\n\r\n${content}\r\n`;
       if (action === 'Localiza') {
         if (!/<loc:nifTitular>G12345678<\/loc:nifTitular>/.test(xml)) return fault('4101 El NIF asociado al certificado usado no coincide');
+        // como la DEHú de verdad: sin nada pendiente no hay ninguna página y contesta 1216
+        if (!pend.length) return fault('1216 El número de página solicitado para el paginador de resultados excede al número máximo de páginas existentes');
         res.setHeader('Content-Type', 'text/xml; charset=utf-8');
         return res.end(env(`<ns1:RespuestaLocaliza xmlns:ns1="http://administracion.gob.es/punto-unico-notificaciones/respuestaLocaliza"><ns1:codigoRespuesta>200</ns1:codigoRespuesta>
           <ns1:descripcionRespuesta>ok</ns1:descripcionRespuesta><ns1:nifPeticion>G12345678</ns1:nifPeticion><ns1:envios>${pend.map((p) => `<ns1:item>
@@ -5050,7 +5052,9 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     assert.ok(fines.some((f) => f.data.multa_expediente === '390777000333'));
     // la comunicación de Hacienda se abrió por otra vía: deja de estar pendiente
     pend = [];
-    await A('POST', `/oficial/check/${ids.company}`);
+    const empty = await A('POST', `/oficial/check/${ids.company}`);
+    assert.equal(empty.status, 200, JSON.stringify(empty.body));
+    assert.deepEqual(empty.body.dehu, { found: 0, new: 0 }, 'sin nada pendiente (código 1216) no es un error');
     list = (await A('GET', '/oficial/notices?state=todas')).body;
     assert.equal(list.rows.find((r) => r.ext_id === '1:aeat001').state, 'fuera');
     // marcar como revisada

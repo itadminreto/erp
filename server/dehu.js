@@ -225,10 +225,17 @@ const iso8601 = (d) => {
 async function localiza(cfg, { nif, since = null, maxPages = 10 } = {}) {
   const out = [];
   for (let page = 1; page <= maxPages; page++) {
-    const { xml } = await call(cfg, 'Localiza', op('loc', 'Localiza', [
-      ['nifTitular', nif], ['nifDestinatario', nif], ['fechaDesde', since ? iso8601(since) : null], ['fechaHasta', since ? iso8601(new Date()) : null],
-      page > 1 ? ['opcionesLocaliza', [['opcion', String(page), { tipo: 'dehu.paginador.pagina' }]]] : null,
-    ]));
+    let xml;
+    try {
+      ({ xml } = await call(cfg, 'Localiza', op('loc', 'Localiza', [
+        ['nifTitular', nif], ['nifDestinatario', nif], ['fechaDesde', since ? iso8601(since) : null], ['fechaHasta', since ? iso8601(new Date()) : null],
+        page > 1 ? ['opcionesLocaliza', [['opcion', String(page), { tipo: 'dehu.paginador.pagina' }]]] : null,
+      ])));
+    } catch (e) {
+      // 1216 «el número de página excede el máximo»: la DEHú lo da cuando no hay nada pendiente (0 páginas) o se acabaron las páginas
+      if (e.dehuCode === '1216' || /^DEHú: 1216\b/.test(e.message)) break;
+      throw e;
+    }
     for (const it of blocks(blocks(xml, 'envios')[0] ? blocks(xml, 'envios')[0].inner : '', 'item')) {
       const x = it.inner;
       const org = blocks(x, 'organismoEmisor')[0]; const root = blocks(x, 'organismoEmisorRaiz')[0]; const tit = blocks(x, 'titular')[0];
