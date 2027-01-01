@@ -2862,3 +2862,16 @@ html[data-fs="xl"] { font-size: 19.5px; }
 .fs-opt.on { border-color: var(--primary); background: var(--primary-2); box-shadow: 0 0 0 1px var(--primary) inset; font-weight: 600; }
 .fs-a { font-weight: 700; line-height: 1; }
 @media (max-width: 480px) { .fs-opts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Estilo «Verde»: el resto de tarjetas del Inicio (cabecera, índice, avisos, estado del sistema, notas) y la cabecera de
+   cada programa como las tarjetas de cifras: esquinas grandes, sin borde, sombra suave e icono en un círculo */
+:root[data-look="verde"] :is(.home-headcard, .home-side, .home-main .inbox-card, .home-main .dash-note, .home-main .sys-sum-card) {
+  border-radius: 22px; border-color: transparent; box-shadow: 0 1px 2px rgba(45,38,20,.04), 0 10px 28px rgba(45,38,20,.07); }
+:root[data-look="verde"] .home-main .dash-note { padding: 18px 20px; }
+:root[data-look="verde"] .home-main .dash-note > h2 { font-family: var(--serif); font-weight: 600; font-size: 1.05rem; }
+:root[data-look="verde"] .dash-sec { margin-top: 18px; }
+:root[data-look="verde"] .dash-sec-ico { width: 36px; height: 36px; border-radius: 50%; background: var(--surface) !important; color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border), 0 4px 12px rgba(45,38,20,.06); }
+:root[data-look="verde"] .dash-sec h2 { font-family: var(--serif); font-weight: 600; font-size: 1.2rem; }
+:root[data-look="verde"] .dash-sec-go { padding: 5px 12px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+:root[data-look="verde"] .dash-sec-go:hover { text-decoration: none; background: var(--primary-2); }
+:root[data-look="verde"] .home-main .inbox-card .inbox-item, :root[data-look="verde"] .home-main .inbox-card > div > div { border-radius: 14px; }
