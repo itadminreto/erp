@@ -60,17 +60,21 @@ function docNumber(rows) {
   return '';
 }
 
-/** Renglones del documento: el lector de documentos (PDF escaneados y fotos) o el texto del PDF. */
+/**
+ * Renglones del documento. Primero el texto del PDF (pdftotext: rápido, en un proceso aparte que no bloquea el servidor);
+ * solo si no trae texto (PDF escaneado) o es una foto se pasa por el lector de documentos, que gasta mucha CPU.
+ */
 async function readDoc(buf, att) {
+  if (isPdf(att)) {
+    const text = await require('./pdftext').pdfToText(buf, { layout: true });
+    const lines = text.split('\n').map((t) => t.replace(/\s+$/, '')).filter((t) => t.trim());
+    if (lines.join('').replace(/\s/g, '').length >= 40) return { lines: lines.map((t) => ({ t })), qr: [] };
+  }
   const ocr = require('./ocr');
   if (await ocr.availableNow().catch(() => false)) {
-    try { const r = await ocr.readInvoice(buf); if (r.lines && r.lines.length) return { lines: r.lines, qr: r.qr || [] }; } catch { /* se prueba con el texto */ }
+    try { const r = await ocr.readInvoice(buf); if (r.lines && r.lines.length) return { lines: r.lines, qr: r.qr || [] }; } catch { /* sin lectura */ }
   }
-  if (!isPdf(att)) return { lines: [], qr: [] };
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('pdftotext', ['-q', '-layout', '-', '-'], { input: buf, encoding: 'utf8', timeout: 30000, maxBuffer: 20 * 1024 * 1024 });
-  const text = !r.error && r.status === 0 ? r.stdout : '';
-  return { lines: text.split('\n').map((t) => t.replace(/\s+$/, '')).filter((t) => t.trim()).map((t) => ({ t })), qr: [] };
+  return { lines: [], qr: [] };
 }
 
 // ---------- a qué empresa va ----------
@@ -205,7 +209,11 @@ const supplierName = async (id) => { const r = await get('SELECT data FROM recor
 async function handle(box, rule, msg, fetchAtt) {
   let t = {}; try { t = JSON.parse(rule.target || '{}') || {}; } catch { t = {}; }
   const ocrOk = await require('./ocr').availableNow().catch(() => false);
-  const atts = msg.attachments.filter((a) => (isPdf(a) || (ocrOk && isImage(a) && (a.size || 0) >= 30 * 1024)) && (!a.size || a.size <= MAX_BYTES)).slice(0, MAX_DOCS);
+  // los PDF; las fotos (que hay que pasar por el lector, costoso) solo si el correo no trae ningún PDF, grandes (no logos
+  // ni firmas) y como mucho dos
+  const pdfAtts = msg.attachments.filter((a) => isPdf(a) && (!a.size || a.size <= MAX_BYTES));
+  const atts = pdfAtts.length ? pdfAtts.slice(0, MAX_DOCS)
+    : ocrOk ? msg.attachments.filter((a) => isImage(a) && (a.size || 0) >= 80 * 1024 && a.size <= MAX_BYTES).slice(0, 2) : [];
   if (!atts.length) throw httpError(400, ocrOk ? 'El correo no trae ningún PDF ni foto de un documento' : 'El correo no trae ningún PDF');
   await ensureDocsApp();
   const own = (await all('SELECT cif FROM companies WHERE cif IS NOT NULL')).map((c) => c.cif);

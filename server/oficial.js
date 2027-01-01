@@ -178,9 +178,8 @@ async function notifyCompany(r, n, cat = null) {
 
 // ---------- texto de un PDF (para comprobar que el anuncio del BOE es de verdad de esta empresa) ----------
 async function pdfText(buf) {
-  const { spawnSync } = require('child_process');
-  const r = spawnSync('pdftotext', ['-q', '-', '-'], { input: buf, encoding: 'utf8', timeout: 30000, maxBuffer: 20 * 1024 * 1024 });
-  if (!r.error && r.status === 0 && r.stdout.trim()) return r.stdout;
+  const text = await require('./pdftext').pdfToText(buf); // sin bloquear el servidor
+  if (text.trim()) return text;
   try { // si no está poppler-utils, el lector de documentos (también saca el texto de los PDF)
     const ocr = require('./ocr');
     if (await ocr.availableNow()) return (await ocr.readVehicleDoc(buf)).lines.map((l) => l.t).join('\n');
