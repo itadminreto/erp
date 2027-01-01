@@ -6,6 +6,7 @@ const { parseItv, itvFields } = require('../server/itv');
 
 const y = new Date().getFullYear();
 test('informe favorable con etiquetas', () => {
+  const y = new Date().getFullYear() - 1; // una inspección ya pasada (con el año en curso, entre enero y mayo sería futura)
   const r = parseItv({ lines: ['INFORME DE INSPECCIÓN TÉCNICA DE VEHÍCULOS', 'Estación ITV nº 3901 - Santander (El Bojar)', 'Matrícula: 4821 KLM   Bastidor: VF1FL000567891234',
     'Tipo de inspección: Periódica', `Fecha de inspección: 12/05/${y}`, 'Lectura del cuentakilómetros: 145.230 km', 'RESULTADO DE LA INSPECCIÓN: FAVORABLE',
     `Fecha límite de validez: 12/05/${y + 1}`] });

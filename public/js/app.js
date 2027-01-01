@@ -25,6 +25,13 @@ const root = document.getElementById('root');
 let shell = null, nav = null, content = null;
 
 try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* sin almacenamiento */ }
+// estilo de la interfaz (Ajustes › Plataforma): el último conocido, para que no parpadee al cargar
+try { document.documentElement.dataset.look = localStorage.getItem('look') || 'verde'; } catch { document.documentElement.dataset.look = 'verde'; }
+export function setLook(look) {
+  const v = look === 'clasico' ? 'clasico' : 'verde';
+  document.documentElement.dataset.look = v;
+  try { localStorage.setItem('look', v); } catch { /* sin almacenamiento */ }
+}
 
 startIcons(); // iconos de línea en lugar de emojis en botones, menús y títulos
 startDates(); // fechas en dd/mm/aaaa y calendario en español, sea cual sea el idioma del navegador
@@ -56,6 +63,7 @@ async function boot() {
   } catch { /* sin almacenamiento */ }
   if (!state.me.offline_mode) clearDataCache();
   document.title = state.me.app_name;
+  setLook(state.me.ui_look);
   startA11y(state.me.accessible);
   buildShell();
   await refreshApps();
@@ -152,6 +160,7 @@ function renderLogin(notice = null) {
   const wrap = h('div.login-wrap');
   api('/login-options').then((o) => {
     extBox.hidden = !o.ami;
+    if (o.look) setLook(o.look);
     const t = o.title || 'Gestión de Aplicaciones';
     bTitle.textContent = t; mTitle.textContent = t; document.title = `Iniciar sesión · ${t}`;
     side.lastChild.textContent = `© ${new Date().getFullYear()} ${t}`;

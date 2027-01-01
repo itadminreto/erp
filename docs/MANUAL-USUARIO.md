@@ -94,6 +94,10 @@ ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administra
 
 La flecha **«** de arriba pliega el menú para dejar más sitio.
 
+El aspecto es el estilo **Verde** (menú verde oscuro, fondo crema y títulos con letra de imprenta). El super
+administrador puede volver al **Clásico** (blanco y morado, el de antes) en **Ajustes › General › Estilo de la
+interfaz**; cambia para todos. Con **⋯ › Tema claro / oscuro** cada uno elige además el modo oscuro.
+
 **La pantalla de inicio** muestra tarjetas con un resumen: personas en programa, ingresos del mes, avisos, últimos
 registros… A la izquierda tienes el **índice** del inicio (cada programa y cada panel, con su número): pulsa uno y la
 pantalla baja hasta él. Pulsa en el enlace de cada tarjeta para ir a los datos. Con **✎ Personalizar** eliges qué

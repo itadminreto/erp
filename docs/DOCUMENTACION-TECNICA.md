@@ -196,7 +196,7 @@ erp/
 
 | Módulo | Qué hace |
 |---|---|
-| app.js | Arranque, acceso, menú y rutas (`#/app/<clave>/<id>`, `#/admin/...`) |
+| app.js | Arranque, acceso, menú y rutas (`#/app/<clave>/<id>`, `#/admin/...`). Estilo de la interfaz: `<html data-look="verde|clasico">` según el ajuste `ui_look` (en `/api/me` y `/api/login-options`; guardado también en `localStorage.look` para que no parpadee al cargar) |
 | core.js | Llamadas a la API, creación de elementos, ventanas y avisos (`fieldInput()`: el control de un campo, común a `promptDlg` y las fichas de administración) |
 | records.js | Listado (cabecera de la aplicación con sus apartados y barra de búsqueda y filtros en tarjetas, como en Roles), formulario dinámico, papelera, historial, importar/exportar y lectores de documentos |
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
@@ -1078,6 +1078,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 01/01/2027 | (pendiente) | **Estilo «Verde»** de la interfaz (como la primera referencia): menú verde oscuro, fondo crema, tarjetas blanco roto, títulos con serifa y botones verdes; también en modo oscuro y en la pantalla de acceso. Va por variables CSS bajo `:root[data-look="verde"]` (dentro del menú se redefinen para el fondo oscuro). Ajuste `ui_look` (Ajustes › General › Estilo de la interfaz): «verde» por defecto o «clasico» para volver al de antes, para todos y al momento. Arreglada la prueba de la ITV que fallaba de enero a mayo (usaba una fecha del año en curso). 158 pruebas. |
 | 31/12/2026 | 2e68ee9 | DEHú: documento de las notificaciones **abiertas por otra vía** (web de la DEHú, sede…). Con el servicio `ConsultaRealizadas` (`/ws/v1/realizadas`), que no comparece ni cambia nada en la DEHú, el ERP trae el PDF solo cuando una deja de estar pendiente; si es de Tráfico la guarda como multa en el vehículo. Botón «📥 Traer documento» para reintentarlo (`POST /api/oficial/notices/:id/realizada`) y «Guardar como multa» también en estas. Lectura del contenido en línea anidado (`<contenido><contenido>…`). 158 pruebas. |
 | 31/12/2026 | f397d1a | Notificaciones oficiales: el botón **📂 Abrir** no hacía nada. Tras la ventana de confirmación se leía `ev.currentTarget`, que el navegador ya ha vaciado (null), y fallaba antes de llamar al servidor. Ahora se guarda el botón antes de confirmar. Además, las acciones sin datos (Abrir, Guardar como multa) mandaban el cuerpo `null`, que el servidor rechazaba («"null" is not valid JSON»); ahora mandan `{}`. 158 pruebas. |
 | 31/12/2026 | 945e20c | DEHú: la respuesta **1216** («el número de página solicitado excede el máximo de páginas») ya no es un error. La DEHú la da cuando la empresa no tiene nada pendiente (cero páginas) o cuando se acaban las páginas; ahora se toma como «no hay más» y la consulta termina bien (y las que estaban pendientes y ya no salen pasan a «abierta por otra vía»). La DEHú falsa de las pruebas contesta igual. 158 pruebas. |

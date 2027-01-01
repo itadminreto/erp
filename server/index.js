@@ -86,6 +86,7 @@ app.get('/api/login-options', wrap(async (req, res) => {
   res.json({ ami: (await require('./ami').amiConfig()).enabled,
     title: (await getSetting('login_title', '')) || (await getSetting('app_name', '')) || 'Gestión de Aplicaciones',
     subtitle: await getSetting('login_subtitle', ''), color: await getSetting('login_color', ''),
+    look: (await getSetting('ui_look', 'verde')) === 'clasico' ? 'clasico' : 'verde',
     logo: await loginLogoVer() });
 }));
 app.get('/api/login-logo', wrap(async (req, res) => {
@@ -273,6 +274,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       WHERE a.user_id = ? AND a.company_id = ? ORDER BY r.name`, u.id, req.companyId || 0)).map((r) => r.name),
     companies: req.companies, company_id: req.companyId,
     app_name: (await getSetting('app_name', '')) || 'Gestión de Aplicaciones',
+    // estilo de la interfaz (Ajustes › Plataforma): «verde» (por defecto) o «clasico» (el de antes)
+    ui_look: (await getSetting('ui_look', 'verde')) === 'clasico' ? 'clasico' : 'verde',
     login_notice: await loginNotice(u),
     ext_notice: await getSetting('ext_notice_text', ''), // texto del aviso al poner la extensión (vacío: el de siempre)
     brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché

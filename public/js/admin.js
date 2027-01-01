@@ -1000,18 +1000,25 @@ export async function renderSettings(root, initial = '') {
     smtp_secure: h('input', { type: 'checkbox', checked: s.smtp_secure === '1' }),
     totp_required_admins: h('input', { type: 'checkbox', checked: s.totp_required_admins === '1' }),
     notify_email_offline: h('input', { type: 'checkbox', checked: s.notify_email_offline !== '0' }),
-    offline_mode: h('input', { type: 'checkbox', checked: s.offline_mode !== '0' }) };
+    offline_mode: h('input', { type: 'checkbox', checked: s.offline_mode !== '0' }),
+    ui_look: h('select', h('option', { value: 'verde', selected: s.ui_look !== 'clasico' }, 'Verde (menú oscuro, fondo crema)'), h('option', { value: 'clasico', selected: s.ui_look === 'clasico' }, 'Clásico (el de antes: blanco y morado)')) };
   const fld = (l, el, help) => h('div.field', h('label', l), el, help ? h('div.help', help) : null);
   // opción con su explicación debajo (en vez de una frase larguísima junto a la casilla)
   const opt = (el, title, help) => h('label.set-opt', el, h('span', h('strong', title), help ? h('span.muted.small', help) : null));
   const save = async (msg = 'Ajustes guardados') => {
     const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value]));
-    try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast(msg, 'ok'); } catch (e) { toastErr(e); }
+    try {
+      await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast(msg, 'ok');
+      // el estilo se ve al momento (y los demás, al abrir o recargar el ERP)
+      document.documentElement.dataset.look = body.ui_look === 'clasico' ? 'clasico' : 'verde';
+      try { localStorage.setItem('look', document.documentElement.dataset.look); } catch { /* sin almacenamiento */ }
+    } catch (e) { toastErr(e); }
   };
   const foot = (...btns) => h('div.set-foot', ...btns);
   const card = (title, ...kids) => h('div.card.card-pad.stack', title ? h('h3.set-sub', title) : null, ...kids);
 
   const platform = () => card(null,
+    h('div.two-col', fld('Estilo de la interfaz', f.ui_look, 'Para todos los usuarios. Si el nuevo no te convence, elige «Clásico» y se vuelve al de antes.')),
     h('div.two-col', fld('Nombre de la plataforma', f.app_name, 'Sale en el menú, en los correos y en los PDF.'), fld('URL pública', f.public_url, 'Dirección con la que se abre el ERP desde fuera: se usa en los enlaces que se envían y en los QR.')),
     h('div.set-opts', opt(f.offline_mode, '📡 Permitir trabajar sin conexión', 'Cada dispositivo guarda una copia de lo que se ha abierto (se borra al cerrar sesión) y los cambios hechos sin red se envían al volver; si otro ha cambiado lo mismo entretanto, se pregunta qué hacer. Por http funciona con la pestaña abierta; para abrir o recargar el ERP sin red hace falta HTTPS.')),
     foot(h('button.btn.primary', { onclick: () => save() }, 'Guardar cambios')));

@@ -2763,3 +2763,48 @@ select.cat-merge { width: auto; max-width: 190px; font-size: .8rem; padding: 3px
 .app-toolcard { margin-bottom: 14px; padding: 12px 14px; }
 .app-toolcard .toolbar { margin-bottom: 0; }
 @media (max-width: 760px) { .app-toolcard { padding: 8px 10px; } .app-headcard { padding: 14px 14px 0; } .app-headcard:not(:has(.app-subtabs)) { padding-bottom: 14px; } .app-headcard .app-subtabs { margin: 0 -14px; } }
+
+/* ---------- Estilo «Verde» (Ajustes › Plataforma › Estilo de la interfaz; «Clásico» = lo de arriba) ----------
+   Fondo crema, tarjetas blanco roto, menú verde oscuro y títulos con serifa. Todo va por variables: dentro del menú
+   se redefinen para que sus piezas (buscador, selector, contadores, pie) se vean bien sobre el verde. */
+:root[data-look="verde"] {
+  --bg: #f3f1ea; --surface: #fffdf8; --surface-2: #f6f3eb; --border: #e5dfd1; --text: #1e2823; --muted: #6b766f;
+  --primary: #1f5c43; --primary-2: #e2eee7; --primary-text: #ffffff;
+  --shadow: 0 1px 2px rgba(45,38,20,.05), 0 6px 18px rgba(45,38,20,.06); --radius: 14px;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+}
+:root[data-look="verde"] .sidebar {
+  --surface: #173d2e; --surface-2: rgba(255,255,255,.08); --border: rgba(255,255,255,.14); --text: #e8efea; --muted: #a8bcb0;
+  --primary: #e9cd7e; --primary-2: rgba(255,255,255,.13); --primary-text: #173d2e;
+  background: #173d2e; border-right: 0; color: var(--text);
+}
+:root[data-look="verde"] .sidebar .nav a.active { color: #fff; }
+:root[data-look="verde"] .sidebar .nav a.active .ico { box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
+:root[data-look="verde"] .sidebar .nav .ico { background-color: rgba(255,255,255,.09) !important; }
+:root[data-look="verde"] .sidebar select, :root[data-look="verde"] .sidebar input { background: rgba(255,255,255,.08); color: var(--text); border-color: var(--border); }
+:root[data-look="verde"] .sidebar select option { background: #173d2e; color: #e8efea; }
+:root[data-look="verde"] .sidebar .nav-search kbd { background: rgba(255,255,255,.1); color: var(--text); }
+:root[data-look="verde"] .sidebar .avatar { background: #e9cd7e; color: #173d2e; }
+:root[data-look="verde"] .topbar { background: #173d2e; color: #e8efea; border-bottom: 0; --text: #e8efea; --muted: #a8bcb0; --surface: #173d2e; --surface-2: rgba(255,255,255,.08); --border: rgba(255,255,255,.14); }
+/* títulos con serifa */
+:root[data-look="verde"] h1, :root[data-look="verde"] .ad-title, :root[data-look="verde"] .page-head h1,
+:root[data-look="verde"] .rl-head-t h2, :root[data-look="verde"] .login-side h1 { font-family: var(--serif); font-weight: 600; letter-spacing: -.01em; }
+:root[data-look="verde"] .page-head h1 { font-size: 1.6rem; }
+:root[data-look="verde"] .rl-item.on { box-shadow: inset 3px 0 0 var(--primary); }
+:root[data-look="verde"] .btn.primary { background: var(--primary); border-color: var(--primary); }
+/* oscuro: verde noche */
+@media (prefers-color-scheme: dark) {
+  :root[data-look="verde"]:not([data-theme="light"]) {
+    --bg: #0f1612; --surface: #16201a; --surface-2: #1b2720; --border: #283830; --text: #e4ebe6; --muted: #98aa9f;
+    --primary: #6cc59a; --primary-2: #1d3a2c; --primary-text: #0f1612; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.3);
+  }
+  :root[data-look="verde"]:not([data-theme="light"]) .sidebar { background: #0b120e; --surface: #0b120e; }
+}
+:root[data-look="verde"][data-theme="dark"] {
+  --bg: #0f1612; --surface: #16201a; --surface-2: #1b2720; --border: #283830; --text: #e4ebe6; --muted: #98aa9f;
+  --primary: #6cc59a; --primary-2: #1d3a2c; --primary-text: #0f1612; --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 18px rgba(0,0,0,.3);
+}
+:root[data-look="verde"][data-theme="dark"] .sidebar { background: #0b120e; --surface: #0b120e; }
+/* pantalla de acceso: el verde (si en Ajustes › Pantalla de acceso hay un color propio, manda ese) */
+:root[data-look="verde"] .login-wrap { --brand: #1f5c43; }
+:root[data-look="verde"] .login-wrap .btn.primary { background: var(--brand); border-color: var(--brand); }
