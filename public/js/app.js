@@ -27,6 +27,14 @@ let shell = null, nav = null, content = null;
 try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* sin almacenamiento */ }
 // estilo de la interfaz (Ajustes › Plataforma): el último conocido, para que no parpadee al cargar
 try { document.documentElement.dataset.look = localStorage.getItem('look') || 'verde'; } catch { document.documentElement.dataset.look = 'verde'; }
+// tamaño de la letra elegido por el usuario (menú de la cuenta): el último conocido, para que no salte al cargar
+try { const f = localStorage.getItem('fontSize'); if (f && f !== 'normal') document.documentElement.dataset.fs = f; } catch { /* sin almacenamiento */ }
+export const FONT_SIZES = [['xs', 'Más pequeña'], ['sm', 'Pequeña'], ['normal', 'Normal'], ['lg', 'Grande'], ['xl', 'Más grande']];
+export function setFontSize(fs) {
+  const v = FONT_SIZES.some(([k]) => k === fs) ? fs : 'normal';
+  if (v === 'normal') delete document.documentElement.dataset.fs; else document.documentElement.dataset.fs = v;
+  try { localStorage.setItem('fontSize', v); } catch { /* sin almacenamiento */ }
+}
 export function setLook(look) {
   const v = look === 'clasico' ? 'clasico' : 'verde';
   document.documentElement.dataset.look = v;
@@ -64,6 +72,7 @@ async function boot() {
   if (!state.me.offline_mode) clearDataCache();
   document.title = state.me.app_name;
   setLook(state.me.ui_look);
+  setFontSize(state.me.font_size);
   startA11y(state.me.accessible);
   buildShell();
   await refreshApps();
@@ -281,6 +290,7 @@ function buildShell() {
     { label: '⚙ Mi perfil y contraseña', onclick: () => changePassword(false) },
     { label: `🔐 Verificación en dos pasos${state.me.totp ? ' ✔' : ''}`, onclick: () => totpSettings() },
     { label: '◐ Tema claro / oscuro', onclick: toggleTheme },
+    { label: '🔠 Tamaño de la letra', onclick: fontSizeDlg },
     { label: '⌨ Atajos de teclado (?)', onclick: showShortcuts },
     noticeLabel() ? { label: noticeLabel(), onclick: () => noticeSettings(() => { buildShell(); route(); }) } : null,
     installPrompt ? { label: '📲 Instalar como aplicación', onclick: async () => { const p = installPrompt; installPrompt = null; p.prompt(); await p.userChoice.catch(() => {}); buildShell(); route(); } } : null,
@@ -334,6 +344,21 @@ function buildShell() {
   shell = h('div.shell', sidebar, h('div.backdrop', { onclick: () => shell.classList.remove('nav-open') }), h('div.main', topbar, replicaBar, content));
   setCollapsed(collapsed);
   clear(root, state.me.accessible ? skip : null, shell);
+}
+
+/** Tamaño de la letra: se ve al momento y se guarda en la cuenta del usuario. */
+function fontSizeDlg() {
+  const cur = state.me.font_size || 'normal';
+  const px = { xs: 12.5, sm: 13.5, normal: 14, lg: 15.5, xl: 17 };
+  const opts = FONT_SIZES.map(([k, l]) => h('button.fs-opt', { type: 'button', class: k === cur ? 'on' : '', 'aria-pressed': String(k === cur),
+    onclick: async () => {
+      setFontSize(k);
+      opts.forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      try { await api('/me/font', { method: 'PUT', body: { font_size: k } }); state.me.font_size = k; } catch (e) { toastErr(e); }
+    }, dataset: { k } }, h('span.fs-a', { style: { fontSize: `${px[k] + 4}px` } }, 'Aa'), h('span', l)));
+  modal({ title: '🔠 Tamaño de la letra', size: 'sm',
+    content: h('div.stack', h('p.muted.small', { style: { margin: 0 } }, 'Se aplica al momento y se guarda en tu cuenta: lo verás igual en cualquier ordenador. Solo te afecta a ti.'),
+      h('div.fs-opts', opts)) });
 }
 
 function toggleTheme() {

@@ -67,7 +67,8 @@ Tienes dos formas de que tu ordenador o tu móvil pase a ser de confianza:
   («Portátil de casa») y pulsa **🔐 Hacer de confianza este dispositivo**. El código sirve una vez y caduca.
 - **Pidiendo acceso**: pulsa **No tengo código: pedir acceso**, escribe tu usuario y contraseña del ERP y, si quieres,
   el motivo. Cuando el administrador lo apruebe te llegará un aviso; pulsa **Comprobar ahora** (o espera: la
-  pantalla lo comprueba sola) y ya podrás entrar.
+  pantalla lo comprueba sola) y ya podrás entrar. A los administradores les llega también por correo, con un enlace
+  para aprobarlo sin entrar en el ERP, así que no hace falta que estén en la oficina.
 
 ![Pedir acceso](img/manual-usuario/u61-fuera-pedir.png)
 
@@ -151,6 +152,7 @@ Pulsa **⋯** junto a tu nombre:
 | **Verificación en dos pasos** | Proteger tu cuenta con un código del móvil |
 | **Avisos en el escritorio** | Activar o desactivar los avisos de Windows cuando llega un mensaje o un aviso ([apartado 10](#10-avisos-vencimientos-y-traspasos)) |
 | **Tema claro / oscuro** | Cambiar los colores de la pantalla. Se recuerda en ese navegador |
+| **Tamaño de la letra** | Elegir entre Más pequeña, Pequeña, Normal, Grande y Más grande. Se ve al momento, solo te afecta a ti y se guarda en tu cuenta: lo verás igual en cualquier ordenador |
 | **Atajos de teclado** | Ver las teclas que ahorran clics (también con la tecla **?**). Mira el [apartado 7](#7-crear-un-registro) |
 | **Volver a mostrar los avisos ocultos** | Recuperar los mensajes de ayuda que marcaste como «no volver a mostrar» |
 | **Cerrar sesión** | Salir |
@@ -510,6 +512,9 @@ nada) y hace cosas solo, según las reglas que te haya puesto. Por ejemplo:
 - llega una **multa** en PDF: la guarda en los Documentos del vehículo y avisa a los de su centro;
 - llega el **informe de la ITV** o la **póliza del seguro**: pone la próxima ITV o el vencimiento en la ficha del
   vehículo y guarda el PDF;
+- llega una **factura** de un proveedor: la guarda como adjunto en la ficha de ese proveedor (lo encuentra por el
+  correo desde el que la envía o por su CIF). Sirve para cualquier aplicación y tipo de documento: albaranes,
+  presupuestos, contratos…;
 - llega un correo de alguien concreto: te avisa en la campana.
 
 Cada cosa que hace te llega como un aviso con 📬, con lo que ha hecho (o por qué no ha podido) y el enlace a la ficha.

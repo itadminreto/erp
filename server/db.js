@@ -521,6 +521,8 @@ async function init() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_mrule_box (box_id, sort)
   )`);
+  // «guardar el adjunto en una ficha»: app, cómo buscar la ficha y dónde va (JSON)
+  await pool.query('ALTER TABLE mail_rules ADD COLUMN IF NOT EXISTS target TEXT NULL');
   await pool.query(`CREATE TABLE IF NOT EXISTS mail_log (
     id INT AUTO_INCREMENT PRIMARY KEY,
     box_id INT NOT NULL,
@@ -1287,6 +1289,7 @@ const MIGRATIONS = [
   'ALTER TABLE companies ADD COLUMN IF NOT EXISTS smtp TEXT NULL', // correo de envío propio de la empresa (JSON; la contraseña cifrada)
   'ALTER TABLE settings MODIFY value MEDIUMTEXT', // cabe el logo de la pantalla de acceso (data URI)
   'ALTER TABLE users ADD COLUMN IF NOT EXISTS notice_ack VARCHAR(20) NULL', // versión del aviso al iniciar sesión que ha aceptado
+  'ALTER TABLE users ADD COLUMN IF NOT EXISTS font_size VARCHAR(8) NULL', // tamaño de letra que ha elegido (xs, sm, lg, xl; vacío = normal)
   // Lo que ha configurado el administrador no lo pisan las actualizaciones (plantillas, migraciones). Va en las propias
   // tablas, así que se conserva en las copias de seguridad, los traslados y la alta disponibilidad.
   'ALTER TABLE fields ADD COLUMN IF NOT EXISTS user_edited TINYINT(1) NOT NULL DEFAULT 0', // campo creado o cambiado a mano

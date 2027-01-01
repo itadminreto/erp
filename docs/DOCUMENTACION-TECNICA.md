@@ -184,7 +184,7 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
-| buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, aviso) |
+| buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, adjunto a una ficha, aviso) |
 | dehu.js | Cliente del servicio web LEMA de la DEHú (SOAP con firma WS-Security del certificado de la empresa): Localiza, PeticionAcceso, ConsultaAcusePdf; lectura de certificados .p12/.pem |
 | teu.js | Búsqueda en el Tablón Edictal Único del BOE (suplemento de notificaciones) y descarga del PDF de cada anuncio |
 | oficial.js, routes/oficial.js | Notificaciones oficiales: certificado y opciones por empresa, consulta periódica de la DEHú y del BOE, avisos, abrir (comparecer), multa al vehículo |
@@ -643,6 +643,12 @@ Qué comprueba el servidor en cada cambio de datos:
     enlace `…/#/acceso?c=CÓDIGO`. Los códigos erróneos cuentan para el bloqueo por IP.
   - **Solicitud**: usuario y contraseña (también del dominio o RADIUS); queda pendiente, se avisa a los super admin
     (campana, `kind = 'access'`) y, al aprobarla o rechazarla, a la persona.
+  - **Por correo** (`access_mail_approve`, sí por defecto): cada super admin con email recibe la solicitud con un enlace
+    `…/acceso/decidir?d=&u=&s=` firmado con HMAC (clave del servidor) sobre el dispositivo, el administrador y la huella
+    de la solicitud. Vale 3 días y solo mientras esté pendiente. `GET` solo muestra la solicitud (los antivirus del
+    correo abren los enlaces); `POST` con Aprobar o Rechazar decide como ese administrador (`decide()`) y lo apunta en
+    la auditoría. La dirección sale de `public_url` (nunca de la cabecera Host de quien pide); sin ella o sin correo de
+    envío no se manda nada.
   - Un dispositivo de una persona solo vale para ella. Caducidad opcional (`access_device_days`). Se puede renombrar y
     quitar la confianza. «Confiar en este dispositivo» lo hace el super admin para el suyo.
   - `access_device_any_country`: un dispositivo de confianza entra desde cualquier país (de viaje). Con esta opción,
@@ -769,6 +775,7 @@ da error.
 | 🚨 Multa | Lee el PDF con el lector de multas, busca el vehículo por la matrícula y guarda la multa con su PDF en Vehículos › Documentos (con el aviso «Multa»). Si el expediente ya estaba, no la repite |
 | 🔧 ITV | Lee el informe y pone en la ficha la próxima ITV (solo si es posterior a la que hay), la fecha, el resultado y los km (solo si son más). El PDF va a Documentos |
 | 🛡 Póliza | Lee la póliza y, si vence después de la que hay, pone en la ficha aseguradora, nº, efecto, vencimiento y prima. El PDF va a Documentos |
+| 📎 Adjunto a una ficha | Guarda los adjuntos (PDF, o también imágenes y Office; nunca imágenes de menos de 30 KB) en la ficha de la aplicación elegida. La ficha se busca por el correo del remitente en sus campos de correo (o su dominio, salvo gmail, hotmail…), por el CIF/NIF que sale en el PDF (`pdftotext`) o en el correo (sin los de las empresas propias), o es siempre la misma. Va a un apartado con archivos (con su tipo, p. ej. «Factura», título y fecha) o a un campo de archivos; «campo nuevo» crea `documentos` al guardar la regla. Si hay varias fichas o ninguna, no guarda y avisa. El mismo archivo no se repite |
 | 🔔 Aviso | Solo avisa en la campana (al dueño del buzón y a quien se elija) con el remitente y el asunto |
 
 - Quien tiene el buzón recibe en la campana lo que se ha hecho o por qué no se ha podido (por ejemplo, «la matrícula
@@ -1025,7 +1032,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **158 pruebas** a fecha 30/12/2026. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **159 pruebas** a fecha 01/01/2027. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
   dispositivos de confianza, las notificaciones oficiales (con una DEHú y un BOE simulados)…
 - GitHub Actions las pasa en cada envío a cualquier rama.
@@ -1078,6 +1085,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 01/01/2027 | (pendiente) | **Tus aplicaciones** con las tarjetas del estilo Verde (nombre arriba, icono en círculo, número grande y abiertos/pendientes debajo). **Tamaño de la letra por usuario** (menú de la cuenta › 🔠 Tamaño de la letra: más pequeña, pequeña, normal, grande, más grande): columna `users.font_size`, `PUT /api/me/font`, `font_size` en `/api/me`; cambia la base `rem` (`html[data-fs]`, el cuerpo pasa de 14px a .875rem), sin zoom. **Lectura del correo: 📎 Guardar el adjunto en una ficha** (p. ej. la factura en su proveedor): aplicación, cómo buscar la ficha (correo del remitente o su dominio, CIF/NIF del PDF o del correo sin contar el de las empresas propias, o siempre la misma), dónde va (apartado de documentos con su tipo, campo de archivos o un campo «Documentos» nuevo que se crea al guardar la regla) y solo PDF o también imágenes y Office; columna `mail_rules.target`, `GET /api/admin/mail/targets` y `/targets/:appId/records`. **Solicitudes de acceso desde fuera por correo** a los super admin (`access_mail_approve`, sí por defecto; hace falta la URL pública y el correo de envío): enlace firmado con HMAC (`crypto.sign`) por dispositivo y administrador, vale 3 días y mientras esté pendiente; `GET /acceso/decidir` solo enseña la solicitud y `POST /acceso/decidir` aprueba o rechaza (queda en la auditoría «desde el correo»). 159 pruebas. |
 | 01/01/2027 | 964ecee | Estilo «Verde»: **tarjetas de cifras** del Inicio (`.kpi2`) como en las apps de suscripciones: esquinas de 22 px, sin la raya de color de arriba, etiqueta en gris sin mayúsculas, icono en un círculo a la derecha, cifra grande y la variación en color sin cápsula; las casillas del Estado del sistema (`.sys-tile`), igual (etiqueta e icono arriba, cifra debajo). Solo con `data-look="verde"`: el Clásico no cambia. 158 pruebas. |
 | 01/01/2027 | 8fbcccc | **Estilo «Verde»** de la interfaz (como la primera referencia): menú verde oscuro, fondo crema, tarjetas blanco roto, títulos con serifa y botones verdes; también en modo oscuro y en la pantalla de acceso. Va por variables CSS bajo `:root[data-look="verde"]` (dentro del menú se redefinen para el fondo oscuro). Ajuste `ui_look` (Ajustes › General › Estilo de la interfaz): «verde» por defecto o «clasico» para volver al de antes, para todos y al momento. Arreglada la prueba de la ITV que fallaba de enero a mayo (usaba una fecha del año en curso). 158 pruebas. |
 | 31/12/2026 | 2e68ee9 | DEHú: documento de las notificaciones **abiertas por otra vía** (web de la DEHú, sede…). Con el servicio `ConsultaRealizadas` (`/ws/v1/realizadas`), que no comparece ni cambia nada en la DEHú, el ERP trae el PDF solo cuando una deja de estar pendiente; si es de Tráfico la guarda como multa en el vehículo. Botón «📥 Traer documento» para reintentarlo (`POST /api/oficial/notices/:id/realizada`) y «Guardar como multa» también en estas. Lectura del contenido en línea anidado (`<contenido><contenido>…`). 158 pruebas. |
@@ -1618,7 +1626,7 @@ Lectura del correo: cada correo mirado (único por buzón e id. del mensaje, par
 
 #### Tabla `mail_rules`
 
-Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por comas, `need_pdf`, `action`: multa, itv, poliza o aviso; `notify_users`: a quién más avisar, en JSON).
+Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por comas, `need_pdf`, `action`: multa, itv, poliza, adjunto o aviso; `notify_users`: a quién más avisar, en JSON; `target`: con «adjunto», `{ app_id, find: from|nif|fixed, record_id, dest: child:<id>|field:<clave>, tipo, only_pdf }`).
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1636,6 +1644,7 @@ Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por c
 | `hits` | int(11) | no |  | 0 |
 | `last_hit_at` | datetime | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
+| `target` | text | sí |  |  |
 
 #### Tabla `notifications`
 
@@ -2167,6 +2176,7 @@ Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP
 | `totp_recovery` | text | sí |  |  |
 | `totp_required` | tinyint(1) | no |  | 0 |
 | `notice_ack` | varchar(20) | sí |  |  |
+| `font_size` | varchar(8) | sí |  | tamaño de letra elegido (xs, sm, lg, xl; vacío = normal) |
 
 #### Tabla `user_assignments`
 

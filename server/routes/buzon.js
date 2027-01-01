@@ -25,7 +25,7 @@ const ruleOf = async (id) => {
   if (!r) throw httpError(404, 'Regla no encontrada');
   return r;
 };
-const ruleOut = (r) => ({ ...r, active: !!r.active, need_pdf: !!r.need_pdf, notify_users: (() => { try { return JSON.parse(r.notify_users || '[]'); } catch { return []; } })() });
+const ruleOut = (r) => ({ ...r, active: !!r.active, need_pdf: !!r.need_pdf, target: (() => { try { return JSON.parse(r.target || 'null'); } catch { return null; } })(), notify_users: (() => { try { return JSON.parse(r.notify_users || '[]'); } catch { return []; } })() });
 const userName = async (id) => ((await get('SELECT name FROM users WHERE id = ?', id)) || {}).name || `usuario ${id}`;
 
 // ----- conexión de la empresa -----
@@ -124,19 +124,19 @@ router.post('/boxes/:id/check', wrap(async (req, res) => {
 // ----- reglas -----
 router.post('/boxes/:id/rules', wrap(async (req, res) => {
   const box = await boxOf(req.params.id);
-  const r = B.cleanRule(req.body || {});
+  const r = await B.resolveTarget(B.cleanRule(req.body || {}));
   const n = await get('SELECT COALESCE(MAX(sort), 0) + 1 s FROM mail_rules WHERE box_id = ?', box.id);
-  const id = Number((await run(`INSERT INTO mail_rules (box_id, name, sort, active, match_from, match_subject, match_text, need_pdf, action, notify_users) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    box.id, r.name, Number(n.s), r.active, r.match_from, r.match_subject, r.match_text, r.need_pdf, r.action, r.notify_users)).lastInsertRowid);
-  await audit(req, { entity: 'user', entityId: box.user_id, action: 'update', companyId: box.company_id, summary: `Lectura del correo (${box.address}): regla «${r.name}» → ${B.ACTIONS[r.action]}` });
-  res.status(201).json({ id });
+  const id = Number((await run(`INSERT INTO mail_rules (box_id, name, sort, active, match_from, match_subject, match_text, need_pdf, action, notify_users, target) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    box.id, r.name, Number(n.s), r.active, r.match_from, r.match_subject, r.match_text, r.need_pdf, r.action, r.notify_users, r.target)).lastInsertRowid);
+  await audit(req, { entity: 'user', entityId: box.user_id, action: 'update', companyId: box.company_id, summary: `Lectura del correo (${box.address}): regla «${r.name}» → ${B.ACTIONS[r.action]}${r.created_field ? ` (campo nuevo: ${r.created_field})` : ''}` });
+  res.status(201).json({ id, created_field: r.created_field || null });
 }));
 router.put('/rules/:id', wrap(async (req, res) => {
   const old = await ruleOf(req.params.id);
   const box = await boxOf(old.box_id);
-  const r = B.cleanRule({ ...ruleOut(old), ...(req.body || {}) });
-  await run(`UPDATE mail_rules SET name = ?, sort = ?, active = ?, match_from = ?, match_subject = ?, match_text = ?, need_pdf = ?, action = ?, notify_users = ? WHERE id = ?`,
-    r.name, 'sort' in (req.body || {}) ? r.sort : old.sort, r.active, r.match_from, r.match_subject, r.match_text, r.need_pdf, r.action, r.notify_users, old.id);
+  const r = await B.resolveTarget(B.cleanRule({ ...ruleOut(old), ...(req.body || {}) }));
+  await run(`UPDATE mail_rules SET name = ?, sort = ?, active = ?, match_from = ?, match_subject = ?, match_text = ?, need_pdf = ?, action = ?, notify_users = ?, target = ? WHERE id = ?`,
+    r.name, 'sort' in (req.body || {}) ? r.sort : old.sort, r.active, r.match_from, r.match_subject, r.match_text, r.need_pdf, r.action, r.notify_users, r.target, old.id);
   await audit(req, { entity: 'user', entityId: box.user_id, action: 'update', companyId: box.company_id, summary: `Lectura del correo (${box.address}): regla «${r.name}» cambiada${r.active ? '' : ' (desactivada)'}` });
   res.json({ ok: true });
 }));
@@ -146,6 +146,17 @@ router.delete('/rules/:id', wrap(async (req, res) => {
   await run('DELETE FROM mail_rules WHERE id = ?', old.id);
   await audit(req, { entity: 'user', entityId: box.user_id, action: 'update', companyId: box.company_id, summary: `Lectura del correo (${box.address}): regla «${old.name}» borrada` });
   res.json({ ok: true });
+}));
+/** Para el editor de reglas: aplicaciones donde se puede guardar un adjunto, y fichas para «siempre la misma». */
+router.get('/targets', wrap(async (req, res) => { res.json({ apps: await B.targetApps(), find: B.FIND }); }));
+router.get('/targets/:appId/records', wrap(async (req, res) => {
+  const app = await get('SELECT id, title_field FROM apps WHERE id = ? AND parent_app_id IS NULL', Number(req.params.appId));
+  if (!app) throw httpError(404, 'Aplicación no encontrada');
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  const rows = await all(`SELECT r.id, r.number, c.name company, ${/^[a-z][a-z0-9_]{0,49}$/.test(app.title_field || '') ? `JSON_VALUE(r.data, '$.${app.title_field}')` : 'NULL'} title
+    FROM records r JOIN companies c ON c.id = r.company_id WHERE r.app_id = ? AND r.parent_id IS NULL AND r.deleted_at IS NULL ${q ? 'AND r.search_text LIKE ?' : ''} ORDER BY r.id DESC LIMIT 30`,
+    app.id, ...(q ? [`%${q.toLowerCase()}%`] : []));
+  res.json({ items: rows });
 }));
 /** Para el editor de reglas: usuarios a los que también se puede avisar (los activos de la empresa del buzón). */
 router.get('/boxes/:id/people', wrap(async (req, res) => {

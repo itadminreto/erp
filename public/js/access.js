@@ -101,6 +101,7 @@ export function outsideCard(s, keepSaved) {
     access_geo: h('input', { type: 'checkbox', checked: s.access_geo === '1' }),
     access_device: h('input', { type: 'checkbox', checked: s.access_device === '1' }),
     access_device_any_country: h('input', { type: 'checkbox', checked: s.access_device_any_country === '1' }),
+    access_mail_approve: h('input', { type: 'checkbox', checked: s.access_mail_approve !== '0' }),
     access_device_days: h('input', { type: 'number', min: 0, max: 3650, value: s.access_device_days || '', placeholder: '0 = no caducan' }),
   };
   let countries = new Set(String(s.access_countries || 'ES').split(',').filter(Boolean));
@@ -115,7 +116,8 @@ export function outsideCard(s, keepSaved) {
   const info = h('div.stack'); const geoBox = h('div.stack');
   const save = async () => {
     const body = { access_internal: f.access_internal.value, access_geo: f.access_geo.checked ? '1' : '0', access_countries: [...countries].join(','),
-      access_device: f.access_device.checked ? '1' : '0', access_device_any_country: f.access_device_any_country.checked ? '1' : '0', access_device_days: f.access_device_days.value };
+      access_device: f.access_device.checked ? '1' : '0', access_device_any_country: f.access_device_any_country.checked ? '1' : '0', access_device_days: f.access_device_days.value,
+      access_mail_approve: f.access_mail_approve.checked ? '1' : '0' };
     try { await api('/admin/settings', { method: 'PUT', body }); keepSaved(s, body); toast('Acceso desde fuera guardado', 'ok'); loadInfo(); } catch (e) { toastErr(e); }
   };
   async function loadInfo() {
@@ -164,7 +166,8 @@ export function outsideCard(s, keepSaved) {
         opt(f.access_geo, '🌍 Solo desde estos países', 'Las conexiones de otros países no ven ni la pantalla de acceso.'),
         h('div.acc-geo', chips, sel, geoBox, upFile),
         opt(f.access_device, '🔐 Solo desde dispositivos de confianza', 'Desde fuera, el ERP pide un código del administrador o que se apruebe una solicitud. Las páginas públicas (QR, enlaces de contraseñas) siguen abiertas.'),
-        opt(f.access_device_any_country, '✈️ Los dispositivos de confianza entran desde cualquier país', 'Para quien viaja: su dispositivo de confianza vale aunque esté en un país no permitido.')),
+        opt(f.access_device_any_country, '✈️ Los dispositivos de confianza entran desde cualquier país', 'Para quien viaja: su dispositivo de confianza vale aunque esté en un país no permitido.'),
+        opt(f.access_mail_approve, '📧 Las solicitudes llegan por correo a los super admin', 'Cada super admin recibe la solicitud en su correo con un enlace para aprobarla o rechazarla sin entrar en el ERP (vale 3 días y una sola vez). Hace falta el correo de envío y la dirección pública del ERP en Ajustes.')),
       fld('Caducidad de la confianza (días)', f.access_device_days, 'Al pasar estos días hay que volver a pedirla. 0 o vacío: no caduca (se puede quitar a mano).'),
       h('p.muted.small', 'Al guardar se comprueba que no te quedes fuera tú mismo. Los dispositivos, las solicitudes y los códigos están en Seguridad.'),
       h('div.set-foot', h('a.btn', { href: '#/seguridad' }, '🔐 Dispositivos de confianza'), h('div.spacer'), h('button.btn.primary', { onclick: save }, 'Guardar cambios'))),

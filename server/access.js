@@ -11,7 +11,7 @@ const geoip = require('./geoip');
 
 const httpError = (status, msg, extra = {}) => Object.assign(new Error(msg), { status, ...extra });
 const COOKIE = 'erp_dev';
-const KEYS = ['access_internal', 'access_geo', 'access_countries', 'access_device', 'access_device_any_country', 'access_device_days'];
+const KEYS = ['access_internal', 'access_geo', 'access_countries', 'access_device', 'access_device_any_country', 'access_device_days', 'access_mail_approve'];
 const DEFAULT_NETS = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1/128', 'fc00::/7', 'fe80::/10'];
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const ipOf = (req) => String(req.ip || '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
@@ -68,6 +68,7 @@ async function config(fresh = false) {
     device: s.access_device === '1',
     deviceAnyCountry: s.access_device_any_country === '1',
     deviceDays: Math.max(0, Number(s.access_device_days) || 0), // 0 = sin caducidad
+    mailApprove: s.access_mail_approve !== '0', // las solicitudes llegan por correo a los super admin, con Aprobar / Rechazar
   };
   cacheAt = Date.now();
   return cache;
@@ -224,10 +225,53 @@ async function request(req, res, u, b) {
     await notify(admins, { kind: 'access', title: `🔐 ${u.name} pide acceso desde fuera`.slice(0, 300),
       body: `${name} · ${ev.ip}${ev.country ? ` (${countryName(ev.country)})` : ''}${note ? ` · «${note}»` : ''}. Apruébalo o recházalo en Seguridad › Dispositivos de confianza.`.slice(0, 1000) });
   }
+  mailAdmins(id, u, ev).catch((e) => console.warn('Solicitud de acceso: correo a los administradores no enviado:', e.message));
   const { audit } = require('./audit');
   await audit({ user: u, ip: req.ip }, { entity: 'device', entityId: id, action: 'request', summary: `Solicitud de acceso desde fuera: ${name} (${ev.ip}${ev.country ? ` · ${ev.country}` : ''})` });
   devCache.clear();
   return { ok: true, id, status: 'pending' };
+}
+
+// ---------- aprobar o rechazar por correo ----------
+// Cada super admin recibe su enlace firmado (dispositivo + administrador + la solicitud concreta). Vale mientras la
+// solicitud esté pendiente y como mucho MAIL_DAYS días. Abrirlo no decide nada (los antivirus del correo abren los
+// enlaces): muestra la solicitud y hay que pulsar Aprobar o Rechazar. La dirección es la de Ajustes (nunca la que
+// manda quien pide el acceso, que podría llevar el enlace a otra web).
+const MAIL_DAYS = 3;
+const mailSigText = (d, adminId) => `access-mail:${d.id}:${adminId}:${d.token_hash}`;
+async function mailAdmins(id, u, ev) {
+  const cfg = await config();
+  if (!cfg.mailApprove) return 0;
+  const M = require('./mailer');
+  const base = String((await M.getSetting('public_url')) || process.env.PUBLIC_URL || '').replace(/\/$/, '');
+  if (!base || !(await M.mailAvailable(null))) return 0;
+  const d = await get('SELECT * FROM trusted_devices WHERE id = ?', id);
+  const admins = await all("SELECT id, name, email FROM users WHERE is_superadmin = 1 AND active = 1 AND deleted_at IS NULL AND email LIKE '%@%'");
+  const where = `${ev.ip}${ev.country ? ` (${countryName(ev.country)})` : ''}`;
+  let n = 0;
+  for (const a of admins) {
+    const link = `${base}/acceso/decidir?d=${d.id}&u=${a.id}&s=${require('./crypto').sign(mailSigText(d, a.id))}`;
+    await M.sendMail({ to: a.email, userId: a.id, subject: `🔐 ${u.name} pide acceso al ERP desde fuera`,
+      text: `${u.name} (${u.email}) pide entrar en el ERP desde fuera de la red.\n\nDispositivo: ${d.name}\nDesde: ${where}${d.note ? `\nMotivo: «${d.note}»` : ''}\n\n`
+        + `Para aprobarlo o rechazarlo, abre este enlace (vale ${MAIL_DAYS} días y solo una vez; la solicitud se muestra antes de decidir):\n${link}\n\n`
+        + `También puedes hacerlo en el ERP: Seguridad › Dispositivos de confianza.\nSi no conoces esta solicitud, recházala.` }).then(() => { n++; }, (e) => console.warn(`Solicitud de acceso: correo a ${a.email} no enviado:`, e.message));
+  }
+  return n;
+}
+/** La solicitud y el administrador de un enlace del correo (o el motivo por el que ya no vale). */
+async function mailLink(q) {
+  const d = await get(`SELECT d.*, u.name user_name, u.email user_email, d.created_at < UTC_TIMESTAMP() - INTERVAL ${MAIL_DAYS} DAY mail_expired
+    FROM trusted_devices d LEFT JOIN users u ON u.id = d.user_id WHERE d.id = ?`, Number(q.d) || 0);
+  const admin = await get('SELECT * FROM users WHERE id = ? AND is_superadmin = 1 AND active = 1 AND deleted_at IS NULL', Number(q.u) || 0);
+  if (!d || !admin || !require('./crypto').signOk(mailSigText(d, admin.id), q.s)) return { error: 'El enlace no es válido.' };
+  if (d.status !== 'pending') {
+    const by = d.decided_by ? await get('SELECT name FROM users WHERE id = ?', d.decided_by) : null;
+    return { error: `Esta solicitud ya está resuelta: ${{ active: 'aprobada', denied: 'rechazada', revoked: 'retirada' }[d.status] || d.status}${by ? ` por ${by.name}` : ''}.` };
+  }
+  if (Number(d.mail_expired)) {
+    return { error: `El enlace ha caducado (vale ${MAIL_DAYS} días). Resuélvela en el ERP: Seguridad › Dispositivos de confianza.` };
+  }
+  return { d, admin };
 }
 
 /** Lo que ve la pantalla de acceso del dispositivo. */
@@ -296,5 +340,5 @@ function countryName(cc) {
   try { names = names || new Intl.DisplayNames(['es'], { type: 'region' }); return names.of(cc) || cc; } catch { return cc; }
 }
 
-module.exports = { COOKIE, KEYS, DEFAULT_NETS, parseNets, inNets, config, forget, guard, evaluate, checkUserDevice, createCode, listCodes, enroll, request, status,
+module.exports = { mailLink, mailAdmins, COOKIE, KEYS, DEFAULT_NETS, parseNets, inNets, config, forget, guard, evaluate, checkUserDevice, createCode, listCodes, enroll, request, status,
   listDevices, decide, wouldLockOut, countryName, normCode, uaName };

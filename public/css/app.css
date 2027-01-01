@@ -24,7 +24,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+body { font: .875rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
 a { color: var(--primary); text-decoration: none; }
 h1, h2, h3 { margin: 0; line-height: 1.2; }
 h1 { font-size: 1.35rem; } h2 { font-size: 1.1rem; } h3 { font-size: .95rem; }
@@ -2835,3 +2835,30 @@ select.cat-merge { width: auto; max-width: 190px; font-size: .8rem; padding: 3px
 :root[data-look="verde"] .sys-tile > span:last-child { grid-area: lbl; }
 :root[data-look="verde"] .sys-tile strong { font-size: 1.3rem; font-weight: 600; letter-spacing: -.02em; }
 :root[data-look="verde"] .sys-tile > span:last-child { color: var(--muted); }
+/* Estilo «Verde»: «Tus aplicaciones» como las tarjetas de cifras — nombre arriba, icono en círculo a la derecha, número grande debajo */
+:root[data-look="verde"] .app-tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+:root[data-look="verde"] .app-tile { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main ico" "n n"; align-items: start; gap: 6px 10px;
+  padding: 18px 18px 16px; border-radius: 22px; border-color: transparent; box-shadow: 0 1px 2px rgba(45,38,20,.04), 0 10px 28px rgba(45,38,20,.07); }
+:root[data-look="verde"] .app-tile:hover { border-color: transparent; box-shadow: 0 2px 4px rgba(45,38,20,.05), 0 14px 32px rgba(45,38,20,.11); }
+:root[data-look="verde"] .app-tile-ico { grid-area: ico; width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); }
+:root[data-look="verde"] .app-tile-main { grid-area: main; align-self: center; }
+:root[data-look="verde"] .app-tile-main strong { font-weight: 500; font-size: .9rem; color: var(--muted); }
+:root[data-look="verde"] .app-tile-n { grid-area: n; font-size: 2rem; font-weight: 600; letter-spacing: -.025em; color: var(--text); line-height: 1.1; }
+:root[data-look="verde"] .app-tile-main { display: contents; }
+:root[data-look="verde"] .app-tile { grid-template-areas: "main ico" "n n" "st st"; }
+:root[data-look="verde"] .app-tile-main strong { grid-area: main; align-self: center; }
+:root[data-look="verde"] .app-tile-main .home-stats { grid-area: st; }
+@media (max-width: 720px) { :root[data-look="verde"] .app-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } :root[data-look="verde"] .app-tile { padding: 14px; border-radius: 18px; } :root[data-look="verde"] .app-tile-n { font-size: 1.5rem; } }
+/* Tamaño de la letra de cada usuario (menú de la cuenta › Tamaño de la letra): cambia la base (rem), así que se
+   ajustan los textos y los huecos sin descuadrar las pantallas a pantalla completa */
+html[data-fs="xs"] { font-size: 14.25px; }
+html[data-fs="sm"] { font-size: 15.25px; }
+html[data-fs="lg"] { font-size: 17.75px; }
+html[data-fs="xl"] { font-size: 19.5px; }
+.fs-opts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.fs-opt { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: .78rem; cursor: pointer; }
+.fs-opt:hover { border-color: var(--primary); }
+.fs-opt.on { border-color: var(--primary); background: var(--primary-2); box-shadow: 0 0 0 1px var(--primary) inset; font-weight: 600; }
+.fs-a { font-weight: 700; line-height: 1; }
+@media (max-width: 480px) { .fs-opts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

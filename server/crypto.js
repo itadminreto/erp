@@ -53,4 +53,7 @@ function decryptOrFail(value, what = 'Esta contraseña') {
     throw Object.assign(new Error(`${what} se guardó con la clave de otro servidor (APP_SECRET) y no se puede leer: vuelve a escribirla.`), { status: 409 });
   }
 }
-module.exports = { encrypt, decrypt, decryptSafe, decryptOrFail, isEncrypted, token, shortCode };
+/** Firma (HMAC) con la clave del servidor: para enlaces que no se pueden inventar (p. ej. aprobar un acceso por correo). */
+const sign = (text) => crypto.createHmac('sha256', KEY).update(`erp-sign:${text}`).digest('base64url');
+const signOk = (text, sig) => { const a = Buffer.from(sign(text)); const b = Buffer.from(String(sig || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+module.exports = { sign, signOk, encrypt, decrypt, decryptSafe, decryptOrFail, isEncrypted, token, shortCode };

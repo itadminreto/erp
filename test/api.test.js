@@ -3828,6 +3828,51 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     assert.ok((await A('GET', '/notifications?kind=mail')).body.items.some((n) => /Multas: no se ha podido hacer · Multa de otro/.test(n.title)));
     const docs2 = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body;
     assert.equal((docs2.rows || docs2.items || docs2).filter((x) => x.data.multa_expediente === '390555000111').length, 1);
+    // «Guardar el adjunto en una ficha»: la factura en su proveedor (por el correo del remitente o su dominio, o por el CIF),
+    // o siempre en la misma ficha, en un apartado de documentos con su tipo
+    const provApp = (await A('GET', '/admin/apps')).body.find((x) => x.key === 'proveedores');
+    const provRows = (await A('GET', '/apps/proveedores/records?size=50')).body.rows;
+    const garcia = provRows.find((x) => x.data.dni === 'B12345674'); const alamo = provRows.find((x) => x.data.dni === 'A58818501');
+    assert.equal((await A('PUT', `/apps/proveedores/records/${garcia.id}`, { data: { email: 'facturas@talleresgarcia.es' } })).status, 200);
+    const tg = (await A('GET', '/admin/mail/targets')).body;
+    const tProv = tg.apps.find((x) => x.key === 'proveedores'); const tVeh = tg.apps.find((x) => x.key === 'vehiculos');
+    // Proveedores no tiene dónde guardar documentos: se ofrece crear el campo «Documentos» al guardar la regla
+    assert.deepEqual(tProv.dests.map((d) => d.id), ['newfield'], JSON.stringify(tProv)); assert.ok(tProv.has_email && tProv.has_nif);
+    assert.equal(provApp.fields.filter((f) => f.type === 'file').length, 0);
+    const vDocs = tVeh.dests.find((d) => d.id.startsWith('child:'));
+    assert.ok(vDocs && vDocs.tipos.length, JSON.stringify(tVeh));
+    assert.equal((await A('POST', R, { name: 'Sin app', match_subject: 'factura', action: 'adjunto', target: {} })).status, 400, 'hay que elegir la aplicación');
+    for (const r of [
+      { name: 'Facturas', match_subject: 'factura', action: 'adjunto', target: { app_id: tProv.id, find: 'from', dest: 'newfield' } },
+      { name: 'Presupuestos', match_subject: 'presupuesto', action: 'adjunto', target: { app_id: tProv.id, find: 'nif', dest: 'newfield' } },
+      { name: 'Contratos', match_subject: 'contrato', action: 'adjunto', target: { app_id: tVeh.id, find: 'fixed', record_id: veh.body.id, dest: vDocs.id, tipo: vDocs.tipos[0] } }]) {
+      const cr = await A('POST', R, r); assert.equal(cr.status, 201, JSON.stringify(cr.body));
+    }
+    const docKey = 'documentos';
+    assert.equal((await A('GET', '/admin/apps')).body.find((x) => x.key === 'proveedores').fields.filter((f) => f.type === 'file' && f.key === docKey).length, 1, 'un solo campo, aunque dos reglas lo pidan');
+    const saved = (await A('GET', `/admin/mail/users/${me.user ? me.user.id : me.id}`)).body.boxes[0].rules.find((r) => r.name === 'Facturas');
+    assert.equal(saved.target.dest, `field:${docKey}`);
+    msMsgs.push({ id: 'f1', subject: 'Factura F-88', from: 'administracion@talleresgarcia.es', at: at(3), pdf: 'fra-88' }, // mismo dominio
+      { id: 'f2', subject: 'Su factura', from: 'alguien@gmail.com', at: at(2.8), pdf: 'fra-x' }, // gmail: no vale el dominio
+      { id: 'f3', subject: 'Presupuesto de A-58818501', from: 'ventas@alamo.es', at: at(2.6), pdf: 'presu' }, // por el CIF (no el de la empresa)
+      { id: 'f4', subject: 'Contrato de renting', from: 'renting@banco.es', at: at(2.4), pdf: 'contrato' });
+    const ck4 = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    const by = Object.fromEntries(ck4.done.map((x) => [x.subject, x]));
+    assert.equal(by['Factura F-88'].status, 'ok', by['Factura F-88'].msg); assert.match(by['Factura F-88'].msg, /Proveedores › Talleres Hermanos García/);
+    assert.equal(by['Su factura'].status, 'error'); assert.match(by['Su factura'].msg, /alguien@gmail\.com/);
+    assert.equal(by['Presupuesto de A-58818501'].status, 'ok', by['Presupuesto de A-58818501'].msg);
+    assert.equal(by['Contrato de renting'].status, 'ok', by['Contrato de renting'].msg);
+    const g2 = (await A('GET', `/apps/proveedores/records/${garcia.id}`)).body.data;
+    assert.deepEqual(g2[docKey].map((x) => x.name), ['fra-88.pdf'], 'la factura en la ficha del proveedor, sin el logo');
+    assert.deepEqual((await A('GET', `/apps/proveedores/records/${alamo.id}`)).body.data[docKey].map((x) => x.name), ['presu.pdf']);
+    const vd = (await A('GET', `/apps/vehiculos_documentos/records?parent_id=${veh.body.id}`)).body;
+    const ct = (vd.rows || vd.items || vd).find((x) => x.data.tipo === vDocs.tipos[0] && /Contrato de renting/.test(JSON.stringify(x.data)));
+    assert.ok(ct, 'el contrato en Documentos del vehículo, con su tipo');
+    // el mismo adjunto otra vez (reenvío): no se repite
+    msMsgs.push({ id: 'f5', subject: 'RE: Factura F-88', from: 'facturas@talleresgarcia.es', at: at(2.2), pdf: 'fra-88' });
+    const ck5 = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    assert.match(ck5.done[0].msg, /ya estaba/);
+    assert.equal((await A('GET', `/apps/proveedores/records/${garcia.id}`)).body.data[docKey].length, 1);
     // Google Workspace: cuenta de servicio con delegación (permiso de solo lectura, en nombre del buzón)
     assert.equal((await A('PUT', C, { provider: 'google', secret: '{"type":"otra"}' })).status, 400);
     assert.equal((await A('PUT', C, { provider: 'google', secret: JSON.stringify(sa) })).status, 200);
@@ -4674,6 +4719,15 @@ test('dominio: solo el grupo, grupos anidados, alta automática y usuario del do
 });
 
 // ---------- acceso desde fuera: redes internas, países y dispositivos de confianza ----------
+test('tamaño de la letra: lo elige cada usuario y se guarda en su cuenta', async () => {
+  assert.equal((await admin.call('GET', '/me')).body.font_size, 'normal');
+  assert.equal((await admin.call('PUT', '/me/font', { font_size: 'gigante' })).status, 400);
+  assert.equal((await admin.call('PUT', '/me/font', { font_size: 'sm' })).status, 200);
+  assert.equal((await admin.call('GET', '/me')).body.font_size, 'sm');
+  assert.equal((await admin.call('PUT', '/me/font', { font_size: 'normal' })).status, 200);
+  assert.equal((await db.get("SELECT font_size FROM users WHERE email = 'admin@erp.local'")).font_size, null);
+});
+
 test('acceso desde fuera: países, dispositivos de confianza, códigos y solicitudes', async () => {
   const geoip = require('../server/geoip');
   // base de países mínima (formato de DB-IP): 83.0.0.0/8 España, 5.0.0.0/8 Francia
@@ -4788,6 +4842,49 @@ test('acceso desde fuera: países, dispositivos de confianza, códigos y solicit
   const tb = (await admin.call('GET', '/admin/access')).body.devices.find((d) => d.name === 'Tablet');
   assert.equal((await admin.call('POST', `/admin/access/devices/${tb.id}/deny`, {})).status, 200);
   assert.equal((await casa.call('GET', '/access/status')).body.device.status, 'denied');
+  // por correo: cada super admin recibe un enlace firmado; abrirlo solo enseña la solicitud, hay que pulsar Aprobar
+  {
+    const { SMTPServer } = require('smtp-server'); const { simpleParser } = require('mailparser');
+    const got = [];
+    const smtp = new SMTPServer({ authOptional: true, disabledCommands: ['STARTTLS'], onData(stream, s3, cb) { simpleParser(stream).then((m) => { got.push(m); cb(); }, cb); } });
+    await new Promise((ok) => smtp.listen(0, '127.0.0.1', ok));
+    try {
+      await admin.call('PUT', '/admin/settings', { smtp_host: '127.0.0.1', smtp_port: String(smtp.server.address().port), smtp_user: '', smtp_from: 'erp@test.com', smtp_secure: '0', public_url: 'https://erp.ejemplo.org' });
+      casa.dropDevice();
+      await casa.call('POST', '/access/request', { email: 'fuera@erp.local', password: pwd, name: 'Portátil casa', note: 'desde casa' });
+      for (let i = 0; i < 30 && !got.length; i++) await new Promise((ok) => setTimeout(ok, 100));
+      const m = got.find((x) => /Persona Fuera pide acceso/.test(x.subject));
+      assert.ok(m, 'correo al super admin'); assert.equal(m.to.text, 'admin@erp.local');
+      const link = m.text.match(/https:\/\/erp\.ejemplo\.org(\/acceso\/decidir\?\S+)/);
+      assert.ok(link, m.text);
+      const pc = (await admin.call('GET', '/admin/access')).body.devices.find((d) => d.name === 'Portátil casa');
+      const pg = await fetch(base + link[1], { headers: { 'X-Forwarded-For': '83.77.0.50' } });
+      assert.equal(pg.status, 200); const html = await pg.text();
+      assert.match(html, /Persona Fuera/); assert.match(html, /desde casa/); assert.match(html, /name="a" value="approve"/);
+      assert.equal((await admin.call('GET', '/admin/access')).body.devices.find((d) => d.id === pc.id).status, 'pending', 'abrir el enlace no decide nada');
+      const q = new URL('http://x' + link[1]).searchParams;
+      assert.equal((await fetch(`${base}/acceso/decidir?d=${q.get('d')}&u=${q.get('u')}&s=${q.get('s').slice(0, -2)}xx`)).status, 404, 'firma cambiada');
+      const post = (a, sig = q.get('s')) => fetch(base + '/acceso/decidir', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': '83.77.0.50' },
+        body: new URLSearchParams({ d: q.get('d'), u: q.get('u'), s: sig, a }).toString() });
+      assert.equal((await post('approve', 'x')).status, 410);
+      const ap = await post('approve');
+      assert.equal(ap.status, 200); assert.match(await ap.text(), /Acceso aprobado/);
+      assert.equal((await admin.call('GET', '/admin/access')).body.devices.find((d) => d.id === pc.id).status, 'active');
+      assert.equal((await post('deny')).status, 410, 'una sola vez');
+      assert.equal((await casa.login('fuera@erp.local', pwd)).status, 200);
+      assert.ok(await db.get("SELECT id FROM audit_log WHERE entity = 'device' AND summary LIKE '%desde el correo%'"), 'queda en la auditoría');
+      // desactivado: no se envía
+      await admin.call('PUT', '/admin/settings', { access_mail_approve: '0' });
+      casa.dropDevice(); got.length = 0;
+      await casa.call('POST', '/access/request', { email: 'fuera@erp.local', password: pwd, name: 'Sin correo' });
+      await new Promise((ok) => setTimeout(ok, 500));
+      assert.equal(got.length, 0);
+      await casa.call('POST', '/logout');
+    } finally {
+      await admin.call('PUT', '/admin/settings', { smtp_host: '', public_url: '', access_mail_approve: '1' });
+      smtp.close();
+    }
+  }
 
   // códigos anulados no valen; las claves de API no piden dispositivo
   const c2 = await admin.call('POST', '/admin/access/codes', { uses: 2 });

@@ -265,6 +265,7 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
       return { must_change_password: !!u.must_change_password && !managed, password_managed: managed ? 'radius' : '' };
     })()),
     accessible: !!u.is_accessible,
+    font_size: FONT_SIZES.includes(u.font_size) ? u.font_size : 'normal', // tamaño de letra elegido por el usuario
     totp: !!u.totp_enabled,
     totp_required: await totpRequired(u),
     must_setup_totp: !u.totp_enabled && (await totpRequired(u)),
@@ -351,6 +352,14 @@ app.post('/api/me/notice', requireAuth, wrap(async (req, res) => {
   if (n.accept || !accepted) await audit(req, { entity: 'auth', entityId: req.user.id, action: accepted ? 'notice_ok' : 'notice_no',
     summary: `${accepted ? 'Aceptó' : 'No aceptó'} el aviso «${n.title}» (versión ${n.ver})` });
   res.json({ ok: true });
+}));
+const FONT_SIZES = ['xs', 'sm', 'normal', 'lg', 'xl'];
+/** Tamaño de la letra de la interfaz: lo elige cada usuario y le sigue en cualquier ordenador. */
+app.put('/api/me/font', requireAuth, wrap(async (req, res) => {
+  const v = String((req.body || {}).font_size || 'normal');
+  if (!FONT_SIZES.includes(v)) throw httpError(400, 'Tamaño de letra no válido');
+  await run('UPDATE users SET font_size = ? WHERE id = ?', v === 'normal' ? null : v, req.user.id);
+  res.json({ font_size: v });
 }));
 app.put('/api/me/extension', requireAuth, wrap(async (req, res) => {
   const ext = String((req.body || {}).extension || '').trim();
@@ -471,6 +480,39 @@ app.post('/api/share/:code', wrap(async (req, res) => {
   res.json(out);
 }));
 app.get('/s/:code', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'share.html')));
+// Aprobar o rechazar por correo una solicitud de acceso desde fuera (enlace firmado a cada super admin, ver access.js)
+const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const accessPage = (title, body) => `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${escHtml(title)}</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:10vh auto;padding:0 20px;color:#1e2823;background:#f3f1ea">
+<div style="background:#fffdf8;border-radius:18px;padding:26px 28px;box-shadow:0 10px 28px rgba(45,38,20,.08)"><h1 style="font-size:1.35rem;margin:0 0 12px">${escHtml(title)}</h1>${body}</div></body></html>`;
+app.get('/acceso/decidir', wrap(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const l = await access.mailLink(req.query);
+  if (l.error) return res.status(l.error.startsWith('El enlace no es') ? 404 : 410).type('html').send(accessPage('🔐 Solicitud de acceso', `<p>${escHtml(l.error)}</p>`));
+  const { d, admin } = l;
+  const hid = ['d', 'u', 's'].map((k) => `<input type="hidden" name="${k}" value="${escHtml(req.query[k])}">`).join('');
+  const btn = (a, label, bg) => `<button name="a" value="${a}" style="font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 18px;cursor:pointer;color:#fff;background:${bg}">${label}</button>`;
+  res.type('html').send(accessPage('🔐 Solicitud de acceso desde fuera', `
+<p><strong>${escHtml(d.user_name || 'Usuario')}</strong>${d.user_email ? ` (${escHtml(d.user_email)})` : ''} pide entrar en el ERP desde fuera de la red.</p>
+<ul style="padding-left:20px"><li>Dispositivo: ${escHtml(d.name)}</li><li>Desde: ${escHtml(d.last_ip || '')}${d.last_country ? ` (${escHtml(access.countryName(d.last_country))})` : ''}</li>
+${d.note ? `<li>Motivo: «${escHtml(d.note)}»</li>` : ''}<li>Pedido: ${escHtml(String(d.created_at).slice(0, 16))} (UTC)</li></ul>
+<p style="color:#6b766f;font-size:.9rem">Decides como ${escHtml(admin.name)}. Si no conoces esta solicitud, recházala.</p>
+<form method="post" action="/acceso/decidir" style="display:flex;gap:10px;flex-wrap:wrap">${hid}${btn('approve', '✔ Aprobar', '#1f5c43')}${btn('deny', '✖ Rechazar', '#b42318')}</form>`));
+}));
+app.post('/acceso/decidir', express.urlencoded({ extended: false, limit: '4kb' }), wrap(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const b = req.body || {};
+  const l = await access.mailLink(b);
+  if (l.error) return res.status(410).type('html').send(accessPage('🔐 Solicitud de acceso', `<p>${escHtml(l.error)}</p>`));
+  const action = b.a === 'approve' ? 'approve' : b.a === 'deny' ? 'deny' : null;
+  if (!action) return res.status(400).type('html').send(accessPage('🔐 Solicitud de acceso', '<p>Elige Aprobar o Rechazar.</p>'));
+  const d = await access.decide(l.admin, l.d.id, action);
+  await audit({ user: l.admin, ip: req.ip, headers: req.headers }, { entity: 'device', entityId: d.id, action,
+    summary: `Dispositivo ${action === 'approve' ? 'aprobado' : 'rechazado'} desde el correo: ${d.name}${d.last_ip ? ` (${d.last_ip})` : ''} de ${l.d.user_name || 'usuario'}` });
+  res.type('html').send(accessPage(action === 'approve' ? '✔ Acceso aprobado' : '✖ Acceso rechazado',
+    `<p>${action === 'approve' ? `${escHtml(l.d.user_name || 'El usuario')} ya puede entrar desde «${escHtml(d.name)}», también desde fuera de la red. Se le ha avisado.` : `Se ha rechazado el acceso de ${escHtml(l.d.user_name || 'el usuario')} desde «${escHtml(d.name)}». Se le ha avisado.`}</p>
+<p style="color:#6b766f;font-size:.9rem">Puedes retirar la confianza cuando quieras en Seguridad › Dispositivos de confianza.</p>`));
+}));
 
 // ---------- réplica (alta disponibilidad): el servidor réplica se trae los datos con la clave de sincronización ----------
 const ha = require('./ha');

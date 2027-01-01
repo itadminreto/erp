@@ -13,8 +13,11 @@ const ACTIONS = {
   multa: 'Multa de tráfico → Documentos del vehículo (y su aviso)',
   itv: 'Informe de la ITV → ficha del vehículo y Documentos',
   poliza: 'Póliza del seguro → ficha del vehículo y Documentos',
+  adjunto: 'Guardar el adjunto en una ficha (p. ej. la factura en su proveedor)',
   aviso: 'Solo avisar en la campana',
 };
+const FIND = { from: 'La ficha cuyo correo es el del remitente (o su dominio)', nif: 'La ficha cuyo CIF / NIF aparece en el adjunto o en el correo', fixed: 'Siempre la misma ficha' };
+const MAX_ATT = 5;
 const PROVIDERS = { m365: 'Microsoft 365', google: 'Google Workspace' };
 const MASK = '••••••••';
 const MAX_PER_RUN = 25;
@@ -288,7 +291,171 @@ function cleanRule(b) {
   if (!r.name) throw httpError(400, 'Ponle un nombre a la regla (p. ej. «Multas de la DGT»)');
   if (!r.match_from && !r.match_subject && !r.match_text && !r.need_pdf) throw httpError(400, 'Pon al menos una condición: remitente, asunto, texto o «con un PDF adjunto»');
   if (['multa', 'itv', 'poliza'].includes(action)) r.need_pdf = 1; // estas acciones leen el PDF
+  r.target = null;
+  if (action === 'adjunto') {
+    const t = typeof b.target === 'string' ? (() => { try { return JSON.parse(b.target); } catch { return {}; } })() : (b.target || {});
+    const app_id = Math.round(Number(t.app_id) || 0);
+    if (!app_id) throw httpError(400, 'Elige en qué aplicación se guarda el adjunto (p. ej. Proveedores)');
+    const find = FIND[t.find] ? t.find : 'from';
+    const record_id = find === 'fixed' ? Math.round(Number(t.record_id) || 0) : null;
+    if (find === 'fixed' && !record_id) throw httpError(400, 'Elige la ficha en la que se guarda siempre');
+    const dest = /^(child:\d+|field:[a-z][a-z0-9_]{0,49}|newfield)$/.test(String(t.dest || '')) ? String(t.dest) : '';
+    if (!dest) throw httpError(400, 'Elige dónde se guarda el adjunto dentro de la ficha (un apartado de documentos o un campo de archivos)');
+    r.target = JSON.stringify({ app_id, find, record_id, dest, tipo: String(t.tipo || '').trim().slice(0, 100) || null, only_pdf: t.only_pdf === false ? false : true });
+  }
   return r;
+}
+const targetOf = (rule) => { try { return JSON.parse(rule.target || 'null'); } catch { return null; } };
+
+/** Para el editor de reglas: cada aplicación con dónde puede ir un adjunto (apartados con archivos y campos de archivos). */
+async function targetApps() {
+  const apps = await all('SELECT id, `key`, name, icon FROM apps WHERE active = 1 AND parent_app_id IS NULL ORDER BY sort, name');
+  const out = [];
+  for (const a of apps) {
+    const fs = (await fieldsOf(a.id)).filter((f) => f.active !== 0);
+    const dests = fs.filter((f) => f.type === 'file').map((f) => ({ id: `field:${f.key}`, label: `Campo «${f.label}» de la ficha`, tipos: [] }));
+    for (const k of await all('SELECT id, `key`, name FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY sort, id', a.id)) {
+      const kf = (await fieldsOf(k.id)).filter((f) => f.active !== 0);
+      if (!kf.some((f) => f.type === 'file')) continue;
+      const tipoF = kf.find((f) => f.type === 'select' && /tipo|clase|categ/i.test(`${f.key} ${f.label}`));
+      const opts = tipoF ? ((tipoF.options && tipoF.options.choices) || tipoF.choices || []).map((c) => (typeof c === 'string' ? c : c.value || c.label)).filter(Boolean) : [];
+      dests.unshift({ id: `child:${k.id}`, label: `Apartado «${k.name}»`, tipos: opts, tipo_label: tipoF ? tipoF.label : null });
+    }
+    // sin sitio para documentos (p. ej. Proveedores recién creada): se le puede añadir un campo «Documentos» al guardar la regla
+    if (!fs.some((f) => f.type === 'file' && f.key === 'documentos')) dests.push({ id: 'newfield', label: 'Campo nuevo «Documentos» en la ficha (se crea al guardar la regla)', tipos: [] });
+    out.push({ id: a.id, key: a.key, name: a.name, icon: a.icon, dests,
+      has_email: fs.some((f) => f.type === 'email'), has_nif: fs.some((f) => f.type === 'docid' || /nif|cif|dni/i.test(f.key)) });
+  }
+  return out;
+}
+
+/** «Campo nuevo»: añade a la app un campo de archivos «Documentos» (o usa el que ya tenga) y la regla apunta a él. */
+async function resolveTarget(r) {
+  if (!r.target) return r;
+  const t = JSON.parse(r.target);
+  const app = await get('SELECT id, name FROM apps WHERE id = ? AND parent_app_id IS NULL AND active = 1', t.app_id);
+  if (!app) throw httpError(400, 'La aplicación elegida no existe');
+  if (t.dest === 'newfield') {
+    let f = await get("SELECT `key` FROM fields WHERE app_id = ? AND `key` = 'documentos' AND type = 'file'", app.id);
+    if (!f) {
+      let key = 'documentos'; let n = 2;
+      while (await get('SELECT id FROM fields WHERE app_id = ? AND `key` = ?', app.id, key)) key = `documentos_${n++}`;
+      const sort = ((await get('SELECT MAX(sort) m FROM fields WHERE app_id = ?', app.id)).m ?? -1) + 1;
+      await run("INSERT INTO fields (app_id, `key`, label, type, width, sort, show_in_list, user_edited) VALUES (?, ?, 'Documentos', 'file', 'full', ?, 0, 1)", app.id, key, sort);
+      f = { key, created: true };
+    }
+    t.dest = `field:${f.key}`;
+    r.target = JSON.stringify(t);
+    r.created_field = f.created ? `${app.name} › Documentos` : null;
+  }
+  return r;
+}
+
+// ---------- guardar un adjunto en una ficha ----------
+const FREE_MAIL = /@(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|aol|gmx|proton|protonmail|telefonica|movistar)\./i;
+const NIF_RE = /\b([A-HJ-NPQRSUVW][-\s.]?\d{7}[-\s.]?[0-9A-J]|\d{8}[-\s.]?[A-Z]|[XYZ][-\s.]?\d{7}[-\s.]?[A-Z])\b/g;
+const normNif = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^ES(?=[A-Z0-9]{9}$)/, '');
+const attMime = (a) => (isPdf(a) ? 'application/pdf' : String(a.mime || '').toLowerCase().split(';')[0]);
+
+/** La ficha en la que va el adjunto (entre las empresas del usuario del buzón; la del buzón, primero). */
+async function findTarget(box, app, t, msg, texts) {
+  const comps = await userCompanyIds(box);
+  const inC = `company_id IN (${comps.map(() => '?').join(',')})`;
+  const pick = (rows, what) => {
+    if (!rows.length) return null;
+    const mine = rows.filter((r) => r.company_id === box.company_id);
+    const list = mine.length ? mine : rows;
+    if (list.length > 1) throw httpError(409, `Hay ${list.length} fichas en ${app.name} con ${what}: no se sabe en cuál guardarlo`);
+    return list[0];
+  };
+  if (t.find === 'fixed') {
+    const r = await get(`SELECT id, company_id FROM records WHERE id = ? AND app_id = ? AND deleted_at IS NULL AND ${inC}`, t.record_id, app.id, ...comps);
+    if (!r) throw httpError(404, `La ficha elegida de ${app.name} ya no existe (o es de una empresa a la que no tiene acceso el usuario del buzón)`);
+    return r;
+  }
+  const fs = (await fieldsOf(app.id)).filter((f) => f.active !== 0 && KEY_OK.test(f.key));
+  if (t.find === 'nif') {
+    const keys = fs.filter((f) => f.type === 'docid' || /nif|cif|dni/i.test(f.key)).map((f) => f.key);
+    if (!keys.length) throw httpError(400, `${app.name} no tiene ningún campo de CIF / NIF donde buscar`);
+    const own = new Set((await all('SELECT cif FROM companies WHERE cif IS NOT NULL')).map((c) => normNif(c.cif))); // el CIF propio sale en todas las facturas
+    const found = [...new Set(texts.flatMap((x) => String(x || '').toUpperCase().match(NIF_RE) || []).map(normNif))].filter((n) => !own.has(n)).slice(0, 20);
+    if (!found.length) throw httpError(400, 'No se ha encontrado ningún CIF / NIF en el adjunto ni en el correo (que no sea el de la propia empresa)');
+    const cond = keys.map((k) => `UPPER(REPLACE(REPLACE(REPLACE(JSON_VALUE(data, '$.${k}'), '-', ''), ' ', ''), '.', '')) IN (${found.map(() => '?').join(',')})`).join(' OR ');
+    const rows = await all(`SELECT id, company_id FROM records WHERE app_id = ? AND parent_id IS NULL AND deleted_at IS NULL AND ${inC} AND (${cond}) LIMIT 20`,
+      app.id, ...comps, ...keys.flatMap(() => found));
+    const r = pick(rows, `el CIF / NIF ${found.join(', ')}`);
+    if (!r) throw httpError(404, `No hay ninguna ficha en ${app.name} con el CIF / NIF ${found.join(', ')}`);
+    return r;
+  }
+  const keys = fs.filter((f) => f.type === 'email').map((f) => f.key);
+  if (!keys.length) throw httpError(400, `${app.name} no tiene ningún campo de correo donde buscar al remitente`);
+  const addr = String(msg.from || '').trim().toLowerCase();
+  const val = (k) => `LOWER(TRIM(JSON_VALUE(data, '$.${k}')))`;
+  let rows = await all(`SELECT id, company_id FROM records WHERE app_id = ? AND parent_id IS NULL AND deleted_at IS NULL AND ${inC} AND (${keys.map((k) => `${val(k)} = ?`).join(' OR ')}) LIMIT 20`,
+    app.id, ...comps, ...keys.map(() => addr));
+  let r = pick(rows, `el correo ${addr}`);
+  if (!r && addr.includes('@') && !FREE_MAIL.test(addr)) { // mismo dominio (facturas@ y administracion@ del mismo proveedor)
+    const dom = addr.split('@')[1];
+    rows = await all(`SELECT id, company_id FROM records WHERE app_id = ? AND parent_id IS NULL AND deleted_at IS NULL AND ${inC} AND (${keys.map((k) => `${val(k)} LIKE ?`).join(' OR ')}) LIMIT 20`,
+      app.id, ...comps, ...keys.map(() => `%@${dom.replace(/[%_\\]/g, '\\$&')}`));
+    r = pick(rows, `correos de ${dom}`);
+  }
+  if (!r) throw httpError(404, `No hay ninguna ficha en ${app.name} con el correo ${addr}${FREE_MAIL.test(addr) ? '' : ' (ni de su dominio)'}: ponlo en el campo de correo de la ficha`);
+  return r;
+}
+
+async function doAttach(box, conn, rule, msg) {
+  const t = targetOf(rule);
+  if (!t) throw httpError(400, 'La regla no dice en qué ficha guardar el adjunto: edítala');
+  const app = await get('SELECT * FROM apps WHERE id = ? AND active = 1', t.app_id);
+  if (!app) throw httpError(400, 'La aplicación de la regla ya no existe: edítala');
+  // adjuntos que valen: PDF (o también imágenes y documentos de Office); fuera las imágenes pequeñas (firmas, logos)
+  const DOC = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet'];
+  const atts = msg.attachments.filter((a) => (t.only_pdf ? isPdf(a) : DOC.includes(attMime(a)) && !(/^image\//.test(attMime(a)) && (a.size || 0) < 30 * 1024)))
+    .filter((a) => !a.size || a.size <= MAX_PDF_BYTES).slice(0, MAX_ATT);
+  if (!atts.length) throw httpError(400, t.only_pdf ? 'El correo no trae ningún PDF' : 'El correo no trae ningún documento adjunto');
+  const files = [];
+  for (const a of atts) files.push({ att: a, buf: await attachment(conn, box.address, msg.id, a) });
+  const texts = [msg.subject, msg.text];
+  if (t.find === 'nif') for (const f of files) if (isPdf(f.att)) texts.push(await require('./oficial').pdfText(f.buf).catch(() => ''));
+  const rec = await findTarget(box, app, t, msg, texts);
+  const full = await callApi(box, rec.company_id, 'GET', `/apps/${app.key}/records/${rec.id}`);
+  const title = (full.data && app.title_field && full.data[app.title_field]) || full.number || `#${rec.id}`;
+  const items = files.map((f) => ({ data: `data:${attMime(f.att)};base64,${f.buf.toString('base64')}`, name: String(f.att.name || 'documento').slice(0, 200) }));
+  let where;
+  if (t.dest.startsWith('field:')) {
+    const key = t.dest.slice(6);
+    const f = (await fieldsOf(app.id)).find((x) => x.key === key && x.type === 'file' && x.active !== 0);
+    if (!f) throw httpError(400, `El campo de archivos de la regla ya no está en ${app.name}: edítala`);
+    const prev = Array.isArray(full.data[key]) ? full.data[key] : [];
+    const fresh = items.filter((i) => !prev.some((p) => p.name === i.name)); // el mismo archivo dos veces, no
+    if (fresh.length) await callApi(box, rec.company_id, 'PUT', `/apps/${app.key}/records/${rec.id}`, { json: { data: { [key]: [...prev.map((p) => ({ id: p.id })), ...fresh] } } });
+    where = fresh.length ? `en el campo «${f.label}»` : `ya estaba${items.length > 1 ? 'n' : ''} en el campo «${f.label}»`;
+  } else {
+    const child = await get('SELECT * FROM apps WHERE id = ? AND parent_app_id = ? AND active = 1', Number(t.dest.slice(6)), app.id);
+    if (!child) throw httpError(400, `El apartado de documentos de la regla ya no está en ${app.name}: edítala`);
+    const kf = (await fieldsOf(child.id)).filter((f) => f.active !== 0);
+    const fileF = kf.find((f) => f.type === 'file');
+    if (!fileF) throw httpError(400, `${child.name} no tiene ningún campo de archivos`);
+    const tipoF = kf.find((f) => f.type === 'select' && /tipo|clase|categ/i.test(`${f.key} ${f.label}`));
+    const titleF = kf.find((f) => f.key === child.title_field && ['text', 'textarea'].includes(f.type)) || kf.find((f) => f.type === 'text');
+    const dateF = kf.find((f) => f.type === 'date' && /^fecha/i.test(f.key)) || kf.find((f) => f.type === 'date' && !/venc|cadu|fin/i.test(f.key));
+    const rows = [];
+    for (const it of items) {
+      const dup = await get(`SELECT id FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL AND JSON_SEARCH(data, 'one', ?, NULL, '$.${fileF.key}[*].name') IS NOT NULL LIMIT 1`, child.id, rec.id, it.name);
+      if (dup) { rows.push(`«${it.name}» ya estaba`); continue; }
+      const data = { [fileF.key]: [it] };
+      if (tipoF && t.tipo) { const x = valFor(tipoF, t.tipo); if (x !== undefined) data[tipoF.key] = x; }
+      if (titleF) data[titleF.key] = `${t.tipo ? `${t.tipo}: ` : ''}${msg.subject || it.name}`.slice(0, 200);
+      if (dateF) data[dateF.key] = sqlDt(msg.received_at).slice(0, 10);
+      await callApi(box, rec.company_id, 'POST', `/apps/${child.key}/records`, { json: { parent_id: rec.id, data } });
+      rows.push(`«${it.name}»`);
+    }
+    where = `en ${child.name}${t.tipo ? ` como «${t.tipo}»` : ''}: ${rows.join(', ')}`;
+  }
+  return { status: 'ok', app_id: app.id, record_id: rec.id, link_app: app.key, link_record: rec.id,
+    msg: `${items.length === 1 ? 'Adjunto guardado' : `${items.length} adjuntos guardados`} en ${app.name} › ${title} ${where}` };
 }
 
 // ---------- acciones ----------
@@ -471,10 +638,11 @@ async function runRule(box, conn, rule, msg) {
       body: `De ${from}${pdfs ? ` · ${pdfs} PDF adjunto${pdfs === 1 ? '' : 's'}` : ''} · en el buzón ${box.address}` });
     return { status: 'ok', msg: `Aviso en la campana a ${n} usuario${n === 1 ? '' : 's'}` };
   }
-  const pdfs = msg.attachments.filter(isPdf).slice(0, MAX_PDF);
+  const pdfs = rule.action === 'adjunto' ? [null] : msg.attachments.filter(isPdf).slice(0, MAX_PDF);
   if (!pdfs.length) throw httpError(400, 'El correo no trae ningún PDF');
   const done = []; const errs = [];
   for (const att of pdfs) {
+    if (!att) { try { done.push(await doAttach(box, conn, rule, msg)); } catch (e) { errs.push(e.message); } continue; }
     try {
       const buf = await attachment(conn, box.address, msg.id, att);
       done.push(rule.action === 'multa' ? await doMulta(box, buf, att) : await doVehicleDoc(box, buf, att, rule.action));
@@ -550,4 +718,4 @@ function start() {
   timer = setInterval(tick, 60e3); timer.unref();
 }
 
-module.exports = { saveFine: doMulta, ACTIONS, PROVIDERS, MASK, connOf, connView, saveConn, testConn, listMessages, ruleMatches, cleanRule, checkBox, tick, start, isPdf };
+module.exports = { saveFine: doMulta, ACTIONS, FIND, targetApps, resolveTarget, PROVIDERS, MASK, connOf, connView, saveConn, testConn, listMessages, ruleMatches, cleanRule, checkBox, tick, start, isPdf };
