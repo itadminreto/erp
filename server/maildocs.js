@@ -286,6 +286,9 @@ async function mine(user, id) {
 }
 async function fileOf(user, id) { const d = await mine(user, id); return { d, buf: await require('./storage').getFile(d.file_hash) }; }
 
+/** Sus avisos de la campana, leídos (ya está resuelto). */
+const readNotifs = (id) => run("UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE kind = 'maildoc' AND record_id = ? AND read_at IS NULL", id);
+
 /** Resuelve uno pendiente: `create` (alta del proveedor con los datos revisados), `assign` (a uno que ya existe) o `discard`. */
 async function resolve(user, id, action, b = {}) {
   const d = await mine(user, id);
@@ -294,6 +297,7 @@ async function resolve(user, id, action, b = {}) {
   let info = {}; try { info = JSON.parse(d.info || '{}'); } catch { info = {}; }
   if (action === 'discard') {
     await run("UPDATE mail_docs SET status = 'discarded', done_by = ?, done_at = UTC_TIMESTAMP() WHERE id = ?", user.id, d.id);
+    await readNotifs(d.id);
     return { status: 'discarded' };
   }
   let supplierId;
@@ -307,6 +311,7 @@ async function resolve(user, id, action, b = {}) {
   const buf = await require('./storage').getFile(d.file_hash);
   await saveDoc(user.id, d.company_id, supplierId, { buf, name: d.file_name, mime: d.mime, tipo, info, subject: d.subject, from: d.from_addr, received_at: d.received_at ? new Date(d.received_at).toISOString() : null });
   await run("UPDATE mail_docs SET status = 'done', record_id = ?, doc_type = ?, done_by = ?, done_at = UTC_TIMESTAMP() WHERE id = ?", supplierId, tipo, user.id, d.id);
+  await readNotifs(d.id);
   return { status: 'done', record_id: supplierId, nombre: await supplierName(supplierId) };
 }
 

@@ -3952,6 +3952,8 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     assert.equal((await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows.length, 2);
     const px = pend.find((x) => x.file_name === 'presux.pdf');
     assert.equal((await A('POST', `/mail-docs/${px.id}/discard`, {})).status, 200);
+    const pxn = await db.all("SELECT read_at FROM notifications WHERE kind = 'maildoc' AND record_id = ?", px.id);
+    assert.ok(pxn.length && pxn.every((x) => x.read_at), 'al descartarlo, su aviso queda leído');
     assert.equal((await A('GET', '/mail-docs')).body.items.length, 1, 'queda el albarán');
     // «darlo de alta solo»: el proveedor se crea con los datos del documento
     await A('PUT', `/admin/mail/rules/${rp.body.id}`, { name: 'Proveedores', match_subject: 'documentación', action: 'proveedor', need_pdf: true, target: { missing: 'create' } });
@@ -5260,8 +5262,16 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     assert.equal((await A('GET', `/oficial/notices/${aeat.id}/file`)).body.toString(), '%PDF-1.4 hacienda\n');
     assert.equal((await A('POST', `/oficial/notices/${aeat.id}/realizada`)).status, 409, 'ya tiene su documento');
     assert.equal((await A('POST', `/oficial/notices/${boe.id}/realizada`)).status, 400, 'el BOE no');
-    // marcar como revisada
+    // marcar como revisada: su aviso de la campana queda leído (van enlazados)
+    const boeNotif = async () => (await A('GET', '/notifications?kind=oficial&limit=300')).body.items.find((x) => x.record_id === boe.id);
+    assert.ok(await boeNotif(), 'el aviso del BOE va enlazado con su notificación'); assert.equal((await boeNotif()).read_at, null);
+    assert.equal((await boeNotif()).gone, false, 'no sale como borrado');
     assert.equal((await A('POST', `/oficial/notices/${boe.id}/done`, { done: true })).body.row.done_by_name, me.name);
+    assert.ok((await boeNotif()).read_at, 'al revisarla, su aviso se da por leído');
+    // avisos de antes (sin enlazar): se enlazan por el texto y, si ya está revisada, se dan por leídos
+    await db.run('UPDATE notifications SET record_id = NULL, read_at = NULL WHERE kind = ? AND record_id = ?', 'oficial', boe.id);
+    await require('../server/oficial').syncNotifs();
+    assert.ok((await boeNotif()).read_at);
     assert.equal((await A('GET', '/me')).body.oficial.pending, 2);
     // un certificado caducado no se acepta; quitarlo apaga la DEHú
     const off = await A('DELETE', `${C}/cert`);

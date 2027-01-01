@@ -237,6 +237,7 @@ async function checkDehu(companyId, { manual = false } = {}) {
         body: auto && !auto.error ? `${f.concepto} · Abierta automáticamente (Tráfico). ${auto.result || ''}`
           : `${f.concepto}${f.descripcion ? ` · ${f.descripcion}` : ''}. ${auto && auto.error ? `No se ha podido abrir sola: ${auto.error}. ` : ''}${left}`,
         ...(auto && auto.link_app ? { link_app: auto.link_app, link_record: auto.link_record } : {}),
+        record_id: f.id, // el aviso queda enlazado con su notificación: al revisarla se da por leído
       }, f.category);
     }
     await run('UPDATE oficial_cfg SET last_dehu_at = UTC_TIMESTAMP(), last_dehu_error = NULL WHERE company_id = ?', companyId);
@@ -280,6 +281,7 @@ async function openNotice(id, user, { auto = false } = {}) {
     sqlDt(res.fecha ? new Date(res.fecha) : new Date()), user ? user.id : null, hash, name ? String(name).slice(0, 200) : null, mime ? String(mime).slice(0, 100) : null, acuseHash,
     res.csv ? String(res.csv).slice(0, 200) : null, links.length ? JSON.stringify(links).slice(0, 4000) : null,
     auto ? 'Abierta automáticamente (Tráfico)' : `Abierta por ${user ? user.name : 'el ERP'}`, id);
+  await readNotifs(n.id);
   await require('./audit').audit(user ? { user, ip: '' } : null, { entity: 'companies', entityId: n.company_id, companyId: n.company_id, action: 'update',
     summary: `DEHú: notificación abierta${auto ? ' automáticamente' : ''} (queda notificada) · ${n.organismo}: ${n.concepto}`.slice(0, 500) }).catch(() => {});
   let out = { ok: true, result: null };
@@ -374,13 +376,14 @@ async function checkBoe(companyId, { manual = false } = {}) {
         it.fecha ? `${it.fecha} 00:00:00` : sqlDt(new Date()), traffic ? 1 : 0, category, found === false ? 'descartado' : 'pendiente', hash, hash ? `${it.id}.pdf` : null, hash ? 'application/pdf' : null,
         found === false ? `El buscador lo devolvía con «${term}», pero el anuncio no lo contiene` : found === null ? `No se ha podido leer el PDF para comprobar que sale «${term}» (instala poppler-utils): revísalo` : `Sale «${term}» en el anuncio`,
         JSON.stringify([{ name: 'Anuncio en el BOE', link: teu.publicUrl(it) }]));
-        if (ins.changes && found !== false) fresh.push({ ...it, term, traffic, category });
+        if (ins.changes && found !== false) fresh.push({ ...it, nid: Number(ins.lastInsertRowid), term, traffic, category });
       }
     }
     for (const f of fresh) {
       await notifyCompany(r, {
         title: `📰 BOE · ${company.name}: anuncio de notificación de ${f.emisor || 'una Administración'}`.slice(0, 300),
         body: `${f.titulo} (${f.id}, publicado el ${String(f.fecha || '').split('-').reverse().join('/')}). Un anuncio en el Tablón Edictal cuenta como notificación: revisa el plazo que indica.`,
+        record_id: f.nid,
       }, f.category);
     }
     await run('UPDATE oficial_cfg SET last_boe_at = UTC_TIMESTAMP(), last_boe_ok = UTC_TIMESTAMP(), last_boe_error = NULL WHERE company_id = ?', companyId);
@@ -433,11 +436,37 @@ async function backfill() {
     await run('UPDATE oficial_notices SET category = ?, traffic = ? WHERE id = ?', c, c === 'trafico' ? 1 : 0, n.id);
   }
 }
+/** Da por leídos los avisos de la campana de una notificación (revisada, abierta o descartada): para todos sus avisados. */
+async function readNotifs(noticeId) {
+  await run("UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE kind = 'oficial' AND record_id = ? AND read_at IS NULL", noticeId);
+}
+/**
+ * Avisos de antes de enlazarlos (sin record_id): se enlazan con su notificación por el texto (empieza por su concepto)
+ * y se dan por leídos si ya está revisada o descartada; los que no casan con ninguna y su empresa no tiene nada por
+ * revisar, también. Así la campana no dice que hay notificaciones que en la bandeja ya no están por revisar.
+ */
+async function syncNotifs() {
+  const rows = await all(`SELECT id, company_id, title, body FROM notifications WHERE kind = 'oficial' AND record_id IS NULL AND read_at IS NULL
+    AND (title LIKE '📮 DEHú ·%' OR title LIKE '📰 BOE ·%') LIMIT 5000`);
+  for (const x of rows) {
+    const src = x.title.startsWith('📰') ? 'boe' : 'dehu';
+    const cand = await all(`SELECT id, concepto, ext_id, done_at, state FROM oficial_notices WHERE company_id = ? AND source = ? ORDER BY id DESC LIMIT 2000`, x.company_id, src);
+    const m = cand.find((n) => n.concepto && String(x.body || '').startsWith(n.concepto) && (src !== 'boe' || String(x.body || '').includes(n.ext_id)));
+    if (m) {
+      await run('UPDATE notifications SET record_id = ? WHERE id = ?', m.id, x.id);
+      if (m.done_at || m.state === 'descartado') await run('UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE id = ?', x.id);
+      continue;
+    }
+    const p = await get("SELECT COUNT(*) n FROM oficial_notices WHERE company_id = ? AND state <> 'descartado' AND done_at IS NULL", x.company_id);
+    if (!Number(p.n)) await run('UPDATE notifications SET read_at = UTC_TIMESTAMP() WHERE id = ?', x.id);
+  }
+}
 function start() {
   if (timer) return;
+  syncNotifs().catch((e) => console.warn('Notificaciones oficiales (avisos):', e.message));
   backfill().catch((e) => console.warn('Notificaciones oficiales (tipos):', e.message));
   setTimeout(tick, 90e3).unref();
   timer = setInterval(tick, 10 * 60e3); timer.unref();
 }
 
-module.exports = { CATS, classify, scopeFor, scopeSql, canSee, cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, fetchDone, tick, start, isTraffic, pdfText, DEHU_DAYS };
+module.exports = { readNotifs, syncNotifs, CATS, classify, scopeFor, scopeSql, canSee, cfgRow, cfgView, companyOf, saveCfg, saveCert, dropCert, companiesFor, checkDehu, checkBoe, openNotice, toFine, fetchDone, tick, start, isTraffic, pdfText, DEHU_DAYS };

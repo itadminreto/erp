@@ -131,6 +131,7 @@ router.post('/notices/:id/done', wrap(async (req, res) => {
   const n = await noticeFor(req);
   const done = !!(req.body || {}).done;
   await run('UPDATE oficial_notices SET done_at = ?, done_by = ? WHERE id = ?', done ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null, done ? req.user.id : null, n.id);
+  if (done) await of.readNotifs(n.id); // su aviso de la campana, leído
   res.json({ ok: true, row: await rowOf(req, n.id) });
 }));
 router.get('/notices/:id/:which(file|acuse)', wrap(async (req, res) => {

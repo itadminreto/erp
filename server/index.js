@@ -394,12 +394,12 @@ app.get('/api/notifications', requireAuth, wrap(async (req, res) => {
   // filtros: solo sin leer y tipo (date = vencimientos, rule = altas y cambios, transfer = traspasos)
   const extra = []; const ep = [];
   if (req.query.unread === '1') extra.push('n.read_at IS NULL');
-  if (['date', 'rule', 'transfer', 'qr', 'mail', 'access', 'oficial'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
+  if (['date', 'rule', 'transfer', 'qr', 'mail', 'access', 'oficial', 'maildoc'].includes(req.query.kind)) { extra.push('n.kind = ?'); ep.push(req.query.kind); }
   const items = await all(`SELECT n.*, a.name app_name, a.icon app_icon, a.\`key\` rec_app_key,
       (SELECT 1 FROM due_done x WHERE x.rule_id = n.rule_id AND x.record_id = n.record_id AND x.due = n.due) done,
       -- el registro al que lleva (o el propio, p. ej. el documento de la multa) ya no existe o está en la papelera
       (n.link_record IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records lr WHERE lr.id = n.link_record AND lr.deleted_at IS NULL))
-        OR (n.record_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records rr WHERE rr.id = n.record_id AND rr.deleted_at IS NULL)) gone
+        OR (n.record_id IS NOT NULL AND n.kind NOT IN ('oficial', 'maildoc') AND NOT EXISTS (SELECT 1 FROM records rr WHERE rr.id = n.record_id AND rr.deleted_at IS NULL)) gone
     FROM notifications n LEFT JOIN apps a ON a.id = n.app_id
     WHERE ${nw}${extra.map((x) => ' AND ' + x).join('')} ORDER BY n.id DESC LIMIT ?`, ...p, ...ep, Math.min(Number(req.query.limit) || 50, 300));
   // vencimientos: datos para poder marcarlos como hechos desde aquí
