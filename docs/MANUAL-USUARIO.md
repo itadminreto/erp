@@ -771,7 +771,8 @@ una devolución desde él.
 Quien tiene acceso al TPV ve en el **Inicio** un apartado **🛒 TPV** con las ventas de hoy por caja, las del mes por
 forma de pago, el **estado de las cajas** (abierta o cerrada, quién la abrió, lo vendido desde que se abrió, el efectivo
 que debería haber en el cajón y lo de hoy) y los **tickets de hoy**. Toca una caja para abrir el TPV en ella, o un
-ticket para verlo e imprimirlo.
+ticket para verlo e imprimirlo. Si tu inicio estaba personalizado de antes, las **ventas de hoy** se añaden solas una
+vez; y si la empresa aún no tiene cajas, salen a 0 € con el aviso «esta empresa aún no tiene cajas».
 
 ![Ventas del TPV en el inicio](img/manual-usuario/u45-tpv-inicio.png)
 

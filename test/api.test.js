@@ -1420,6 +1420,9 @@ test('avisos por fecha (ITV, seguro…), vencimientos con permisos e inicio conf
   const put2 = await av1.call('PUT', '/apps/_home', { sections: false, widgets: [{ ...put.body.widgets[0], chart: 'donut' }, { type: 'kpi', app: 'vehiculos', chart: '<x>' }] });
   assert.equal(put2.body.sections, false); assert.deepEqual(put2.body.widgets.map((w) => w.chart), ['donut', 'bars']);
   assert.equal((await av1.call('GET', '/apps/_home')).body.sections, false);
+  // paneles ya añadidos una vez a un inicio guardado (p. ej. «Ventas de hoy» del TPV): se guardan limpios
+  const put3 = await av1.call('PUT', '/apps/_home', { sections: false, widgets: put2.body.widgets, added: ['tpv_today', 'tpv_today', '<x>'] });
+  assert.deepEqual(put3.body.added, ['tpv_today']); assert.deepEqual((await av1.call('GET', '/apps/_home')).body.added, ['tpv_today']);
   const src = (await av1.call('GET', '/apps/_home/sources')).body;
   assert.ok(src.find((a) => a.key === 'vehiculos').fields.some((f) => f.key === 'valor_compra' && f.type === 'importe'));
   assert.ok(src.some((a) => a.key === 'vehiculos_documentos' && /›/.test(a.name)), 'subapartados también');
@@ -4067,6 +4070,9 @@ test('TPV: venta con IVA desglosado, registradora por secciones, devolución por
   };
   const cafe = await art('Café TPV', 1.2, '10', { codigo: '8400001' });
   const cami = await art('Camiseta TPV', 12, '21', { control_stock: true, stock: 5 });
+  // sin cajas todavía: el panel de inicio sale a cero (con none) en vez de un 403 que lo escondería
+  const none = (await admin.call('POST', '/tpv/home', { view: 'total', period: 'today' }, co)).body;
+  assert.equal(none.none, true); assert.equal(none.value, 0);
   const term = await admin.call('POST', '/tpv/terminals', { name: 'Caja test', serie: 'TT', center_id: null }, co);
   assert.equal(term.status, 200, JSON.stringify(term.body)); const tid = term.body.id;
   assert.equal((await admin.call('POST', '/tpv/terminals', { name: 'Otra', serie: 'TT' }, co)).status, 409, 'serie repetida');

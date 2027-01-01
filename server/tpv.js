@@ -1354,6 +1354,8 @@ router.post('/home', wrap(async (req, res) => {
   const all0 = await all(`SELECT t.*, ce.name center_name FROM tpv_terminals t LEFT JOIN centers ce ON ce.id = t.center_id WHERE t.company_id = ? ORDER BY t.name`, req.companyId);
   const tu = await terminalUsers(req.companyId);
   all0.forEach((t) => { t.users = tu[t.id] || []; });
+  // la empresa aún no tiene cajas: el panel sale a cero (con su aviso) en vez de desaparecer del inicio
+  if (!all0.length) return res.json({ none: true, terminals: [], all: true, value: 0, count: 0, sum: 0, total: 0, groups: [], rows: [], cajas: [] });
   const visible = all0.filter((t) => canSee(c, 'view', req, t));
   if (!visible.length) throw httpError(403, 'No puedes ver las ventas de ningún terminal');
   let terms = visible;

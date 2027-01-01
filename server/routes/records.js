@@ -817,9 +817,11 @@ router.put('/_home', wrap(async (req, res) => {
   if (req.body && req.body.reset) { await run('DELETE FROM user_home WHERE user_id = ? AND company_id = ?', req.user.id, req.companyId); return res.json({ widgets: null }); }
   const widgets = (Array.isArray(req.body && req.body.widgets) ? req.body.widgets : []).slice(0, 40).map(cleanWidget).filter(Boolean);
   const sections = !(req.body && req.body.sections === false); // títulos por programa encima de sus paneles
-  const config = JSON.stringify({ widgets, sections });
+  // paneles nuevos que ya se han añadido una vez a este inicio (para no volver a ponerlos si se quitan)
+  const added = [...new Set((Array.isArray(req.body && req.body.added) ? req.body.added : []).map((x) => String(x)).filter((x) => /^[a-z_]{1,30}$/.test(x)))].slice(0, 20);
+  const config = JSON.stringify({ widgets, sections, added });
   await run('INSERT INTO user_home (user_id, company_id, config) VALUES (?,?,?) ON DUPLICATE KEY UPDATE config = VALUES(config)', req.user.id, req.companyId, config);
-  res.json({ widgets, sections });
+  res.json({ widgets, sections, added });
 }));
 /** Aplicaciones (también subapartados) que el usuario puede ver, con los campos que sirven para los paneles. */
 router.get('/_home/sources', wrap(async (req, res) => {

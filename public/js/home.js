@@ -72,10 +72,22 @@ export async function renderHomeDashboard(content, ctx) {
   let widgets = cfg.widgets || await defaults();
   let editing = false;
   let sections = cfg.sections !== false; // títulos por programa (Vehículos, TPV…) encima de sus paneles
+  let added = Array.isArray(cfg.added) ? cfg.added : []; // paneles nuevos que ya se añadieron una vez a un inicio guardado
   const grid = h('div.dash-grid');
   const save = async () => {
-    try { const r = await api('/apps/_home', { method: 'PUT', body: { widgets, sections } }); widgets = r.widgets; } catch (e) { toastErr(e); }
+    try { const r = await api('/apps/_home', { method: 'PUT', body: { widgets, sections, added } }); widgets = r.widgets; added = r.added || added; } catch (e) { toastErr(e); }
   };
+  // un inicio guardado antes de tener el TPV (o sin nada de él) recibe una vez «Ventas de hoy por caja»; si se quita, no vuelve
+  if (cfg.widgets && !added.includes('tpv_today') && !widgets.some((w) => w.app === 'tpv')) {
+    let tpv = null; try { tpv = (await sources()).find((a) => a.key === 'tpv'); } catch { /* sin datos */ }
+    if (tpv) {
+      const d = (tpv.home || []).find((w) => w.type === 'tpv' && (w.view || 'total') === 'total' && w.period === 'today')
+        || { type: 'tpv', app: 'tpv', view: 'total', metric: 'net', period: 'today', group_by: 'terminal', size: 'sm', title: 'Ventas de hoy por caja' };
+      const at = widgets.findIndex((w) => ['voice', 'apps', 'note'].includes(w.type));
+      widgets.splice(at < 0 ? widgets.length : at, 0, { ...d, id: uid() });
+    }
+    added = [...added, 'tpv_today']; await save();
+  }
   const setEditing = (on) => { editing = on; draw(); announce(editing ? 'Personalizando el inicio: añade, mueve o quita paneles' : 'Inicio guardado'); };
   const editBtn = h('button.btn', { onclick: () => setEditing(true) }, '✎ Personalizar');
   const reset = async () => {
@@ -136,11 +148,18 @@ export async function renderHomeDashboard(content, ctx) {
     const items = [], entries = []; let prev = null;
     for (const w of widgets) {
       const sec = editing || !sections ? null : sectionOf(w);
-      if (sec && sec.key !== (prev && prev.key)) { items.push(sec.el); if (!entries.some((e) => e.key === sec.key)) entries.push({ key: sec.key, el: sec.el, ...sec.idx }); }
-      const el = card(w, () => { const e = entries.find((x) => x.el === el); if (e && e.btn) e.btn.remove(); });
+      let cur = prev;
+      if (sec && sec.key !== (prev && prev.key)) { cur = sec; sec.n = 0; items.push(sec.el); if (!entries.some((e) => e.key === sec.key)) entries.push({ key: sec.key, el: sec.el, ...sec.idx }); }
+      if (sec) cur.n++;
+      const el = card(w, () => {
+        const e = entries.find((x) => x.el === el); if (e && e.btn) e.btn.remove();
+        if (sec && --cur.n === 0) { // el programa se ha quedado sin paneles (sin permiso, sin cajas…): fuera también su título
+          cur.el.remove(); const s2 = entries.find((x) => x.el === cur.el); if (s2 && s2.btn) s2.btn.remove();
+        }
+      });
       const t = w.title || TYPES[w.type][1]; // paneles con el mismo nombre (notas repetidas…) salen una vez en el índice
       if (!sec && !entries.some((e) => !e.el.classList.contains('dash-sec') && e.title === t)) entries.push({ key: w.id, el, title: t, av: typeIco(w.type), n: w.type === 'avisos' ? (state.notif ? state.notif.unread : 0) : null });
-      prev = sec; items.push(el);
+      prev = sec ? cur : null; items.push(el);
     }
     clear(index, entries.map((e) => (e.btn = h('button.rl-item', { type: 'button', onclick: () => e.el.isConnected && e.el.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
       h('span.rl-av.home-ix-av', { 'aria-hidden': 'true', style: e.color ? { background: e.color + '22' } : null }, e.av), h('span.rl-it', h('strong', e.title), e.sub ? h('span', e.sub) : null),
@@ -345,6 +364,11 @@ export async function renderHomeDashboard(content, ctx) {
     const scope = r.all ? 'Todas las cajas' : r.terminals.length === 1 ? r.terminals[0].name : `${r.terminals.length} cajas`;
     const open = (tid) => { try { if (tid) localStorage.setItem(`tpvTerminal:${state.companyId || 0}`, JSON.stringify(tid)); } catch { /* nada */ } location.hash = '#/app/tpv'; };
     const head = (title, icon) => h('div.kpi2-top', h('div.kpi2-label', title), h('span.kpi2-ico', { 'aria-hidden': 'true' }, ico(icon)));
+    if (r.none) { // la empresa aún no tiene cajas: solo el total (a cero), con el aviso; los demás paneles del TPV no salen
+      if (w.view && w.view !== 'total') throw Object.assign(new Error('Sin cajas'), { status: 404 });
+      return clear(box, head(w.title || 'Ventas', 'shopping-cart'), h('div.kpi2-value', money(0)),
+        h('div.kpi2-foot', h('span', `${w.period ? PERIODS[w.period] : 'Todo el tiempo'} · esta empresa aún no tiene cajas`), h('a', { href: '#/app/tpv' }, 'TPV →')));
+    }
     if (w.view === 'cajas') {
       const title = w.title || 'Estado de las cajas';
       const nOpen = r.cajas.filter((x) => x.open && !x.stale).length, nStale = r.cajas.filter((x) => x.stale).length, nClosed = r.cajas.length - nOpen - nStale;
