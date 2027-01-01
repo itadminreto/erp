@@ -87,6 +87,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   if (!embedded) try { Object.assign(st, JSON.parse(sessionStorage.getItem(persistKey) || '{}'), { selected: new Set(), page: 1 }); } catch { /* sin estado previo */ }
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
+  // Proveedores: cifras arriba y cada proveedor como una tarjeta (vista «Tarjetas», la primera vez)
+  const isProv = key === 'proveedores' && !embedded;
+  if (isProv && !sessionStorage.getItem(persistKey)) st.view = 'cards';
+  if (st.view === 'cards' && !isProv) st.view = 'list';
   const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
@@ -256,13 +260,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const printBtn = h('div', { style: { display: 'contents' } });
   const drawPrintBtn = () => clear(printBtn, dropdown(h('button.btn', { title: 'Imprimir e informes' }, '🖨 ', h('span.lbl', 'Imprimir'), ' ▾'), printItems()));
   drawPrintBtn();
-  const VIEWS = [['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
+  const VIEWS = [...(isProv ? [['cards', '▦ Tarjetas']] : []), ['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
   const viewBtns = VIEWS.length > 1 ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
     VIEWS.map(([v, l]) => h('button', { class: st.view === v ? 'on' : '', 'aria-pressed': String(st.view === v), dataset: { v }, onclick: () => setView(v) }, l))) : null;
   function setView(v) {
     st.view = v; st.selected.clear();
     [...viewBtns.children].forEach((b) => { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
-    listCard.hidden = v !== 'list'; calCard.hidden = v !== 'calendar'; tlCard.hidden = v !== 'timeline'; kbCard.hidden = v !== 'kanban'; statsCard.hidden = v !== 'stats'; colsBtn.hidden = v !== 'list';
+    listCard.hidden = v !== 'list'; cardsCard.hidden = v !== 'cards'; calCard.hidden = v !== 'calendar'; tlCard.hidden = v !== 'timeline'; kbCard.hidden = v !== 'kanban'; statsCard.hidden = v !== 'stats'; colsBtn.hidden = v !== 'list';
     trashLbl.hidden = v !== 'list';
     load();
   }
@@ -404,6 +408,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const tlCard = h('div.tl-card', { hidden: st.view !== 'timeline' });
   const kbCard = h('div.kb-wrap', { hidden: st.view !== 'kanban' });
   const statsCard = h('div.st-wrap', { hidden: st.view !== 'stats' });
+  const cardsGrid = h('div.pv-grid');
+  const cardsCard = h('div.pv-cards', { hidden: st.view !== 'cards' }, cardsGrid);
+  const kpiRow = isProv ? h('div.pv-kpis', { 'aria-label': 'Cifras de Proveedores' }) : null;
+  let board = null;
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
   // subapartados: Vehículos | Revisiones | Siniestros
@@ -417,7 +425,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     h('div.tb-more', allCoBtn, meta.centers.length || multiCo ? centerSel : null, mineBtn, filterBtn, P.view_trash ? trashLbl : null, h('div.spacer'), viewBtns, colsBtn));
   tbToggle.onclick = () => { const o = toolbar.classList.toggle('open'); tbToggle.setAttribute('aria-expanded', String(o)); paintToggle(); };
   function paintToggle() {
-    const n = [st.allCo, st.center, st.mine, st.trash, st.overdue, Object.keys(st.filters || {}).length, (st.adv || []).length, st.view !== 'list'].filter(Boolean).length;
+    const n = [st.allCo, st.center, st.mine, st.trash, st.overdue, Object.keys(st.filters || {}).length, (st.adv || []).length, !['list', 'cards'].includes(st.view)].filter(Boolean).length;
     clear(tbToggle, toolbar.classList.contains('open') ? '✕ Cerrar' : '⚲ Filtros', n ? h('span.tb-n', { 'aria-label': `${n} activo${n === 1 ? '' : 's'}` }, n) : null);
   }
   paintToggle();
@@ -427,8 +435,8 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     clear(root,
       // como en Roles: cabecera en tarjeta (con sus apartados debajo) y la barra de búsqueda y filtros en otra tarjeta
       h('div.card.rl-card.app-headcard', h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)), subtabs),
-      h('div.card.rl-card.app-toolcard', toolbar),
-      activeBar, bulkBar, listCard, kbCard, statsCard, tlCard, calCard);
+      kpiRow, h('div.card.rl-card.app-toolcard', toolbar),
+      activeBar, bulkBar, listCard, cardsCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();
   if (st.allCo) syncCenters().then((changed) => { if (changed) load(); });
@@ -457,6 +465,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       st.rows = r.rows; st.total = r.total;
       for (const [id, name] of Object.entries(r.user_names || {})) if (!usersById[id]) usersById[id] = { id: Number(id), name };
       if (st.view === 'timeline') drawTimeline(); else if (st.view === 'kanban') drawKanban(KB_MAX); else draw();
+      if (isProv) loadBoard();
       announce(`${st.total} registro${st.total === 1 ? '' : 's'}${pagesCount() > 1 ? `, página ${st.page} de ${pagesCount()}` : ''}`);
     } catch (e) { toastErr(e); }
   }
@@ -1334,12 +1343,64 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       h('button.btn.sm', { dataset: { fk: 'prev' }, 'aria-label': 'Página anterior', disabled: st.page <= 1, onclick: () => { st.page--; load(); } }, '‹'),
       h('span.small', `${st.page} / ${pages}`),
       h('button.btn.sm', { dataset: { fk: 'next' }, 'aria-label': 'Página siguiente', disabled: st.page >= pages, onclick: () => { st.page++; load(); } }, '›'));
+    (st.view === 'cards' ? cardsCard : listCard).append(pager);
+    if (st.view === 'cards') drawCards();
     drawBulk();
     if (keepFocus) {
       const el = (tableWrap.querySelector(`[data-fk="${keepFocus}"]`) || pager.querySelector(`[data-fk="${keepFocus}"]:not(:disabled)`)
         || tableWrap.querySelector('[data-fk^="open-"]') || root.querySelector('h1'));
       if (el) { if (el.tagName === 'H1') el.tabIndex = -1; el.focus({ preventScroll: el.classList.contains('sr-only-focusable') }); }
     }
+  }
+
+  // ----- Proveedores: cifras (como las del Inicio) y tarjetas -----
+  const eur = (n) => `${Number(n || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+  async function loadBoard() {
+    try { board = await api(`/apps/${key}/supplier-board?ids=${st.rows.map((r) => r.id).join(',')}`); } catch { board = null; }
+    drawKpis(); if (st.view === 'cards') drawCards();
+  }
+  function drawKpis() {
+    if (!kpiRow) return;
+    const kpi = (label, ico, value, foot, c, href) => h(href ? 'a.card.kpi2.pv-kpi' : 'div.card.kpi2.pv-kpi', { style: { '--c': c }, href: href || null },
+      h('div.kpi2-top', h('div.kpi2-label', label), h('span.kpi2-ico', { 'aria-hidden': 'true' }, ico)), h('div.kpi2-value', value), h('div.kpi2-foot', h('span', foot)));
+    const b = board || {}; const d = b.docs; const y = new Date().getFullYear();
+    clear(kpiRow, board ? [
+      kpi('Proveedores', '🏭', String(b.suppliers), b.suppliers === 1 ? 'dado de alta en esta empresa' : 'dados de alta en esta empresa', '#f59e0b'),
+      d ? kpi('Documentos este mes', '📄', String(d.month), 'facturas, albaranes, presupuestos…', '#0ea5e9') : null,
+      d && d.amounts ? kpi(`Facturado en ${y}`, '🧾', eur(d.year_total), `${d.year_invoices} factura${d.year_invoices === 1 ? '' : 's'} este año`, '#1f8a5b') : null,
+      kpi('Por revisar del correo', '📬', String(b.pending_mail || 0), b.pending_mail ? 'documentos de proveedores nuevos → revisar' : 'nada pendiente',
+        b.pending_mail ? '#dc2626' : '#64748b', b.pending_mail ? '#/documentos-correo' : null),
+    ] : []);
+  }
+  function drawCards() {
+    const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
+    const by = (fn) => meta.fields.find(fn);
+    const nifF = by((f) => f.type === 'docid'), mailF = by((f) => f.type === 'email'), telF = by((f) => f.type === 'phone');
+    const dirF = by((f) => /direcc|domicil/i.test(f.key)), catF = by((f) => /categor/i.test(f.key));
+    const AV = ['#1f5c43', '#2f6f8f', '#8a5a1f', '#6b4f9e', '#9e3f5a', '#3f7d6b', '#7a6a2f', '#4f5d75'];
+    const initials = (s) => String(s || '?').replace(/\b(S\.?L\.?U?|S\.?A\.?U?|S\.?COOP)\.?(?=\s|$)/gi, ' ').replace(/[,.]/g, ' ').trim()
+      .split(/\s+/).filter((w) => !/^(de|del|la|las|los|el|y)$/i.test(w)).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+    const color = (s) => AV[[...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % AV.length];
+    const y = new Date().getFullYear();
+    clear(cardsGrid, st.rows.length ? st.rows.map((r) => {
+      const name = String(r.data[titleKey] || `Nº ${r.number}`);
+      const per = board && board.per ? board.per[r.id] : null;
+      const lines = [[mailF, '✉️'], [telF, '📞'], [dirF, '📍']].filter(([f]) => f && r.data[f.key])
+        .map(([f, ico]) => h('div.pv-line', h('span', { 'aria-hidden': 'true' }, ico), h('span', f === telF ? cellValue(r, f.key, { reveal: false }) : String(r.data[f.key]))));
+      const sub = [nifF && r.data[nifF.key] ? String(r.data[nifF.key]) : null, catF && r.data[catF.key] ? String(r.data[catF.key]) : null,
+        st.allCo && r.company_name ? r.company_name : null].filter(Boolean).join(' · ');
+      return pressable(h('div.card.pv-card', { class: r.deleted_at ? 'deleted' : '', onclick: () => openRecord(r) },
+        h('div.pv-top',
+          h('span.pv-av', { style: { background: color(name) }, 'aria-hidden': 'true' }, initials(name)),
+          h('div.pv-id', h('div.pv-name', name), h('div.pv-sub', sub || `Nº ${r.number}`)),
+          r.deleted_at ? h('span.chip', '🗑 Papelera') : null),
+        lines.length ? h('div.pv-lines', lines) : h('div.pv-lines.pv-none', 'Sin datos de contacto'),
+        board && board.docs ? h('div.pv-foot',
+          h('span.pv-stat', h('b', per ? String(per.docs) : '0'), per && per.docs === 1 ? ' documento' : ' documentos'),
+          per && per.last ? h('span.pv-stat', 'último: ', h('b', String(per.last.tipo || 'documento').toLowerCase()), per.last.fecha ? ` · ${fmtDate(per.last.fecha)}` : '') : null,
+          board.docs.amounts && per && per.year_total ? h('span.pv-stat.pv-amt', `${y}: `, h('b', eur(per.year_total))) : null) : null,
+      ), { role: 'button', label: `Abrir ${name}` });
+    }) : emptyState());
   }
 
   /**

@@ -227,6 +227,14 @@ al diseño original. Este diseño se guarda para tu usuario: lo verás igual en 
 
 ## 5. Otras vistas: tablero, calendario y estadísticas
 
+### Proveedores: cifras y tarjetas
+
+**Proveedores** se abre con cuatro cifras arriba: cuántos proveedores tiene la empresa, cuántos documentos han llegado
+este mes, lo **facturado este año** (la suma de sus facturas) y los documentos del correo **por revisar** (púlsala
+para ir a revisarlos). Debajo, cada proveedor es una **tarjeta** con su CIF, su contacto y cuántos documentos tiene, cuál
+fue el último y lo que te ha facturado este año. Pulsa una tarjeta para abrir su ficha. Si prefieres la tabla, elige
+**☰ Lista** (se recuerda mientras no cierres la pestaña).
+
 ### Tablero
 
 Muestra los registros como tarjetas en columnas según su estado (Pendiente, En curso…). **Arrastra una tarjeta a

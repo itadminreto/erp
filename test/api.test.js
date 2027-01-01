@@ -3910,6 +3910,12 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     const gd = (await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows;
     assert.equal(gd.length, 1); assert.equal(gd[0].data.tipo, 'Factura'); assert.equal(gd[0].data.numero, 'F-900'); assert.equal(Number(gd[0].data.importe), 121);
     assert.equal((await A('GET', `/apps/proveedores_documentos/records/${gd[0].id}`)).body.data.archivo[0].name, 'fragarcia.pdf');
+    // pantalla de Proveedores: cifras y datos de cada tarjeta
+    const brd = (await A('GET', `/apps/proveedores/supplier-board?ids=${garcia.id},999999`)).body;
+    assert.ok(brd.suppliers >= 1); assert.equal(brd.docs.key, 'proveedores_documentos'); assert.equal(brd.docs.amounts, true);
+    assert.equal(brd.per[garcia.id].docs, 1); assert.equal(brd.per[garcia.id].last.tipo, 'Factura'); assert.ok(!brd.per[999999]);
+    assert.equal(typeof brd.pending_mail, 'number');
+    assert.equal((await A('GET', '/apps/vehiculos/supplier-board')).status, 404, 'solo en Proveedores');
     const pend = (await A('GET', '/mail-docs')).body.items;
     assert.equal(pend.length, 4, JSON.stringify(pend.map((x) => x.file_name)));
     const sn = pend.find((x) => x.file_name === 'franuevo.pdf');

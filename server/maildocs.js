@@ -163,18 +163,24 @@ async function createSupplier(userId, companyId, s) {
   }
 }
 
-/** Guarda el documento en Proveedores › Documentos del proveedor (sin repetirlo). Devuelve el texto de lo hecho. */
-async function saveDoc(userId, companyId, supplierId, d) {
-  const { docs } = await ensureDocsApp();
-  const kf = (await require('./fields').appFields(docs.id)).filter((f) => f.active !== 0);
-  const fileF = kf.find((f) => f.type === 'file');
+/** Qué campo del apartado de documentos guarda cada dato (el de la plantilla o uno parecido si lo han cambiado). */
+function docFields(kf, docs) {
   const pick = (fn) => kf.find(fn);
+  const fileF = pick((f) => f.type === 'file');
   const tipoF = pick((f) => f.type === 'select' && /tipo|clase|categ/i.test(`${f.key} ${f.label}`));
   const titleF = pick((f) => f.key === docs.title_field && ['text', 'textarea'].includes(f.type)) || pick((f) => f.type === 'text');
   const dateF = pick((f) => f.type === 'date' && /^fecha/i.test(f.key)) || pick((f) => f.type === 'date' && !/venc|cadu|fin/i.test(f.key));
   const numF = pick((f) => f.type === 'text' && /n[uú]mero|^num|factura/i.test(`${f.key} ${f.label}`) && f !== titleF);
   const amtF = pick((f) => ['decimal', 'number', 'miles', 'importe'].includes(f.type) && /importe|total/i.test(`${f.key} ${f.label}`));
   const orgF = pick((f) => f.type === 'text' && /origen|correo|remit/i.test(`${f.key} ${f.label}`) && f !== titleF && f !== numF);
+  return { fileF, tipoF, titleF, dateF, numF, amtF, orgF };
+}
+
+/** Guarda el documento en Proveedores › Documentos del proveedor (sin repetirlo). Devuelve el texto de lo hecho. */
+async function saveDoc(userId, companyId, supplierId, d) {
+  const { docs } = await ensureDocsApp();
+  const kf = (await require('./fields').appFields(docs.id)).filter((f) => f.active !== 0);
+  const { fileF, tipoF, titleF, dateF, numF, amtF, orgF } = docFields(kf, docs);
   const dup = await get(`SELECT id FROM records WHERE app_id = ? AND parent_id = ? AND deleted_at IS NULL AND JSON_SEARCH(data, 'one', ?, NULL, '$.${fileF.key}[*].name') IS NOT NULL LIMIT 1`,
     docs.id, supplierId, d.name);
   if (dup) return { record_id: dup.id, dup: true };
@@ -303,4 +309,4 @@ async function suppliers(user, id, q) {
   return (r.rows || r.records || []).map((x) => ({ id: x.id, nombre: (x.data && x.data.nombre) || `#${x.id}`, nif: (x.data && x.data.dni) || '', email: (x.data && x.data.email) || '' }));
 }
 
-module.exports = { TIPOS, MISSING, classify, docNumber, readDoc, destCompany, ensureDocsApp, findSupplier, createSupplier, saveDoc, handle, pendingFor, countFor, fileOf, resolve, suppliers, DOCS_KEY };
+module.exports = { TIPOS, MISSING, classify, docNumber, docFields, readDoc, destCompany, ensureDocsApp, findSupplier, createSupplier, saveDoc, handle, pendingFor, countFor, fileOf, resolve, suppliers, DOCS_KEY };

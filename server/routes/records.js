@@ -1410,6 +1410,13 @@ async function childValues(req, rows, spec) {
   return out;
 }
 
+// Proveedores: cifras de la cabecera y datos de cada tarjeta (documentos, el último y lo facturado este año)
+router.get('/:appKey/supplier-board', wrap(async (req, res) => {
+  if (req.appDef.key !== 'proveedores') throw httpError(404, 'Solo en Proveedores');
+  const ids = String(req.query.ids || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  res.json(await require('../proveedores').board(req, ids));
+}));
+
 router.get('/:appKey/records/:id', wrap(async (req, res) => {
   const rec = await getRecord(req, req.params.id);
   // datos sensibles (p. ej. curso clínico): queda anotado quién consulta cada registro

@@ -162,4 +162,50 @@ async function findByNif(companyId, nif) {
   return { id: r.id, number: r.number, nombre: d.nombre || '', categoria: d.categoria || '' };
 }
 
-module.exports = { PROVEEDORES, SUPPLIER_READER, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif, findGastosApp, createFromInvoice };
+/**
+ * Cifras de la pantalla de Proveedores (como las tarjetas del Inicio) y los datos de cada tarjeta de proveedor
+ * (`ids`: los de la página que se ve). Todo con los permisos del usuario en la empresa: los proveedores que ve y,
+ * si ve su apartado de documentos, cuántos tiene, el último y lo facturado este año (tipo «Factura…»).
+ */
+async function board(req, ids) {
+  const { grantsFor, sqlFilter, permAppId } = require('./auth');
+  const { appFields } = require('./fields');
+  const prov = req.appDef;
+  const f = sqlFilter(req.grants, 'view', req.user);
+  const out = { suppliers: Number((await get(`SELECT COUNT(*) n FROM records r WHERE r.app_id = ? AND r.company_id = ? AND r.parent_id IS NULL AND r.deleted_at IS NULL AND ${f.sql}`,
+    prov.id, req.companyId, ...f.params)).n), docs: null, per: {} };
+  const pend = await get(`SELECT COUNT(*) n FROM mail_docs WHERE status = 'pending' AND company_id = ? ${req.user.is_superadmin ? '' : 'AND user_id = ?'}`,
+    req.companyId, ...(req.user.is_superadmin ? [] : [req.user.id]));
+  out.pending_mail = Number(pend.n);
+  const kids = await all('SELECT * FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY (`key` = ?) DESC, sort, id', prov.id, 'proveedores_documentos');
+  let docs = null, kf = [];
+  for (const k of kids) { kf = (await appFields(k.id)).filter((x) => x.active !== 0); if (kf.some((x) => x.type === 'file')) { docs = k; break; } }
+  if (!docs) return out;
+  const g = await grantsFor(req.user, req.companyId, permAppId(docs));
+  if (!g.view.length) return out;
+  const { tipoF, dateF, amtF } = require('./maildocs').docFields(kf, docs);
+  const ok = (x) => x && /^[a-z][a-z0-9_]{0,49}$/.test(x.key);
+  const dv = ok(dateF) ? `COALESCE(JSON_VALUE(d.data, '$.${dateF.key}'), DATE(d.created_at))` : 'DATE(d.created_at)';
+  const tv = ok(tipoF) ? `COALESCE(JSON_VALUE(d.data, '$.${tipoF.key}'), '')` : "''";
+  const av = ok(amtF) ? `CAST(NULLIF(JSON_VALUE(d.data, '$.${amtF.key}'), '') AS DECIMAL(14,2))` : 'NULL';
+  const isInv = ok(tipoF) ? `${tv} LIKE 'factura%'` : '1';
+  const fd = sqlFilter(g, 'view', req.user, 'd');
+  const base = `FROM records d JOIN records p ON p.id = d.parent_id AND p.deleted_at IS NULL WHERE d.app_id = ? AND d.company_id = ? AND d.deleted_at IS NULL AND ${fd.sql}`;
+  const bp = [docs.id, req.companyId, ...fd.params];
+  const k = await get(`SELECT SUM(${dv} >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) month_n, SUM(CASE WHEN ${isInv} AND YEAR(${dv}) = YEAR(CURDATE()) THEN ${av} END) year_total,
+    SUM(${isInv} AND YEAR(${dv}) = YEAR(CURDATE())) year_n ${base}`, ...bp);
+  out.docs = { key: docs.key, name: docs.name, month: Number(k.month_n || 0), year_total: Number(k.year_total || 0), year_invoices: Number(k.year_n || 0), amounts: !!ok(amtF) };
+  const want = [...new Set(ids)].slice(0, 200);
+  if (!want.length) return out;
+  const ph = want.map(() => '?').join(',');
+  for (const r of await all(`SELECT d.parent_id pid, COUNT(*) n, SUM(CASE WHEN ${isInv} AND YEAR(${dv}) = YEAR(CURDATE()) THEN ${av} END) year_total ${base} AND d.parent_id IN (${ph}) GROUP BY d.parent_id`, ...bp, ...want)) {
+    out.per[r.pid] = { docs: Number(r.n), year_total: Number(r.year_total || 0) };
+  }
+  for (const r of await all(`SELECT pid, tipo, fecha FROM (SELECT d.parent_id pid, ${tv} tipo, ${dv} fecha, ROW_NUMBER() OVER (PARTITION BY d.parent_id ORDER BY ${dv} DESC, d.id DESC) rn
+    ${base} AND d.parent_id IN (${ph})) x WHERE rn = 1`, ...bp, ...want)) {
+    if (out.per[r.pid]) out.per[r.pid].last = { tipo: r.tipo || '', fecha: r.fecha ? String(r.fecha instanceof Date ? r.fecha.toISOString() : r.fecha).slice(0, 10) : '' };
+  }
+  return out;
+}
+
+module.exports = { board, PROVEEDORES, SUPPLIER_READER, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif, findGastosApp, createFromInvoice };
