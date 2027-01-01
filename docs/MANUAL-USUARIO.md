@@ -235,6 +235,11 @@ para ir a revisarlos). Debajo, cada proveedor es una **tarjeta** con su CIF, su 
 fue el último y lo que te ha facturado este año. Pulsa una tarjeta para abrir su ficha. Si prefieres la tabla, elige
 **☰ Lista** (se recuerda mientras no cierres la pestaña).
 
+**Gastos** se ve igual: arriba lo **gastado este mes** (y si es más o menos que el mes pasado), lo gastado **este año**, el
+**IVA soportado** y el **proveedor** al que más has pagado este año. Cada gasto es una tarjeta con el proveedor, el número
+de factura y la fecha, el importe, el concepto, la categoría y el IVA; **📎 factura** indica que lleva la factura adjunta y
+**⚠ sin factura**, que falta.
+
 ### Tablero
 
 Muestra los registros como tarjetas en columnas según su estado (Pendiente, En curso…). **Arrastra una tarjeta a

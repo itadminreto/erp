@@ -88,9 +88,12 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   else Object.assign(st, { size: 25, sort: '', dir: 'desc' });
   if (!P.view_trash) st.trash = false;
   // Proveedores: cifras arriba y cada proveedor como una tarjeta (vista «Tarjetas», la primera vez)
+  // Gastos (la app con lectura de facturas): igual, con lo gastado y un gasto por tarjeta
   const isProv = key === 'proveedores' && !embedded;
-  if (isProv && !sessionStorage.getItem(persistKey)) st.view = 'cards';
-  if (st.view === 'cards' && !isProv) st.view = 'list';
+  let invMap = null; try { const dr = JSON.parse(meta.app.doc_reader || 'null'); if (dr && dr.kind === 'invoice' && dr.map) invMap = dr.map; } catch { invMap = null; }
+  const boardKind = isProv ? 'prov' : invMap && !embedded && !meta.app.parent_app_id ? 'gastos' : null;
+  if (boardKind && !sessionStorage.getItem(persistKey)) st.view = 'cards';
+  if (st.view === 'cards' && !boardKind) st.view = 'list';
   const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
@@ -260,7 +263,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const printBtn = h('div', { style: { display: 'contents' } });
   const drawPrintBtn = () => clear(printBtn, dropdown(h('button.btn', { title: 'Imprimir e informes' }, '🖨 ', h('span.lbl', 'Imprimir'), ' ▾'), printItems()));
   drawPrintBtn();
-  const VIEWS = [...(isProv ? [['cards', '▦ Tarjetas']] : []), ['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
+  const VIEWS = [...(boardKind ? [['cards', '▦ Tarjetas']] : []), ['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
   const viewBtns = VIEWS.length > 1 ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
     VIEWS.map(([v, l]) => h('button', { class: st.view === v ? 'on' : '', 'aria-pressed': String(st.view === v), dataset: { v }, onclick: () => setView(v) }, l))) : null;
   function setView(v) {
@@ -410,7 +413,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const statsCard = h('div.st-wrap', { hidden: st.view !== 'stats' });
   const cardsGrid = h('div.pv-grid');
   const cardsCard = h('div.pv-cards', { hidden: st.view !== 'cards' }, cardsGrid);
-  const kpiRow = isProv ? h('div.pv-kpis', { 'aria-label': 'Cifras de Proveedores' }) : null;
+  const kpiRow = boardKind ? h('div.pv-kpis', { 'aria-label': `Cifras de ${meta.app.name}` }) : null;
   let board = null;
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
@@ -465,7 +468,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       st.rows = r.rows; st.total = r.total;
       for (const [id, name] of Object.entries(r.user_names || {})) if (!usersById[id]) usersById[id] = { id: Number(id), name };
       if (st.view === 'timeline') drawTimeline(); else if (st.view === 'kanban') drawKanban(KB_MAX); else draw();
-      if (isProv) loadBoard();
+      if (boardKind) loadBoard();
       announce(`${st.total} registro${st.total === 1 ? '' : 's'}${pagesCount() > 1 ? `, página ${st.page} de ${pagesCount()}` : ''}`);
     } catch (e) { toastErr(e); }
   }
@@ -1356,14 +1359,28 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // ----- Proveedores: cifras (como las del Inicio) y tarjetas -----
   const eur = (n) => `${Number(n || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
   async function loadBoard() {
-    try { board = await api(`/apps/${key}/supplier-board?ids=${st.rows.map((r) => r.id).join(',')}`); } catch { board = null; }
+    try { board = await api(`/apps/${key}/board${isProv ? `?ids=${st.rows.map((r) => r.id).join(',')}` : ''}`); } catch { board = null; }
     drawKpis(); if (st.view === 'cards') drawCards();
   }
   function drawKpis() {
     if (!kpiRow) return;
     const kpi = (label, ico, value, foot, c, href) => h(href ? 'a.card.kpi2.pv-kpi' : 'div.card.kpi2.pv-kpi', { style: { '--c': c }, href: href || null },
-      h('div.kpi2-top', h('div.kpi2-label', label), h('span.kpi2-ico', { 'aria-hidden': 'true' }, ico)), h('div.kpi2-value', value), h('div.kpi2-foot', h('span', foot)));
+      h('div.kpi2-top', h('div.kpi2-label', label), h('span.kpi2-ico', { 'aria-hidden': 'true' }, ico)), h('div.kpi2-value', { class: /\d/.test(value) ? '' : 'pv-kpi-text', title: value }, value), h('div.kpi2-foot', h('span', foot)));
     const b = board || {}; const d = b.docs; const y = new Date().getFullYear();
+    if (boardKind === 'gastos') {
+      const MES = new Date().toLocaleDateString('es-ES', { month: 'long' });
+      const m = b.month || {}, yr = b.year || {};
+      const diff = m.prev ? Math.round(((m.total - m.prev) / m.prev) * 100) : null;
+      clear(kpiRow, board ? [
+        kpi(`Gastado en ${MES}`, '💶', eur(m.total), diff === null ? `${m.n} gasto${m.n === 1 ? '' : 's'} este mes`
+          : `${m.n} gasto${m.n === 1 ? '' : 's'} · ${diff > 0 ? `▲ ${diff} % más` : diff < 0 ? `▼ ${-diff} % menos` : '＝ igual'} que el mes pasado`, '#1f8a5b'),
+        kpi(`Gastado en ${y}`, '📅', eur(yr.total), `${yr.n} gasto${yr.n === 1 ? '' : 's'} este año`, '#0ea5e9'),
+        yr.iva !== null && yr.iva !== undefined ? kpi('IVA soportado', '🧾', eur(yr.iva), `en las facturas de ${y}`, '#8b5cf6') : null,
+        b.top ? kpi('Proveedor principal', '🏭', b.top.name, `${eur(b.top.total)} en ${b.top.n} gasto${b.top.n === 1 ? '' : 's'} este año`, '#f59e0b', '#/app/proveedores')
+          : b.no_file !== null && b.no_file !== undefined ? kpi('Sin factura adjunta', '📎', String(b.no_file), `gastos de ${y}`, b.no_file ? '#dc2626' : '#64748b') : null,
+      ] : []);
+      return;
+    }
     clear(kpiRow, board ? [
       kpi('Proveedores', '🏭', String(b.suppliers), b.suppliers === 1 ? 'dado de alta en esta empresa' : 'dados de alta en esta empresa', '#f59e0b'),
       d ? kpi('Documentos este mes', '📄', String(d.month), 'facturas, albaranes, presupuestos…', '#0ea5e9') : null,
@@ -1372,7 +1389,43 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         b.pending_mail ? '#dc2626' : '#64748b', b.pending_mail ? '#/documentos-correo' : null),
     ] : []);
   }
+  const AV_COLORS = ['#1f5c43', '#2f6f8f', '#8a5a1f', '#6b4f9e', '#9e3f5a', '#3f7d6b', '#7a6a2f', '#4f5d75'];
+  const avColor = (s) => AV_COLORS[[...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % AV_COLORS.length];
+  const avInitials = (s) => String(s || '?').replace(/\b(S\.?L\.?U?|S\.?A\.?U?|S\.?COOP)\.?(?=\s|$)/gi, ' ').replace(/[,.]/g, ' ').trim()
+    .split(/\s+/).filter((w) => !/^(de|del|la|las|los|el|y)$/i.test(w)).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
+  /** Gastos: cada gasto como una tarjeta (proveedor, factura y fecha, importe; concepto, categoría, IVA y si lleva la factura). */
+  function drawExpenseCards() {
+    const fk = (role) => (invMap[role] && fieldsByKey[invMap[role]] ? invMap[role] : null);
+    const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
+    const catKey = fk('categoria'), conKey = fk('concepto'), fileKey = fk('archivo');
+    const amount = (r) => { const t = fk('total') ? r.data[fk('total')] : null; if (t !== '' && t != null) return Number(t);
+      const bse = fk('base') ? Number(r.data[fk('base')] || 0) : 0, iv = fk('iva') ? Number(r.data[fk('iva')] || 0) : 0; return bse || iv ? bse + iv : null; };
+    clear(cardsGrid, st.rows.length ? st.rows.map((r) => {
+      const prov = fk('proveedor') ? String(r.data[fk('proveedor')] || '') : '';
+      const title = String(r.data[titleKey] || '') || (conKey ? String(r.data[conKey] || '') : '');
+      const name = prov || title || `Nº ${r.number}`;
+      const what = [conKey && r.data[conKey] && r.data[conKey] !== name ? String(r.data[conKey]) : null, title && title !== name && title !== r.data[conKey] ? title : null].filter(Boolean).join(' · ');
+      const sub = [fk('numero') && r.data[fk('numero')] ? `Nº ${r.data[fk('numero')]}` : null, fk('fecha') && r.data[fk('fecha')] ? fmtDate(r.data[fk('fecha')]) : null,
+        st.allCo && r.company_name ? r.company_name : null].filter(Boolean).join(' · ');
+      const v = fileKey ? r.data[fileKey] : null; const files = Array.isArray(v) ? v.length : v && v.count ? v.count : 0;
+      const amt = amount(r); const iva = fk('iva') && r.data[fk('iva')] !== '' && r.data[fk('iva')] != null ? Number(r.data[fk('iva')]) : null;
+      return pressable(h('div.card.pv-card.gx-card', { class: r.deleted_at ? 'deleted' : '', onclick: () => openRecord(r) },
+        h('div.pv-top',
+          h('span.pv-av', { style: { background: avColor(name) }, 'aria-hidden': 'true' }, avInitials(name)),
+          h('div.pv-id', h('div.pv-name', name), h('div.pv-sub', sub || `Nº ${r.number}`)),
+          h('div.gx-amt', amt === null ? '—' : eur(amt))),
+        what ? h('div.gx-what', what) : null,
+        h('div.pv-foot',
+          catKey && r.data[catKey] ? h('span.pv-stat', h('b', String(r.data[catKey]))) : null,
+          iva !== null ? h('span.pv-stat', 'IVA ', h('b', eur(iva))) : null,
+          meta.app.status_field && r.data[meta.app.status_field] ? h('span.pv-stat', cellValue(r, meta.app.status_field)) : null,
+          fileKey ? (files ? h('span.pv-stat.gx-file', '📎 ', h('b', 'factura')) : h('span.pv-stat.gx-nofile', '⚠ sin factura')) : null,
+          r.deleted_at ? h('span.pv-stat', '🗑 papelera') : null),
+      ), { role: 'button', label: `Abrir ${name}${amt === null ? '' : `, ${eur(amt)}`}` });
+    }) : emptyState());
+  }
   function drawCards() {
+    if (boardKind === 'gastos') return drawExpenseCards();
     const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
     const by = (fn) => meta.fields.find(fn);
     const nifF = by((f) => f.type === 'docid'), mailF = by((f) => f.type === 'email'), telF = by((f) => f.type === 'phone');

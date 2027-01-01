@@ -1410,11 +1410,17 @@ async function childValues(req, rows, spec) {
   return out;
 }
 
-// Proveedores: cifras de la cabecera y datos de cada tarjeta (documentos, el último y lo facturado este año)
-router.get('/:appKey/supplier-board', wrap(async (req, res) => {
-  if (req.appDef.key !== 'proveedores') throw httpError(404, 'Solo en Proveedores');
-  const ids = String(req.query.ids || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  res.json(await require('../proveedores').board(req, ids));
+// Cifras de la cabecera (como las tarjetas del Inicio): Proveedores (y los datos de cada tarjeta: documentos, el último
+// y lo facturado este año) y Gastos (la app con lectura de facturas: gastado este mes y año, IVA, proveedor principal…)
+router.get('/:appKey/board', wrap(async (req, res) => {
+  if (req.appDef.parent_app_id) throw httpError(404, 'Sin cifras en esta aplicación');
+  if (req.appDef.key === 'proveedores') {
+    const ids = String(req.query.ids || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    return res.json({ kind: 'prov', ...(await require('../proveedores').board(req, ids)) });
+  }
+  let cfg = null; try { cfg = JSON.parse(req.appDef.doc_reader || 'null'); } catch { cfg = null; }
+  if (!cfg || cfg.kind !== 'invoice' || !cfg.map) throw httpError(404, 'Sin cifras en esta aplicación');
+  res.json(await require('../proveedores').expenseBoard(req, cfg.map));
 }));
 
 router.get('/:appKey/records/:id', wrap(async (req, res) => {

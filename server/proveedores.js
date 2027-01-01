@@ -208,4 +208,38 @@ async function board(req, ids) {
   return out;
 }
 
-module.exports = { board, PROVEEDORES, SUPPLIER_READER, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif, findGastosApp, createFromInvoice };
+/**
+ * Cifras de la pantalla de Gastos (la app con lectura de facturas): gastado este mes (y el anterior, para comparar),
+ * este año, IVA soportado, el proveedor al que más se ha pagado este año y los gastos del año sin la factura adjunta.
+ * Con los permisos del usuario en la empresa. Los campos son los que la preparación de Gastos apuntó (doc_reader.map).
+ */
+async function expenseBoard(req, map) {
+  const { sqlFilter } = require('./auth');
+  const keys = new Set(req.fields.filter((x) => x.active !== 0).map((x) => x.key));
+  const k = (role) => (map[role] && keys.has(map[role]) && /^[a-z][a-z0-9_]{0,49}$/.test(map[role]) ? map[role] : null);
+  const num = (key) => `CAST(NULLIF(JSON_VALUE(r.data, '$.${key}'), '') AS DECIMAL(14,2))`;
+  const amt = k('total') ? num(k('total')) : k('base') ? `(COALESCE(${num(k('base'))}, 0) + COALESCE(${k('iva') ? num(k('iva')) : '0'}, 0))` : null;
+  const dv = k('fecha') ? `COALESCE(JSON_VALUE(r.data, '$.${k('fecha')}'), DATE(r.created_at))` : 'DATE(r.created_at)';
+  const f = sqlFilter(req.grants, 'view', req.user);
+  const base = `FROM records r WHERE r.app_id = ? AND r.company_id = ? AND r.parent_id IS NULL AND r.deleted_at IS NULL AND ${f.sql}`;
+  const bp = [req.appDef.id, req.companyId, ...f.params];
+  const inMonth = `${dv} >= DATE_FORMAT(CURDATE(), '%Y-%m-01') AND ${dv} < DATE_FORMAT(CURDATE() + INTERVAL 1 MONTH, '%Y-%m-01')`;
+  const prevMonth = `${dv} >= DATE_FORMAT(CURDATE() - INTERVAL 1 MONTH, '%Y-%m-01') AND ${dv} < DATE_FORMAT(CURDATE(), '%Y-%m-01')`;
+  const inYear = `YEAR(${dv}) = YEAR(CURDATE())`;
+  const a = amt || '0';
+  const noFile = k('archivo') ? `COALESCE(SUM(${inYear} AND COALESCE(JSON_LENGTH(r.data, '$.${k('archivo')}'), 0) = 0), 0)` : 'NULL';
+  const row = await get(`SELECT SUM(CASE WHEN ${inMonth} THEN ${a} END) month_total, SUM(${inMonth}) month_n, SUM(CASE WHEN ${prevMonth} THEN ${a} END) prev_total,
+    SUM(CASE WHEN ${inYear} THEN ${a} END) year_total, SUM(${inYear}) year_n, ${k('iva') ? `COALESCE(SUM(CASE WHEN ${inYear} THEN ${num(k('iva'))} END), 0)` : 'NULL'} year_iva,
+    ${noFile} no_file ${base}`, ...bp);
+  const out = { kind: 'gastos', amounts: !!amt, month: { total: Number(row.month_total || 0), n: Number(row.month_n || 0), prev: Number(row.prev_total || 0) },
+    year: { total: Number(row.year_total || 0), n: Number(row.year_n || 0), iva: row.year_iva === null ? null : Number(row.year_iva || 0) },
+    no_file: row.no_file === null ? null : Number(row.no_file || 0), top: null, file_key: k('archivo') };
+  if (k('proveedor') && amt) {
+    const pv = `TRIM(JSON_VALUE(r.data, '$.${k('proveedor')}'))`;
+    const t = await get(`SELECT ${pv} name, SUM(${amt}) total, COUNT(*) n ${base} AND ${inYear} AND COALESCE(${pv}, '') <> '' GROUP BY ${pv} ORDER BY total DESC LIMIT 1`, ...bp);
+    if (t) out.top = { name: t.name, total: Number(t.total || 0), n: Number(t.n) };
+  }
+  return out;
+}
+
+module.exports = { board, expenseBoard, PROVEEDORES, SUPPLIER_READER, setupInvoiceApp, ensureGastos, ensureProveedoresApp, findByNif, findGastosApp, createFromInvoice };

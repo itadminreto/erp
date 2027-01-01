@@ -2953,3 +2953,11 @@ a.pv-kpi:hover { box-shadow: 0 6px 22px rgba(0, 0, 0, .08); }
 :root[data-look="verde"] .pv-cards > .pager { border-radius: 999px; }
 @media (max-width: 720px) { .pv-kpis { grid-template-columns: 1fr 1fr; gap: 10px; } .pv-kpi .kpi2-value { font-size: 1.4rem !important; } .pv-grid { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .pv-kpi .kpi2-ico { width: 34px; height: 34px; font-size: 1rem; } }
+/* Gastos: un gasto por tarjeta */
+.gx-amt { flex: none; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.gx-what { font-size: .9rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.gx-nofile { background: var(--warn-bg, #fff4e0); color: var(--warn, #a15c00); }
+.gx-file b { color: var(--primary); }
+:root[data-look="verde"] .gx-amt { font-family: var(--serif); font-weight: 600; font-size: 1.35rem; }
+.pv-kpi .kpi2-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-kpi .kpi2-value.pv-kpi-text { font-size: 1.3rem !important; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.2; }

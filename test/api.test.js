@@ -3553,6 +3553,12 @@ test('facturas: preparar Gastos (campos, Proveedores), leer factura y dar de alt
     assert.equal(mt.applies, true); assert.equal(mt.exists, false);
     const sv = await A('POST', '/apps/gastos/records', { center_id: ids.c1, data, save_client: true });
     assert.equal(sv.status, 201, JSON.stringify(sv.body));
+    // pantalla de Gastos: cifras del mes y del año, IVA y proveedor principal (con el año en curso)
+    const y0 = new Date().toISOString().slice(0, 10);
+    assert.equal((await A('POST', '/apps/gastos/records', { center_id: ids.c1, data: { ...data, nombre: 'Hoy', fecha: y0, num_factura: 'HOY-1', importe: 100, cuota_iva: 17.36 } })).status, 201);
+    const gb = (await A('GET', '/apps/gastos/board')).body;
+    assert.equal(gb.kind, 'gastos'); assert.ok(gb.month.total >= 100); assert.ok(gb.year.n >= 1); assert.ok(gb.year.iva >= 17.36);
+    assert.match(gb.top.name, /García/); assert.ok(gb.no_file >= 1, 'sin la factura adjunta');
     assert.equal(sv.body.client.status, 'created');
     const provs = (await A('GET', '/apps/proveedores/records?size=50')).body.rows;
     assert.ok(provs.some((p) => p.data.dni === 'B12345674' && /García/.test(p.data.nombre)));
@@ -3911,11 +3917,11 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     assert.equal(gd.length, 1); assert.equal(gd[0].data.tipo, 'Factura'); assert.equal(gd[0].data.numero, 'F-900'); assert.equal(Number(gd[0].data.importe), 121);
     assert.equal((await A('GET', `/apps/proveedores_documentos/records/${gd[0].id}`)).body.data.archivo[0].name, 'fragarcia.pdf');
     // pantalla de Proveedores: cifras y datos de cada tarjeta
-    const brd = (await A('GET', `/apps/proveedores/supplier-board?ids=${garcia.id},999999`)).body;
+    const brd = (await A('GET', `/apps/proveedores/board?ids=${garcia.id},999999`)).body;
     assert.ok(brd.suppliers >= 1); assert.equal(brd.docs.key, 'proveedores_documentos'); assert.equal(brd.docs.amounts, true);
     assert.equal(brd.per[garcia.id].docs, 1); assert.equal(brd.per[garcia.id].last.tipo, 'Factura'); assert.ok(!brd.per[999999]);
     assert.equal(typeof brd.pending_mail, 'number');
-    assert.equal((await A('GET', '/apps/vehiculos/supplier-board')).status, 404, 'solo en Proveedores');
+    assert.equal((await A('GET', '/apps/vehiculos/board')).status, 404, 'solo en Proveedores y Gastos');
     const pend = (await A('GET', '/mail-docs')).body.items;
     assert.equal(pend.length, 4, JSON.stringify(pend.map((x) => x.file_name)));
     const sn = pend.find((x) => x.file_name === 'franuevo.pdf');
