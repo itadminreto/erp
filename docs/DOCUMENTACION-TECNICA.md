@@ -184,7 +184,8 @@ erp/
 | factura.js | Facturas (también por su código QR VeriFactu/TicketBAI) |
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
-| buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, adjunto a una ficha, aviso) |
+| buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, documentos de proveedores, adjunto a una ficha, aviso) |
+| maildocs.js, routes/maildocs.js | Documentos de proveedores llegados por correo: tipo, empresa y proveedor de cada adjunto, Proveedores › Documentos y los que esperan (`mail_docs`, `/api/mail-docs`) |
 | dehu.js | Cliente del servicio web LEMA de la DEHú (SOAP con firma WS-Security del certificado de la empresa): Localiza, PeticionAcceso, ConsultaAcusePdf; lectura de certificados .p12/.pem |
 | teu.js | Búsqueda en el Tablón Edictal Único del BOE (suplemento de notificaciones) y descarga del PDF de cada anuncio |
 | oficial.js, routes/oficial.js | Notificaciones oficiales: certificado y opciones por empresa, consulta periódica de la DEHú y del BOE, avisos, abrir (comparecer), multa al vehículo |
@@ -202,6 +203,7 @@ erp/
 | scan.js | Cámara o subida del documento, y el PDF del documento escaneado |
 | admin.js, storage.js, ha.js, migration.js, system.js | Paneles del super admin. Empresas, Centros, Casas y Grupos de trabajo comparten `simpleEntity()`: lista a la izquierda y ficha por tarjetas a la derecha con barra de guardar (el mismo diseño que Roles, clases `rl-*` y `ad-*`); `renderUsers()` sigue ese mismo diseño con sus tarjetas propias (opciones, contacto, inicio de sesión y accesos), `renderAudit()` (Auditoría: filtros a la izquierda —buscador, tipos de evento con su número, periodo, usuario, empresa, app y acción— y a la derecha la cabecera con el tipo y el periodo, los eventos en una tarjeta por día y la paginación fija abajo), `renderAppsAdmin()` (Aplicaciones y campos: lista de apps con icono en su color, campos y subapartados, cabecera en tarjeta) y `renderSettings()` también (lista de secciones con buscador y estado, cabecera en tarjeta, casillas como interruptores y barra de guardar fija en cada tarjeta, que pasa a «Guardado» con el evento `erp-saved` que lanza `api()` tras cada envío correcto) *Listas maestras* (`renderCatalog`) también: pestañas por lista y, en cada una, los elementos a la izquierda (marcas, provincias…) y el elegido a la derecha con filas `.sec-row`; «Toda la lista» reúne las herramientas y lo escrito en los registros que no está en la lista. |
 | buzon.js | Lectura del correo: conexión de la empresa (Empresas) y buzones con reglas y actividad de cada usuario (Usuarios › 📬 Correo) |
+| maildocs.js | Documentos del correo por revisar (`#/documentos-correo`): dar de alta el proveedor, guardar en otro o descartar |
 | oficial.js | Notificaciones oficiales: configuración por empresa (ficha de la empresa › 📮) y bandeja `#/notificaciones` (diseño de Roles: filtros de estado, origen, tipo y empresa a la izquierda; cabecera, consulta de cada empresa y notificaciones a la derecha) |
 | roles.js | «Roles y permisos» (`#/admin/roles`): lista de roles y editor con un nivel por aplicación (Sin acceso · Consultar · Trabajar · Completo; lo demás sale «Trabajar +»/«Consultar +»), detalle permiso a permiso agrupado, duplicar, y pestaña «Cuadro de permisos» (roles × aplicaciones). Usa la misma API (`/api/admin/roles`, que ahora devuelve `users` = usuarios activos con el rol) |
 | home.js, dossier.js, filters.js, search.js | Inicio configurable con el diseño de Roles (cabecera en tarjeta, índice de programas y paneles a la izquierda que lleva a cada uno; oculto al personalizar y en el móvil) (también el panel «🛒 Ventas del TPV»), expediente, filtros avanzados y búsqueda global |
@@ -266,7 +268,7 @@ nombre (`migr_…`) que se guarda en `settings` y no se repite. No hay que lanza
 | Datos | `records`, `record_counters`, `record_files`, `record_transfers`, `client_ops` (envíos sin conexión ya aplicados), `qr_tokens`, `qr_inputs` (datos enviados desde un QR, pendientes / aceptados / rechazados), `share_links` |
 | Avisos | `notify_rules`, `notify_sent`, `notifications`, `due_done` |
 | Notificaciones oficiales | `oficial_cfg` (certificado con la clave cifrada y opciones de cada empresa), `oficial_notices` (notificaciones de la DEHú y anuncios del BOE, con su estado) |
-| Lectura del correo | `mail_connect` (conexión de la empresa, secreto cifrado), `mail_boxes` (buzones de cada usuario), `mail_rules` (reglas), `mail_log` (correos mirados y lo que se hizo) |
+| Lectura del correo | `mail_connect` (conexión de la empresa, secreto cifrado), `mail_boxes` (buzones de cada usuario), `mail_rules` (reglas), `mail_log` (correos mirados y lo que se hizo), `mail_docs` (documentos de proveedores por revisar) |
 | Chat | `chat_conversations`, `chat_members`, `chat_messages`, `chat_files` |
 | Personalización | `user_home`, `user_layouts` |
 | Archivos | `stores` (almacenes), `blobs`, `blob_copies` |
@@ -775,6 +777,7 @@ da error.
 | 🚨 Multa | Lee el PDF con el lector de multas, busca el vehículo por la matrícula y guarda la multa con su PDF en Vehículos › Documentos (con el aviso «Multa»). Si el expediente ya estaba, no la repite |
 | 🔧 ITV | Lee el informe y pone en la ficha la próxima ITV (solo si es posterior a la que hay), la fecha, el resultado y los km (solo si son más). El PDF va a Documentos |
 | 🛡 Póliza | Lee la póliza y, si vence después de la que hay, pone en la ficha aseguradora, nº, efecto, vencimiento y prima. El PDF va a Documentos |
+| 📄 Documentos de proveedores | Lee cada adjunto (PDF; fotos con el lector de documentos) y reconoce el tipo (factura, factura rectificativa, albarán, presupuesto, pedido, contrato, recibo, otro), la empresa a la que va (su CIF o nombre en el documento; si no, la del buzón; solo entre las del usuario) y el proveedor (CIF del documento; si no, correo del remitente o su dominio). Lo guarda en Proveedores › Documentos de esa empresa con tipo, número, fecha, importe y origen (se crea el apartado si falta; si Proveedores ya tiene un apartado con archivos, usa ese). Sin proveedor: «preguntar» (queda en `mail_docs` con un aviso 📄 y se resuelve en `#/documentos-correo`) o «darlo de alta solo». Opción «solo facturas». No repite el mismo archivo |
 | 📎 Adjunto a una ficha | Guarda los adjuntos (PDF, o también imágenes y Office; nunca imágenes de menos de 30 KB) en la ficha de la aplicación elegida. La ficha se busca por el correo del remitente en sus campos de correo (o su dominio, salvo gmail, hotmail…), por el CIF/NIF que sale en el PDF (`pdftotext`) o en el correo (sin los de las empresas propias), o es siempre la misma. Va a un apartado con archivos (con su tipo, p. ej. «Factura», título y fecha) o a un campo de archivos; «campo nuevo» crea `documentos` al guardar la regla. Si hay varias fichas o ninguna, no guarda y avisa. El mismo archivo no se repite |
 | 🔔 Aviso | Solo avisa en la campana (al dueño del buzón y a quien se elija) con el remitente y el asunto |
 
@@ -795,8 +798,12 @@ da error.
   `127.0.0.1` con un puerto al azar y una cabecera con un token de un solo uso, que `server/auth.js` solo acepta si la
   petición entra por ese servidor interno. Así se reutilizan los lectores (`/ocr/multa`, `/ocr/itv`, `/ocr/poliza`), la
   creación de registros con sus reglas de aviso y los permisos, sin duplicar nada.
-- Tablas: `mail_connect`, `mail_boxes`, `mail_rules` y `mail_log` (ver el Anexo A). Entran en las copias; `mail_log` es
-  de datos (se traslada con ellos).
+- Tablas: `mail_connect`, `mail_boxes`, `mail_rules`, `mail_log` y `mail_docs` (ver el Anexo A). Entran en las copias; `mail_log` y
+  `mail_docs` son de datos (se trasladan con ellos). El archivo de un documento por revisar está en el almacén (`blobs`) y la limpieza
+  no lo borra mientras esté pendiente.
+- Documentos por revisar (cada usuario los suyos; el super admin todos), en `/api/mail-docs`: `GET /`, `GET /:id/file`,
+  `GET /:id/suppliers?q=`, `POST /:id/create` (alta del proveedor en la empresa del documento), `POST /:id/assign`
+  (`record_id` de un proveedor de esa empresa), `POST /:id/discard`. `/api/me` lleva `mail_docs` (cuántos esperan) para el menú.
 - API (solo super admin), en `/api/admin/mail`: `GET|PUT /connect/:empresa`, `POST /connect/:empresa/test`,
   `GET /users`, `GET /users/:id`, `POST /users/:id/boxes`, `PUT|DELETE /boxes/:id`, `POST /boxes/:id/check`,
   `POST /boxes/:id/rules`, `PUT|DELETE /rules/:id`, `GET /boxes/:id/people`. Todo cambio queda en la auditoría.
@@ -1085,6 +1092,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 01/01/2027 | (pendiente) | **Lectura del correo: 📄 Documentos de proveedores** (acción `proveedor`, `server/maildocs.js`): cada adjunto (PDF, o foto con el lector de documentos) se lee, se reconoce su tipo (factura, factura rectificativa, albarán, presupuesto, pedido, contrato, recibo u otro; por el título, el nombre del archivo, el texto o el asunto), la empresa a la que va (su CIF o su nombre en el documento; si no, la del buzón) y el proveedor (su CIF con `factura.parseInvoice`, o el correo del remitente o su dominio) y se guarda en el apartado nuevo **Proveedores › Documentos** (`proveedores_documentos`: tipo, título, fecha, número, importe, archivo, origen) de esa empresa. Si el proveedor no está: «preguntar» (por defecto) lo deja en la tabla nueva `mail_docs` con un aviso `kind = 'maildoc'` y la pantalla **#/documentos-correo** (dar de alta con los datos leídos, guardar en otro proveedor de esa empresa o descartar; `/api/mail-docs`), o «darlo de alta solo». Todo como el usuario, con sus permisos. **Pantalla del TPV** con el estilo Verde (barra, visor, teclas, IVA, secciones y ticket como las tarjetas de cifras; solo CSS). 159 pruebas. |
 | 01/01/2027 | d368a94 | Inicio: **ventas de hoy en el TPV**. Los inicios ya guardados sin ningún panel del TPV reciben una vez «Ventas de hoy por caja» (si el usuario ve el TPV); queda apuntado en `user_home.config.added` (`tpv_today`) para no volver a ponerlo si se quita. Si la empresa aún no tiene cajas, `POST /api/tpv/home` devuelve `none: true` a cero en vez de 403: el total sale a 0 € con el aviso «esta empresa aún no tiene cajas» y los paneles de cajas y tickets no salen. Si un programa se queda sin paneles (sin permiso, sin cajas…), su título del Inicio también se quita. 159 pruebas. |
 | 01/01/2027 | 0b5dd0c | Estilo «Verde»: el resto del **Inicio** como las tarjetas de cifras: cabecera, índice, Avisos, Estado del sistema y notas con esquinas de 22 px, sin borde y con sombra suave; la cabecera de cada programa (Fichas, Pre-ingresos, TPV…) con el icono en un círculo, el título con serifa y «Abrir …» como botón redondeado. Solo CSS (`.dash-sec`, `.home-*`); el Clásico no cambia. 159 pruebas. |
 | 01/01/2027 | 4e85ac8 | **Tus aplicaciones** con las tarjetas del estilo Verde (nombre arriba, icono en círculo, número grande y abiertos/pendientes debajo). **Tamaño de la letra por usuario** (menú de la cuenta › 🔠 Tamaño de la letra: más pequeña, pequeña, normal, grande, más grande): columna `users.font_size`, `PUT /api/me/font`, `font_size` en `/api/me`; cambia la base `rem` (`html[data-fs]`, el cuerpo pasa de 14px a .875rem), sin zoom. **Lectura del correo: 📎 Guardar el adjunto en una ficha** (p. ej. la factura en su proveedor): aplicación, cómo buscar la ficha (correo del remitente o su dominio, CIF/NIF del PDF o del correo sin contar el de las empresas propias, o siempre la misma), dónde va (apartado de documentos con su tipo, campo de archivos o un campo «Documentos» nuevo que se crea al guardar la regla) y solo PDF o también imágenes y Office; columna `mail_rules.target`, `GET /api/admin/mail/targets` y `/targets/:appId/records`. **Solicitudes de acceso desde fuera por correo** a los super admin (`access_mail_approve`, sí por defecto; hace falta la URL pública y el correo de envío): enlace firmado con HMAC (`crypto.sign`) por dispositivo y administrador, vale 3 días y mientras esté pendiente; `GET /acceso/decidir` solo enseña la solicitud y `POST /acceso/decidir` aprueba o rechaza (queda en la auditoría «desde el correo»). 159 pruebas. |
@@ -1209,7 +1217,7 @@ bash docs/diccionario-bd.sh
 
 <!-- diccionario:inicio -->
 
-Generado con `bash docs/diccionario-bd.sh` el 29/12/2026 sobre MariaDB 10.11.14.
+Generado con `bash docs/diccionario-bd.sh` el 01/01/2027 sobre MariaDB 10.11.14.
 Columnas: **PRI** clave primaria · **UNI** única · **MUL** con índice · *virtual* = calculada (no ocupa, se lee de `data`).
 
 #### Tabla `access_codes`
@@ -1265,31 +1273,31 @@ Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formul
 | `sort` | int(11) | no |  | 0 |
 | `active` | tinyint(1) | no |  | 1 |
 | `title_field` | varchar(50) | sí |  |  |
-| `calendar` | tinyint(1) | no |  | 0 |
 | `form_layout` | longtext | sí |  |  |
+| `user_edited` | tinyint(1) | no |  | 0 |
+| `layout_edited` | tinyint(1) | no |  | 0 |
+| `calendar` | tinyint(1) | no |  | 0 |
 | `number_start` | int(11) | no |  | 1000 |
-| `status_field` | varchar(50) | sí |  |  |
-| `closed_values` | text | sí |  |  |
-| `owner_field` | varchar(50) | sí |  |  |
-| `voice_fields` | text | sí |  |  |
+| `state_filter` | tinyint(1) | no |  | 1 |
+| `timeline` | tinyint(1) | no |  | 0 |
 | `parent_app_id` | int(11) | sí |  |  |
 | `transfers` | tinyint(1) | no |  | 0 |
 | `center_kind` | varchar(10) | no |  | '' |
-| `state_filter` | tinyint(1) | no |  | 1 |
-| `timeline` | tinyint(1) | no |  | 0 |
-| `client_sync` | text | sí |  |  |
-| `calendar_fields` | text | sí |  |  |
+| `status_field` | varchar(50) | sí |  |  |
+| `closed_values` | text | sí |  |  |
+| `owner_field` | varchar(50) | sí |  |  |
 | `open_label` | varchar(40) | sí |  |  |
-| `closed_label` | varchar(40) | sí |  |  |
 | `own_perms` | tinyint(1) | no |  | 0 |
 | `audit_reads` | tinyint(1) | no |  | 0 |
 | `single_open` | tinyint(1) | no |  | 0 |
-| `no_company_move` | tinyint(1) | no |  | 0 |
-| `home_widgets` | longtext | sí |  |  |
 | `episodes` | text | sí |  |  |
+| `home_widgets` | longtext | sí |  |  |
+| `no_company_move` | tinyint(1) | no |  | 0 |
+| `closed_label` | varchar(40) | sí |  |  |
+| `voice_fields` | text | sí |  |  |
+| `calendar_fields` | text | sí |  |  |
+| `client_sync` | text | sí |  |  |
 | `doc_reader` | text | sí |  |  |
-| `user_edited` | tinyint(1) | no |  | 0 |
-| `layout_edited` | tinyint(1) | no |  | 0 |
 
 #### Tabla `app_files`
 
@@ -1527,11 +1535,11 @@ Campos extra de empresas, centros y casas.
 | `unique_value` | tinyint(1) | no |  | 0 |
 | `show_in_list` | tinyint(1) | no |  | 1 |
 | `width` | varchar(10) | no |  | 'md' |
+| `max_length` | int(11) | sí |  |  |
+| `height` | tinyint(4) | no |  | 1 |
 | `help` | varchar(500) | sí |  |  |
 | `sort` | int(11) | no |  | 0 |
 | `active` | tinyint(1) | no |  | 1 |
-| `max_length` | int(11) | sí |  |  |
-| `height` | tinyint(4) | no |  | 1 |
 
 #### Tabla `fields`
 
@@ -1549,11 +1557,11 @@ Campos de cada aplicación: clave, etiqueta, tipo y opciones (JSON).
 | `unique_value` | tinyint(1) | no |  | 0 |
 | `show_in_list` | tinyint(1) | no |  | 1 |
 | `width` | varchar(10) | no |  | 'md' |
+| `max_length` | int(11) | sí |  |  |
+| `height` | tinyint(4) | no |  | 1 |
 | `help` | varchar(500) | sí |  |  |
 | `sort` | int(11) | no |  | 0 |
 | `active` | tinyint(1) | no |  | 1 |
-| `max_length` | int(11) | sí |  |  |
-| `height` | tinyint(4) | no |  | 1 |
 | `user_edited` | tinyint(1) | no |  | 0 |
 
 #### Tabla `houses`
@@ -1607,6 +1615,32 @@ Lectura del correo: conexión de cada empresa con Microsoft 365 (`m365`: tenant,
 | `updated_by` | int(11) | sí |  |  |
 | `updated_at` | datetime | no |  | current_timestamp() |
 
+#### Tabla `mail_docs`
+
+Lectura del correo: documentos de proveedores (facturas, albaranes…) que esperan porque el proveedor no está en Proveedores: empresa a la que van, tipo, datos leídos (`info`, JSON) y el archivo en el almacén (`file_hash`). `status`: pending, done (guardado en `record_id`) o discarded.
+
+| Columna | Tipo | Nulo | Clave | Por defecto / notas |
+|---|---|---|---|---|
+| `id` | int(11) | no | PRI | autonumérico |
+| `box_id` | int(11) | no |  |  |
+| `user_id` | int(11) | no | MUL |  |
+| `company_id` | int(11) | no | MUL |  |
+| `rule_id` | int(11) | sí |  |  |
+| `message_id` | varchar(250) | sí |  |  |
+| `from_addr` | varchar(300) | sí |  |  |
+| `subject` | varchar(300) | sí |  |  |
+| `received_at` | datetime | sí |  |  |
+| `file_hash` | char(64) | no |  |  |
+| `file_name` | varchar(200) | no |  |  |
+| `mime` | varchar(100) | no |  |  |
+| `doc_type` | varchar(40) | no |  |  |
+| `info` | text | sí |  |  |
+| `status` | varchar(12) | no |  | 'pending' |
+| `record_id` | int(11) | sí |  |  |
+| `done_by` | int(11) | sí |  |  |
+| `done_at` | datetime | sí |  |  |
+| `created_at` | datetime | no |  | current_timestamp() |
+
 #### Tabla `mail_log`
 
 Lectura del correo: cada correo mirado (único por buzón e id. del mensaje, para no repetirlo), con la regla aplicada, el resultado y el registro creado.
@@ -1628,7 +1662,7 @@ Lectura del correo: cada correo mirado (único por buzón e id. del mensaje, par
 
 #### Tabla `mail_rules`
 
-Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por comas, `need_pdf`, `action`: multa, itv, poliza, adjunto o aviso; `notify_users`: a quién más avisar, en JSON; `target`: con «adjunto», `{ app_id, find: from|nif|fixed, record_id, dest: child:<id>|field:<clave>, tipo, only_pdf }`).
+Lectura del correo: reglas de cada buzón (condiciones `match_*` separadas por comas, `need_pdf`, `action`: multa, itv, poliza o aviso; `notify_users`: a quién más avisar, en JSON).
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1705,8 +1739,6 @@ Avisos por fecha ya enviados (para no repetirlos).
 
 #### Tabla `oficial_cfg`
 
-Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_enc`, la clave privada cifrada; la contraseña no se guarda) y opciones: `dehu` (con `dehu_env` pro/se, cada `interval_h` horas, `read_only` solo consultar —nunca abrir—, `auto_open` solo Tráfico), `boe` (con `terms`, textos que buscar además del NIF), responsable `user_id` (lo ve todo) y `access` (JSON `{ idUsuario: [tipos] }`: quién ve cada tipo; `notify_ids` es lo anterior, todos los tipos). `last_*`: última consulta y último error.
-
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
 | `company_id` | int(11) | no | PRI |  |
@@ -1736,8 +1768,6 @@ Notificaciones oficiales: certificado digital de cada empresa (`cert_pem`; `key_
 | `access` | text | sí |  |  |
 
 #### Tabla `oficial_notices`
-
-Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrigen:identificador`, `kind` notificacion/comunicacion, `expires_at` = 10 días para abrirla) y cada anuncio del BOE (`ext_id` = BOE-N-…). `category`: trafico, hacienda, social u otras (quién la ve). `state`: pendiente, abierta, caducada, fuera (abierta por otra vía) o descartado (el anuncio no lleva el NIF). Documento y acuse en el almacén (`file_hash`, `acuse_hash`); `link_app`/`link_record`: la multa creada. Única por empresa, origen y `ext_id`.
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1770,7 +1800,7 @@ Notificaciones oficiales: cada notificación de la DEHú (`ext_id` = `codigoOrig
 | `done_by` | int(11) | sí |  |  |
 | `done_at` | datetime | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
-| `category` | varchar(12) | no |  |  |
+| `category` | varchar(12) | no |  | '' |
 
 #### Tabla `qr_inputs`
 
@@ -1824,13 +1854,13 @@ TODOS los registros de todas las aplicaciones. Los valores van en `data` (JSON, 
 | `deleted_at` | datetime | sí |  |  |
 | `deleted_by` | int(11) | sí |  |  |
 | `parent_id` | int(11) | sí | MUL |  |
+| `search_text` | mediumtext | sí |  |  |
 | `deleted_with` | int(11) | sí |  |  |
 | `dx_itv_proxima` | varchar(10) | sí |  | *virtual* |
 | `dx_seguro_vencimiento` | varchar(10) | sí |  | *virtual* |
 | `dx_tarjeta_vencimiento` | varchar(10) | sí |  | *virtual* |
 | `dx_vencimiento` | varchar(10) | sí |  | *virtual* |
 | `dx_fecha_proxima` | varchar(10) | sí |  | *virtual* |
-| `search_text` | mediumtext | sí |  |  |
 
 #### Tabla `record_counters`
 
@@ -1892,10 +1922,10 @@ Roles (perfiles de permisos).
 | `description` | varchar(500) | sí |  |  |
 | `created_at` | datetime | no |  | current_timestamp() |
 | `deleted_at` | datetime | sí |  |  |
-| `is_center_admin` | tinyint(1) | no |  | 0 |
 | `chat_enabled` | tinyint(1) | no |  | 1 |
 | `chat_scope` | varchar(10) | no |  | 'company' |
 | `chat_roles` | text | sí |  |  |
+| `is_center_admin` | tinyint(1) | no |  | 0 |
 
 #### Tabla `role_permissions`
 
@@ -2168,17 +2198,17 @@ Usuarios. Contraseña con bcrypt (`password_hash`); doble factor cifrado con APP
 | `created_at` | datetime | no |  | current_timestamp() |
 | `last_login` | datetime | sí |  |  |
 | `deleted_at` | datetime | sí |  |  |
+| `notice_ack` | varchar(20) | sí |  |  |
 | `auth_method` | varchar(10) | no |  | '' |
 | `radius_username` | varchar(200) | sí |  |  |
-| `ad_username` | varchar(200) | sí |  |  |
 | `totp_secret` | text | sí |  |  |
 | `totp_pending` | text | sí |  |  |
 | `totp_enabled` | tinyint(1) | no |  | 0 |
 | `totp_last_step` | bigint(20) | sí |  |  |
 | `totp_recovery` | text | sí |  |  |
 | `totp_required` | tinyint(1) | no |  | 0 |
-| `notice_ack` | varchar(20) | sí |  |  |
-| `font_size` | varchar(8) | sí |  | tamaño de letra elegido (xs, sm, lg, xl; vacío = normal) |
+| `ad_username` | varchar(200) | sí |  |  |
+| `font_size` | varchar(8) | sí |  |  |
 
 #### Tabla `user_assignments`
 

@@ -7,10 +7,11 @@ const PLANTILLAS = {
   multa: { name: 'Multas de tráfico', match_subject: 'multa, denuncia, sanción, sancionador, infracción', action: 'multa', need_pdf: true },
   itv: { name: 'Informes de la ITV', match_subject: 'ITV, inspección técnica', action: 'itv', need_pdf: true },
   poliza: { name: 'Pólizas de seguro', match_subject: 'póliza, seguro, renovación', action: 'poliza', need_pdf: true },
-  adjunto: { name: 'Facturas de proveedores', match_text: 'factura', action: 'adjunto', need_pdf: true, target: { find: 'from', only_pdf: true, tipo: 'Factura' } },
+  proveedor: { name: 'Documentos de proveedores', action: 'proveedor', need_pdf: true, target: { missing: 'ask', only_invoices: false } },
+  adjunto: { name: 'Adjunto a una ficha', match_text: 'factura', action: 'adjunto', need_pdf: true, target: { find: 'from', only_pdf: true, tipo: 'Factura' } },
   aviso: { name: 'Aviso', action: 'aviso' },
 };
-const ICON = { multa: '🚨', itv: '🔧', poliza: '🛡', adjunto: '📎', aviso: '🔔' };
+const ICON = { multa: '🚨', itv: '🔧', poliza: '🛡', proveedor: '📄', adjunto: '📎', aviso: '🔔' };
 const ago = (s) => {
   if (!s) return 'nunca';
   const d = new Date(String(s).replace(' ', 'T') + 'Z'); const m = Math.round((Date.now() - d) / 60000);
@@ -145,16 +146,28 @@ async function ruleDialog(box, rule, actions, done) {
     h('div.field', h('label', 'Dónde se guarda'), tg.dest), tipoWrap,
     h('label.check', tg.onlyPdf, 'Solo los PDF (si no, también imágenes y documentos de Word / Excel; las imágenes pequeñas, como logos y firmas, nunca)'));
   syncTarget(true);
+  // «Facturas y documentos → su proveedor»: qué hacer si el proveedor no está y si solo facturas
+  const p0 = r.action === 'proveedor' ? { ...(r.target || {}) } : { missing: 'ask' };
+  const pv = {
+    missing: h('select', h('option', { value: 'ask', selected: p0.missing !== 'create' }, 'Preguntarme: me deja un aviso para darlo de alta (o guardarlo en otro) o descartarlo'),
+      h('option', { value: 'create', selected: p0.missing === 'create' }, 'Darlo de alta solo con los datos del documento (nombre, CIF, correo…)')),
+    onlyInv: h('input', { type: 'checkbox', checked: !!p0.only_invoices }),
+  };
+  const provBox = h('div.stack.mbx-target',
+    h('p.small', 'Lee cada PDF (y las fotos, si está instalado el lector de documentos), reconoce qué es (factura, factura rectificativa, albarán, presupuesto, pedido, contrato, recibo u otro), a qué empresa va dirigido (su CIF o su nombre en el documento; si no, la del buzón) y de qué proveedor es (su CIF o, si no, el correo del remitente o su dominio). Lo guarda en Proveedores › Documentos de esa empresa, con el tipo, el número, la fecha y el importe.'),
+    h('div.field', h('label', 'Si el proveedor no está en Proveedores'), pv.missing),
+    h('label.check', pv.onlyInv, 'Solo las facturas (el resto de documentos no se guardan)'));
   const sync = () => {
     const reads = ['multa', 'itv', 'poliza'].includes(f.action.value);
     f.pdf.disabled = reads; if (reads) f.pdf.checked = true;
     pdfHint.textContent = { multa: 'Lee el PDF de la multa, busca el vehículo por la matrícula y la guarda en sus Documentos, con su PDF: llega el aviso «Multa» a los usuarios de su centro.',
       itv: 'Lee el PDF del informe y pone en la ficha del vehículo la próxima ITV, la fecha, el resultado y los km (solo si son más nuevos: nunca hacia atrás). El PDF va a sus Documentos.',
       poliza: 'Lee el PDF de la póliza y, si vence más tarde que la que tiene la ficha, pone la aseguradora, el nº de póliza, el importe y las fechas. El PDF va a sus Documentos.',
+      proveedor: 'Cada documento adjunto va a su proveedor y a la empresa a la que va dirigido.',
       adjunto: 'Guarda los adjuntos del correo en la ficha que elijas abajo, por ejemplo la factura en la ficha del proveedor que la envía. Si no encuentra la ficha, te avisa y no guarda nada.',
       aviso: 'Solo avisa en la campana de que ha llegado ese correo (de quién y el asunto).' }[f.action.value] || '';
-    targetBox.hidden = f.action.value !== 'adjunto';
-    if (f.action.value === 'adjunto') { f.pdf.disabled = false; }
+    targetBox.hidden = f.action.value !== 'adjunto'; provBox.hidden = f.action.value !== 'proveedor';
+    if (['adjunto', 'proveedor'].includes(f.action.value)) { f.pdf.disabled = false; }
   };
   f.action.onchange = sync;
   const fld = (l, el, help) => h('div.field', h('label', l), el, help ? h('div.help', help) : null);
@@ -164,14 +177,15 @@ async function ruleDialog(box, rule, actions, done) {
     h('p.muted.small', 'Se cumplen todas las condiciones que rellenes. Dentro de cada una, separa con comas: basta con que aparezca una de las palabras (da igual mayúsculas o tildes).'),
     fld('Viene de (remitente contiene)', f.from), fld('Asunto contiene', f.subject), fld('El asunto o el texto contienen', f.text),
     h('label.check', f.pdf, 'Trae un PDF adjunto'),
-    h('h4', '…entonces'), fld('Qué hacer', f.action, null), pdfHint, targetBox,
+    h('h4', '…entonces'), fld('Qué hacer', f.action, null), pdfHint, targetBox, provBox,
     h('div.field', h('label', 'Avisar también a'), h('div.help', `${people.owner || 'El usuario del buzón'} recibe siempre el aviso de lo que se ha hecho (o de por qué no se ha podido).`), who),
     h('label.check', f.active, 'Regla activa')),
   footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cancelar'), h('button.btn.primary', { onclick: async () => {
     const body = { name: f.name.value, match_from: f.from.value, match_subject: f.subject.value, match_text: f.text.value, need_pdf: f.pdf.checked,
       action: f.action.value, active: f.active.checked, notify_users: [...sel],
       target: f.action.value === 'adjunto' ? { app_id: Number(tg.app.value) || 0, find: tg.find.value, record_id: Number(tg.rec.value) || 0, dest: tg.dest.value,
-        tipo: tg.tipo.hidden ? tg.tipoFree.value : tg.tipo.value, only_pdf: tg.onlyPdf.checked } : null };
+        tipo: tg.tipo.hidden ? tg.tipoFree.value : tg.tipo.value, only_pdf: tg.onlyPdf.checked }
+        : f.action.value === 'proveedor' ? { missing: pv.missing.value, only_invoices: pv.onlyInv.checked } : null };
     try {
       if (rule && rule.id) await api(`/admin/mail/rules/${rule.id}`, { method: 'PUT', body });
       else { const cr = await api(`/admin/mail/boxes/${box.id}/rules`, { method: 'POST', body }); if (cr && cr.created_field) toast(`Campo nuevo creado: ${cr.created_field}`, 'ok'); }
@@ -221,7 +235,7 @@ export async function userMailDialog(u, onChange) {
       act('✕', async () => { if (await confirmDlg(`¿Borrar la regla «${r.name}»?`, { danger: true, ok: 'Borrar' })) { await api(`/admin/mail/rules/${r.id}`, { method: 'DELETE' }); load(); } }, '.ghost')))
       : h('p.muted.small', 'Sin reglas: el buzón no hace nada hasta que añadas una.'));
     const quick = h('div.row.mbx-quick', h('span.small.muted', 'Nueva regla:'),
-      Object.entries(PLANTILLAS).map(([k, t]) => act(`${ICON[k]} ${{ multa: 'Multas', itv: 'ITV', poliza: 'Pólizas', adjunto: 'Facturas', aviso: 'Aviso' }[k]}`, () => ruleDialog(b, t, d.actions, load))));
+      Object.entries(PLANTILLAS).map(([k, t]) => act(`${ICON[k]} ${{ multa: 'Multas', itv: 'ITV', poliza: 'Pólizas', proveedor: 'Proveedores', adjunto: 'Adjunto', aviso: 'Aviso' }[k]}`, () => ruleDialog(b, t, d.actions, load))));
     const log = b.log.length ? h('table.data.mbx-log', h('thead', h('tr', h('th', 'Recibido'), h('th', 'Correo'), h('th', 'Regla'), h('th', 'Resultado'))),
       h('tbody', b.log.map((l) => h('tr', h('td.nowrap', fmtDateTime(l.received_at)), h('td', h('div', l.subject || '(sin asunto)'), h('div.small.muted', l.from_addr || '')),
         h('td', l.rule_name || '—'),

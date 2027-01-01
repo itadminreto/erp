@@ -282,6 +282,8 @@ app.get('/api/me', requireAuth, wrap(async (req, res) => {
     brand_logo: await loginLogoVer(), // logo de la organización (Ajustes → Pantalla de acceso): versión para la caché
     // trabajar sin conexión: ver lo ya abierto y guardar cambios que se envían al volver la red
     offline_mode: (await getSetting('offline_mode', '1')) !== '0',
+    // documentos de proveedores llegados por correo que esperan (el proveedor no estaba)
+    mail_docs: await require('./maildocs').countFor(u).catch(() => 0),
     // notificaciones oficiales (DEHú y BOE) de las empresas en las que es responsable o avisado: cuántas hay sin revisar
     oficial: await (async () => {
       const of = require('./oficial');
@@ -577,6 +579,7 @@ app.use('/api/apps', requireAuth, recordsRouter);
 app.use('/api/admin/mail', requireSuper, require('./routes/buzon'));
 // notificaciones oficiales de las empresas (DEHú con su certificado y Tablón Edictal del BOE)
 app.use('/api/oficial', requireAuth, require('./routes/oficial'));
+app.use('/api/mail-docs', requireAuth, require('./routes/maildocs'));
 app.use('/api/admin/access', requireSuper, require('./routes/access'));
 app.use('/api/admin', requireSuper, adminRouter);
 app.use('/api/chat', requireAuth, require('./chat').router);

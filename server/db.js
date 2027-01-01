@@ -539,6 +539,30 @@ async function init() {
     UNIQUE KEY uq_mlog (box_id, message_id),
     KEY idx_mlog_box (box_id, id)
   )`);
+  // documentos de proveedores llegados por correo que esperan a alguien (el proveedor no está en Proveedores)
+  await pool.query(`CREATE TABLE IF NOT EXISTS mail_docs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    box_id INT NOT NULL,
+    user_id INT NOT NULL,
+    company_id INT NOT NULL,
+    rule_id INT NULL,
+    message_id VARCHAR(250) NULL,
+    from_addr VARCHAR(300) NULL,
+    subject VARCHAR(300) NULL,
+    received_at DATETIME NULL,
+    file_hash CHAR(64) NOT NULL,
+    file_name VARCHAR(200) NOT NULL,
+    mime VARCHAR(100) NOT NULL,
+    doc_type VARCHAR(40) NOT NULL,
+    info TEXT NULL,
+    status VARCHAR(12) NOT NULL DEFAULT 'pending',
+    record_id INT NULL,
+    done_by INT NULL,
+    done_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_mdoc_user (user_id, status),
+    KEY idx_mdoc_company (company_id, status)
+  )`);
   // Notificaciones oficiales de cada empresa: certificado digital (su clave, cifrada), DEHú y Tablón Edictal del BOE
   await pool.query(`CREATE TABLE IF NOT EXISTS oficial_cfg (
     company_id INT PRIMARY KEY,
@@ -1346,7 +1370,7 @@ async function nextNumber(appId, companyId) {
 
 /** Tablas que se incluyen en las copias de seguridad (las sesiones no). */
 const BACKUP_TABLES = ['companies', 'centers', 'work_groups', 'work_group_members', 'houses', 'users', 'apps', 'fields', 'roles', 'role_permissions', 'user_assignments',
-  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'trusted_devices', 'access_codes', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates', 'oficial_cfg', 'oficial_notices',
+  'records', 'audit_log', 'user_layouts', 'settings', 'share_links', 'entity_fields', 'record_files', 'app_reports', 'record_transfers', 'catalog', 'notify_rules', 'notifications', 'notify_sent', 'user_home', 'due_done', 'app_files', 'record_counters', 'stores', 'blobs', 'qr_tokens', 'qr_inputs', 'mail_connect', 'mail_boxes', 'mail_rules', 'mail_log', 'mail_docs', 'trusted_devices', 'access_codes', 'chat_conversations', 'chat_members', 'chat_messages', 'chat_files', 'api_keys', 'app_templates', 'oficial_cfg', 'oficial_notices',
   'tpv_terminals', 'tpv_terminal_users', 'tpv_counters', 'tpv_chain', 'tpv_sessions', 'tpv_tickets', 'tpv_lines', 'tpv_payments'];
 
 const close = () => pool.end();

@@ -2875,3 +2875,46 @@ html[data-fs="xl"] { font-size: 19.5px; }
 :root[data-look="verde"] .dash-sec-go { padding: 5px 12px; border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 :root[data-look="verde"] .dash-sec-go:hover { text-decoration: none; background: var(--primary-2); }
 :root[data-look="verde"] .home-main .inbox-card .inbox-item, :root[data-look="verde"] .home-main .inbox-card > div > div { border-radius: 14px; }
+/* Estilo «Verde»: pantalla del TPV como las tarjetas de cifras (esquinas grandes, sin borde, sombra suave, iconos en
+   círculo, verde oscuro en el visor y en lo elegido). Solo cambia el aspecto: los tamaños táctiles se mantienen. */
+:root[data-look="verde"] .tpv { --tpv-sh: 0 1px 2px rgba(45,38,20,.04), 0 10px 28px rgba(45,38,20,.07); }
+:root[data-look="verde"] .tpv-bar { background: var(--surface); border-radius: 22px; padding: 8px 10px; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] .tpv-bar .btn { border-radius: 999px; border-color: transparent; background: var(--surface-2); }
+:root[data-look="verde"] .tpv-bar .btn:hover { background: var(--primary-2); }
+:root[data-look="verde"] .tpv-logo { width: 38px; height: 38px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--primary-2); font-size: 20px; flex: none; }
+:root[data-look="verde"] .tpv-term { border-radius: 999px; border-color: transparent; background: var(--surface-2); font-family: var(--serif); font-weight: 600; font-size: 1.05rem; }
+:root[data-look="verde"] :is(.tpv-ticket, .tpv-opencard, .tpv-cat, .tpv-cashbox, .tpv-done, .tpv-recent) { border-radius: 22px; border-color: transparent; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] .tpv-ticket-head h2, :root[data-look="verde"] .tpv-opencard h2 { font-family: var(--serif); font-weight: 600; font-size: 1.3rem; }
+:root[data-look="verde"] .tpv-open-ico { width: 72px; height: 72px; margin: 0 auto 6px; border-radius: 50%; display: grid; place-items: center; background: var(--primary-2); }
+:root[data-look="verde"] .tpv-display { background: #173d2e; color: #e9f5ee; border-radius: 22px; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] .tpv-disp-qty { color: #e9cd7e; }
+:root[data-look="verde"] .tpv-disp-code { color: #b9d9c6; }
+:root[data-look="verde"] :is(.tpv-regdesc, .tpv-regval, .tpv-search) { border-radius: 18px; border-color: transparent; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] .tpv-key { border-color: transparent; border-radius: 18px; box-shadow: 0 1px 2px rgba(45,38,20,.05), 0 4px 12px rgba(45,38,20,.06); }
+:root[data-look="verde"] .tpv-key:active { transform: scale(.97); }
+:root[data-look="verde"] .tpv-vat { border-radius: 999px; border-color: transparent; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] .tpv-vat.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+:root[data-look="verde"] :is(.tpv-sect, .tpv-tile) { border-radius: 22px; box-shadow: var(--tpv-sh); }
+:root[data-look="verde"] :is(.tpv-fam, .tpv-mode, .tpv-method) { border-radius: 999px; }
+:root[data-look="verde"] .tpv-fam.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+:root[data-look="verde"] .tpv-paybtn { border-radius: 18px; }
+:root[data-look="verde"] .tpv-line { border-radius: 14px; }
+:root[data-look="verde"] .tpv-total { font-family: var(--serif); }
+:root[data-look="verde"] .tpv-matrix-wrap { border-radius: 22px; box-shadow: var(--tpv-sh); border-color: transparent; }
+:root[data-look="verde"][data-theme="dark"] .tpv-display { background: #0f2a20; }
+/* Documentos del correo por revisar */
+.mdoc-list { display: grid; gap: 12px; margin-top: 14px; }
+.mdoc { padding: 16px 18px; display: grid; gap: 10px; }
+.mdoc-top { display: flex; gap: 12px; align-items: flex-start; }
+.mdoc-ico { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-size: 20px; flex: none; }
+.mdoc-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mdoc-kind { font-size: .82rem; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: .03em; }
+.mdoc-kind .muted { text-transform: none; font-weight: 500; letter-spacing: 0; }
+.mdoc-name { font-size: 1.1rem; }
+.mdoc-mail { overflow-wrap: anywhere; }
+.mdoc-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mdoc-acts a.btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdoc-pick { display: grid; gap: 4px; max-height: 50vh; overflow: auto; }
+:root[data-look="verde"] .mdoc { border-radius: 22px; border-color: transparent; box-shadow: 0 1px 2px rgba(45,38,20,.04), 0 10px 28px rgba(45,38,20,.07); }
+:root[data-look="verde"] .mdoc-name { font-family: var(--serif); font-weight: 600; font-size: 1.2rem; }
+@media (max-width: 720px) { .mdoc-top { flex-wrap: wrap; } .mdoc-main { flex-basis: calc(100% - 54px); } .mdoc-top > .chip { margin-left: 54px; } .mdoc-acts .spacer { display: none; } .mdoc-acts .btn { flex: 1 1 auto; } }

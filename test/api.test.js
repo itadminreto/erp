@@ -3681,6 +3681,12 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     otra: ['DIRECCIÓN GENERAL DE TRÁFICO', 'NOTIFICACIÓN DE DENUNCIA', 'Nº de expediente: 390555000999', 'Fecha de la denuncia: 02/04/2026', 'Matrícula: 0001 XXX', 'Importe: 100,00 €'],
     itv: ['ITV ESTACIÓN Nº 3901', 'INFORME DE INSPECCIÓN TÉCNICA', 'Matrícula: 4455 MLB', 'Inspección: Periódica', 'Fecha de inspección: 12/05/2026', 'Kilometraje: 145.230',
       'RESULTADO: FAVORABLE', 'Próxima inspección antes de: 12/05/2027'],
+    fragarcia: ['TALLERES HERMANOS GARCÍA S.L.', 'CIF B-12345674', 'FACTURA Nº F-900', 'Fecha factura: 11/12/2026', 'Base imponible 100,00', 'IVA 21% 21,00', 'TOTAL FACTURA 121,00 €'],
+    albgarcia: ['TALLERES HERMANOS GARCÍA S.L.', 'CIF: B12345674', 'ALBARÁN Nº A-555', 'Fecha: 10/12/2026', 'Cliente: Fundación Destino', 'CIF: G12345674', 'Total 121,00 €'],
+    franuevo: ['Suministros Nuevos S.L.', 'CIF: B87654323 · admin@suministros.es', 'FACTURA', 'Nº factura: SN-1', 'Fecha: 09/12/2026', 'Facturar a: Fundación Destino CIF G12345674',
+      'Base imponible 50,00', 'IVA 10,50', 'Total 60,50 €'],
+    franuevo2: ['Reformas Pepe S.L.', 'CIF B11223344', 'Factura nº RP-7', 'Fecha 08/12/2026', 'Total 30,00 €'],
+    presux: ['PRESUPUESTO 77', 'Reformas Pepe S.L.', 'CIF B11223344', 'Total 900,00 €'],
     poliza: ['Mapfre España, Compañía de Seguros', 'Nº de póliza: 0961780999999', 'Matrícula 4455 MLB', 'Fecha de efecto 01/03/2026', 'Vencimiento 01/03/2027', 'Prima total 512,30 €'],
   };
   const fakeOcr = http.createServer((req, res) => {
@@ -3876,6 +3882,70 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     const ck5 = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
     assert.match(ck5.done[0].msg, /ya estaba/);
     assert.equal((await A('GET', `/apps/proveedores/records/${garcia.id}`)).body.data[docKey].length, 1);
+    // «📄 Documentos de proveedores»: reconoce el tipo, la empresa a la que va (su CIF en el documento) y el proveedor (su CIF);
+    // si el proveedor no está, queda por revisar con un aviso: se da de alta, se guarda en otro o se descarta
+    const fund = (await A('POST', '/admin/companies', { name: 'Fundación Destino', cif: 'G12345674' })).body;
+    assert.ok(fund.id, JSON.stringify(fund));
+    const M = require('../server/maildocs');
+    assert.equal(M.classify({ lines: ['Talleres S.L.', 'ALBARÁN Nº 5', 'ver factura 7'] }), 'Albarán');
+    assert.equal(M.classify({ lines: ['Texto'], name: 'Factura_2026-11.pdf' }), 'Factura');
+    assert.equal(M.classify({ lines: ['FACTURA RECTIFICATIVA R-1'] }), 'Factura rectificativa');
+    assert.equal(M.classify({ lines: ['Hola'], subject: 'Te mando el contrato' }), 'Contrato');
+    assert.equal(M.classify({ lines: ['Hola'] }), 'Otro');
+    const rp = await A('POST', R, { name: 'Proveedores', match_subject: 'documentación', action: 'proveedor', need_pdf: true, target: { missing: 'ask' } });
+    assert.equal(rp.status, 201, JSON.stringify(rp.body));
+    msMsgs.push({ id: 'p1', subject: 'Documentación 1', from: 'otra@talleresgarcia.es', at: at(2.15), pdf: 'fragarcia' },
+      { id: 'p2', subject: 'Documentación 2', from: 'otra@talleresgarcia.es', at: at(2.14), pdf: 'albgarcia' },
+      { id: 'p3', subject: 'Documentación 3', from: 'admin@suministros.es', name: 'Suministros', at: at(2.13), pdf: 'franuevo' },
+      { id: 'p4', subject: 'Documentación 4', from: 'pepe@gmail.com', at: at(2.12), pdf: 'franuevo2' },
+      { id: 'p5', subject: 'Documentación 5', from: 'pepe@gmail.com', at: at(2.11), pdf: 'presux' });
+    const ckp = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    const bp = Object.fromEntries(ckp.done.map((x) => [x.subject, x]));
+    assert.equal(bp['Documentación 1'].status, 'ok', bp['Documentación 1'].msg);
+    assert.match(bp['Documentación 1'].msg, /Factura F-900 guardado en Proveedores › Talleres Hermanos García, S\.L\. \(su CIF B12345674\)/);
+    assert.match(bp['Documentación 2'].msg, /Albarán A-555 de .*para Fundación Destino: por revisar/, 'va a la otra empresa, donde no está el proveedor');
+    assert.match(bp['Documentación 3'].msg, /por revisar/);
+    const pd = await db.get("SELECT id FROM apps WHERE `key` = 'proveedores_documentos'");
+    assert.ok(pd, 'se crea Proveedores › Documentos');
+    const gd = (await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows;
+    assert.equal(gd.length, 1); assert.equal(gd[0].data.tipo, 'Factura'); assert.equal(gd[0].data.numero, 'F-900'); assert.equal(Number(gd[0].data.importe), 121);
+    assert.equal((await A('GET', `/apps/proveedores_documentos/records/${gd[0].id}`)).body.data.archivo[0].name, 'fragarcia.pdf');
+    const pend = (await A('GET', '/mail-docs')).body.items;
+    assert.equal(pend.length, 4, JSON.stringify(pend.map((x) => x.file_name)));
+    const sn = pend.find((x) => x.file_name === 'franuevo.pdf');
+    assert.equal(sn.company_id, fund.id, 'dirigida a la Fundación por su CIF'); assert.equal(sn.tipo, 'Factura');
+    assert.equal(sn.info.nif, 'B87654323'); assert.equal(sn.info.nombre, 'Suministros Nuevos S.L.'); assert.equal(sn.info.numero, 'SN-1');
+    assert.equal(pend.find((x) => x.file_name === 'presux.pdf').tipo, 'Presupuesto');
+    assert.ok((await admin.call('GET', '/notifications?kind=maildoc', undefined, { company: fund.id })).body.items.some((n) => /Factura SN-1 de «Suministros Nuevos S\.L\.» \(B87654323\) para Fundación Destino/.test(n.title)));
+    assert.ok((await A('GET', '/me')).body.mail_docs >= 4);
+    const file = await A('GET', `/mail-docs/${sn.id}/file`);
+    assert.equal(file.status, 200);
+    assert.equal((await ana.call('GET', '/mail-docs')).body.items.length, 0, 'cada uno ve solo los suyos');
+    assert.equal((await ana.call('POST', `/mail-docs/${sn.id}/discard`, {})).status, 404);
+    // dar de alta el proveedor (en la Fundación) con el documento
+    const crp = await A('POST', `/mail-docs/${sn.id}/create`, { nombre: 'Suministros Nuevos S.L.', dni: 'B87654323', email: 'admin@suministros.es', tipo: 'Factura' });
+    assert.equal(crp.status, 200, JSON.stringify(crp.body));
+    const nr = await db.get('SELECT company_id, data FROM records WHERE id = ?', crp.body.record_id);
+    assert.equal(nr.company_id, fund.id); assert.equal(JSON.parse(nr.data).dni, 'B87654323');
+    const nd = (await admin.call('GET', `/apps/proveedores_documentos/records?parent_id=${crp.body.record_id}`, undefined, { company: fund.id })).body.rows;
+    assert.equal(nd.length, 1); assert.equal(nd[0].data.numero, 'SN-1');
+    assert.equal((await A('POST', `/mail-docs/${sn.id}/create`, { nombre: 'Otra vez' })).status, 409, 'ya resuelto');
+    // guardarlo en un proveedor que ya existe; descartar otro
+    const rp7 = pend.find((x) => x.file_name === 'franuevo2.pdf');
+    assert.equal(rp7.company_id, ids.company);
+    const sup = (await A('GET', `/mail-docs/${rp7.id}/suppliers?q=Garc`)).body.rows;
+    assert.ok(sup.some((x) => x.id === garcia.id), JSON.stringify(sup));
+    assert.equal((await A('POST', `/mail-docs/${rp7.id}/assign`, { record_id: crp.body.record_id })).status, 400, 'un proveedor de otra empresa no');
+    assert.equal((await A('POST', `/mail-docs/${rp7.id}/assign`, { record_id: garcia.id, tipo: 'Factura' })).status, 200);
+    assert.equal((await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows.length, 2);
+    const px = pend.find((x) => x.file_name === 'presux.pdf');
+    assert.equal((await A('POST', `/mail-docs/${px.id}/discard`, {})).status, 200);
+    assert.equal((await A('GET', '/mail-docs')).body.items.length, 1, 'queda el albarán');
+    // «darlo de alta solo»: el proveedor se crea con los datos del documento
+    await A('PUT', `/admin/mail/rules/${rp.body.id}`, { name: 'Proveedores', match_subject: 'documentación', action: 'proveedor', need_pdf: true, target: { missing: 'create' } });
+    msMsgs.push({ id: 'p6', subject: 'Documentación 6', from: 'pepe@gmail.com', at: at(2.1), pdf: 'presux' });
+    const ckc = (await A('POST', `/admin/mail/boxes/${nb.body.id}/check`)).body;
+    assert.match(ckc.done[0].msg, /Proveedor nuevo «Reformas Pepe S\.L\.» \(B11223344\) en /, ckc.done[0].msg);
     // Google Workspace: cuenta de servicio con delegación (permiso de solo lectura, en nombre del buzón)
     assert.equal((await A('PUT', C, { provider: 'google', secret: '{"type":"otra"}' })).status, 400);
     assert.equal((await A('PUT', C, { provider: 'google', secret: JSON.stringify(sa) })).status, 200);

@@ -22,12 +22,14 @@ async function openNotif(n, after) {
   if (n.kind === 'access' && state.me && state.me.is_superadmin && / pide acceso /.test(n.title)) { location.hash = '#/seguridad'; return; }
   // notificación de la DEHú o anuncio del BOE sin registro: a la bandeja de notificaciones oficiales
   if (n.kind === 'oficial' && !(n.link_app && n.link_record)) { location.hash = '#/notificaciones'; return; }
+  // documento de un proveedor que aún no está: a «Documentos del correo» para darlo de alta, guardarlo en otro o descartarlo
+  if (n.kind === 'maildoc') { location.hash = '#/documentos-correo'; return; }
   if (n.link_app && n.link_record) {
     try { sessionStorage.setItem('openRec', JSON.stringify({ app: n.link_app, id: n.link_record, tab: n.link_tab || null })); } catch { /* nada */ }
     location.hash = '#/app/' + n.link_app;
   }
 }
-const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅', qr: '📲', mail: '📬', access: '🔐', oficial: '📮' };
+const KIND_ICON = { rule: '🔔', transfer: '⇄', date: '📅', qr: '📲', mail: '📬', access: '🔐', oficial: '📮', maildoc: '📄' };
 /**
  * Fila de un aviso. `after(msg, id)` se llama tras cada acción para refrescar (sin recargar la página entera)
  * y anunciar lo hecho.

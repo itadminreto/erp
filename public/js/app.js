@@ -10,6 +10,7 @@ import { renderTpv } from './tpv.js';
 import { renderVoice } from './voice.js';
 import { renderSecurity } from './security.js';
 import { renderOficial } from './oficial.js';
+import { renderMailDocs } from './maildocs.js';
 import { accessScreen } from './access.js';
 import { renderAvisos, startNotifPolling, stopNotifPolling, avisosChanged } from './notifications.js';
 import { renderChat } from './chat.js';
@@ -450,6 +451,7 @@ function drawNav() {
     voiceApps().length ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Asistente por voz'), voiceApps().map((a) => link('#/voz/' + a.key, '📞', `Recoger · ${a.name}`))] : null,
     link('#/avisos', '🔔', 'Avisos', ((state.notif ? state.notif.unread : 0) + (state.transfers ? state.transfers.incoming.length : 0)) || null),
     state.chat && state.chat.enabled ? link('#/chat', '💬', 'Comunicaciones', state.chat.unread || null) : null,
+    state.me.mail_docs ? link('#/documentos-correo', '📄', 'Documentos del correo', state.me.mail_docs) : null, // de proveedores que aún no están
     state.apps.length ? h('div.section', { role: 'heading', 'aria-level': '2' }, 'Aplicaciones') : null,
     state.apps.map((a) => link('#/app/' + a.key, a.icon || '📁', a.name, a.count || null, a.color)), // el 0 no se muestra: solo ruido
     state.me.oficial ? [h('div.section', { role: 'heading', 'aria-level': '2' }, 'Administraciones'), link('#/notificaciones', '📮', 'Notificaciones oficiales', state.me.oficial.pending || null)] : null,
@@ -485,6 +487,7 @@ async function routeInner() {
     if (a === 'voz' && b) return await renderVoice(content, b);
     if (a === 'seguridad' && (state.me.is_superadmin || state.me.center_admin)) return await renderSecurity(content);
     if (a === 'notificaciones' && state.me.oficial) return await renderOficial(content);
+    if (a === 'documentos-correo') return await renderMailDocs(content, async () => { try { state.me.mail_docs = (await api('/me')).mail_docs; drawNav(); } catch { /* nada */ } });
     if (a === 'chat') return await renderChat(content, new URLSearchParams(query), setChatUnread);
     if (a === 'buscar') { history.replaceState(null, '', '#/'); setTimeout(() => openSearch(), 50); return renderHome(); }
     if (a === 'avisos' || a === 'traspasos') return await renderAvisos(content, refreshApps, new URLSearchParams(a === 'traspasos' ? 'tab=traspasos' : query));

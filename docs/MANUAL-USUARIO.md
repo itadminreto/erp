@@ -512,12 +512,24 @@ nada) y hace cosas solo, según las reglas que te haya puesto. Por ejemplo:
 - llega una **multa** en PDF: la guarda en los Documentos del vehículo y avisa a los de su centro;
 - llega el **informe de la ITV** o la **póliza del seguro**: pone la próxima ITV o el vencimiento en la ficha del
   vehículo y guarda el PDF;
-- llega una **factura** de un proveedor: la guarda como adjunto en la ficha de ese proveedor (lo encuentra por el
-  correo desde el que la envía o por su CIF). Sirve para cualquier aplicación y tipo de documento: albaranes,
-  presupuestos, contratos…;
+- llega una **factura**, un **albarán**, un **presupuesto**… de un proveedor: reconoce qué es, a cuál de tus empresas va
+  dirigido (por su CIF o su nombre en el documento) y de qué proveedor es (por su CIF o por el correo desde el que lo
+  envía), y lo guarda en **Proveedores › Documentos** de esa empresa, con el tipo, el número, la fecha y el importe;
 - llega un correo de alguien concreto: te avisa en la campana.
 
 Cada cosa que hace te llega como un aviso con 📬, con lo que ha hecho (o por qué no ha podido) y el enlace a la ficha.
+
+**Si el proveedor todavía no está en Proveedores**, te llega un aviso 📄 y el documento queda en **📄 Documentos del
+correo** (en el menú, con cuántos hay). Allí ves qué es, de quién (nombre, CIF, correo leídos del documento) y para qué
+empresa, y eliges:
+
+- **➕ Dar de alta y guardar**: crea el proveedor en esa empresa con esos datos (puedes corregirlos antes) y le guarda
+  el documento;
+- **📎 En otro proveedor**: lo guardas en un proveedor que ya existe (por ejemplo, si factura con otro nombre);
+- **Descartar**: si no es nada que haya que guardar.
+
+Con **👁** abres el documento para verlo antes de decidir. Quien administra el ERP puede poner la regla para que, en vez
+de preguntar, dé de alta al proveedor solo.
 Lo hace **con tus permisos**: si no puedes ver o añadir documentos en ese vehículo, te avisa de que no ha podido.
 
 ![Avisos de lo que se ha hecho con el correo](img/manual-usuario/u59-correo-avisos.png)

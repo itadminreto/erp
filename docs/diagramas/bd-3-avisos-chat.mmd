@@ -14,6 +14,8 @@ erDiagram
   mail_boxes ||--o{ mail_rules : "reglas"
   mail_boxes ||--o{ mail_log : "correos mirados"
   mail_rules |o--o{ mail_log : "aplicada"
+  mail_boxes ||--o{ mail_docs : "documentos por revisar"
+  companies ||--o{ mail_docs : "a la que van"
   companies ||--o| oficial_cfg : "certificado, DEHu y BOE"
   companies ||--o{ oficial_notices : "notificaciones oficiales"
   notify_rules {
@@ -41,7 +43,15 @@ erDiagram
     int box_id FK
     string match_from "remitente"
     string match_subject "asunto"
-    string action "multa, itv, poliza, aviso"
+    string action "multa, itv, poliza, proveedor, adjunto, aviso"
+    json target "a donde va"
+  }
+  mail_docs {
+    int id PK
+    int company_id FK
+    string doc_type "factura, albaran..."
+    json info "CIF, nombre, numero, importe"
+    string status "pending, done, discarded"
   }
   oficial_notices {
     int id PK

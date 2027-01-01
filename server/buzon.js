@@ -13,6 +13,7 @@ const ACTIONS = {
   multa: 'Multa de tráfico → Documentos del vehículo (y su aviso)',
   itv: 'Informe de la ITV → ficha del vehículo y Documentos',
   poliza: 'Póliza del seguro → ficha del vehículo y Documentos',
+  proveedor: 'Facturas y documentos → su proveedor y su empresa (reconoce el tipo y a quién va)',
   adjunto: 'Guardar el adjunto en una ficha (p. ej. la factura en su proveedor)',
   aviso: 'Solo avisar en la campana',
 };
@@ -292,6 +293,10 @@ function cleanRule(b) {
   if (!r.match_from && !r.match_subject && !r.match_text && !r.need_pdf) throw httpError(400, 'Pon al menos una condición: remitente, asunto, texto o «con un PDF adjunto»');
   if (['multa', 'itv', 'poliza'].includes(action)) r.need_pdf = 1; // estas acciones leen el PDF
   r.target = null;
+  if (action === 'proveedor') {
+    const t = typeof b.target === 'string' ? (() => { try { return JSON.parse(b.target); } catch { return {}; } })() : (b.target || {});
+    r.target = JSON.stringify({ missing: t.missing === 'create' ? 'create' : 'ask', only_invoices: !!t.only_invoices });
+  }
   if (action === 'adjunto') {
     const t = typeof b.target === 'string' ? (() => { try { return JSON.parse(b.target); } catch { return {}; } })() : (b.target || {});
     const app_id = Math.round(Number(t.app_id) || 0);
@@ -331,7 +336,7 @@ async function targetApps() {
 
 /** «Campo nuevo»: añade a la app un campo de archivos «Documentos» (o usa el que ya tenga) y la regla apunta a él. */
 async function resolveTarget(r) {
-  if (!r.target) return r;
+  if (!r.target || r.action !== 'adjunto') return r;
   const t = JSON.parse(r.target);
   const app = await get('SELECT id, name FROM apps WHERE id = ? AND parent_app_id IS NULL AND active = 1', t.app_id);
   if (!app) throw httpError(400, 'La aplicación elegida no existe');
@@ -637,6 +642,17 @@ async function runRule(box, conn, rule, msg) {
     const n = await notifyBox(box, rule, { title: `📬 ${rule.name}: ${msg.subject || '(sin asunto)'}`.slice(0, 300),
       body: `De ${from}${pdfs ? ` · ${pdfs} PDF adjunto${pdfs === 1 ? '' : 's'}` : ''} · en el buzón ${box.address}` });
     return { status: 'ok', msg: `Aviso en la campana a ${n} usuario${n === 1 ? '' : 's'}` };
+  }
+  if (rule.action === 'proveedor') { // cada adjunto a su proveedor y a su empresa (o por revisar, con su propio aviso)
+    const r = await require('./maildocs').handle(box, rule, msg, (att) => attachment(conn, box.address, msg.id, att));
+    const saved = r.done.filter((x) => !x.pending); const first = saved[0] || {};
+    const res = { status: r.done.length ? 'ok' : 'error', app_key: first.record_id ? 'proveedores' : null, record_id: first.record_id || null,
+      msg: [...r.done.map((x) => x.msg), ...r.errs.map((x) => `⚠ ${x}`)].join(' · ') || 'Nada que guardar' };
+    if (saved.length || r.errs.length) { // lo que queda por revisar ya tiene su aviso
+      await notifyBox(box, rule, { title: `${saved.length ? '📬' : '⚠️'} ${rule.name}: ${saved.length ? 'hecho' : 'no se ha podido hacer'} · ${msg.subject || '(sin asunto)'}`.slice(0, 300),
+        body: `${res.msg} · correo de ${from}`, company_id: first.company_id || box.company_id, link_app: first.record_id ? 'proveedores' : null, link_record: first.record_id || null });
+    }
+    return res;
   }
   const pdfs = rule.action === 'adjunto' ? [null] : msg.attachments.filter(isPdf).slice(0, MAX_PDF);
   if (!pdfs.length) throw httpError(400, 'El correo no trae ningún PDF');
