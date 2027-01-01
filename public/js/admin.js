@@ -822,7 +822,9 @@ export async function renderAppsAdmin(root, onChange) {
       ...(a.parent_app_id ? [] : [
         { key: 'center_kind', label: 'Centros que usa', type: 'select', value: a.center_kind || '', options: [{ value: '', label: 'Cualquier centro' }, { value: 'coste', label: 'Solo centros de coste (y «trabajo y coste»)' }, { value: 'trabajo', label: 'Solo centros de trabajo (y «trabajo y coste»)' }] },
         { key: 'transfers', label: 'Traspasos entre centros (los acepta el centro de destino)', type: 'checkbox', value: !!a.transfers },
-        { key: 'no_company_move', label: 'Sin «Pasar a otra empresa»', type: 'checkbox', value: !!a.no_company_move, help: 'Para apps de una sola entidad (p. ej. Fichas).' }]),
+        { key: 'no_company_move', label: 'Sin «Pasar a otra empresa»', type: 'checkbox', value: !!a.no_company_move, help: 'Para apps de una sola entidad (p. ej. Fichas).' },
+        { key: 'shared_all', label: '🤝 Común a todas las empresas (una sola ficha para todas, p. ej. Proveedores)', type: 'checkbox', value: !!a.shared_all,
+          help: 'Sus fichas se ven desde todas las empresas, sin centro. Lo que se añade en sus apartados (p. ej. documentos) sigue siendo de cada empresa. Al activarlo se juntan las fichas repetidas por su CIF.' }]),
       ...(a.parent_app_id ? [{ key: 'own_perms', label: 'Permisos propios por rol (no los de la app principal)', type: 'checkbox', value: !!a.own_perms,
         help: 'Para datos que no debe ver todo el que ve la app principal (p. ej. el curso clínico o la situación jurídica). Se asignan en Roles y permisos; quien no tenga acceso no ve la pestaña. Quien tenga este subapartado pero no la app principal solo ve el Nº del registro, nunca el nombre.' }] : []),
       ...(a.parent_app_id ? [{ key: 'single_open', label: 'Solo uno abierto a la vez por registro (p. ej. un tratamiento en curso)', type: 'checkbox', value: !!a.single_open,
@@ -842,7 +844,12 @@ export async function renderAppsAdmin(root, onChange) {
       v.voice_fields = v.voice_mode === 'all' ? ['*'] : v.voice_mode === 'some' ? v.voice_fields : [];
       delete v.voice_mode;
     }
-    try { await api(`/admin/apps/${a.id}`, { method: 'PUT', body: v }); toast('Guardado', 'ok'); reload(); } catch (e) { toastErr(e); }
+    if (v.shared_all && !a.shared_all && !(await confirmDlg(`¿Hacer «${a.name}» común a todas las empresas? Se quitará el centro de sus fichas y se juntarán las repetidas por su CIF (esto no se deshace solo).`, { ok: 'Hacer común' }))) return;
+    try {
+      const r = await api(`/admin/apps/${a.id}`, { method: 'PUT', body: v });
+      toast(r.shared ? `Guardado. Común a todas las empresas: ${r.shared.merged} repetidas juntadas${r.shared.review ? `, ${r.shared.review} posibles repetidos por revisar (en la propia app)` : ''}` : 'Guardado', 'ok');
+      reload();
+    } catch (e) { toastErr(e); }
   }
   function editField(target, f) {
     const label = h('input', { value: f ? f.label : '' });

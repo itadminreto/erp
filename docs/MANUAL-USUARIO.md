@@ -229,11 +229,19 @@ al diseño original. Este diseño se guarda para tu usuario: lo verás igual en 
 
 ### Proveedores: cifras y tarjetas
 
-**Proveedores** se abre con cuatro cifras arriba: cuántos proveedores tiene la empresa, cuántos documentos han llegado
+**Proveedores** se abre con cuatro cifras arriba: cuántos proveedores hay, cuántos documentos han llegado
 este mes, lo **facturado este año** (la suma de sus facturas) y los documentos del correo **por revisar** (púlsala
 para ir a revisarlos). Debajo, cada proveedor es una **tarjeta** con su CIF, su contacto y cuántos documentos tiene, cuál
 fue el último y lo que te ha facturado este año. Pulsa una tarjeta para abrir su ficha. Si prefieres la tabla, elige
 **☰ Lista** (se recuerda mientras no cierres la pestaña).
+
+Los proveedores son **comunes a todas tus empresas**: cada proveedor tiene una sola ficha y la ves desde cualquier
+empresa, así que si cambia su teléfono o su cuenta lo corriges una vez. Lo de cada empresa sigue separado: sus
+**documentos** (facturas, albaranes…), sus gastos y las cifras de arriba son solo los de la empresa en la que estás. El
+mismo CIF no se puede dar de alta dos veces. Si eres super admin y el programa ve fichas que parecen el mismo proveedor
+(el mismo nombre sin CIF, o el mismo CIF con otro nombre), aparece el aviso **👯 Posibles repetidos**: pulsa
+**Revisar**, marca la ficha que se queda y pulsa **Juntar** (sus datos, documentos y enlaces pasan a la que se queda), o
+**No son el mismo**.
 
 **Gastos** se ve igual: arriba lo **gastado este mes** (y si es más o menos que el mes pasado), lo gastado **este año**, el
 **IVA soportado** y el **proveedor** al que más has pagado este año. Cada gasto es una tarjeta con el proveedor, el número

@@ -124,12 +124,12 @@ async function callAs(userId, companyId, method, path, opts) {
   return r.body;
 }
 
-/** El proveedor del documento en esa empresa: por su CIF; si no, por el correo del remitente (o su dominio). */
+/** El proveedor del documento en esa empresa (o en cualquiera si Proveedores es común): por su CIF; si no, por el correo del remitente (o su dominio). */
 async function findSupplier(companyId, nif, from) {
-  const prov = await get("SELECT id FROM apps WHERE `key` = 'proveedores' AND active = 1");
+  const prov = await get("SELECT id, shared_all FROM apps WHERE `key` = 'proveedores' AND active = 1");
   if (!prov) return null;
   const fs = (await require('./fields').appFields(prov.id)).filter((f) => f.active !== 0 && /^[a-z][a-z0-9_]{0,49}$/.test(f.key));
-  const base = 'SELECT id FROM records WHERE app_id = ? AND company_id = ? AND parent_id IS NULL AND deleted_at IS NULL';
+  const base = `SELECT id FROM records WHERE app_id = ? AND ${require('./shared').coEq(prov)} AND parent_id IS NULL AND deleted_at IS NULL`; // común: en todas
   const nk = fs.filter((f) => f.type === 'docid' || /nif|cif|dni/i.test(f.key)).map((f) => f.key);
   if (nif && nk.length) {
     const rows = await all(`${base} AND (${nk.map((k) => `UPPER(REPLACE(REPLACE(REPLACE(JSON_VALUE(data, '$.${k}'), '-', ''), ' ', ''), '.', '')) = ?`).join(' OR ')}) ORDER BY id LIMIT 2`,
@@ -303,8 +303,8 @@ async function resolve(user, id, action, b = {}) {
   let supplierId;
   if (action === 'create') supplierId = await createSupplier(user.id, d.company_id, b);
   else if (action === 'assign') {
-    const prov = await get("SELECT id FROM apps WHERE `key` = 'proveedores'");
-    const r = await get('SELECT id FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND parent_id IS NULL AND deleted_at IS NULL', Number(b.record_id) || 0, prov && prov.id, d.company_id);
+    const prov = await get("SELECT id, shared_all FROM apps WHERE `key` = 'proveedores'");
+    const r = await get(`SELECT id FROM records WHERE id = ? AND app_id = ? AND ${require('./shared').coEq(prov)} AND parent_id IS NULL AND deleted_at IS NULL`, Number(b.record_id) || 0, prov && prov.id, d.company_id);
     if (!r) throw httpError(400, 'Elige un proveedor de esa empresa');
     supplierId = r.id;
   } else throw httpError(400, 'Acción no válida');

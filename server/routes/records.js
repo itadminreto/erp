@@ -5,6 +5,7 @@ const ExcelJS = require('exceljs');
 const { all, get, run, tx, sqlDate, nextNumber } = require('../db');
 const { todayLocal } = require('../datestatus');
 const { grantsFor, can, summary, sqlFilter, permAppId, housesFor } = require('../auth');
+const { isShared, coEq, flatGrants } = require('../shared');
 const { appFields, normalize, toText, condShown } = require('../fields');
 const { searchText } = require('../search');
 const { encrypt, decryptSafe, decryptOrFail, shortCode } = require('../crypto');
@@ -103,7 +104,11 @@ router.param('appKey', async (req, res, next, key) => {
     // (p. ej. Curso clínico dentro de Fichas): entonces, además, solo ve el título del registro padre quien puede ver la app padre
     if (app.parent_app_id) req.parentApp = await get('SELECT * FROM apps WHERE id = ?', app.parent_app_id);
     req.grants = await grantsFor(req.user, req.companyId, permAppId(app));
+    // común a todas las empresas (o subapartado de una): sin centros ni casas, que son de una sola empresa
+    const flat = isShared(app) || isShared(req.parentApp);
+    if (flat) req.grants = flatGrants(req.grants);
     if (req.parentApp && app.own_perms) req.parentGrants = await grantsFor(req.user, req.companyId, req.parentApp.id);
+    if (flat && req.parentGrants) req.parentGrants = flatGrants(req.parentGrants);
     if (!req.grants.view.length) return res.status(403).json({ error: 'Sin acceso a esta aplicación' });
     // datos sensibles (curso clínico, jurídico…): el navegador no guarda copia para trabajar sin conexión
     if (app.audit_reads) res.set({ 'Cache-Control': 'no-store', 'X-Erp-Sensitive': '1' });
@@ -117,7 +122,7 @@ router.param('appKey', async (req, res, next, key) => {
  */
 router.use('/:appKey/records/:id', async (req, res, next) => {
   try {
-    if (!req.appDef || !/^\d{1,10}$/.test(req.params.id) || !req.companies || req.companies.length < 2) return next();
+    if (!req.appDef || isShared(req.appDef) || !/^\d{1,10}$/.test(req.params.id) || !req.companies || req.companies.length < 2) return next();
     const r = await get('SELECT company_id FROM records WHERE id = ? AND app_id = ?', Number(req.params.id), req.appDef.id);
     if (r && r.company_id !== req.companyId && req.companies.some((c) => c.id === r.company_id)) {
       const g = await grantsFor(req.user, r.company_id, permAppId(req.appDef));
@@ -142,7 +147,7 @@ const SELECT_REC = `SELECT r.*, c.name center_name, c.code center_code, uc.name 
 
 async function getRecord(req, id) {
   if (!/^\d{1,10}$/.test(String(id))) throw httpError(404, 'Registro no encontrado');
-  const r = await get(`${SELECT_REC} WHERE r.id = ? AND r.app_id = ? AND r.company_id = ?`, Number(id), req.appDef.id, req.companyId);
+  const r = await get(`${SELECT_REC} WHERE r.id = ? AND r.app_id = ? AND ${coEq(req.appDef, 'r')}`, Number(id), req.appDef.id, req.companyId);
   if (!r) throw httpError(404, 'Registro no encontrado');
   const perm = r.deleted_at ? 'view_trash' : 'view';
   if (!can(req.grants, perm, req.user, r)) throw httpError(403, 'Sin permiso sobre este registro');
@@ -307,7 +312,7 @@ async function checkUnique(req, data, exceptId = 0, before = null) {
     const loose = ['vin', 'plate'].includes(f.type);
     const norm = (x) => String(x).toUpperCase().replace(/^[A-Z]{2}:/, '').replace(/[^A-Z0-9]/g, '');
     // «único en todas las empresas» (p. ej. matrícula y bastidor): un vehículo no puede estar en dos empresas
-    const all = !!(f.options && f.options.unique_all);
+    const all = !!(f.options && f.options.unique_all) || isShared(req.appDef); // en una app común, en todas
     const dup = await get(
       `SELECT r.id, r.number, r.data, r.company_id, c.name company_name FROM records r LEFT JOIN companies c ON c.id = r.company_id
        WHERE r.app_id = ? AND ${all ? '? = ?' : 'r.company_id = ?'} AND r.deleted_at IS NULL AND r.id <> ?
@@ -594,10 +599,11 @@ router.get('/', wrap(async (req, res) => {
   const apps = await all('SELECT * FROM apps WHERE active = 1 ORDER BY sort, name');
   const out = [];
   for (const a of apps.filter((x) => !x.parent_app_id)) {
-    const g = await grantsFor(req.user, req.companyId, a.id);
+    let g = await grantsFor(req.user, req.companyId, a.id);
     if (!g.view.length) continue;
+    if (isShared(a)) g = flatGrants(g);
     const f = sqlFilter(g, 'view', req.user);
-    const base = `FROM records r WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND ${f.sql}`;
+    const base = `FROM records r WHERE app_id = ? AND ${coEq(a, 'r')} AND deleted_at IS NULL AND ${f.sql}`;
     const bp = [a.id, req.companyId, ...f.params];
     const fields = await appFields(a.id);
     const closed = closedValues(a);
@@ -650,15 +656,18 @@ router.get('/_search', wrap(async (req, res) => {
   const per = Math.min(Math.max(Number(req.query.per) || 6, 1), 20);
   const apps = (await all('SELECT * FROM apps WHERE active = 1 AND parent_app_id IS NULL ORDER BY sort, name'));
   const out = [];
+  const sharedDone = new Set(); // una app común se busca una sola vez (sus fichas salen en todas las empresas)
   for (const co of req.companies || []) {
     for (const a of apps) {
+      if (isShared(a) && sharedDone.has(a.id)) continue;
       const g = co.id === req.companyId && req.grants && req.appDef && req.appDef.id === a.id ? req.grants : await grantsFor(req.user, co.id, a.id);
       if (!g.view.length) continue;
       const fields = await appFields(a.id);
       const f = sqlFilter(g, 'view', req.user);
       const text = fields.filter((x) => !['password', 'signature', 'image', 'user'].includes(x.type)).map((x) => (x.type === 'multiselect' ? `JSON_EXTRACT(r.data, '$.${x.key}')` : jv(x.key)));
-      const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql];
-      const params = [a.id, co.id, ...f.params];
+      if (isShared(a)) sharedDone.add(a.id);
+      const where = ['r.app_id = ?', coEq(a, 'r'), 'r.deleted_at IS NULL', isShared(a) ? sqlFilter(flatGrants(g), 'view', req.user).sql : f.sql];
+      const params = [a.id, co.id, ...(isShared(a) ? sqlFilter(flatGrants(g), 'view', req.user).params : f.params)];
       for (const t of terms) {
         where.push(`(r.search_text LIKE ? OR (r.search_text IS NULL AND CONCAT_WS(' ', ${text.length ? text.join(', ') : "''"}) LIKE ?) OR CAST(r.number AS CHAR) = ? OR c.code LIKE ? OR c.name LIKE ?)`);
         params.push(`%${t}%`, `%${t}%`, t, `%${t}%`, `%${t}%`);
@@ -862,7 +871,7 @@ router.post('/_home/kpi', wrap(async (req, res) => {
   const fk = (k, types) => { const f = fields.find((x) => x.key === k); return f && (!types || types.includes(f.type)) ? f : null; };
   const jv = (k) => `JSON_VALUE(r.data, '$.${k}')`;
   const f = sqlFilter(g, 'view', req.user, 'r');
-  const where = ['r.app_id = ?', 'r.company_id = ?', 'r.deleted_at IS NULL', f.sql]; const params = [app.id, req.companyId, ...f.params];
+  const where = ['r.app_id = ?', coEq(app, 'r'), 'r.deleted_at IS NULL', f.sql]; const params = [app.id, req.companyId, ...f.params];
   // condiciones del panel (casa, comunidad, edad, datos de un subapartado…)
   const cw = await condsWhere(req.user, req.companyId, app, fields, w.conds);
   where.push(...cw.where); params.push(...cw.params);
@@ -943,13 +952,15 @@ router.get('/:appKey', wrap(async (req, res) => {
   for (const l of await all('SELECT kind, config FROM user_layouts WHERE user_id = ? AND app_id = ?', req.user.id, req.appDef.id)) {
     layouts[l.kind] = JSON.parse(l.config);
   }
-  const centers = (await visibleCenters(req)).map((c) => ({
+  // común a todas las empresas (o subapartado de una): sin centros
+  const sharedApp = isShared(req.appDef) || isShared(req.parentApp);
+  const centers = (sharedApp ? [] : await visibleCenters(req)).map((c) => ({
     ...c, can_create: can(req.grants, 'create', req.user, { center_id: c.id }),
     // permiso solo en algunas casas de ese centro: el formulario solo ofrece esas (null = todas)
     houses: { create: housesFor(req.grants, 'create', c.id), edit: housesFor(req.grants, 'edit', c.id) },
   }));
   res.json({
-    app: req.appDef, fields: req.fields, perms: summary(req.grants),
+    app: req.appDef, fields: req.fields, perms: summary(req.grants), shared: sharedApp,
     // lector de documentos con la cámara: solo si el servicio está instalado y el rol lo permite
     ocr: !!(summary(req.grants).scan && require('../ocr').available()),
     // subapartados (Revisiones, Siniestros… dentro de Vehículos) y app padre
@@ -1045,7 +1056,7 @@ router.put('/:appKey/layout/:kind', wrap(async (req, res) => {
  * con sus permisos, y si se pide, solo las que tienen otro permiso, p. ej. exportar). Deja req.grantsByCompany.
  */
 async function scopeCompanies(req, q, needPerm = null) {
-  if (q.companies !== 'all' || !req.companies || req.companies.length < 2) {
+  if (q.companies !== 'all' || !req.companies || req.companies.length < 2 || isShared(req.appDef)) {
     return needPerm && !req.grants[needPerm].length ? [] : [{ id: req.companyId, grants: req.grants }];
   }
   const appId = permAppId(req.appDef);
@@ -1177,10 +1188,10 @@ async function listQuery(req, q, needPerm = null) {
     const fv = sqlFilter(g, 'view', req.user);
     if (trash && g.view_trash.length) {
       const ft = sqlFilter(g, 'view_trash', req.user);
-      if (q.trash === 'only') { vis.push(`(r.company_id = ? AND r.deleted_at IS NOT NULL AND ${ft.sql})`); params.push(sc.id, ...ft.params); }
-      else { vis.push(`(r.company_id = ? AND ((r.deleted_at IS NULL AND ${fv.sql}) OR (r.deleted_at IS NOT NULL AND ${ft.sql})))`); params.push(sc.id, ...fv.params, ...ft.params); }
+      if (q.trash === 'only') { vis.push(`(${coEq(req.appDef, 'r')} AND r.deleted_at IS NOT NULL AND ${ft.sql})`); params.push(sc.id, ...ft.params); }
+      else { vis.push(`(${coEq(req.appDef, 'r')} AND ((r.deleted_at IS NULL AND ${fv.sql}) OR (r.deleted_at IS NOT NULL AND ${ft.sql})))`); params.push(sc.id, ...fv.params, ...ft.params); }
     } else {
-      vis.push(`(r.company_id = ? AND r.deleted_at IS NULL AND ${fv.sql})`); params.push(sc.id, ...fv.params);
+      vis.push(`(${coEq(req.appDef, 'r')} AND r.deleted_at IS NULL AND ${fv.sql})`); params.push(sc.id, ...fv.params);
     }
   }
   where.push(vis.length ? `(${vis.join(' OR ')})` : '0');
@@ -1564,9 +1575,9 @@ async function findParent(req, ref) {
   if (!v) throw new Error(`falta ${req.parentApp.name}`);
   const tf = req.parentApp.title_field;
   const compact = v.toUpperCase().replace(/[\s.\-]/g, '');
-  const p = (tf && KEY_RE.test(tf) ? await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+  const p = (tf && KEY_RE.test(tf) ? await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(req.parentApp)} AND deleted_at IS NULL
       AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${tf}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, req.parentApp.id, req.companyId, compact) : null)
-    || (/^\d+$/.test(v) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', req.parentApp.id, req.companyId, Number(v)) : null)
+    || (/^\d+$/.test(v) ? await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(req.parentApp)} AND deleted_at IS NULL AND number = ?`, req.parentApp.id, req.companyId, Number(v)) : null)
     || await byUniqueField();
   // también por un dato único del registro padre (p. ej. el DNI de la ficha), escrito con o sin puntos ni guiones
   async function byUniqueField() {
@@ -1622,8 +1633,9 @@ async function resolveLinks(req, rows, { detail = false } = {}) {
     if (!ids.length) continue;
     const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', f.options.app);
     if (!target) continue;
-    const recs = await all(`SELECT id, number, center_id, created_by, data, deleted_at FROM records WHERE app_id = ? AND company_id = ? AND id IN (${ids.map(() => '?').join(',')})`, target.id, req.companyId, ...ids);
-    const grants = await grantsFor(req.user, req.companyId, permAppId(target));
+    const recs = await all(`SELECT id, number, center_id, created_by, data, deleted_at FROM records WHERE app_id = ? AND ${coEq(target)} AND id IN (${ids.map(() => '?').join(',')})`, target.id, req.companyId, ...ids);
+    let grants = await grantsFor(req.user, req.companyId, permAppId(target));
+    if (isShared(target)) grants = flatGrants(grants);
     const tf = await appFields(target.id);
     const show = (f.options.show || []).map((k) => tf.find((x) => x.key === k)).filter((x) => x && !['password', 'signature', 'image', 'file'].includes(x.type));
     if (show.length && !maps) {
@@ -1690,15 +1702,16 @@ async function checkLinks(req, data, existing = {}, { byId = true } = {}) {
     const target = await get('SELECT * FROM apps WHERE `key` = ? AND active = 1', f.options.app);
     if (!target) { errs.push(`${f.label}: la aplicación enlazada ya no existe`); continue; }
     const s = String(v).trim();
-    let rec = byId && /^\d+$/.test(s) ? await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(s), target.id, req.companyId) : null;
+    let rec = byId && /^\d+$/.test(s) ? await get(`SELECT * FROM records WHERE id = ? AND app_id = ? AND ${coEq(target)} AND deleted_at IS NULL`, Number(s), target.id, req.companyId) : null;
     if (!rec && !byId) {
       const tf = target.title_field && KEY_RE.test(target.title_field) ? target.title_field : null;
-      rec = (tf ? await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+      rec = (tf ? await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(target)} AND deleted_at IS NULL
           AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${tf}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, target.id, req.companyId, s.toUpperCase().replace(/[\s.-]/g, '')) : null)
-        || (/^\d+$/.test(s) ? await get('SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND number = ?', target.id, req.companyId, Number(s)) : null);
+        || (/^\d+$/.test(s) ? await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(target)} AND deleted_at IS NULL AND number = ?`, target.id, req.companyId, Number(s)) : null);
     }
     if (!rec) { errs.push(`${f.label}: «${s}» no encontrado en ${target.name}`); continue; }
-    const grants = await grantsFor(req.user, req.companyId, permAppId(target));
+    let grants = await grantsFor(req.user, req.companyId, permAppId(target));
+    if (isShared(target)) grants = flatGrants(grants);
     if (!can(grants, 'view', req.user, rec)) { errs.push(`${f.label}: no tienes acceso a ese registro de ${target.name}`); continue; }
     data[f.key] = rec.id;
   }
@@ -1720,7 +1733,7 @@ router.post('/:appKey/client-match', wrap(async (req, res) => {
   // al modificar un trabajo, su cliente es el de los datos que tenía antes
   let before = null;
   if (b.record_id) {
-    const r = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ?', Number(b.record_id) || 0, req.appDef.id, req.companyId);
+    const r = await get(`SELECT * FROM records WHERE id = ? AND app_id = ? AND ${coEq(req.appDef)}`, Number(b.record_id) || 0, req.appDef.id, req.companyId);
     if (r && can(req.grants, 'view', req.user, r)) before = JSON.parse(r.data || '{}');
   }
   res.json(await require('../clientes').clientMatch(req, data, b.center_id ? Number(b.center_id) : null, { clientId: b.client_id || null, before }));
@@ -1764,7 +1777,7 @@ async function assignNotice(req, rec, data, before) {
 }
 /** Registro padre de un subapartado (debe existir, ser de la empresa y poder verse). */
 async function parentRecord(req, id) {
-  const p = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(id) || 0, req.parentApp.id, req.companyId);
+  const p = await get(`SELECT * FROM records WHERE id = ? AND app_id = ? AND ${coEq(req.parentApp)} AND deleted_at IS NULL`, Number(id) || 0, req.parentApp.id, req.companyId);
   if (!p) throw httpError(400, `Indica a qué registro de ${req.parentApp.name} pertenece`);
   if (!can(req.grants, 'view', req.user, p)) throw httpError(403, 'Sin permiso sobre ese registro');
   return p;
@@ -1781,7 +1794,7 @@ router.post('/:appKey/records', wrap(async (req, res) => {
       return res.status(200).json({ ...serialize(req, saved), replayed: true, notified: [], client: null });
     }
   }
-  let centerId = body.center_id ? Number(body.center_id) : null;
+  let centerId = body.center_id && !isShared(req.appDef) ? Number(body.center_id) : null; // una app común no lleva centro
   let parentId = null;
   if (req.parentApp) {
     // subapartado: va con el registro padre y en su mismo centro
@@ -1817,7 +1830,7 @@ router.put('/:appKey/records/:id', wrap(async (req, res) => {
   if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso de edición');
   const body = req.body || {};
   let centerId = rec.center_id;
-  if ('center_id' in body && !req.parentApp) { // el centro de un subapartado es siempre el de su registro padre
+  if ('center_id' in body && !req.parentApp && !isShared(req.appDef)) { // el centro de un subapartado es siempre el de su registro padre
     centerId = body.center_id ? Number(body.center_id) : null;
     if (centerId !== rec.center_id) {
       // con traspasos activados, el cambio de centro se hace con un traspaso (lo acepta el centro de destino)
@@ -1885,7 +1898,7 @@ router.get('/:appKey/scope-centers', wrap(async (req, res) => {
 router.get('/:appKey/move-targets', wrap(async (req, res) => { res.json(req.parentApp ? [] : await moveTargets(req)); }));
 router.post('/:appKey/records/:id/move-company', wrap(async (req, res) => {
   if (req.parentApp) throw httpError(400, `Se pasa con su ${req.parentApp.name.toLowerCase().replace(/s$/, '')}`);
-  if (req.appDef.no_company_move) throw httpError(400, `${req.appDef.name} no se pasa a otra empresa`);
+  if (req.appDef.no_company_move || isShared(req.appDef)) throw httpError(400, isShared(req.appDef) ? `${req.appDef.name} es común a todas las empresas` : `${req.appDef.name} no se pasa a otra empresa`);
   const rec = await getRecord(req, req.params.id);
   if (rec.deleted_at) throw httpError(400, 'El registro está en la papelera');
   if (!can(req.grants, 'edit', req.user, rec)) throw httpError(403, 'Sin permiso para modificarlo');
@@ -2413,12 +2426,12 @@ router.post('/:appKey/records/:id/convert/:bid', wrap(async (req, res) => {
   // ¿ya existe? por el campo de enlace del origen o por los campos de búsqueda (DNI…)
   let existing = null, by = '';
   const lf = b.link_field && req.fields.find((x) => x.key === b.link_field && x.type === 'link');
-  if (lf && src[lf.key]) { existing = await get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(src[lf.key]), target.id, req.companyId); by = 'enlace'; }
+  if (lf && src[lf.key]) { existing = await get(`SELECT * FROM records WHERE id = ? AND app_id = ? AND ${coEq(target)} AND deleted_at IS NULL`, Number(src[lf.key]), target.id, req.companyId); by = 'enlace'; }
   for (const mk of (b.match || [])) {
     if (existing) break;
     if (!/^[a-z][a-z0-9_]*$/.test(mk) || empty(src[mk]) || !T.fields.some((x) => x.key === mk)) continue;
     const norm = (s) => String(s).toUpperCase().replace(/[\s.-]/g, '');
-    existing = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+    existing = await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(target)} AND deleted_at IS NULL
       AND REPLACE(REPLACE(REPLACE(UPPER(JSON_VALUE(data, '$.${mk}')), ' ', ''), '-', ''), '.', '') = ? ORDER BY id DESC LIMIT 1`, target.id, req.companyId, norm(src[mk]));
     if (existing) by = (req.fields.find((x) => x.key === mk) || {}).label || mk;
   }
@@ -2831,10 +2844,10 @@ router.post('/:appKey/import/commit', wrap(async (req, res) => {
             }
           }
           let existing = null;
-          if (recId) existing = await get('SELECT * FROM records WHERE number = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', recId, req.appDef.id, req.companyId);
+          if (recId) existing = await get(`SELECT * FROM records WHERE number = ? AND app_id = ? AND ${coEq(req.appDef)} AND deleted_at IS NULL`, recId, req.appDef.id, req.companyId);
           if (!existing && matchF && input[matchF.key] !== undefined && String(input[matchF.key]).trim()) {
             const v = normalize(matchF, input[matchF.key], { users });
-            existing = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+            existing = await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(req.appDef)} AND deleted_at IS NULL
               AND LOWER(${jv(matchF.key, '')}) = LOWER(?) LIMIT 1`, req.appDef.id, req.companyId, String(v));
           }
           for (const [k, list] of Object.entries(newFiles)) {

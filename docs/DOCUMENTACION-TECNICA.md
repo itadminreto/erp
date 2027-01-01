@@ -185,6 +185,7 @@ erp/
 | vehiculo.js, poliza.js, itv.js | Permiso de circulación y ficha técnica, póliza del seguro e informe de la ITV |
 | multa.js | Multas de tráfico: lectura, campos de la multa en Vehículos › Documentos (`ensureMultas`, migración `migr_multas_v1`) |
 | buzon.js, routes/buzon.js | Lectura del correo: conexión con Microsoft 365 / Google Workspace, buzones y reglas de cada usuario, y sus acciones (multa, ITV, póliza, documentos de proveedores, adjunto a una ficha, aviso) |
+| shared.js | Apps comunes a todas las empresas (`apps.shared_all`, p. ej. Proveedores): condición de empresa (`coEq`), permisos sin centro (`flatGrants`), juntar fichas repetidas (`mergeRecords`, `makeShared`) y posibles repetidos (`nameDups`) |
 | pdftext.js | Texto de un PDF con `pdftotext` sin bloquear el servidor (proceso aparte, prioridad baja, dos a la vez como mucho) |
 | maildocs.js, routes/maildocs.js | Documentos de proveedores llegados por correo: tipo, empresa y proveedor de cada adjunto, Proveedores › Documentos y los que esperan (`mail_docs`, `/api/mail-docs`) |
 | dehu.js | Cliente del servicio web LEMA de la DEHú (SOAP con firma WS-Security del certificado de la empresa): Localiza, PeticionAcceso, ConsultaAcusePdf; lectura de certificados .p12/.pem |
@@ -1040,7 +1041,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **159 pruebas** a fecha 01/01/2027. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **160 pruebas** a fecha 01/01/2027. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
   dispositivos de confianza, las notificaciones oficiales (con una DEHú y un BOE simulados)…
 - GitHub Actions las pasa en cada envío a cualquier rama.
@@ -1093,6 +1094,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 01/01/2027 | (pendiente) | **Proveedores comunes a todas las empresas** (`apps.shared_all`, `server/shared.js`): una sola ficha por proveedor para todas las empresas, sin centro; se ve, se busca y se enlaza desde cualquier empresa con permiso en Proveedores (los permisos por centro o casa no se aplican a sus fichas). Sus documentos (Proveedores › Documentos), sus gastos y las cifras de la pantalla siguen siendo de cada empresa. El CIF no se repite en ninguna empresa y la numeración es única. Al actualizar (migración `migr_proveedores_comunes_v1`) se quitan los centros y se juntan solos los repetidos con el mismo CIF y un nombre parecido (datos que faltan, archivos, documentos, enlaces y avisos pasan a la más antigua; las repetidas van a la papelera); los de mismo nombre sin CIF, o mismo CIF y otro nombre, quedan en **👯 Posibles repetidos** (aviso en Proveedores para el super admin, `GET /api/admin/apps/:id/duplicates`, `POST /api/admin/apps/:id/merge`). Casilla «🤝 Común a todas las empresas» en Apps y campos. La lectura del correo y de facturas busca el proveedor en todas. 160 pruebas. |
 | 01/01/2027 | 61f6973 | **Avisos de la campana y notificaciones oficiales, enlazados**: la campana decía que había notificaciones de la DEHú/BOE que en `#/notificaciones` ya no estaban por revisar, porque el aviso y la notificación iban por separado. Ahora el aviso guarda la notificación en `notifications.record_id` (`kind = 'oficial'`) y al marcarla como revisada o abrirla (comparecer) su aviso queda leído para todos sus avisados (`readNotifs`). Los avisos de antes se enlazan solos al arrancar por su texto y se dan por leídos si su notificación ya está revisada o si su empresa no tiene nada por revisar (`syncNotifs`). Lo mismo con los documentos del correo: al darlos de alta, guardarlos o descartarlos, su aviso 📄 queda leído. Arreglado también que esos avisos salieran como «borrados» (`gone` solo mira `records` en los demás tipos). 159 pruebas. |
 | 01/01/2027 | 6c46669 | **Arreglo de rendimiento** (el servidor se quedaba parado o muy lento): la lectura de los PDF del correo («📄 Documentos de proveedores») y la de los anuncios del BOE usaban `pdftotext` con `spawnSync`, que **bloquea todo Node** mientras dura (hasta 30 s por archivo): nadie podía entrar ni cargar nada. Ahora `server/pdftext.js` (`pdfToText`) lo lanza en un proceso aparte, asíncrono, con prioridad baja (`nice -n 15`), como mucho dos a la vez, 30 s de tiempo máximo y 8 MB de salida. Además, los documentos del correo se leen primero con `pdftotext` y solo pasan por el lector de documentos (OCR, muy costoso en CPU) si el PDF no trae texto; las fotos solo se leen si el correo no trae ningún PDF, de 80 KB o más y como mucho dos. 159 pruebas. |
 | 01/01/2027 | 8b7fb62 | **Pantalla de Gastos** (la app con lectura de facturas, `doc_reader.kind = 'invoice'`) con el mismo estilo que Proveedores: cifras de gastado este mes (y cuánto más o menos que el mes pasado), gastado este año, IVA soportado y proveedor principal del año, y la vista **▦ Tarjetas** (la de entrada): un gasto por tarjeta con el proveedor, nº de factura y fecha, importe, concepto, categoría, IVA y «📎 factura» o «⚠ sin factura». La ruta pasa a ser `GET /api/apps/:app/board` (Proveedores: `board`; Gastos: `expenseBoard` en `server/proveedores.js`, con los campos de `doc_reader.map`). 159 pruebas. |
@@ -1265,7 +1267,7 @@ Claves de la API (solo se guarda su huella).
 
 #### Tabla `apps`
 
-Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formulario (`form_layout`), subapartado (`parent_app_id`)…
+Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formulario (`form_layout`), subapartado (`parent_app_id`), común a todas las empresas (`shared_all`)…
 
 | Columna | Tipo | Nulo | Clave | Por defecto / notas |
 |---|---|---|---|---|
@@ -1303,6 +1305,7 @@ Aplicaciones (Vehículos, Fichas, Recados…): nombre, icono, diseño del formul
 | `calendar_fields` | text | sí |  |  |
 | `client_sync` | text | sí |  |  |
 | `doc_reader` | text | sí |  |  |
+| `shared_all` | tinyint(1) | no |  | 0 |
 
 #### Tabla `app_files`
 

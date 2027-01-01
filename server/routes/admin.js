@@ -559,7 +559,7 @@ router.post('/apps', wrap(async (req, res) => {
 router.put('/apps/:id', wrap(async (req, res) => {
   const before = await get('SELECT * FROM apps WHERE id = ?', Number(req.params.id));
   if (!before) throw httpError(404, 'No encontrada');
-  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move']);
+  const d = pick(req.body, ['name', 'icon', 'color', 'description', 'active', 'title_field', 'sort', 'calendar', 'number_start', 'status_field', 'closed_values', 'owner_field', 'voice_fields', 'transfers', 'center_kind', 'state_filter', 'timeline', 'client_sync', 'calendar_fields', 'open_label', 'closed_label', 'own_perms', 'audit_reads', 'single_open', 'no_company_move', 'shared_all']);
   if ('transfers' in d) d.transfers = bool(d.transfers);
   if ('timeline' in d) d.timeline = bool(d.timeline);
   // el historial de ingresos y bajas del expediente (p. ej. de Fichas) es parte de su app: sin él no hay alta, baja ni expediente
@@ -584,6 +584,20 @@ router.put('/apps/:id', wrap(async (req, res) => {
   if ('state_filter' in d) d.state_filter = bool(d.state_filter);
   if ('audit_reads' in d) d.audit_reads = bool(d.audit_reads);
   if ('no_company_move' in d) d.no_company_move = bool(d.no_company_move);
+  // común a todas las empresas: al activarlo se quitan los centros y se juntan las fichas repetidas por su CIF
+  let sharedResult = null;
+  if ('shared_all' in d) {
+    const on = before.parent_app_id ? 0 : bool(d.shared_all);
+    delete d.shared_all;
+    if (on && !Number(before.shared_all)) {
+      if (before.transfers || before.episodes) throw httpError(400, `${before.name} trabaja con centros (traspasos o estancias): no puede ser común a todas las empresas`);
+      sharedResult = await require('../shared').makeShared(req, before);
+      await audit(req, { entity: 'apps', entityId: before.id, action: 'update', summary: `Aplicación ${before.name}: común a todas las empresas (${sharedResult.merged} repetidas juntadas)` });
+    } else if (!on && Number(before.shared_all)) {
+      await run('UPDATE apps SET shared_all = 0 WHERE id = ?', before.id);
+      await audit(req, { entity: 'apps', entityId: before.id, action: 'update', summary: `Aplicación ${before.name}: cada empresa ve solo las fichas que dio de alta` });
+    }
+  }
   if ('single_open' in d) d.single_open = before.parent_app_id ? bool(d.single_open) : 0;
   if ('own_perms' in d) d.own_perms = before.parent_app_id ? bool(d.own_perms) : 0;
   for (const k of ['open_label', 'closed_label']) if (k in d) d[k] = String(d[k] || '').trim().slice(0, 40) || null;
@@ -614,7 +628,24 @@ router.put('/apps/:id', wrap(async (req, res) => {
   if (keys.length) await run(`UPDATE apps SET ${keys.map((k) => q(k) + ' = ?').join(',')}, user_edited = 1 WHERE id = ?`, ...keys.map((k) => d[k]), before.id);
   const changes = diff(pick(before, keys), d);
   if (changes.length) await audit(req, { entity: 'apps', entityId: before.id, action: 'update', summary: `Aplicación ${before.name}`, changes });
-  res.json({ ok: true });
+  res.json({ ok: true, ...(sharedResult ? { shared: sharedResult } : {}) });
+}));
+// ---------- app común a todas las empresas: posibles repetidos (mismo nombre, sin CIF que los distinga) ----------
+router.get('/apps/:id/duplicates', wrap(async (req, res) => {
+  const app = await get('SELECT * FROM apps WHERE id = ? AND parent_app_id IS NULL', Number(req.params.id));
+  if (!app) throw httpError(404, 'No encontrada');
+  res.json({ groups: await require('../shared').nameDups(app) });
+}));
+router.post('/apps/:id/merge', wrap(async (req, res) => {
+  const app = await get('SELECT * FROM apps WHERE id = ? AND parent_app_id IS NULL', Number(req.params.id));
+  if (!app) throw httpError(404, 'No encontrada');
+  if (!Number(app.shared_all)) throw httpError(400, 'Solo se juntan fichas de una aplicación común a todas las empresas');
+  const b = req.body || {};
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 20);
+  if (!ids.length) throw httpError(400, 'Elige qué fichas se juntan');
+  let n;
+  try { n = await require('../shared').mergeRecords(req, app, Number(b.keep), ids); } catch (e) { throw httpError(e.status || 500, e.message); }
+  res.json({ merged: n });
 }));
 // ---------- estructura de una app (exportar / importar a otra instalación) ----------
 const structure = require('../structure');

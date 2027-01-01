@@ -44,6 +44,8 @@ async function ensureProveedoresApp(fromApp) {
   if (prov) return { id: prov.id, created: false };
   await require('./structure').importStructure(PROVEEDORES);
   prov = await get("SELECT id FROM apps WHERE `key` = 'proveedores'");
+  // común a todas las empresas: una sola ficha por proveedor (server/shared.js); sus documentos, de cada empresa
+  await run('UPDATE apps SET shared_all = 1 WHERE id = ?', prov.id);
   if (fromApp) {
     for (const p of await all('SELECT * FROM role_permissions WHERE app_id = ?', fromApp.id)) {
       const cols = Object.keys(p).filter((k) => k.startsWith('can_') || k === 'only_own');
@@ -145,17 +147,17 @@ async function createFromInvoice(req, d, centerId) {
   const { nextNumber } = require('./db');
   const number = await nextNumber(app.id, req.companyId);
   const id = Number((await run('INSERT INTO records (app_id, company_id, number, center_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
-    app.id, req.companyId, number, centerId || null, JSON.stringify(data), req.user.id, req.user.id)).lastInsertRowid);
+    app.id, req.companyId, number, (!require('./shared').isShared(app) && centerId) || null, JSON.stringify(data), req.user.id, req.user.id)).lastInsertRowid);
   await require('./audit').audit(req, { entity: 'record', entityId: id, action: 'create', appId: app.id, companyId: req.companyId, summary: `Alta desde una factura leída en ${req.appDef.name} · Nº ${number}` });
   return { status: 'created', id, number, nombre: data.nombre };
 }
 
-/** Proveedor por NIF (de la empresa activa). */
+/** Proveedor por NIF (de la empresa activa; si Proveedores es común, de cualquiera). */
 async function findByNif(companyId, nif) {
   if (!nif) return null;
-  const app = await get("SELECT id FROM apps WHERE `key` = 'proveedores' AND active = 1");
+  const app = await get("SELECT id, shared_all FROM apps WHERE `key` = 'proveedores' AND active = 1");
   if (!app) return null;
-  const r = await get(`SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+  const r = await get(`SELECT id, number, data FROM records WHERE app_id = ? AND ${require('./shared').coEq(app)} AND deleted_at IS NULL
     AND UPPER(REPLACE(REPLACE(JSON_VALUE(data, '$.dni'), '-', ''), ' ', '')) = ? ORDER BY id DESC LIMIT 1`, app.id, companyId, String(nif).toUpperCase().replace(/[\s-]/g, ''));
   if (!r) return null;
   let d = {}; try { d = JSON.parse(r.data || '{}'); } catch { d = {}; }
@@ -172,16 +174,20 @@ async function board(req, ids) {
   const { appFields } = require('./fields');
   const prov = req.appDef;
   const f = sqlFilter(req.grants, 'view', req.user);
-  const out = { suppliers: Number((await get(`SELECT COUNT(*) n FROM records r WHERE r.app_id = ? AND r.company_id = ? AND r.parent_id IS NULL AND r.deleted_at IS NULL AND ${f.sql}`,
+  const out = { suppliers: Number((await get(`SELECT COUNT(*) n FROM records r WHERE r.app_id = ? AND ${require('./shared').coEq(prov, 'r')} AND r.parent_id IS NULL AND r.deleted_at IS NULL AND ${f.sql}`,
     prov.id, req.companyId, ...f.params)).n), docs: null, per: {} };
   const pend = await get(`SELECT COUNT(*) n FROM mail_docs WHERE status = 'pending' AND company_id = ? ${req.user.is_superadmin ? '' : 'AND user_id = ?'}`,
     req.companyId, ...(req.user.is_superadmin ? [] : [req.user.id]));
   out.pending_mail = Number(pend.n);
+  out.shared = require('./shared').isShared(prov);
+  // posibles repetidos (mismo nombre sin CIF que los distinga, o mismo CIF con otro nombre): los junta un super admin
+  if (out.shared && req.user.is_superadmin) out.dups = (await require('./shared').nameDups(prov)).length;
   const kids = await all('SELECT * FROM apps WHERE parent_app_id = ? AND active = 1 ORDER BY (`key` = ?) DESC, sort, id', prov.id, 'proveedores_documentos');
   let docs = null, kf = [];
   for (const k of kids) { kf = (await appFields(k.id)).filter((x) => x.active !== 0); if (kf.some((x) => x.type === 'file')) { docs = k; break; } }
   if (!docs) return out;
-  const g = await grantsFor(req.user, req.companyId, permAppId(docs));
+  let g = await grantsFor(req.user, req.companyId, permAppId(docs));
+  if (require('./shared').isShared(prov)) g = require('./shared').flatGrants(g);
   if (!g.view.length) return out;
   const { tipoF, dateF, amtF } = require('./maildocs').docFields(kf, docs);
   const ok = (x) => x && /^[a-z][a-z0-9_]{0,49}$/.test(x.key);

@@ -782,6 +782,8 @@ async function init() {
   await pool.query('ALTER TABLE user_assignments ADD COLUMN IF NOT EXISTS house_id INT NULL'); // permiso solo en una casa (dentro de su centro)
   // sin «Pasar a otra empresa» (p. ej. Fichas: todo es de una misma entidad)
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS no_company_move TINYINT(1) NOT NULL DEFAULT 0');
+  // común a todas las empresas (p. ej. Proveedores): una sola ficha por proveedor para todas (server/shared.js)
+  await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS shared_all TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query('ALTER TABLE apps ADD COLUMN IF NOT EXISTS closed_label VARCHAR(40) NULL');
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculos_estado_v1'")).length) {
     const [va] = await pool.query("SELECT id, status_field FROM apps WHERE `key` = 'vehiculos'");
@@ -1164,6 +1166,15 @@ async function init() {
     await require('./proveedores').ensureGastos();
     await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_proveedores_v2', '1')");
   }
+  // Proveedores comunes a todas las empresas: una ficha por proveedor (los repetidos se juntan por su CIF). Una vez.
+  if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_proveedores_comunes_v1'")).length) {
+    const prov = (await pool.query("SELECT * FROM apps WHERE `key` = 'proveedores'"))[0];
+    if (prov && !Number(prov.shared_all)) {
+      const r = await require('./shared').makeShared({ user: { id: null, name: 'Sistema (proveedores comunes)' }, ip: '' }, prov);
+      if (r.merged || r.renumbered) console.log(`Proveedores comunes: ${r.merged} repetidos juntados por CIF, ${r.renumbered} con número nuevo, ${r.review} grupos por revisar`);
+    }
+    await pool.query("INSERT INTO settings (`key`, value) VALUES ('migr_proveedores_comunes_v1', '1')");
+  }
   // Vehículos: leer el permiso de circulación y la ficha técnica (y sus campos técnicos). Una vez.
   if (!(await pool.query("SELECT 1 FROM settings WHERE `key` = 'migr_vehiculo_ocr_v1'")).length) {
     await require('./vehiculo').ensureVehiculos();
@@ -1359,8 +1370,13 @@ async function syncCounters() {
     ON DUPLICATE KEY UPDATE next_number = GREATEST(next_number, VALUES(next_number))`);
 }
 async function nextNumber(appId, companyId) {
-  const app = (await query('SELECT number_start FROM apps WHERE id = ?', [appId]))[0];
-  const start = app ? app.number_start : 1000;
+  const app = (await query('SELECT number_start, shared_all FROM apps WHERE id = ?', [appId]))[0];
+  let start = app ? app.number_start : 1000;
+  if (app && Number(app.shared_all)) { // app común a todas las empresas (Proveedores): una sola numeración, sin repetir las de antes
+    companyId = 0;
+    const m = (await query('SELECT MAX(number) m FROM records WHERE app_id = ?', [appId]))[0];
+    start = Math.max(start, Number(m && m.m ? m.m : 0) + 1);
+  }
   await query('INSERT IGNORE INTO record_counters (app_id, company_id, next_number) VALUES (?,?,?)', [appId, companyId, start]);
   const row = (await query('SELECT next_number FROM record_counters WHERE app_id = ? AND company_id = ? FOR UPDATE', [appId, companyId]))[0];
   const n = Math.max(row.next_number, start);

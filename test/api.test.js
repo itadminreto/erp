@@ -3909,27 +3909,31 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     const bp = Object.fromEntries(ckp.done.map((x) => [x.subject, x]));
     assert.equal(bp['Documentación 1'].status, 'ok', bp['Documentación 1'].msg);
     assert.match(bp['Documentación 1'].msg, /Factura F-900 guardado en Proveedores › Talleres Hermanos García, S\.L\. \(su CIF B12345674\)/);
-    assert.match(bp['Documentación 2'].msg, /Albarán A-555 de .*para Fundación Destino: por revisar/, 'va a la otra empresa, donde no está el proveedor');
+    // va a la otra empresa: Proveedores es común, así que el proveedor ya está (su documento, en la Fundación)
+    assert.match(bp['Documentación 2'].msg, /Albarán A-555 guardado en Proveedores › Talleres Hermanos García, S\.L\. \(su CIF B12345674\) de Fundación Destino/);
     assert.match(bp['Documentación 3'].msg, /por revisar/);
     const pd = await db.get("SELECT id FROM apps WHERE `key` = 'proveedores_documentos'");
     assert.ok(pd, 'se crea Proveedores › Documentos');
-    const gd = (await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows;
+    const gd = (await A('GET', `/apps/proveedores_documentos/records?parent=${garcia.id}`)).body.rows;
     assert.equal(gd.length, 1); assert.equal(gd[0].data.tipo, 'Factura'); assert.equal(gd[0].data.numero, 'F-900'); assert.equal(Number(gd[0].data.importe), 121);
     assert.equal((await A('GET', `/apps/proveedores_documentos/records/${gd[0].id}`)).body.data.archivo[0].name, 'fragarcia.pdf');
     // pantalla de Proveedores: cifras y datos de cada tarjeta
     const brd = (await A('GET', `/apps/proveedores/board?ids=${garcia.id},999999`)).body;
     assert.ok(brd.suppliers >= 1); assert.equal(brd.docs.key, 'proveedores_documentos'); assert.equal(brd.docs.amounts, true);
-    assert.equal(brd.per[garcia.id].docs, 1); assert.equal(brd.per[garcia.id].last.tipo, 'Factura'); assert.ok(!brd.per[999999]);
+    assert.equal(brd.per[garcia.id].docs, 1, 'solo los documentos de esta empresa (el albarán es de la Fundación)'); assert.equal(brd.per[garcia.id].last.tipo, 'Factura'); assert.ok(!brd.per[999999]);
+    assert.equal(brd.shared, true);
+    const fbrd = (await admin.call('GET', `/apps/proveedores/board?ids=${garcia.id}`, undefined, { company: fund.id })).body;
+    assert.equal(fbrd.per[garcia.id].docs, 1); assert.equal(fbrd.per[garcia.id].last.tipo, 'Albarán'); assert.equal(fbrd.suppliers, brd.suppliers, 'los mismos proveedores en las dos empresas');
     assert.equal(typeof brd.pending_mail, 'number');
     assert.equal((await A('GET', '/apps/vehiculos/board')).status, 404, 'solo en Proveedores y Gastos');
     const pend = (await A('GET', '/mail-docs')).body.items;
-    assert.equal(pend.length, 4, JSON.stringify(pend.map((x) => x.file_name)));
+    assert.equal(pend.length, 3, JSON.stringify(pend.map((x) => x.file_name)));
     const sn = pend.find((x) => x.file_name === 'franuevo.pdf');
     assert.equal(sn.company_id, fund.id, 'dirigida a la Fundación por su CIF'); assert.equal(sn.tipo, 'Factura');
     assert.equal(sn.info.nif, 'B87654323'); assert.equal(sn.info.nombre, 'Suministros Nuevos S.L.'); assert.equal(sn.info.numero, 'SN-1');
     assert.equal(pend.find((x) => x.file_name === 'presux.pdf').tipo, 'Presupuesto');
     assert.ok((await admin.call('GET', '/notifications?kind=maildoc', undefined, { company: fund.id })).body.items.some((n) => /Factura SN-1 de «Suministros Nuevos S\.L\.» \(B87654323\) para Fundación Destino/.test(n.title)));
-    assert.ok((await A('GET', '/me')).body.mail_docs >= 4);
+    assert.ok((await A('GET', '/me')).body.mail_docs >= 3);
     const file = await A('GET', `/mail-docs/${sn.id}/file`);
     assert.equal(file.status, 200);
     assert.equal((await ana.call('GET', '/mail-docs')).body.items.length, 0, 'cada uno ve solo los suyos');
@@ -3939,22 +3943,22 @@ test('lectura del correo: Microsoft 365 y Google Workspace, reglas y acciones (m
     assert.equal(crp.status, 200, JSON.stringify(crp.body));
     const nr = await db.get('SELECT company_id, data FROM records WHERE id = ?', crp.body.record_id);
     assert.equal(nr.company_id, fund.id); assert.equal(JSON.parse(nr.data).dni, 'B87654323');
-    const nd = (await admin.call('GET', `/apps/proveedores_documentos/records?parent_id=${crp.body.record_id}`, undefined, { company: fund.id })).body.rows;
-    assert.equal(nd.length, 1); assert.equal(nd[0].data.numero, 'SN-1');
+    const nd = (await admin.call('GET', `/apps/proveedores_documentos/records?parent=${crp.body.record_id}`, undefined, { company: fund.id })).body.rows;
+    assert.equal(nd.length, 1, JSON.stringify(nd.map((x) => [x.parent_id, x.data.numero, x.data.tipo, x.data.titulo]))); assert.equal(nd[0].data.numero, 'SN-1');
     assert.equal((await A('POST', `/mail-docs/${sn.id}/create`, { nombre: 'Otra vez' })).status, 409, 'ya resuelto');
     // guardarlo en un proveedor que ya existe; descartar otro
     const rp7 = pend.find((x) => x.file_name === 'franuevo2.pdf');
     assert.equal(rp7.company_id, ids.company);
     const sup = (await A('GET', `/mail-docs/${rp7.id}/suppliers?q=Garc`)).body.rows;
     assert.ok(sup.some((x) => x.id === garcia.id), JSON.stringify(sup));
-    assert.equal((await A('POST', `/mail-docs/${rp7.id}/assign`, { record_id: crp.body.record_id })).status, 400, 'un proveedor de otra empresa no');
+    assert.ok((await A('GET', `/mail-docs/${rp7.id}/suppliers?q=Suministros`)).body.rows.some((x) => x.id === crp.body.record_id), 'el dado de alta en la Fundación también sale: es común');
     assert.equal((await A('POST', `/mail-docs/${rp7.id}/assign`, { record_id: garcia.id, tipo: 'Factura' })).status, 200);
-    assert.equal((await A('GET', `/apps/proveedores_documentos/records?parent_id=${garcia.id}`)).body.rows.length, 2);
+    assert.equal((await A('GET', `/apps/proveedores_documentos/records?parent=${garcia.id}`)).body.rows.length, 2);
     const px = pend.find((x) => x.file_name === 'presux.pdf');
     assert.equal((await A('POST', `/mail-docs/${px.id}/discard`, {})).status, 200);
     const pxn = await db.all("SELECT read_at FROM notifications WHERE kind = 'maildoc' AND record_id = ?", px.id);
     assert.ok(pxn.length && pxn.every((x) => x.read_at), 'al descartarlo, su aviso queda leído');
-    assert.equal((await A('GET', '/mail-docs')).body.items.length, 1, 'queda el albarán');
+    assert.equal((await A('GET', '/mail-docs')).body.items.length, 0, 'no queda ninguno');
     // «darlo de alta solo»: el proveedor se crea con los datos del documento
     await A('PUT', `/admin/mail/rules/${rp.body.id}`, { name: 'Proveedores', match_subject: 'documentación', action: 'proveedor', need_pdf: true, target: { missing: 'create' } });
     msMsgs.push({ id: 'p6', subject: 'Documentación 6', from: 'pepe@gmail.com', at: at(2.1), pdf: 'presux' });
@@ -5282,4 +5286,62 @@ test('notificaciones oficiales: certificado de la empresa, DEHú (firma, aviso, 
     for (const k of ['OCR_URL', 'DEHU_URL', 'BOE_URL']) delete process.env[k];
     ocr.reset();
   }
+});
+
+test('proveedores comunes a todas las empresas: una ficha, documentos de cada empresa, repetidos y juntar', async () => {
+  const A = (m, u, b, co) => admin.call(m, u, b, co ? { company: co } : undefined);
+  const prov = await db.get("SELECT * FROM apps WHERE `key` = 'proveedores'");
+  assert.equal(Number(prov.shared_all), 1, 'Proveedores nace común');
+  const meta = (await A('GET', '/apps/proveedores')).body;
+  assert.equal(meta.shared, true); assert.deepEqual(meta.centers, [], 'sin centros');
+  const co2 = (await A('POST', '/admin/companies', { name: 'Empresa Común 2', cif: 'B76543214' })).body.id;
+  // alta en una empresa: se ve (y se abre) desde la otra; el CIF no se repite en ninguna
+  const p = await A('POST', '/apps/proveedores/records', { data: { nombre: 'Ferretería Común S.L.', dni: 'B99887762' }, center_id: 999999 });
+  assert.equal(p.status, 201, JSON.stringify(p.body));
+  assert.equal((await db.get('SELECT center_id FROM records WHERE id = ?', p.body.id)).center_id, null, 'sin centro aunque se mande');
+  const l2 = (await A('GET', '/apps/proveedores/records?q=Ferretería Común', undefined, co2)).body.rows;
+  assert.deepEqual(l2.map((r) => r.id), [p.body.id]);
+  assert.equal((await A('GET', `/apps/proveedores/records/${p.body.id}`, undefined, co2)).status, 200);
+  const dup = await A('POST', '/apps/proveedores/records', { data: { nombre: 'Otra', dni: 'B-99887762' } }, co2);
+  assert.equal(dup.status, 409, 'el CIF ya está (en la otra empresa)');
+  assert.equal((await A('POST', `/apps/proveedores/records/${p.body.id}/move-company`, { company_id: co2 })).status, 400);
+  // sus documentos son de cada empresa
+  const d1 = await A('POST', '/apps/proveedores_documentos/records', { parent_id: p.body.id, data: { tipo: 'Factura', titulo: 'F-1 empresa 1' } });
+  assert.equal(d1.status, 201, JSON.stringify(d1.body));
+  const d2 = await A('POST', '/apps/proveedores_documentos/records', { parent_id: p.body.id, data: { tipo: 'Albarán', titulo: 'A-1 empresa 2' } }, co2);
+  assert.equal(d2.status, 201, JSON.stringify(d2.body));
+  const docs = async (co) => (await A('GET', `/apps/proveedores_documentos/records?parent=${p.body.id}`, undefined, co)).body.rows.map((r) => r.data.titulo);
+  assert.deepEqual(await docs(), ['F-1 empresa 1']); assert.deepEqual(await docs(co2), ['A-1 empresa 2']);
+  // la misma ficha por nombre (sin CIF) en cada empresa: posible repetido; al juntarlos pasan sus documentos y datos
+  const a = (await A('POST', '/apps/proveedores/records', { data: { nombre: 'Gestoría Pérez, S.L.' } })).body.id;
+  const b = (await A('POST', '/apps/proveedores/records', { data: { nombre: 'GESTORIA PEREZ SL', telefono: '942 000 111' } }, co2)).body.id;
+  await A('POST', '/apps/proveedores_documentos/records', { parent_id: b, data: { tipo: 'Contrato', titulo: 'Contrato gestoría' } }, co2);
+  const brd = (await A('GET', '/apps/proveedores/board')).body;
+  assert.ok(brd.dups >= 1, 'el super admin ve el aviso de repetidos');
+  const gr = (await A('GET', `/admin/apps/${prov.id}/duplicates`)).body.groups.find((g) => g.items.some((x) => x.id === a));
+  assert.ok(gr && gr.why === 'nombre' && gr.items.some((x) => x.id === b), JSON.stringify(gr));
+  assert.equal((await A('POST', `/admin/apps/${prov.id}/merge`, { keep: a, ids: [b] })).body.merged, 1);
+  assert.ok((await db.get('SELECT deleted_at FROM records WHERE id = ?', b)).deleted_at, 'la repetida, a la papelera');
+  const ka = (await A('GET', `/apps/proveedores/records/${a}`)).body.data;
+  assert.equal(ka.telefono.replace(/\D/g, ''), '942000111', 'copia los datos que faltaban');
+  assert.equal((await db.get('SELECT parent_id, company_id FROM records WHERE JSON_VALUE(data, "$.titulo") = ?', 'Contrato gestoría')).parent_id, a, 'su documento pasa a la que se queda (y sigue siendo de su empresa)');
+  assert.ok(!(await A('GET', `/admin/apps/${prov.id}/duplicates`)).body.groups.some((g) => g.items.some((x) => x.id === a)));
+  // hacer común otra app: quita centros, junta por CIF (con un nombre parecido) y da número nuevo a los repetidos
+  const S = require('../server/shared');
+  const app = (await A('POST', '/admin/apps', { key: 'acreedores', name: 'Acreedores', icon: '🏦' })).body;
+  await A('POST', `/admin/apps/${app.id}/fields`, { key: 'nombre', label: 'Nombre', type: 'text' });
+  await A('POST', `/admin/apps/${app.id}/fields`, { key: 'dni', label: 'CIF', type: 'text' });
+  await A('PUT', `/admin/apps/${app.id}`, { title_field: 'nombre' });
+  const x1 = (await A('POST', '/apps/acreedores/records', { data: { nombre: 'Banco Norte S.A.', dni: 'A39000013' } })).body;
+  const x2 = (await A('POST', '/apps/acreedores/records', { data: { nombre: 'BANCO NORTE', dni: 'A-39000013' } }, co2)).body;
+  const x3 = (await A('POST', '/apps/acreedores/records', { data: { nombre: 'Seguros Sur', dni: 'A39000013' } }, co2)).body;
+  assert.ok(x1.id && x2.id && x3.id, JSON.stringify([app, x1, x2, x3]));
+  const r = await A('PUT', `/admin/apps/${app.id}`, { shared_all: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.shared.merged, 1, 'mismo CIF y nombre parecido'); assert.ok(r.body.shared.review >= 1, 'mismo CIF con otro nombre: a revisar');
+  assert.ok((await db.get('SELECT deleted_at FROM records WHERE id = ?', x2.id)).deleted_at);
+  assert.ok(!(await db.get('SELECT deleted_at FROM records WHERE id = ?', x3.id)).deleted_at, 'Seguros Sur no se junta solo');
+  const nums = (await db.all('SELECT number FROM records WHERE app_id = ? AND deleted_at IS NULL', app.id)).map((n) => n.number);
+  assert.equal(new Set(nums).size, nums.length, 'sin números repetidos');
+  assert.equal(S.normName('Talleres García, S.L.'), S.normName('TALLERES GARCIA SL'));
 });

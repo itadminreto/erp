@@ -2922,6 +2922,18 @@ html[data-fs="xl"] { font-size: 19.5px; }
 /* ----- Proveedores: cifras arriba y un proveedor por tarjeta (como el Inicio) ----- */
 .pv-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .pv-kpis:empty { display: none; }
+.pv-dupbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; padding: 10px 14px; border-radius: 12px;
+  background: color-mix(in srgb, #f59e0b 12%, var(--card, #fff)); border: 1px solid color-mix(in srgb, #f59e0b 40%, transparent); }
+.pv-dupbar[hidden] { display: none; }
+.dup-list .dup-group { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.dup-why { font-weight: 600; font-size: .92em; }
+.dup-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; cursor: pointer; }
+.dup-item:has(input[type=radio]:checked) { border-color: var(--primary, #1f8a5b); background: color-mix(in srgb, var(--primary, #1f8a5b) 8%, transparent); }
+.dup-main { flex: 1; min-width: 0; }
+.dup-item input, .dup-join input { width: auto; min-width: 0; height: auto; flex: none; margin: 0; accent-color: var(--primary, #1f8a5b); }
+.dup-main .small { overflow-wrap: anywhere; }
+.dup-join { display: inline-flex; align-items: center; gap: 4px; font-size: .9em; white-space: nowrap; }
+.dup-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .pv-kpi { min-height: 0; text-decoration: none; color: inherit; }
 a.pv-kpi:hover { box-shadow: 0 6px 22px rgba(0, 0, 0, .08); }
 .pv-kpi .kpi2-value { font-size: 1.75rem; }

@@ -1,6 +1,7 @@
 'use strict';
 // Clientes: se guardan solos al hacer un parte (Recados) y luego se autocompletan por nombre o teléfono.
 // La relación se configura por aplicación en apps.client_sync: { app, link, map: { campo_cliente: campo_de_la_app } }.
+const { coEq, isShared } = require('./shared');
 const { all, get, run, nextNumber } = require('./db');
 
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
@@ -69,18 +70,18 @@ async function findClient(req, ctx, centerId) {
   const { app, vals } = ctx;
   const order = 'ORDER BY (center_id <=> ?) DESC, id DESC LIMIT 1';
   if (vals.dni) {
-    const c = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND UPPER(JSON_VALUE(data, '$.dni')) = UPPER(?) ${order}`, app.id, req.companyId, String(vals.dni), centerId);
+    const c = await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(app)} AND deleted_at IS NULL AND UPPER(JSON_VALUE(data, '$.dni')) = UPPER(?) ${order}`, app.id, req.companyId, String(vals.dni), centerId);
     if (c) return { client: c, by: 'DNI' };
   }
   if (vals.telefono) {
     const t = digits(vals.telefono);
-    const c = await get(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL
+    const c = await get(`SELECT * FROM records WHERE app_id = ? AND ${coEq(app)} AND deleted_at IS NULL
       AND (REGEXP_REPLACE(COALESCE(JSON_VALUE(data, '$.telefono'), ''), '[^0-9]', '') = ? OR REGEXP_REPLACE(COALESCE(JSON_VALUE(data, '$.telefono2'), ''), '[^0-9]', '') = ?) ${order}`,
     app.id, req.companyId, t, t, centerId);
     if (c) return { client: c, by: 'teléfono' };
   }
   if (vals.nombre) {
-    const rows = await all(`SELECT * FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND LOWER(JSON_VALUE(data, '$.nombre')) = LOWER(?) ORDER BY (center_id <=> ?) DESC, id DESC LIMIT 5`,
+    const rows = await all(`SELECT * FROM records WHERE app_id = ? AND ${coEq(app)} AND deleted_at IS NULL AND LOWER(JSON_VALUE(data, '$.nombre')) = LOWER(?) ORDER BY (center_id <=> ?) DESC, id DESC LIMIT 5`,
       app.id, req.companyId, String(vals.nombre).trim(), centerId);
     const c = rows.find((r) => plain(parse(r.data, {}).nombre) === plain(vals.nombre));
     if (c) return { client: c, by: 'nombre' };
@@ -100,6 +101,7 @@ async function syncClient(req, data, centerId) {
   const found = await findClient(req, ctx, centerId);
   if (found) return { id: found.client.id, status: 'exists', by: found.by };
   if (!vals.nombre) vals.nombre = String(vals.telefono || vals.dni);
+  if (isShared(app)) centerId = null; // común a todas las empresas (Proveedores): sin centro
   const number = await nextNumber(app.id, req.companyId);
   const id = Number((await run('INSERT INTO records (app_id, company_id, number, center_id, data, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
     app.id, req.companyId, number, centerId, JSON.stringify(vals), req.user.id, req.user.id)).lastInsertRowid);
@@ -114,7 +116,7 @@ const sameVal = (k, a, b) => (k === 'telefono' ? digits(a) === digits(b) : k ===
 
 /** Ficha de cliente por su id (de la app de clientes y de la empresa). */
 async function clientById(req, app, id) {
-  return get('SELECT * FROM records WHERE id = ? AND app_id = ? AND company_id = ? AND deleted_at IS NULL', Number(id) || 0, app.id, req.companyId);
+  return get(`SELECT * FROM records WHERE id = ? AND app_id = ? AND ${coEq(app)} AND deleted_at IS NULL`, Number(id) || 0, app.id, req.companyId);
 }
 
 /**
@@ -195,7 +197,7 @@ async function clientSearch(req, q) {
     params.push(`%${d}%`, `%${d}%`);
   }
   conds.push("UPPER(REPLACE(REPLACE(COALESCE(JSON_VALUE(data, '$.dni'), ''), '-', ''), ' ', '')) LIKE ?"); params.push(`${term.toUpperCase().replace(/[\s-]/g, '')}%`);
-  const rows = await all(`SELECT id, number, data FROM records WHERE app_id = ? AND company_id = ? AND deleted_at IS NULL AND (${conds.join(' OR ')})
+  const rows = await all(`SELECT id, number, data FROM records WHERE app_id = ? AND ${coEq(app)} AND deleted_at IS NULL AND (${conds.join(' OR ')})
     ORDER BY updated_at DESC LIMIT 8`, app.id, req.companyId, ...params);
   const keys = Object.keys(cfg.map);
   return rows.map((r) => { const dd = parse(r.data, {}); return { id: r.id, number: r.number, data: Object.fromEntries(keys.filter((k) => dd[k] !== undefined).map((k) => [k, dd[k]])) }; });

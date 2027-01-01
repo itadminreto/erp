@@ -163,12 +163,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   // con expediente (fichas): la persona primero, luego dónde está y cuántas veces ha ingresado
   const defaultCols = () => hasEpisodes ? ['_num', ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key).flatMap((k) => (k === 'casa' ? ['_center', k] : [k])), '_episodes']
     : [...(embedded ? ['_num'] : isChild ? ['_num', '_parent', '_center'] : ['_num', '_center']), ...meta.fields.filter((f) => f.show_in_list).map((f) => f.key), ...(embedded ? [] : ['_updated_at'])];
-  const allColKeys = () => ['_num', ...((state.me.companies || []).length > 1 && !embedded ? ['_company'] : []), ...(isChild ? ['_parent'] : []), '_center', ...meta.fields.map((f) => f.key), ...(hasEpisodes ? ['_episodes'] : []), '_created_at', '_updated_at', '_updated_by'];
+  const allColKeys = () => ['_num', ...((state.me.companies || []).length > 1 && !embedded && !meta.shared ? ['_company'] : []), ...(isChild ? ['_parent'] : []), ...(meta.shared ? [] : ['_center']), ...meta.fields.map((f) => f.key), ...(hasEpisodes ? ['_episodes'] : []), '_created_at', '_updated_at', '_updated_by'];
   let columns = (!embedded && meta.layouts.list && meta.layouts.list.columns) || defaultCols();
   // varias empresas: ver los registros de todas (según los permisos en cada una) con la columna «Empresa»
-  const multiCo = !embedded && (state.me.companies || []).length > 1;
+  // «Todas mis empresas» no hace falta en una app común (Proveedores): ya se ven las de todas
+  const multiCo = !embedded && !meta.shared && (state.me.companies || []).length > 1;
   if (!multiCo) st.allCo = false;
-  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => (META_COLS[c] && (c !== '_company' || multiCo) && (c !== '_episodes' || hasEpisodes)) || fieldsByKey[c] || (c === '_parent' && isChild));
+  columns = columns.map((c) => (c === '_id' ? '_num' : c)).filter((c) => (META_COLS[c] && (c !== '_company' || multiCo) && (c !== '_center' || !meta.shared) && (c !== '_episodes' || hasEpisodes)) || fieldsByKey[c] || (c === '_parent' && isChild));
   const showCompanyCol = (on) => {
     if (on && !columns.includes('_company')) columns.splice(Math.max(0, columns.indexOf('_num') + 1), 0, '_company');
     if (!on) columns = columns.filter((c) => c !== '_company');
@@ -414,6 +415,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const cardsGrid = h('div.pv-grid');
   const cardsCard = h('div.pv-cards', { hidden: st.view !== 'cards' }, cardsGrid);
   const kpiRow = boardKind ? h('div.pv-kpis', { 'aria-label': `Cifras de ${meta.app.name}` }) : null;
+  const dupBar = isProv ? h('div.pv-dupbar', { hidden: true, role: 'status' }) : null; // posibles repetidos (super admin)
   let board = null;
   colsBtn.hidden = st.view !== 'list'; trashLbl.hidden = st.view !== 'list';
 
@@ -438,7 +440,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     clear(root,
       // como en Roles: cabecera en tarjeta (con sus apartados debajo) y la barra de búsqueda y filtros en otra tarjeta
       h('div.card.rl-card.app-headcard', h('div.page-head', titleEl, h('div.btn-group', h('div.btn-group.desktop-only', importBtn, exportMenu, printBtn), h('div.mobile-only', moreMenu), newBtn)), subtabs),
-      kpiRow, h('div.card.rl-card.app-toolcard', toolbar),
+      kpiRow, dupBar, h('div.card.rl-card.app-toolcard', toolbar),
       activeBar, bulkBar, listCard, cardsCard, kbCard, statsCard, tlCard, calCard);
   }
   drawActiveFilters();
@@ -1382,12 +1384,55 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       return;
     }
     clear(kpiRow, board ? [
-      kpi('Proveedores', '🏭', String(b.suppliers), b.suppliers === 1 ? 'dado de alta en esta empresa' : 'dados de alta en esta empresa', '#f59e0b'),
+      kpi('Proveedores', '🏭', String(b.suppliers), b.shared ? 'comunes a todas tus empresas' : b.suppliers === 1 ? 'dado de alta en esta empresa' : 'dados de alta en esta empresa', '#f59e0b'),
       d ? kpi('Documentos este mes', '📄', String(d.month), 'facturas, albaranes, presupuestos…', '#0ea5e9') : null,
       d && d.amounts ? kpi(`Facturado en ${y}`, '🧾', eur(d.year_total), `${d.year_invoices} factura${d.year_invoices === 1 ? '' : 's'} este año`, '#1f8a5b') : null,
       kpi('Por revisar del correo', '📬', String(b.pending_mail || 0), b.pending_mail ? 'documentos de proveedores nuevos → revisar' : 'nada pendiente',
         b.pending_mail ? '#dc2626' : '#64748b', b.pending_mail ? '#/documentos-correo' : null),
     ] : []);
+    if (dupBar) {
+      dupBar.hidden = !b.dups;
+      if (b.dups) clear(dupBar, h('span', { 'aria-hidden': 'true' }, '👯'), h('span', h('b', `${b.dups} posible${b.dups === 1 ? '' : 's'} repetido${b.dups === 1 ? '' : 's'}`),
+        ' · el mismo proveedor dado de alta dos veces (por ejemplo, uno en cada empresa)'), h('div.spacer'), h('button.btn.sm', { onclick: () => dupDialog() }, 'Revisar'));
+    }
+  }
+  /** Posibles proveedores repetidos: se elige cuál se queda y cuáles se juntan con él (datos, documentos y enlaces). */
+  async function dupDialog() {
+    let groups;
+    try { groups = (await api(`/admin/apps/${meta.app.id}/duplicates`)).groups; } catch (e) { return toastErr(e); }
+    const body = h('div.stack.dup-list');
+    let changed = false;
+    const m = modal({ title: '👯 Posibles proveedores repetidos', size: 'lg', content: body,
+      onClose: () => { if (changed) { load(); onCountsChanged && onCountsChanged(); } },
+      footer: [h('div.spacer'), h('button.btn', { onclick: () => m.close() }, 'Cerrar')] });
+    const draw = () => {
+      if (!groups.length) return clear(body, h('p.muted', '✓ No queda ningún posible repetido.'));
+      clear(body, h('p.muted.small', 'Marca la ficha que se queda y las que se juntan con ella. De las demás se copian los datos que le falten; sus documentos (cada uno sigue siendo de su empresa) y los enlaces pasan a la que se queda, y las repetidas van a la papelera.'),
+        groups.map((g, gi) => {
+          const name = `dup-${gi}`;
+          const rows = g.items.map((it, i) => {
+            const keep = h('input', { type: 'radio', name, value: it.id, checked: i === 0, 'aria-label': `Se queda ${it.name}` });
+            const join = h('input', { type: 'checkbox', checked: i > 0, disabled: i === 0, 'aria-label': `Juntar ${it.name}` });
+            keep.onchange = () => rows.forEach((r) => { r.join.disabled = r.keep.checked; if (r.keep.checked) r.join.checked = false; });
+            const el = h('label.dup-item', keep, h('div.dup-main', h('b', it.name || `Nº ${it.number}`),
+              h('div.muted.small', [`Nº ${it.number}`, it.doc && `CIF ${it.doc}`, it.phone && `☎ ${it.phone}`, it.email, `alta en ${it.company}`, `${it.kids} documento${it.kids === 1 ? '' : 's'}`].filter(Boolean).join(' · '))),
+            h('span.dup-join', join, 'juntar'));
+            return { it, keep, join, el };
+          });
+          const go = h('button.btn.sm.primary', { onclick: async () => {
+            const k = rows.find((r) => r.keep.checked); const ids = rows.filter((r) => r.join.checked && !r.keep.checked).map((r) => r.it.id);
+            if (!ids.length) return toast('Marca alguna ficha para juntar', 'err');
+            if (!(await confirmDlg(`¿Juntar ${ids.length} ficha${ids.length === 1 ? '' : 's'} con «${k.it.name}»? Las repetidas van a la papelera.`, { ok: 'Juntar' }))) return;
+            try {
+              await api(`/admin/apps/${meta.app.id}/merge`, { method: 'POST', body: { keep: k.it.id, ids } });
+              changed = true; toast(`Juntadas con «${k.it.name}»`, 'ok'); groups.splice(gi, 1); draw();
+            } catch (e) { toastErr(e); }
+          } }, 'Juntar');
+          return h('div.card.dup-group', h('div.dup-why', g.why === 'cif' ? '🪪 Mismo CIF, distinto nombre (¿un CIF mal escrito?)' : '🔤 Mismo nombre'), rows.map((r) => r.el),
+            h('div.dup-foot', h('button.btn.sm', { onclick: () => { groups.splice(gi, 1); draw(); } }, 'No son el mismo'), go));
+        }));
+    };
+    draw();
   }
   const AV_COLORS = ['#1f5c43', '#2f6f8f', '#8a5a1f', '#6b4f9e', '#9e3f5a', '#3f7d6b', '#7a6a2f', '#4f5d75'];
   const avColor = (s) => AV_COLORS[[...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % AV_COLORS.length];
@@ -4031,7 +4076,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       h('button.btn', { title: 'Descargar el parte en PDF', 'aria-label': 'PDF', onclick: () => downloadPdf(rec) }, '⬇', h('span.lbl', ' PDF')), templatesMenu(async () => [rec], '📄 ▾', { up: true }));
     // «Otra empresa» y «Papelera» van en «⋯», lejos de Imprimir y PDF, para no pulsarlos sin querer
     if (rec && !rec.deleted_at) {
-      const canMove = !isChild && !meta.app.no_company_move && rec.can.edit && (state.me.companies || []).length > 1;
+      const canMove = !isChild && !meta.app.no_company_move && !meta.shared && rec.can.edit && (state.me.companies || []).length > 1;
       const more = [
         canMove ? { label: '⇆ Pasar a otra empresa…', onclick: () => moveCompany(rec, () => m.close()) } : null,
         canMove && rec.can.delete ? '-' : null,
