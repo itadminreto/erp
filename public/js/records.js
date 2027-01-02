@@ -92,8 +92,13 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const isProv = key === 'proveedores' && !embedded;
   let invMap = null; try { const dr = JSON.parse(meta.app.doc_reader || 'null'); if (dr && dr.kind === 'invoice' && dr.map) invMap = dr.map; } catch { invMap = null; }
   const boardKind = isProv ? 'prov' : invMap && !embedded && !meta.app.parent_app_id ? 'gastos' : null;
-  if (boardKind && !sessionStorage.getItem(persistKey)) st.view = 'cards';
-  if (st.view === 'cards' && !boardKind) st.view = 'list';
+  // vista de tarjetas también en Clientes, Vehículos, Líneas y Fibras (sin cifras arriba: todo sale de cada registro)
+  const CARD_APPS = { clientes: 'cli', vehiculos: 'veh', lineas: 'lin', fibras: 'fib' };
+  const nm = String(meta.app.name || '');
+  const cardKind = boardKind || (embedded || meta.app.parent_app_id ? null
+    : CARD_APPS[key] || (/^clientes?\b/i.test(nm) ? 'cli' : /^veh[ií]culos?\b/i.test(nm) ? 'veh' : /^l[ií]neas?\b/i.test(nm) ? 'lin' : /^fibras?\b/i.test(nm) ? 'fib' : null));
+  if (cardKind && !sessionStorage.getItem(persistKey)) st.view = 'cards';
+  if (st.view === 'cards' && !cardKind) st.view = 'list';
   const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
 
   // ----- calendario: campos de fecha y de color disponibles -----
@@ -264,7 +269,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   const printBtn = h('div', { style: { display: 'contents' } });
   const drawPrintBtn = () => clear(printBtn, dropdown(h('button.btn', { title: 'Imprimir e informes' }, '🖨 ', h('span.lbl', 'Imprimir'), ' ▾'), printItems()));
   drawPrintBtn();
-  const VIEWS = [...(boardKind ? [['cards', '▦ Tarjetas']] : []), ['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
+  const VIEWS = [...(cardKind ? [['cards', '▦ Tarjetas']] : []), ['list', '☰ Lista'], ...(kbField ? [['kanban', '▦ Tablero']] : []), ...(!embedded ? [['stats', '📊 Estadísticas']] : []), ...(tlDate ? [['timeline', '🕑 Historial']] : []), ...(dateFields.length ? [['calendar', '📅 Calendario']] : [])];
   const viewBtns = VIEWS.length > 1 ? h('div.seg', { role: 'group', 'aria-label': 'Vista' },
     VIEWS.map(([v, l]) => h('button', { class: st.view === v ? 'on' : '', 'aria-pressed': String(st.view === v), dataset: { v }, onclick: () => setView(v) }, l))) : null;
   function setView(v) {
@@ -1469,8 +1474,90 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       ), { role: 'button', label: `Abrir ${name}${amt === null ? '' : `, ${eur(amt)}`}` });
     }) : emptyState());
   }
+  /** Días que faltan para una fecha (negativo: ya pasó); null si no hay fecha. */
+  const daysTo = (v) => { const d = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? Math.round((new Date(d) - new Date(todayISO())) / 864e5) : null; };
+  /** Fecha en una pastilla: roja si ya pasó, ámbar si falta un mes o menos (ITV, seguro, permanencia…). */
+  const dateStat = (label, v, { warn = true } = {}) => {
+    const n = daysTo(v); if (n === null) return null;
+    const cls = !warn ? '' : n < 0 ? 'cd-over' : n <= 30 ? 'cd-soon' : '';
+    return h('span.pv-stat', { class: cls, title: !warn ? '' : n < 0 ? `Vencido hace ${-n} día${n === -1 ? '' : 's'}` : n <= 30 ? `Vence en ${n} día${n === 1 ? '' : 's'}` : '' },
+      cls === 'cd-over' ? '⚠ ' : '', `${label} `, h('b', fmtDate(v)));
+  };
+  const has = (r, k) => k && fieldsByKey[k] && r.data[k] !== undefined && r.data[k] !== null && r.data[k] !== '' && !(Array.isArray(r.data[k]) && !r.data[k].length);
+  const txt = (r, k) => (has(r, k) ? String(r.data[k]) : '');
+  const line = (ico, content, label) => (content ? h('div.pv-line', h('span', { 'aria-hidden': 'true' }, ico), h('span', label ? h('span.sr-only', `${label}: `) : null, content)) : null);
+  /** Tarjeta común: cabecera (icono, título, subtítulo, algo a la derecha), líneas y pie de pastillas. */
+  const recCard = (r, { av, name, sub, right, lines, foot, label, cls = '' }) => pressable(h('div.card.pv-card', { class: `${cls} ${r.deleted_at ? 'deleted' : ''}`, onclick: () => openRecord(r) },
+    h('div.pv-top', av, h('div.pv-id', h('div.pv-name', name), h('div.pv-sub', sub || `Nº ${r.number}`)), right || null, r.deleted_at ? h('span.chip', '🗑 Papelera') : null),
+    (lines || []).filter(Boolean).length ? h('div.pv-lines', lines.filter(Boolean)) : h('div.pv-lines.pv-none', 'Sin más datos'),
+    (foot || []).filter(Boolean).length ? h('div.pv-foot', foot.filter(Boolean)) : null), { role: 'button', label: label || `Abrir ${typeof name === 'string' ? name : `Nº ${r.number}`}` });
+  const avatar = (s, ico) => h('span.pv-av', { style: { background: avColor(s || '?') }, 'aria-hidden': 'true' }, ico || avInitials(s));
+  const coName = (r) => (st.allCo && r.company_name ? r.company_name : null);
+
+  /** Clientes: nombre, DNI / CIF, teléfonos, correo y dirección. */
+  function clientCard(r) {
+    const tk = meta.app.title_field || 'nombre';
+    const name = txt(r, tk) || `Nº ${r.number}`;
+    const tels = meta.fields.filter((f) => f.type === 'phone' && has(r, f.key));
+    const mail = meta.fields.find((f) => f.type === 'email' && has(r, f.key));
+    const dir = meta.fields.find((f) => /direcc|domicil/i.test(f.key) && has(r, f.key));
+    const doc = meta.fields.find((f) => f.type === 'docid' && has(r, f.key));
+    return recCard(r, { av: avatar(name), name, sub: [doc ? txt(r, doc.key) : null, coName(r)].filter(Boolean).join(' · '),
+      lines: [...tels.map((f) => line('📞', cellValue(r, f.key, { reveal: false }), f.label)), mail && line('✉️', txt(r, mail.key), 'Email'), dir && line('📍', txt(r, dir.key), 'Dirección')],
+      foot: [h('span.pv-stat', 'Nº ', h('b', String(r.number ?? ''))), r.created_at ? h('span.pv-stat', 'desde ', h('b', fmtDate(r.created_at))) : null] });
+  }
+  /** Vehículos: matrícula como la placa, marca (con su logo) y modelo, estado, conductor, centro y lo que vence (ITV, seguro…). */
+  function vehicleCard(r) {
+    const tk = has(r, 'matricula') ? 'matricula' : meta.app.title_field;
+    const plate = txt(r, tk) || `Nº ${r.number}`;
+    const brand = txt(r, 'marca');
+    const logoRef = brand && fieldsByKey.marca && fieldsByKey.marca.options ? ((meta.lookup_logos || {})[fieldsByKey.marca.options.list] || {})[brand.toLowerCase()] : null;
+    const av = logoRef ? h('span.pv-av.cd-logo', { 'aria-hidden': 'true' }, h('img', { src: `/api/catalog-logo/${logoRef}`, alt: '' })) : avatar(brand || plate, brand ? null : '🚗');
+    const stF = meta.app.status_field && fieldsByKey[meta.app.status_field] ? meta.app.status_field : (fieldsByKey.estado ? 'estado' : null);
+    const dates = meta.fields.filter((f) => f.type === 'date' && /itv|vencim|caduc|proxim/i.test(f.key) && has(r, f.key));
+    const km = has(r, 'km') ? `${V.fmtNum(r.data.km, 'miles')} km` : '';
+    return recCard(r, { av, cls: 'cd-veh',
+      name: h('span.cd-plate', h('span.cd-plate-eu', { 'aria-hidden': 'true' }, 'E'), h('span', V.plateText ? V.plateText(plate) : plate)),
+      sub: [[brand, txt(r, 'modelo')].filter(Boolean).join(' '), txt(r, 'tipo'), coName(r)].filter(Boolean).join(' · '),
+      right: stF && has(r, stF) ? cellValue(r, stF) : null,
+      label: `Abrir ${plate}${brand ? ` ${brand}` : ''}`,
+      lines: [has(r, 'conductor') && line('👤', cellValue(r, 'conductor'), 'Conductor'),
+        (has(r, 'centro_trabajo') || has(r, 'ubicacion')) && line('🏢', [has(r, 'centro_trabajo') ? cellValue(r, 'centro_trabajo') : null, txt(r, 'ubicacion')].filter(Boolean).join(' · '), 'Centro'),
+        (has(r, 'combustible') || km) && line('⛽', [txt(r, 'combustible'), km].filter(Boolean).join(' · '), 'Combustible y kilómetros'),
+        !has(r, 'conductor') && has(r, 'titular') ? line('🪪', txt(r, 'titular'), 'Titular') : null],
+      foot: dates.map((f) => dateStat(f.label.replace(/^Próxima\s+/i, '').replace(/^Vencimiento\s+/i, ''), r.data[f.key])) });
+  }
+  /** Líneas: el número, quién la tiene, operador y tarifa, extensión y terminal. */
+  function lineCard(r) {
+    const tk = has(r, 'numero') ? 'numero' : meta.app.title_field;
+    const op = txt(r, 'operador');
+    const who = has(r, 'titular') ? cellValue(r, 'titular') : '';
+    return recCard(r, { av: avatar(op || txt(r, tk), op ? null : '📱'), cls: 'cd-lin',
+      name: fieldsByKey[tk] && fieldsByKey[tk].type === 'phone' && has(r, tk) ? cellValue(r, tk, { reveal: false }) : (txt(r, tk) || `Nº ${r.number}`),
+      sub: [typeof who === 'string' ? who : null, txt(r, 'tipo'), coName(r)].filter(Boolean).join(' · '),
+      right: has(r, 'extension') ? h('span.cd-ext', h('small', 'Ext.'), txt(r, 'extension')) : null,
+      label: `Abrir la línea ${txt(r, tk) || r.number}`,
+      lines: [op || has(r, 'tarifa') ? line('📶', [op, txt(r, 'tarifa')].filter(Boolean).join(' · '), 'Operador y tarifa') : null,
+        has(r, 'terminal') && line('📱', txt(r, 'terminal'), 'Terminal'), has(r, 'icc') && line('💳', h('span.mono', txt(r, 'icc')), 'SIM')],
+      foot: [has(r, 'tipo') ? h('span.pv-stat', h('b', txt(r, 'tipo'))) : null, dateStat('alta', r.data.fecha_alta, { warn: false })] });
+  }
+  /** Fibras: dónde está, operador, velocidad, IP fija, wifi, cuota y permanencia (avisa si se acaba). */
+  function fiberCard(r) {
+    const tk = has(r, 'ubicacion') ? 'ubicacion' : meta.app.title_field;
+    const op = txt(r, 'operador');
+    const mb = has(r, 'velocidad_mb') ? Number(r.data.velocidad_mb) : null;
+    return recCard(r, { av: avatar(op || txt(r, tk), op ? null : '🌐'), cls: 'cd-fib',
+      name: txt(r, tk) || `Nº ${r.number}`,
+      sub: [op, has(r, 'num_contrato') ? `contrato ${txt(r, 'num_contrato')}` : null, coName(r)].filter(Boolean).join(' · '),
+      right: mb ? h('span.cd-speed', mb >= 1000 ? `${(mb / 1000).toLocaleString('es-ES')} Gb` : `${mb.toLocaleString('es-ES')} Mb`) : null,
+      lines: [has(r, 'ip_fija') && line('🌐', h('span.mono', txt(r, 'ip_fija')), 'IP fija'), has(r, 'wifi_ssid') && line('📶', txt(r, 'wifi_ssid'), 'WiFi'),
+        has(r, 'cuota_mensual') && line('💶', [eur(Number(r.data.cuota_mensual)), ' al mes'].join(''), 'Cuota')],
+      foot: [dateStat('permanencia hasta', r.data.permanencia_hasta), dateStat('alta', r.data.fecha_alta, { warn: false })] });
+  }
   function drawCards() {
     if (boardKind === 'gastos') return drawExpenseCards();
+    const one = { cli: clientCard, veh: vehicleCard, lin: lineCard, fib: fiberCard }[cardKind];
+    if (one) return clear(cardsGrid, st.rows.length ? st.rows.map(one) : emptyState());
     const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
     const by = (fn) => meta.fields.find(fn);
     const nifF = by((f) => f.type === 'docid'), mailF = by((f) => f.type === 'email'), telF = by((f) => f.type === 'phone');
