@@ -46,6 +46,8 @@
   "overrides": {
     "unzipper": "0.12.5",
     "uuid": "11.1.1",
-    "archiver": "7.0.1"
+    "archiver": "7.0.1",
+    "glob": "15.0.21",
+    "lodash.isequal": "npm:fast-deep-equal@3.1.3"
   }
 }

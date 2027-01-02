@@ -101,8 +101,9 @@ firma S3 v4, TOTP, cifrado, SSE…).
 | ldapts | Inicio de sesión con la cuenta del dominio (Active Directory por LDAP/LDAPS) |
 | sortablejs, flag-icons, html2pdf.js | En el navegador: arrastrar para ordenar, banderas y PDF |
 
-`overrides` en `package.json` fuerza versiones corregidas de `unzipper`, `uuid` y `archiver`, que son dependencias
-internas de exceljs.
+`overrides` en `package.json` fuerza versiones corregidas de `unzipper`, `uuid`, `archiver` y `glob` (15), que son
+dependencias internas de exceljs, y cambia `lodash.isequal` (abandonado, lo usa el CSV de exceljs) por
+`fast-deep-equal`, que hace lo mismo. Así `npm ci --omit=dev` (instalar y actualizar) no muestra avisos.
 
 ## 3. Arquitectura
 
@@ -597,12 +598,10 @@ Qué comprueba el servidor en cada cambio de datos:
   los datos, accesos, datos sensibles, envíos, seguridad) y el detalle de cada cambio en una tabla «Antes / Después». Las lecturas con la cámara
   se apuntan **sin los datos del documento**. Las apps sensibles registran también las lecturas.
 - **Errores**: al usuario solo se le muestra un mensaje genérico. El detalle queda en `/var/lib/erp/logs/errores.log`.
-- **Dependencias con avisos conocidos** (`npm audit`, revisado el 29/12/2026; `npm audit fix` sin cambios de versión mayor):
+- **Dependencias con avisos conocidos** (`npm audit`, revisado el 02/01/2027):
   - `xlsx`: avisos sin versión corregida en npm. Solo lo usa `scripts/importar-vehiculos-delphi.js`, desde la consola, con
     un archivo que pone el administrador. No se usa desde la web.
-  - `glob` y `minimatch` dentro de `archiver` (exceljs): avisos moderados al comprimir carpetas del disco con patrones.
-    exceljs solo comprime datos en memoria, así que no se usa esa parte. La corrección pasa por cambiar de versión mayor
-    de exceljs, así que de momento no se aplica.
+  - `glob` y `minimatch` dentro de `archiver` (exceljs): corregidos forzando `glob` 15 en `overrides` (02/01/2027).
   - Las de desarrollo (`mailparser` de las pruebas) están corregidas.
 
 ### 6.1 Dominio (Active Directory) y acceso desde fuera
@@ -1094,6 +1093,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 02/01/2027 | (pendiente) | **Sin avisos al actualizar**: `npm ci` avisaba de `glob@10.5.0` (obsoleto, con fallos de seguridad) y de `lodash.isequal` (abandonado), dependencias internas de exceljs. `overrides` fuerza `glob` 15.0.21 (que trae `minimatch` 11, también corregido) y sustituye `lodash.isequal` por `fast-deep-equal` 3.1.3. `npm audit --omit=dev` ya solo marca `xlsx` (script de consola). 162 pruebas. |
 | 02/01/2027 | fc195e2 | **Enlaces activos y revisión para producción**. *Seguridad › Enlaces activos* (super admin): contraseñas enviadas por enlace aún válidas (quitar una o todas), páginas públicas de los códigos QR (anular = cambiar el código; avisa de las que no piden código de 6 cifras), códigos de acceso activos y claves de API (revocar); rutas `GET /api/admin/access/links`, `DELETE /links/share/:code` (o `todos`), `POST /links/qr/:recordId/:field/revoke`, `DELETE /links/key/:id`, con auditoría (`share_revoke`, `qr_revoke`). Arreglos de la revisión: `restaurar.sh` (y otros scripts de `deploy/`) usaban `… | grep -q` con `pipefail`, que con copias grandes daba «no encontrado» aunque lo estuviera (la carpeta `archivos/` se restauraba mal); la cookie de sesión y la del dispositivo llevan `Secure` siempre que la conexión es HTTPS (también sin `COOKIE_SECURE=1`); los avisos del propio Node («… Warning: …») se anotan como aviso y no cuentan como error del servidor. 162 pruebas. |
 | 02/01/2027 | c446eef | **Vista de tarjetas en Pre-ingresos y Credenciales**: Pre-ingresos con nombre y apellidos, documento y edad, estado, fecha de la solicitud (y hace cuánto), teléfono, quién lo deriva, centro y casa asignados, fecha de ingreso, «ya estuvo antes» y nº de documentos (sin el problema ni la situación: se ven al abrirlo); Credenciales con el servicio, la categoría y la web (botón «↗ Abrir»), el usuario, el correo, el responsable y la caducidad (roja o ámbar). La contraseña nunca sale en la tarjeta (el listado ya la manda tapada). |
 | 02/01/2027 | 5026286 | **Vista de tarjetas en Recados y Fichas**: Recados con el título, el estado, el cliente, la descripción, la dirección, el teléfono, quién lo lleva, la prioridad (con su color), la fecha límite (en rojo o ámbar si se pasa o está cerca, salvo los cerrados) y la cita; Fichas con la foto, nombre y apellidos, documento, edad, estado, casa y centro, fecha de ingreso (y hace cuánto), baja, teléfono, nº de ingresos y nacionalidad. Los listados llevan, de cada campo de imagen, cuántas hay y el id de la primera (`{ count, first }`) para la foto de la tarjeta; las imágenes siguen sin ir en el listado y la foto se pide con los permisos del registro. 161 pruebas. |
