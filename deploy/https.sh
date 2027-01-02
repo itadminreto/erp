@@ -122,7 +122,7 @@ if (( ! SOLO_WEB )); then
     openssl x509 -in "$CERT" -noout >/dev/null 2>&1 || die "$CERT no es un certificado PEM"
     [[ "$(openssl x509 -in "$CERT" -noout -pubkey | openssl sha256)" == "$(openssl pkey -in "$CLAVE" -pubout | openssl sha256)" ]] \
       || die "El certificado y la clave no son pareja"
-    openssl x509 -in "$CERT" -noout -checkhost "$DOMINIO" | grep -q "does match" || die "El certificado no es para $DOMINIO"
+    openssl x509 -in "$CERT" -noout -checkhost "$DOMINIO" | grep "does match" >/dev/null || die "El certificado no es para $DOMINIO"
     install -d -m 0700 /etc/erp/tls
     install -m 0644 "$CERT" /etc/erp/tls/cert.pem; install -m 0600 "$CLAVE" /etc/erp/tls/clave.pem
     CERT=/etc/erp/tls/cert.pem; CLAVE=/etc/erp/tls/clave.pem; MODO=propio
@@ -264,7 +264,7 @@ if [[ $WEB == nginx ]]; then
   # El sitio «default» de nginx (la página de bienvenida) se quita; si otro sitio ya es el predeterminado, se respeta.
   DEF=""
   if ! grep -lsE 'listen[^;]*:?80[^;]*default_server' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null \
-       | grep -vE "/(default|$SERVICE)\$" | grep -q .; then
+       | grep -vE "/(default|$SERVICE)\$" | grep . >/dev/null; then
     DEF=" default_server"
     [[ -L /etc/nginx/sites-enabled/default ]] && rm -f /etc/nginx/sites-enabled/default && log "Quitado el sitio de bienvenida de nginx"
   fi
@@ -365,7 +365,7 @@ EOF
 fi
 
 # ---------- cortafuegos (solo si ya está activo) ----------
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
   ufw allow 443/tcp >/dev/null && log "Cortafuegos: puerto 443 abierto"
 fi
 
@@ -400,7 +400,7 @@ if [[ "${MODO:-}" == letsencrypt ]]; then
     echo "  Renovación automática: $(systemctl is-active --quiet erp-certbot-renovar.timer && echo 'activa (erp-certbot-renovar.timer)' || echo 'revisa erp-certbot-renovar.timer')"
     echo "  Comprobarla sin tocar nada: sudo $ARSYS_VENV/bin/certbot renew --dry-run"
   else
-    echo "  Renovación automática: $(systemctl list-timers 2>/dev/null | grep -q certbot && echo 'activa (certbot.timer)' || echo 'revisa que exista certbot.timer o un cron de certbot')"
+    echo "  Renovación automática: $(systemctl list-timers 2>/dev/null | grep certbot >/dev/null && echo 'activa (certbot.timer)' || echo 'revisa que exista certbot.timer o un cron de certbot')"
     echo "  Comprobarla sin tocar nada: sudo certbot renew --dry-run"
   fi
 fi

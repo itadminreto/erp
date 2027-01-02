@@ -76,7 +76,7 @@ if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
   say "Probando el repositorio NodeSource…"
   # el Node de Ubuntu (18) y sus paquetes chocan con el de NodeSource («trying to overwrite … libnode-dev»): se quitan
   OLD_PKGS="$(dpkg-query -W -f='${Package} ${Status}\n' nodejs libnode-dev libnode72 libnode109 npm nodejs-doc 2>/dev/null | awk '/ installed$/ {print $1}' | tr '\n' ' ' || true)" # dpkg-query falla si alguno no existe
-  if [[ -n "$OLD_PKGS" ]] && ! apt-cache policy nodejs 2>/dev/null | grep -q '\*\*\*.*nodesource'; then
+  if [[ -n "$OLD_PKGS" ]] && ! apt-cache policy nodejs 2>/dev/null | grep '\*\*\*.*nodesource' >/dev/null; then
     warn "Quitando el Node.js antiguo del sistema: $OLD_PKGS"
     apt_q remove $OLD_PKGS || true
     apt_q autoremove || true

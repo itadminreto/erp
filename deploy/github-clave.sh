@@ -37,7 +37,7 @@ if [[ -d "$APP_DIR/.git" ]]; then
   git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
 fi
 
-test_access() { ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com 2>&1 | grep -q "successfully authenticated"; }
+test_access() { ssh -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com 2>&1 | grep "successfully authenticated" >/dev/null; }
 
 B='\033[1m'; G='\033[1;32m'; Y='\033[1;33m'; N='\033[0m'
 if test_access; then

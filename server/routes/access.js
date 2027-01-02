@@ -41,6 +41,64 @@ router.delete('/codes/:id', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- Enlaces activos: todo lo que da acceso a datos del ERP sin entrar con usuario y contraseña ----------
+// (contraseñas enviadas por enlace, páginas públicas de los códigos QR y claves de API; los códigos de acceso van aparte)
+const { all, get, run } = require('../db');
+const apikeys = require('../apikeys');
+const titleOf = (r) => { try { const d = JSON.parse(r.data || '{}'); return String(d[r.title_field] ?? '').slice(0, 120); } catch { return ''; } };
+async function links() {
+  const shares = (await all(`SELECT s.code, s.record_id, s.field_key, s.created_at, s.expires_at, s.max_views, s.views, u.name created_by_name,
+      r.number, r.data, r.company_id, co.name company_name, a.key app_key, a.name app_name, a.icon app_icon, a.title_field, f.label field_label
+    FROM share_links s JOIN records r ON r.id = s.record_id AND r.deleted_at IS NULL JOIN apps a ON a.id = r.app_id
+    LEFT JOIN fields f ON f.app_id = a.id AND f.\`key\` = s.field_key LEFT JOIN users u ON u.id = s.created_by
+    LEFT JOIN companies co ON co.id = r.company_id
+    WHERE s.expires_at > UTC_TIMESTAMP() AND s.views < s.max_views ORDER BY s.created_at DESC`))
+    .map(({ data, title_field, ...r }) => ({ ...r, title: titleOf({ data, title_field }) }));
+  const qrs = (await all(`SELECT t.token, t.record_id, t.field_key, t.created_at, r.number, r.data, r.company_id, co.name company_name,
+      a.key app_key, a.name app_name, a.icon app_icon, a.title_field, f.label field_label, f.options,
+      (SELECT COUNT(*) FROM qr_inputs i WHERE i.record_id = r.id AND i.status = 'pending') pending
+    FROM qr_tokens t JOIN records r ON r.id = t.record_id AND r.deleted_at IS NULL JOIN apps a ON a.id = r.app_id AND a.active = 1
+    JOIN fields f ON f.app_id = a.id AND f.\`key\` = t.field_key AND f.type = 'qr' AND f.active = 1
+    LEFT JOIN companies co ON co.id = r.company_id ORDER BY a.name, r.number DESC LIMIT 5000`))
+    .map(({ data, title_field, options, token, ...r }) => {
+      let o = {}; try { o = JSON.parse(options || '{}'); } catch { o = {}; }
+      return { ...r, id: `${r.record_id}:${r.field_key}`, token_end: String(token).slice(-4), title: titleOf({ data, title_field }), protected: !!o.protect, accepts_input: !!(o.inputs && o.inputs.length), pending: Number(r.pending || 0) };
+    });
+  const keys = (await apikeys.list()).filter((k) => k.active);
+  return { shares, qrs, keys };
+}
+router.get('/links', wrap(async (req, res) => res.json(await links())));
+/** Quita un enlace de contraseña (o todos con code = «todos»). */
+router.delete('/links/share/:code', wrap(async (req, res) => {
+  const all_ = req.params.code === 'todos';
+  const r = all_ ? await run('DELETE FROM share_links WHERE expires_at > UTC_TIMESTAMP() AND views < max_views')
+    : await run('DELETE FROM share_links WHERE code = ?', String(req.params.code).toUpperCase());
+  if (!r.changes && !all_) throw httpError(404, 'El enlace ya no existe');
+  await audit(req, { entity: 'record', action: 'share_revoke', summary: all_ ? `Quitados todos los enlaces de contraseña activos (${r.changes})` : `Quitado el enlace de contraseña ${req.params.code}` });
+  res.json({ ok: true, removed: r.changes });
+}));
+/** Anula el código QR de un registro: se genera otro (el impreso deja de funcionar; hay que volver a imprimirlo). */
+router.post('/links/qr/:recordId/:fieldKey/revoke', wrap(async (req, res) => {
+  const qr = require('../qr');
+  const rec = await get('SELECT * FROM records WHERE id = ? AND deleted_at IS NULL', Number(req.params.recordId) || 0);
+  if (!rec) throw httpError(404, 'Registro no encontrado');
+  const app = await get('SELECT id, name FROM apps WHERE id = ?', rec.app_id);
+  const fields = (await all('SELECT * FROM fields WHERE app_id = ? AND active = 1', rec.app_id)).map(require('../fields').parseField);
+  const f = fields.find((x) => x.key === req.params.fieldKey && x.type === 'qr');
+  if (!f) throw httpError(404, 'Campo de código QR no encontrado');
+  const data = JSON.parse(rec.data || '{}');
+  data[f.key] = qr.fill(f, data[f.key], true);
+  await run('UPDATE records SET data = ?, updated_at = UTC_TIMESTAMP(), updated_by = ? WHERE id = ?', JSON.stringify(data), req.user.id, rec.id);
+  await qr.index(rec.id, fields, data);
+  await audit(req, { entity: 'record', entityId: rec.id, appId: app.id, companyId: rec.company_id, action: 'qr_revoke', summary: `Código QR anulado y cambiado por otro (${f.label}) en ${app.name} Nº ${rec.number}` });
+  res.json({ ok: true });
+}));
+router.delete('/links/key/:id', wrap(async (req, res) => {
+  await apikeys.revoke(req.params.id);
+  await audit(req, { entity: 'api_key', entityId: Number(req.params.id), action: 'revoke', summary: `Clave de API revocada (#${req.params.id})` });
+  res.json({ ok: true });
+}));
+
 const ACTIONS = { approve: 'aprobado', deny: 'rechazado', revoke: 'retirada la confianza', rename: 'renombrado' };
 router.post('/devices/:id/:action(approve|deny|revoke|rename)', wrap(async (req, res) => {
   const d = await access.decide(req.user, req.params.id, req.params.action, req.body || {});

@@ -85,11 +85,11 @@ echo "  ✔ $(ls "$OUT"/apt/*.deb | wc -l) paquetes ($(du -sh "$OUT/apt" | cut -
 
 # ---------- Node.js ----------
 log "Node.js $NODE_WANT (nodejs.org)"
-BASE="https://nodejs.org/dist/latest-v$NODE_WANT.x"
-curl -fsSL --retry 3 "$BASE/SHASUMS256.txt" -o "$WORK/SHASUMS256.txt" || die "No puedo leer $BASE/SHASUMS256.txt"
+NODE_BASE="https://nodejs.org/dist/latest-v$NODE_WANT.x"
+curl -fsSL --retry 3 "$NODE_BASE/SHASUMS256.txt" -o "$WORK/SHASUMS256.txt" || die "No puedo leer $NODE_BASE/SHASUMS256.txt"
 NODE_FILE="$(grep -oE "node-v$NODE_WANT\.[0-9]+\.[0-9]+-linux-x64\.tar\.xz" "$WORK/SHASUMS256.txt" | head -1)"
 [[ -n "$NODE_FILE" ]] || die "No encuentro Node.js $NODE_WANT para Linux x64"
-curl -fsSL --retry 3 "$BASE/$NODE_FILE" -o "$OUT/$NODE_FILE"
+curl -fsSL --retry 3 "$NODE_BASE/$NODE_FILE" -o "$OUT/$NODE_FILE"
 (cd "$OUT" && grep " $NODE_FILE\$" "$WORK/SHASUMS256.txt" | sha256sum -c --status) || die "El SHA-256 de $NODE_FILE no coincide"
 echo "  ✔ $NODE_FILE"
 

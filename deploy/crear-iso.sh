@@ -69,13 +69,13 @@ if [[ -z "$UBU" ]]; then
   echo "  ✔ SHA256 correcto"
 fi
 [[ -r "$UBU" ]] || die "No puedo leer la ISO de Ubuntu: $UBU"
-xorriso -indev "$UBU" -report_el_torito plain 2>/dev/null | grep -q "El Torito" || die "$UBU no parece una ISO arrancable"
+xorriso -indev "$UBU" -report_el_torito plain 2>/dev/null | grep "El Torito" >/dev/null || die "$UBU no parece una ISO arrancable"
 xorriso -osirrox on -indev "$UBU" -extract /boot/grub/grub.cfg "$WORK/grub.cfg" >/dev/null 2>&1 \
   || die "$UBU no es la ISO de Ubuntu Server 24.04 (no tiene /boot/grub/grub.cfg)"
 xorriso -osirrox on -indev "$UBU" -extract /.disk/info "$WORK/info" >/dev/null 2>&1 || true
 grep -q "24.04" "$WORK/info" 2>/dev/null || die "La ISO no es Ubuntu 24.04 ($(cat "$WORK/info" 2>/dev/null || echo desconocida))"
 grep -qi "server" "$WORK/info" || grep -q "subiquity" "$WORK/grub.cfg" || \
-  xorriso -indev "$UBU" -find /casper -name '*server*' 2>/dev/null | grep -q server || die "La ISO no es la de Ubuntu SERVER (live-server)"
+  xorriso -indev "$UBU" -find /casper -name '*server*' 2>/dev/null | grep server >/dev/null || die "La ISO no es la de Ubuntu SERVER (live-server)"
 
 # ---------- paquete del ERP ----------
 if [[ -z "$PAQ" ]]; then

@@ -295,7 +295,7 @@ else
   # nginx). Si otro sitio ya es el predeterminado, se respeta.
   DEF=""
   if ! grep -lsE 'listen[^;]*:?80[^;]*default_server' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null \
-       | grep -vE "/(default|$SERVICE)\$" | grep -q .; then
+       | grep -vE "/(default|$SERVICE)\$" | grep . >/dev/null; then
     DEF=" default_server"
     rm -f /etc/nginx/sites-enabled/default
   fi
@@ -334,7 +334,7 @@ if [[ -f /etc/erp/https.env ]]; then
 fi
 
 # ---------- cortafuegos (solo si ya está activo) ----------
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
+if command -v ufw >/dev/null && ufw status | grep "Status: active" >/dev/null; then
   ufw allow 80/tcp >/dev/null && log "Cortafuegos: puerto 80 abierto"
 fi
 

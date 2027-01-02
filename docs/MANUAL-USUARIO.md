@@ -76,6 +76,22 @@ Un dispositivo de confianza es **solo tuyo**: otra persona no puede entrar con �
 o usas otro navegador, tendrás que volver a pedirlo. Desde algunos países puede que no se pueda entrar: si vas a
 viajar, avísalo antes al administrador.
 
+### Enlaces activos (super administrador)
+
+En **Seguridad › Enlaces activos** están, en un solo sitio, todos los enlaces y claves que dan acceso a datos del ERP
+sin entrar con usuario y contraseña, para quitar los que ya no hagan falta:
+
+- **🔗 Contraseñas enviadas**: los enlaces de «Enviar contraseña» que aún no han caducado ni se han gastado (de qué
+  ficha y qué contraseña, quién lo envió, cuántas veces se ha abierto y cuándo caduca). **Quitar** lo anula al
+  momento; **Quitar todos** los anula todos.
+- **📱 Códigos QR**: las páginas públicas que se abren al escanear el QR de una ficha (pegatinas de vehículos,
+  partes…), con aviso de las que no piden el código de 6 cifras. **Anular** cambia el código: el QR impreso deja de
+  funcionar y habrá que imprimir el nuevo si se quiere seguir usando.
+- **🔑 Códigos de acceso**: los códigos (y sus enlaces) para dar de alta un dispositivo de confianza que aún valen.
+- **🧩 Claves de API**: las claves con las que entran otros programas. **Revocar** la deja sin acceso.
+
+Cada fila tiene **Abrir** para ir a la ficha. Todo queda anotado en la auditoría.
+
 **Para salir**, pulsa la puerta roja 🚪 que hay abajo a la izquierda, junto a tu nombre. Hazlo siempre en
 ordenadores compartidos. La sesión caduca pasado un tiempo (y, si el administrador lo ha configurado, también tras un rato sin usarla).
 

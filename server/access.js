@@ -92,7 +92,8 @@ async function deviceOf(req) {
 const activeDevice = (d) => d && d.status === 'active' && (!d.expires_at || new Date(String(d.expires_at).replace(' ', 'T') + 'Z') > new Date());
 
 function setDeviceCookie(res, token) {
-  res.append('Set-Cookie', `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${400 * 86400}${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+  const secure = process.env.COOKIE_SECURE === '1' || (res.req && res.req.secure);
+  res.append('Set-Cookie', `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${400 * 86400}${secure ? '; Secure' : ''}`);
 }
 const newToken = () => crypto.randomBytes(32).toString('base64url');
 

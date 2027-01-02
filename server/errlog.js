@@ -48,7 +48,9 @@ function install(dataDir) {
   installed = true;
   const fmt = (args) => util.formatWithOptions({ depth: 4, breakLength: Infinity }, ...args);
   const origErr = console.error.bind(console), origWarn = console.warn.bind(console);
-  console.error = (...a) => { origErr(...a); write('error', fmt(a), stackOf(a)); };
+  // los avisos del propio Node («(node:123) [X] Warning: … experimental», «DeprecationWarning») no son errores del ERP
+  const nodeWarning = (m) => /^\(node:\d+\) (\[[\w-]+\] )?\w*Warning:/.test(m);
+  console.error = (...a) => { origErr(...a); const m = fmt(a); write(nodeWarning(m) ? 'warn' : 'error', m, stackOf(a)); };
   console.warn = (...a) => { origWarn(...a); write('warn', fmt(a)); };
   process.on('unhandledRejection', (e) => { console.error('Promesa rechazada sin capturar:', e); });
 }

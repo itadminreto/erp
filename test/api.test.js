@@ -5362,3 +5362,43 @@ test('listados: la primera imagen de cada registro (foto de la tarjeta), sin env
   const img = await A('GET', `/apps/fotos_tarjeta/records/${con.id}/files/${con.data.foto.first}`);
   assert.equal(img.status, 200); assert.match(img.headers.get('content-type'), /^image\//);
 });
+
+test('enlaces activos: el super admin ve y quita enlaces de contraseña, anula códigos QR y revoca claves', async () => {
+  const anon = client();
+  const app = (await admin.call('POST', '/admin/apps', { key: 'enlaces_pw', name: 'Enlaces PW', icon: '🔑' })).body;
+  await admin.call('POST', `/admin/apps/${app.id}/fields`, { key: 'nombre', label: 'Nombre', type: 'text' });
+  await admin.call('POST', `/admin/apps/${app.id}/fields`, { key: 'clave', label: 'Clave', type: 'password' });
+  assert.equal((await admin.call('POST', `/admin/apps/${app.id}/fields`, { key: 'qr', label: 'QR', type: 'qr', protect: true })).status, 201);
+  const rec = (await admin.call('POST', '/apps/enlaces_pw/records', { data: { nombre: 'Wifi', clave: 'secreta-123' } })).body;
+  const s1 = (await admin.call('POST', `/apps/enlaces_pw/records/${rec.id}/share`, { field: 'clave', hours: 5 })).body;
+  const s2 = (await admin.call('POST', `/apps/enlaces_pw/records/${rec.id}/share`, { field: 'clave', hours: 5, max_views: 3 })).body;
+  let l = (await admin.call('GET', '/admin/access/links')).body;
+  const mine = l.shares.filter((x) => [s1.code, s2.code].includes(x.code));
+  assert.equal(mine.length, 2, JSON.stringify([s1, l.shares.length])); assert.equal(mine[0].app_key, 'enlaces_pw'); assert.equal(mine[0].title, 'Wifi'); assert.ok(!JSON.stringify(l).includes('secreta-123') && !JSON.stringify(l).includes('"data"'), 'sin la contraseña ni los datos');
+  assert.equal((await admin.call('DELETE', `/admin/access/links/share/${s1.code}`)).status, 200);
+  assert.equal((await anon.call('POST', `/share/${s1.code}`)).status, 410, 'el enlace quitado ya no abre');
+  assert.equal((await admin.call('DELETE', `/admin/access/links/share/${s1.code}`)).status, 404);
+  assert.ok((await admin.call('DELETE', '/admin/access/links/share/todos')).body.removed >= 1);
+  assert.equal((await anon.call('POST', `/share/${s2.code}`)).status, 410);
+  // QR: al anularlo, el impreso deja de valer y el registro tiene otro
+  l = (await admin.call('GET', '/admin/access/links')).body;
+  const q = l.qrs.find((x) => x.app_key === 'enlaces_pw');
+  assert.ok(q && q.protected && !('token' in q), JSON.stringify(q));
+  const before = (await db.get('SELECT token FROM qr_tokens WHERE record_id = ? AND field_key = ?', q.record_id, q.field_key)).token;
+  assert.equal((await anon.call('GET', `/public/qr/${before}`)).status, 200);
+  assert.equal((await admin.call('POST', `/admin/access/links/qr/${q.record_id}/${q.field_key}/revoke`, {})).status, 200);
+  assert.equal((await anon.call('GET', `/public/qr/${before}`)).status, 404);
+  const after = (await db.get('SELECT token FROM qr_tokens WHERE record_id = ? AND field_key = ?', q.record_id, q.field_key)).token;
+  assert.notEqual(after, before); assert.equal((await anon.call('GET', `/public/qr/${after}`)).status, 200);
+  await db.run('DELETE FROM security_blocks');
+  // claves de API
+  const kr = await admin.call('POST', '/admin/api-keys', { name: 'Prueba enlaces', user_id: (await db.get("SELECT id FROM users WHERE email = 'emp1@test.com'")).id });
+  assert.equal(kr.status, 201, JSON.stringify(kr.body));
+  const k = (await admin.call('GET', '/admin/access/links')).body.keys.find((x) => x.key_id === kr.body.key_id);
+  assert.ok(k);
+  assert.equal((await admin.call('DELETE', `/admin/access/links/key/${k.id}`)).status, 200);
+  assert.ok(!(await admin.call('GET', '/admin/access/links')).body.keys.some((x) => x.id === k.id));
+  // solo el super admin
+  const emp = client(); await emp.login('emp1@test.com', 'clave-buena-1');
+  assert.equal((await emp.call('GET', '/admin/access/links')).status, 403);
+});

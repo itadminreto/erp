@@ -42,7 +42,7 @@ async function createSession(res, userId, req) {
   const ext = req && req.body && /^[A-Za-z0-9_-]{1,20}$/.test(String(req.body.extension || '').trim()) ? String(req.body.extension).trim() : null;
   await run(`INSERT INTO sessions (token, user_id, expires_at, created_at, last_seen, ip, user_agent, extension) VALUES (?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP(),?,?,?)`,
     t, userId, exp, req ? req.ip : null, req ? String(req.headers['user-agent'] || '').slice(0, 300) : null, ext);
-  res.setHeader('Set-Cookie', `${COOKIE}=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${hours * 3600}${process.env.COOKIE_SECURE === '1' ? '; Secure' : ''}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${hours * 3600}${process.env.COOKIE_SECURE === '1' || (req && req.secure) ? '; Secure' : ''}`); // por https (también tras Nginx con TRUST_PROXY), siempre Secure
 }
 async function destroySession(req, res) {
   const t = parseCookies(req.headers.cookie)[COOKIE];

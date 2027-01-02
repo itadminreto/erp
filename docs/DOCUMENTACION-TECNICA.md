@@ -154,7 +154,7 @@ erp/
 | radius.js | Validar contraseñas contra un servidor RADIUS (PAP), sin dependencias |
 | ldap.js | Inicio de sesión con la cuenta del dominio (Active Directory): busca la cuenta con una cuenta de servicio, comprueba que está en el grupo permitido (también por grupos anidados) y valida la contraseña entrando como esa persona; la primera vez puede crear el usuario del ERP con el rol, la empresa y el centro por defecto |
 | geoip.js | Base de países por IP (DB-IP «IP to Country Lite», CC BY 4.0): descarga mensual, subida a mano y búsqueda en memoria (IPv4 e IPv6) |
-| access.js, routes/access.js | Acceso desde fuera: redes internas, países permitidos y dispositivos de confianza (códigos del administrador y solicitudes con aprobación). `guard` va en todas las peticiones tras cargar la sesión |
+| access.js, routes/access.js | Acceso desde fuera: redes internas, países permitidos y dispositivos de confianza (códigos del administrador y solicitudes con aprobación); en `routes/access.js`, además, los *enlaces activos* (contraseñas enviadas, códigos QR, claves de API) para quitarlos. `guard` va en todas las peticiones tras cargar la sesión |
 | apikeys.js | Claves de API para integraciones (caducidad, IP permitidas, revocar) |
 | crypto.js | Cifrado AES-256-GCM de los campos «contraseña» y de los secretos de los ajustes |
 | audit.js, auditkeep.js | Auditoría de todo lo que se hace y archivo de la antigua en `.jsonl.gz` |
@@ -1022,7 +1022,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 | `PORT`, `HOST` | Dónde escucha Node (`127.0.0.1:3000` detrás de Nginx) |
 | `APP_SECRET` | Clave de cifrado. **No perderla y no cambiarla** |
 | `PUBLIC_URL` | Dirección pública para los enlaces que se envían |
-| `COOKIE_SECURE=1` | **Obligatorio con HTTPS** |
+| `COOKIE_SECURE=1` | **Obligatorio con HTTPS** (aunque falte, las cookies llevan `Secure` si la conexión llega por HTTPS) |
 | `TRUST_PROXY=1` | Fiarse de la IP que pasa Nginx en la misma máquina. **Necesario** para el acceso desde fuera (países y dispositivos de confianza); el instalador lo pone |
 | `DATA_DIR` | Carpeta de datos (`/var/lib/erp`) |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Super admin inicial |
@@ -1041,7 +1041,7 @@ Están en `/etc/erp/erp.env` (o en `.env` en desarrollo). Las más importantes:
 npm test
 ```
 
-- Hay **161 pruebas** a fecha 02/01/2027. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
+- Hay **162 pruebas** a fecha 02/01/2027. Cubren la API completa, los permisos, las copias, el traslado, el chat, la
   réplica, los lectores de documentos, la voz, RADIUS, el dominio (con un Active Directory simulado), los países y los
   dispositivos de confianza, las notificaciones oficiales (con una DEHú y un BOE simulados)…
 - GitHub Actions las pasa en cada envío a cualquier rama.
@@ -1094,6 +1094,7 @@ Lo más reciente, arriba. Cada entrega añade una línea (fecha, commit y qué c
 
 | Fecha | Commit | Cambio |
 |---|---|---|
+| 02/01/2027 | (pendiente) | **Enlaces activos y revisión para producción**. *Seguridad › Enlaces activos* (super admin): contraseñas enviadas por enlace aún válidas (quitar una o todas), páginas públicas de los códigos QR (anular = cambiar el código; avisa de las que no piden código de 6 cifras), códigos de acceso activos y claves de API (revocar); rutas `GET /api/admin/access/links`, `DELETE /links/share/:code` (o `todos`), `POST /links/qr/:recordId/:field/revoke`, `DELETE /links/key/:id`, con auditoría (`share_revoke`, `qr_revoke`). Arreglos de la revisión: `restaurar.sh` (y otros scripts de `deploy/`) usaban `… | grep -q` con `pipefail`, que con copias grandes daba «no encontrado» aunque lo estuviera (la carpeta `archivos/` se restauraba mal); la cookie de sesión y la del dispositivo llevan `Secure` siempre que la conexión es HTTPS (también sin `COOKIE_SECURE=1`); los avisos del propio Node («… Warning: …») se anotan como aviso y no cuentan como error del servidor. 162 pruebas. |
 | 02/01/2027 | c446eef | **Vista de tarjetas en Pre-ingresos y Credenciales**: Pre-ingresos con nombre y apellidos, documento y edad, estado, fecha de la solicitud (y hace cuánto), teléfono, quién lo deriva, centro y casa asignados, fecha de ingreso, «ya estuvo antes» y nº de documentos (sin el problema ni la situación: se ven al abrirlo); Credenciales con el servicio, la categoría y la web (botón «↗ Abrir»), el usuario, el correo, el responsable y la caducidad (roja o ámbar). La contraseña nunca sale en la tarjeta (el listado ya la manda tapada). |
 | 02/01/2027 | 5026286 | **Vista de tarjetas en Recados y Fichas**: Recados con el título, el estado, el cliente, la descripción, la dirección, el teléfono, quién lo lleva, la prioridad (con su color), la fecha límite (en rojo o ámbar si se pasa o está cerca, salvo los cerrados) y la cita; Fichas con la foto, nombre y apellidos, documento, edad, estado, casa y centro, fecha de ingreso (y hace cuánto), baja, teléfono, nº de ingresos y nacionalidad. Los listados llevan, de cada campo de imagen, cuántas hay y el id de la primera (`{ count, first }`) para la foto de la tarjeta; las imágenes siguen sin ir en el listado y la foto se pide con los permisos del registro. 161 pruebas. |
 | 02/01/2027 | 8d4eaad | **Vista de tarjetas en Clientes, Vehículos, Líneas y Fibras** (`public/js/records.js`, `cardKind`; se reconocen por su clave o su nombre): Clientes con DNI/CIF, teléfonos, correo y dirección; Vehículos con la matrícula como placa, marca (y su logo) y modelo, estado, conductor, centro, combustible y km, y las fechas de ITV, seguro y tarjeta en rojo si han vencido o en ámbar si vencen en un mes; Líneas con el número, quién la tiene, extensión, operador, tarifa y terminal; Fibras con la ubicación, la velocidad, la IP fija, la wifi (nunca la contraseña), la cuota y la permanencia (avisa si se acaba). Es la vista al abrirlas; «☰ Lista» sigue disponible. Sin cambios en el servidor. |

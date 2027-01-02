@@ -8,12 +8,12 @@ const initials = (s) => String(s || '?').split(/[\s@.]+/).filter(Boolean).slice(
 
 export async function renderSecurity(root) {
   const sup = !!state.me.is_superadmin;
-  let blocks = null, acc = null, cur = null;
+  let blocks = null, acc = null, lk = null, cur = null, qrq = '';
   const items = h('div.rl-items');
   const main = h('section.rl-editor.sec-main', { 'aria-live': 'polite' });
   const refresh = h('button.btn', { onclick: () => load() }, '↻ Actualizar');
   clear(root, h('div.page-head', h('div.title', h('div', h('h1', 'Seguridad'),
-    h('div.muted.small', `Usuarios y conexiones (IP) bloqueados por intentos fallidos de acceso y los fallos de las últimas 24 horas${sup ? '; solicitudes, dispositivos de confianza y códigos para entrar desde fuera' : ''}.`))), h('div.btn-group', refresh)),
+    h('div.muted.small', `Usuarios y conexiones (IP) bloqueados por intentos fallidos de acceso y los fallos de las últimas 24 horas${sup ? '; solicitudes, dispositivos de confianza y códigos para entrar desde fuera, y los enlaces activos (contraseñas enviadas, códigos QR, claves de API) para quitarlos' : ''}.`))), h('div.btn-group', refresh)),
   h('div.rl-layout', h('aside.rl-list.sec-list', h('div.ad-group', 'Bloqueos'), items), main));
 
   const S = () => {
@@ -27,7 +27,11 @@ export async function renderSecurity(root) {
       { id: 'solicitudes', group: 'Acceso desde fuera', ico: '📨', title: 'Solicitudes', sub: 'Dispositivos que piden permiso para entrar desde fuera', n: devs.filter((x) => x.status === 'pending').length, alert: true },
       { id: 'dispositivos', group: 'Acceso desde fuera', ico: '🔐', title: 'Dispositivos de confianza', sub: 'Pueden entrar desde fuera', n: devs.filter((x) => x.status === 'active').length },
       { id: 'codigos', group: 'Acceso desde fuera', ico: '🔑', title: 'Códigos', sub: 'Para dar de alta un dispositivo sin solicitud', n: acc ? acc.codes.filter((c) => c.active).length : 0, total: acc ? acc.codes.length : 0 },
-      { id: 'retirados', group: 'Acceso desde fuera', ico: '🗃', title: 'Rechazados y retirados', sub: 'Solicitudes rechazadas y dispositivos sin confianza', n: devs.filter((x) => !['pending', 'active'].includes(x.status)).length });
+      { id: 'retirados', group: 'Acceso desde fuera', ico: '🗃', title: 'Rechazados y retirados', sub: 'Solicitudes rechazadas y dispositivos sin confianza', n: devs.filter((x) => !['pending', 'active'].includes(x.status)).length },
+      { id: 'l-pass', group: 'Enlaces activos', ico: '🔗', title: 'Contraseñas enviadas', sub: 'Enlaces para ver una contraseña que aún se pueden abrir', n: lk ? lk.shares.length : 0, alert: true },
+      { id: 'l-qr', group: 'Enlaces activos', ico: '📱', title: 'Códigos QR', sub: 'Páginas públicas que se abren al escanear un QR', n: lk ? lk.qrs.length : 0 },
+      { id: 'l-codes', group: 'Enlaces activos', ico: '🔑', title: 'Códigos de acceso', sub: 'Enlaces y códigos para dar de alta un dispositivo', n: acc ? acc.codes.filter((c) => c.active).length : 0, alert: true },
+      { id: 'l-keys', group: 'Enlaces activos', ico: '🧩', title: 'Claves de API', sub: 'Programas que entran con clave', n: lk ? lk.keys.length : 0 });
     return list;
   };
 
@@ -80,6 +84,33 @@ export async function renderSecurity(root) {
     [h('span.chip', `${c.uses}/${c.max_uses} usos`), h('span.chip', { class: c.active ? 'ok' : '' }, c.active ? `Caduca ${fmtDateTime(c.expires_at)}` : c.revoked_at ? 'Anulado' : c.uses >= c.max_uses ? 'Usado' : 'Caducado')],
     c.active ? h('button.btn.sm.ghost', { onclick: async () => { if (!(await confirmDlg('¿Anular este código? Ya no servirá.', { ok: 'Anular' }))) return; try { await api(`/admin/access/codes/${c.id}`, { method: 'DELETE' }); reloadAcc(); } catch (e) { toastErr(e); } } }, 'Anular') : null, c.active ? '' : 'off');
 
+  // ---------- enlaces activos
+  const reloadLinks = async () => { try { lk = await api('/admin/access/links'); } catch (e) { toastErr(e); } paintNav(); paintMain(); };
+  const recOf = (x) => [x.app_name, `Nº ${x.number}`, x.company_name].filter(Boolean).join(' · ');
+  const openRec = (x) => h('a.btn.sm.ghost', { href: `#/app/${x.app_key}/${x.record_id}`, title: 'Abrir el registro' }, 'Abrir');
+  const shareRow = (x) => row(h('span.rl-av.sec-av', { 'aria-hidden': 'true' }, x.app_icon || '🔗'), `${x.title || `Nº ${x.number}`} · ${x.field_label || x.field_key}`,
+    [recOf(x), `enviado por ${x.created_by_name || '—'} el ${fmtDateTime(x.created_at)}`].join(' · '),
+    [h('span.chip', `${x.views}/${x.max_views} vista${x.max_views === 1 ? '' : 's'}`), h('span.chip.warn', `Caduca ${fmtDateTime(x.expires_at)}`), h('span.chip.mono', x.code)],
+    [openRec(x), h('button.btn.sm.danger', { onclick: async () => {
+      if (!(await confirmDlg(`¿Quitar el enlace de «${x.title || x.field_label}»? Quien lo tenga ya no podrá ver la contraseña.`, { title: '🔗 Quitar enlace', ok: 'Quitar' }))) return;
+      try { await api(`/admin/access/links/share/${encodeURIComponent(x.code)}`, { method: 'DELETE' }); toast('Enlace quitado', 'ok'); reloadLinks(); } catch (e) { toastErr(e); }
+    } }, 'Quitar')]);
+  const qrRow = (x) => row(h('span.rl-av.sec-av', { 'aria-hidden': 'true' }, x.app_icon || '📱'), x.title || `Nº ${x.number}`,
+    [recOf(x), x.field_label].filter(Boolean).join(' · '),
+    [x.protected ? h('span.chip.ok', '🔒 Con código de 6 cifras') : h('span.chip.warn', '🌐 Sin código: lo ve quien lo escanee'),
+      x.accepts_input ? h('span.chip', '✍ Recoge datos') : null, x.pending ? h('span.chip.warn', `${x.pending} pendiente${x.pending === 1 ? '' : 's'} de revisar`) : null, h('span.chip.mono', `…${x.token_end}`)],
+    [openRec(x), h('button.btn.sm.danger', { onclick: async () => {
+      if (!(await confirmDlg(`¿Anular el código QR de «${x.title || `Nº ${x.number}`}»? El QR impreso deja de funcionar y se crea otro nuevo (habrá que volver a imprimirlo si se quiere seguir usando).`, { title: '📱 Anular código QR', ok: 'Anular' }))) return;
+      try { await api(`/admin/access/links/qr/${x.record_id}/${encodeURIComponent(x.field_key)}/revoke`, { method: 'POST', body: {} }); toast('Código anulado: el QR impreso ya no sirve', 'ok'); reloadLinks(); } catch (e) { toastErr(e); }
+    } }, 'Anular')]);
+  const keyRow = (k) => row(h('span.rl-av.sec-av', { 'aria-hidden': 'true' }, '🧩'), k.name || k.key_id,
+    [`como ${k.user_name || '—'}`, k.last_used_at ? `último uso ${fmtDateTime(k.last_used_at)}${k.last_ip ? ` desde ${k.last_ip}` : ''}` : 'sin usar todavía'].join(' · '),
+    [h('span.chip', `${k.uses} uso${k.uses === 1 ? '' : 's'}`), k.expires_at ? h('span.chip', `Caduca ${fmtDateTime(k.expires_at)}`) : h('span.chip.warn', 'No caduca'), k.allow_ips ? h('span.chip', `Solo ${k.allow_ips}`) : null],
+    h('button.btn.sm.danger', { onclick: async () => {
+      if (!(await confirmDlg(`¿Revocar la clave «${k.name || k.key_id}»? El programa que la use dejará de poder entrar.`, { title: '🧩 Revocar clave', ok: 'Revocar' }))) return;
+      try { await api(`/admin/access/links/key/${k.id}`, { method: 'DELETE' }); toast('Clave revocada', 'ok'); reloadLinks(); } catch (e) { toastErr(e); }
+    } }, 'Revocar'));
+
   function paintMain() {
     const x = S().find((y) => y.id === cur) || S()[0];
     const card = (title, help, list, empty) => h('div.card.rl-card', title ? h('h2.ad-h', title) : null, help ? h('p.muted.small', help) : null,
@@ -107,17 +138,40 @@ export async function renderSecurity(root) {
       }
       if (x.id === 'codigos') body = [card(null, 'Crea un código y dáselo a la persona: lo escribe en su dispositivo (o abre el enlace) y queda de confianza.', acc.codes.map(codeRow), 'Todavía no hay códigos.')];
       if (x.id === 'retirados') body = [card(null, null, devs.filter((d) => !['pending', 'active'].includes(d.status)).map(devRow), 'No hay ninguno.')];
+      if (x.id === 'l-codes') body = [card(null, 'Cada código (o su enlace) sirve para dar de alta un dispositivo de confianza hasta que caduca o se gasta. Anula los que ya no hagan falta.', acc.codes.filter((c) => c.active).map(codeRow), 'No hay códigos activos. 👍')];
+      if (lk && x.id === 'l-pass') {
+        if (lk.shares.length > 1) actions.push(h('button.btn.sm.danger', { onclick: async () => {
+          if (!(await confirmDlg(`¿Quitar los ${lk.shares.length} enlaces de contraseña activos?`, { title: '🔗 Quitar todos', ok: 'Quitar todos' }))) return;
+          try { const r = await api('/admin/access/links/share/todos', { method: 'DELETE' }); toast(`${r.removed} enlaces quitados`, 'ok'); reloadLinks(); } catch (e) { toastErr(e); }
+        } }, 'Quitar todos'));
+        body = [card(null, 'Enlaces de «Enviar contraseña» que todavía no han caducado ni se han gastado. Al quitarlo, quien lo tenga ya no podrá ver la contraseña.', lk.shares.map(shareRow), 'No hay enlaces de contraseña activos. 👍')];
+      }
+      if (lk && x.id === 'l-qr') {
+        const q = h('input', { type: 'search', value: qrq, placeholder: 'Buscar por app, nombre o Nº…', 'aria-label': 'Buscar códigos QR', oninput: () => { qrq = q.value; paintList(); } });
+        const list = h('div');
+        const paintList = () => {
+          const t = qrq.trim().toLowerCase();
+          const rows = lk.qrs.filter((r) => !t || `${r.app_name} ${r.title} ${r.number} ${r.company_name || ''}`.toLowerCase().includes(t));
+          clear(list, rows.length ? h('div.sec-rows', rows.slice(0, 200).map(qrRow), rows.length > 200 ? h('p.muted.small', `… y ${rows.length - 200} más: busca para encontrarlos.`) : null) : h('div.ap-empty', t ? 'Ninguno coincide.' : 'No hay códigos QR.'));
+        };
+        paintList();
+        const open = lk.qrs.filter((r) => !r.protected).length;
+        body = [h('div.card.rl-card', h('p.muted.small', `Cada registro con campo «Código QR» tiene una página pública que se abre al escanearlo${open ? `; ${open} no piden código de 6 cifras` : ''}. «Anular» cambia el código: el impreso deja de funcionar.`), q, list)];
+      }
+      if (lk && x.id === 'l-keys') body = [card(null, 'Claves con las que otros programas entran en el ERP. Se crean en Ajustes › Sistema › Claves de API.', lk.keys.map(keyRow), 'No hay claves de API activas.')];
       if (['dispositivos', 'codigos'].includes(x.id)) actions.push(h('button.btn.sm.primary', { onclick: () => newCode(reloadAcc) }, '＋ Nuevo código'));
     }
     clear(main, h('div.card.rl-card.rl-headcard', h('div.rl-head', h('span.rl-av.big.sec-av', { 'aria-hidden': 'true' }, x.ico),
       h('div.rl-head-t', h('h2.ad-title', x.title), h('span.muted', x.sub)),
-      h('div.rl-head-a', h('span.chip', { class: x.n && x.alert ? 'danger' : '' }, x.id === 'codigos' ? `${x.n} activo${x.n === 1 ? '' : 's'} de ${x.total}` : String(x.n)), actions))), body);
+      h('div.rl-head-a', h('span.chip', { class: x.n && x.alert && !x.id.startsWith('l-') ? 'danger' : '' }, x.id === 'codigos' ? `${x.n} activo${x.n === 1 ? '' : 's'} de ${x.total}` : String(x.n)), actions))), body);
   }
 
   async function load() {
-    [blocks, acc] = await Promise.all([api('/security/blocks').catch((e) => { toastErr(e); return null; }), sup ? api('/admin/access').catch((e) => { toastErr(e); return null; }) : null]);
+    [blocks, acc, lk] = await Promise.all([api('/security/blocks').catch((e) => { toastErr(e); return null; }), sup ? api('/admin/access').catch((e) => { toastErr(e); return null; }) : null,
+      sup ? api('/admin/access/links').catch((e) => { toastErr(e); return null; }) : null]);
     // de entrada, lo que pide atención: bloqueados, solicitudes pendientes o, si no, los dispositivos
-    if (!cur) { const l = S(); cur = (l.find((y) => y.alert && y.n) || l[0]).id; }
+    if (!cur && sup && /enlaces/.test(location.hash)) cur = 'l-pass'; // #/seguridad?ver=enlaces
+    if (!cur) { const l = S(); cur = (l.find((y) => y.alert && y.n && !y.id.startsWith('l-')) || l[0]).id; }
     paintNav(); paintMain();
   }
   await load();

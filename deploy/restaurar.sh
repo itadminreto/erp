@@ -55,7 +55,7 @@ case "$SRC" in
     [[ -f "$WORK/LEEME.txt" ]] && sed -n '1,5p' "$WORK/LEEME.txt"
     SQL="$WORK/base-de-datos.sql.gz"; KIND=sql
     [[ -z "$KEYFILE" && -f "$WORK/erp.env" ]] && KEYFILE="$WORK/erp.env"
-    if [[ -z "$FILES" ]] && tar -tf "$SRC" | grep -q '^archivos/'; then FILES="$SRC"; fi ;;
+    if [[ -z "$FILES" ]] && tar -tf "$SRC" | grep '^archivos/' >/dev/null; then FILES="$SRC"; fi ;;
   *.sql.gz|*.sql)
     SQL="$SRC"; KIND=sql
     if [[ -z "$KEYFILE" ]]; then # copia diaria: erp_2026-12-04_0315.sql.gz → erp.env_2026-12-04_0315
@@ -132,7 +132,7 @@ if [[ -n "$FILES" ]]; then
     SRCDIR="${FILES%/}"; [[ -d "$SRCDIR/archivos" ]] && SRCDIR="$SRCDIR/archivos"
     if command -v rsync >/dev/null; then rsync -a "$SRCDIR/" "$DATA_DIR/archivos/"; else cp -a "$SRCDIR/." "$DATA_DIR/archivos/"; fi
   elif [[ "$FILES" == *.tar || "$FILES" == *.tar.gz || "$FILES" == *.tgz ]]; then
-    if tar -tf "$FILES" | grep -q '^archivos/'; then tar -xf "$FILES" -C "$DATA_DIR" archivos; else tar -xf "$FILES" -C "$DATA_DIR/archivos"; fi
+    if tar -tf "$FILES" | grep '^archivos/' >/dev/null; then tar -xf "$FILES" -C "$DATA_DIR" archivos; else tar -xf "$FILES" -C "$DATA_DIR/archivos"; fi
   else die "--archivos: indica una carpeta o un .tar"; fi
   chown -R "$SVC_USER:$SVC_USER" "$DATA_DIR/archivos"
   echo "✔ $(find "$DATA_DIR/archivos" -type f | wc -l) archivo(s) en el almacén"
