@@ -248,7 +248,7 @@ mismo CIF no se puede dar de alta dos veces. Si eres super admin y el programa v
 de factura y la fecha, el importe, el concepto, la categoría y el IVA; **📎 factura** indica que lleva la factura adjunta y
 **⚠ sin factura**, que falta.
 
-### Clientes, Vehículos, Líneas, Fibras, Recados y Fichas: tarjetas
+### Tarjetas en Clientes, Vehículos, Líneas, Fibras, Recados, Fichas, Pre-ingresos y Credenciales
 
 Estas aplicaciones también se abren como **tarjetas** (pulsa **☰ Lista** si prefieres la tabla):
 
@@ -263,6 +263,12 @@ Estas aplicaciones también se abren como **tarjetas** (pulsa **☰ Lista** si p
   **fecha límite** (en rojo si ya pasó y en ámbar si está cerca, salvo los hechos o cancelados) y la cita con el cliente.
 - **Fichas**: la **foto**, el nombre y los apellidos, el documento y la edad, el estado (En programa, Voluntario, Baja),
   la casa y el centro, la fecha de ingreso (y cuántos días hace), el teléfono y cuántos ingresos lleva.
+- **Pre-ingresos**: el nombre y los apellidos, el documento y la edad, el estado, la fecha de la solicitud (y cuántos
+  días lleva esperando), el teléfono, quién lo deriva, el centro y la casa asignados, la fecha de ingreso, si **ya estuvo
+  antes** y cuántos documentos tiene. El problema y la situación no salen en la tarjeta: se ven al abrirla.
+- **Credenciales**: el servicio, la categoría y la web (con **↗ Abrir** para ir directamente), el usuario, el correo, el
+  responsable y la **caducidad** (en rojo si ya caducó, en ámbar si caduca en un mes). La contraseña nunca sale en la
+  tarjeta: ábrela para verla o copiarla.
 
 ### Tablero
 

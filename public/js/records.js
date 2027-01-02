@@ -93,10 +93,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   let invMap = null; try { const dr = JSON.parse(meta.app.doc_reader || 'null'); if (dr && dr.kind === 'invoice' && dr.map) invMap = dr.map; } catch { invMap = null; }
   const boardKind = isProv ? 'prov' : invMap && !embedded && !meta.app.parent_app_id ? 'gastos' : null;
   // vista de tarjetas también en Clientes, Vehículos, Líneas y Fibras (sin cifras arriba: todo sale de cada registro)
-  const CARD_APPS = { clientes: 'cli', vehiculos: 'veh', lineas: 'lin', fibras: 'fib', recados: 'rec', fichas: 'fic' };
+  const CARD_APPS = { clientes: 'cli', vehiculos: 'veh', lineas: 'lin', fibras: 'fib', recados: 'rec', fichas: 'fic', preingresos: 'pre', credenciales: 'cre' };
   const nm = String(meta.app.name || '');
   const cardKind = boardKind || (embedded || meta.app.parent_app_id ? null
-    : CARD_APPS[key] || (/^clientes?\b/i.test(nm) ? 'cli' : /^veh[ií]culos?\b/i.test(nm) ? 'veh' : /^l[ií]neas?\b/i.test(nm) ? 'lin' : /^fibras?\b/i.test(nm) ? 'fib' : /^recados?\b/i.test(nm) ? 'rec' : /^fichas?\b/i.test(nm) ? 'fic' : null));
+    : CARD_APPS[key] || (/^clientes?\b/i.test(nm) ? 'cli' : /^veh[ií]culos?\b/i.test(nm) ? 'veh' : /^l[ií]neas?\b/i.test(nm) ? 'lin' : /^fibras?\b/i.test(nm) ? 'fib' : /^recados?\b/i.test(nm) ? 'rec' : /^fichas?\b/i.test(nm) ? 'fic' : /^pre-?ingresos?\b/i.test(nm) ? 'pre' : /^credenciales?\b/i.test(nm) ? 'cre' : null));
   if (cardKind && !sessionStorage.getItem(persistKey)) st.view = 'cards';
   if (st.view === 'cards' && !cardKind) st.view = 'list';
   const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
@@ -1595,9 +1595,54 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
       foot: [h('span.pv-stat', 'Nº ', h('b', String(r.number ?? ''))), r.episodes ? h('span.pv-stat', h('b', String(r.episodes)), r.episodes === 1 ? ' ingreso' : ' ingresos') : null,
         has(r, 'nacionalidad') ? h('span.pv-stat', h('b', txt(r, 'nacionalidad'))) : null] });
   }
+  /**
+   * Pre-ingresos: nombre y apellidos, documento y edad, estado, fecha de la solicitud, teléfono, quién lo deriva, centro y
+   * casa asignados y fecha de ingreso. Sin el problema ni la situación (datos delicados: se ven al abrir la solicitud).
+   */
+  function preCard(r) {
+    const tk = meta.app.title_field || 'nombre';
+    const full = [txt(r, tk), txt(r, 'apellido1'), txt(r, 'apellido2')].filter(Boolean).join(' ') || `Nº ${r.number}`;
+    const age = has(r, 'fecha_nacimiento') ? ageOf(r.data.fecha_nacimiento) : null;
+    const doc = meta.fields.find((f) => f.type === 'docid' && has(r, f.key));
+    const sk = statusKey();
+    const solF = meta.fields.find((f) => f.type === 'date' && f.key === 'fecha') || null;
+    const dest = [has(r, 'centro') ? cellValue(r, 'centro') : null, txt(r, 'casa')].filter((x) => typeof x === 'string' && x).join(' · ');
+    const docsF = meta.fields.find((f) => f.type === 'file' && has(r, f.key));
+    const nDocs = docsF ? (Array.isArray(r.data[docsF.key]) ? r.data[docsF.key].length : r.data[docsF.key].count || 0) : 0;
+    const days = solF && has(r, solF.key) && !isClosed(r) ? -daysTo(r.data[solF.key]) : null;
+    return recCard(r, { av: avatar(full), cls: `cd-pre${isClosed(r) ? ' cd-closed' : ''}`, name: full, label: `Abrir el pre-ingreso de ${full}`,
+      sub: [doc ? txt(r, doc.key) : null, age !== null ? `${age} años` : null, coName(r)].filter(Boolean).join(' · '),
+      right: sk && has(r, sk) ? cellValue(r, sk) : null,
+      lines: [solF && has(r, solF.key) && line('📝', [`solicitud ${fmtDate(r.data[solF.key])}`, days !== null && days > 0 ? `(hace ${days.toLocaleString('es-ES')} día${days === 1 ? '' : 's'})` : null].filter(Boolean).join(' '), 'Solicitud'),
+        has(r, 'telefono') && line('📞', cellValue(r, 'telefono', { reveal: false }), 'Teléfono'),
+        has(r, 'derivacion_quien') ? line('↪', `deriva ${txt(r, 'derivacion_quien')}`, 'Derivación') : null,
+        dest && line('🏠', dest, 'Centro y casa')],
+      foot: [h('span.pv-stat', 'Nº ', h('b', String(r.number ?? ''))), has(r, 'fecha_ingreso') ? h('span.pv-stat', 'ingreso ', h('b', fmtDate(r.data.fecha_ingreso))) : null,
+        r.data.ingresos_anteriores === 'Sí' ? h('span.pv-stat', h('b', 'ya estuvo antes')) : null,
+        nDocs ? h('span.pv-stat', '📎 ', h('b', String(nDocs)), nDocs === 1 ? ' documento' : ' documentos') : null] });
+  }
+  /** Credenciales: servicio, categoría y dirección, usuario y correo, responsable y caducidad. La contraseña nunca sale en la tarjeta. */
+  function credCard(r) {
+    const tk = meta.app.title_field || 'servicio';
+    const name = txt(r, tk) || `Nº ${r.number}`;
+    const urlF = meta.fields.find((f) => f.type === 'url' && has(r, f.key));
+    let host = ''; try { host = urlF ? new URL(String(r.data[urlF.key]).replace(/^(?!https?:\/\/)/, 'https://')).hostname.replace(/^www\./, '') : ''; } catch { host = ''; }
+    const pw = meta.fields.find((f) => f.type === 'password');
+    const mail = meta.fields.find((f) => f.type === 'email' && has(r, f.key));
+    const resp = has(r, 'responsable') ? cellValue(r, 'responsable') : '';
+    const cadF = meta.fields.find((f) => f.type === 'date' && /caduc|venc|expir/i.test(f.key));
+    return recCard(r, { av: avatar(name), cls: 'cd-cre', name,
+      sub: [txt(r, 'categoria'), host, coName(r)].filter(Boolean).join(' · '),
+      right: urlF && /^https?:\/\//i.test(String(r.data[urlF.key])) ? h('a.btn.sm', { href: String(r.data[urlF.key]), target: '_blank', rel: 'noopener noreferrer', title: `Abrir ${host || 'la web'}`,
+        onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() }, '↗ Abrir') : null,
+      lines: [has(r, 'usuario') && line('👤', h('span.mono', txt(r, 'usuario')), 'Usuario'),
+        pw ? line('🔑', has(r, pw.key) ? h('span.muted', '•••••••• (ábrela para verla)') : h('span.muted', 'sin contraseña'), 'Contraseña') : null,
+        mail && line('✉️', txt(r, mail.key), 'Email asociado'), typeof resp === 'string' && resp ? line('🧑‍💼', resp, 'Responsable') : null],
+      foot: [cadF ? dateStat('caduca', r.data[cadF.key]) : null] });
+  }
   function drawCards() {
     if (boardKind === 'gastos') return drawExpenseCards();
-    const one = { cli: clientCard, veh: vehicleCard, lin: lineCard, fib: fiberCard, rec: errandCard, fic: personCard }[cardKind];
+    const one = { cli: clientCard, veh: vehicleCard, lin: lineCard, fib: fiberCard, rec: errandCard, fic: personCard, pre: preCard, cre: credCard }[cardKind];
     if (one) return clear(cardsGrid, st.rows.length ? st.rows.map(one) : emptyState());
     const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
     const by = (fn) => meta.fields.find(fn);
