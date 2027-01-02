@@ -93,10 +93,10 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
   let invMap = null; try { const dr = JSON.parse(meta.app.doc_reader || 'null'); if (dr && dr.kind === 'invoice' && dr.map) invMap = dr.map; } catch { invMap = null; }
   const boardKind = isProv ? 'prov' : invMap && !embedded && !meta.app.parent_app_id ? 'gastos' : null;
   // vista de tarjetas también en Clientes, Vehículos, Líneas y Fibras (sin cifras arriba: todo sale de cada registro)
-  const CARD_APPS = { clientes: 'cli', vehiculos: 'veh', lineas: 'lin', fibras: 'fib' };
+  const CARD_APPS = { clientes: 'cli', vehiculos: 'veh', lineas: 'lin', fibras: 'fib', recados: 'rec', fichas: 'fic' };
   const nm = String(meta.app.name || '');
   const cardKind = boardKind || (embedded || meta.app.parent_app_id ? null
-    : CARD_APPS[key] || (/^clientes?\b/i.test(nm) ? 'cli' : /^veh[ií]culos?\b/i.test(nm) ? 'veh' : /^l[ií]neas?\b/i.test(nm) ? 'lin' : /^fibras?\b/i.test(nm) ? 'fib' : null));
+    : CARD_APPS[key] || (/^clientes?\b/i.test(nm) ? 'cli' : /^veh[ií]culos?\b/i.test(nm) ? 'veh' : /^l[ií]neas?\b/i.test(nm) ? 'lin' : /^fibras?\b/i.test(nm) ? 'fib' : /^recados?\b/i.test(nm) ? 'rec' : /^fichas?\b/i.test(nm) ? 'fic' : null));
   if (cardKind && !sessionStorage.getItem(persistKey)) st.view = 'cards';
   if (st.view === 'cards' && !cardKind) st.view = 'list';
   const saveSt = () => { if (embedded) return; try { sessionStorage.setItem(persistKey, JSON.stringify({ q: st.q, center: st.center, trash: st.trash, sort: st.sort, dir: st.dir, size: st.size, filters: st.filters, adv: st.adv, state: st.state, mine: st.mine, overdue: st.overdue, view: st.view, calMonth: st.calMonth, calField: st.calField, colorField: st.colorField, calMode: st.calMode, calDay: st.calDay, allCo: st.allCo, statDim: st.statDim })); } catch { /* ignorar */ } };
@@ -1554,9 +1554,50 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
         has(r, 'cuota_mensual') && line('💶', [eur(Number(r.data.cuota_mensual)), ' al mes'].join(''), 'Cuota')],
       foot: [dateStat('permanencia hasta', r.data.permanencia_hasta), dateStat('alta', r.data.fecha_alta, { warn: false })] });
   }
+  const statusKey = () => (meta.app.status_field && fieldsByKey[meta.app.status_field] ? meta.app.status_field : null);
+  /** Recados: qué hay que hacer, para quién y dónde, quién lo lleva, prioridad, fecha límite (avisa si se pasa) y la cita. */
+  function errandCard(r) {
+    const tk = meta.app.title_field || 'titulo';
+    const name = txt(r, tk) || `Nº ${r.number}`;
+    const sk = statusKey(); const closed = isClosed(r);
+    const prioF = fieldsByKey.prioridad;
+    const who = [has(r, 'asignado_a') ? cellValue(r, 'asignado_a') : null, has(r, 'grupo') ? cellValue(r, 'grupo') : null].filter((x) => typeof x === 'string' && x).join(' · ');
+    const desc = txt(r, 'descripcion');
+    const limitF = meta.fields.find((f) => f.type === 'date' && /limite|plazo/i.test(f.key));
+    const citaF = meta.fields.find((f) => (f.type === 'datetime' || f.type === 'date') && /cita|realiz/i.test(f.key));
+    return recCard(r, { av: avatar(txt(r, 'solicitante') || name), cls: `cd-rec${closed ? ' cd-closed' : ''}`, name,
+      sub: [`Nº ${r.number}`, txt(r, 'solicitante'), coName(r)].filter(Boolean).join(' · '),
+      right: sk && has(r, sk) ? cellValue(r, sk) : null,
+      lines: [desc ? h('div.gx-what', desc) : null, has(r, 'direccion') && line('📍', txt(r, 'direccion'), 'Dirección'),
+        has(r, 'telefono') && line('📞', cellValue(r, 'telefono', { reveal: false }), 'Teléfono'), who && line('🛠', who, 'Asignado a')],
+      foot: [prioF && has(r, 'prioridad') ? h('span.pv-stat.cd-prio', { style: { '--c': choiceColor(prioF, r.data.prioridad) } }, 'prioridad ', h('b', txt(r, 'prioridad'))) : null,
+        limitF ? dateStat('límite', r.data[limitF.key], { warn: !closed }) : null,
+        citaF && has(r, citaF.key) ? h('span.pv-stat', '📅 cita ', h('b', citaF.type === 'datetime' ? fmtDateTime(r.data[citaF.key]) : fmtDate(r.data[citaF.key]))) : null] });
+  }
+  /** Fichas: foto, nombre y apellidos, DNI y edad, estado, casa y centro, fecha de ingreso (y baja) y cuántos ingresos. */
+  function personCard(r) {
+    const tk = meta.app.title_field || 'nombre';
+    const full = [txt(r, tk), txt(r, 'apellido1'), txt(r, 'apellido2')].filter(Boolean).join(' ') || `Nº ${r.number}`;
+    const ph = meta.fields.find((f) => f.type === 'image' && r.data[f.key] && r.data[f.key].first);
+    const av = ph ? h('span.pv-av.cd-photo', { 'aria-hidden': 'true' }, h('img', { src: `/api/apps/${key}/records/${r.id}/files/${r.data[ph.key].first}`, alt: '', loading: 'lazy' })) : avatar(full);
+    const age = has(r, 'fecha_nacimiento') ? ageOf(r.data.fecha_nacimiento) : null;
+    const doc = meta.fields.find((f) => f.type === 'docid' && has(r, f.key));
+    const sk = statusKey();
+    const place = [has(r, 'casa') ? txt(r, 'casa') : null, r.center_code || r.center_name || null].filter(Boolean).join(' · ');
+    const ing = has(r, 'fecha_ingreso') ? r.data.fecha_ingreso : null, baja = has(r, 'fecha_baja') ? r.data.fecha_baja : null;
+    const days = ing && !baja ? -daysTo(ing) : null;
+    return recCard(r, { av, cls: 'cd-fic', name: full, label: `Abrir la ficha de ${full}`,
+      sub: [doc ? txt(r, doc.key) : null, age !== null ? `${age} años` : null, coName(r)].filter(Boolean).join(' · '),
+      right: sk && has(r, sk) ? cellValue(r, sk) : null,
+      lines: [place && line('🏠', place, 'Casa y centro'),
+        ing && line('📅', [`ingreso ${fmtDate(ing)}`, days !== null && days >= 0 ? `(${days === 0 ? 'hoy' : days === 1 ? 'hace 1 día' : `hace ${days.toLocaleString('es-ES')} días`})` : null, baja ? `· baja ${fmtDate(baja)}` : null].filter(Boolean).join(' '), 'Ingreso'),
+        has(r, 'telefono') && line('📞', cellValue(r, 'telefono', { reveal: false }), 'Teléfono')],
+      foot: [h('span.pv-stat', 'Nº ', h('b', String(r.number ?? ''))), r.episodes ? h('span.pv-stat', h('b', String(r.episodes)), r.episodes === 1 ? ' ingreso' : ' ingresos') : null,
+        has(r, 'nacionalidad') ? h('span.pv-stat', h('b', txt(r, 'nacionalidad'))) : null] });
+  }
   function drawCards() {
     if (boardKind === 'gastos') return drawExpenseCards();
-    const one = { cli: clientCard, veh: vehicleCard, lin: lineCard, fib: fiberCard }[cardKind];
+    const one = { cli: clientCard, veh: vehicleCard, lin: lineCard, fib: fiberCard, rec: errandCard, fic: personCard }[cardKind];
     if (one) return clear(cardsGrid, st.rows.length ? st.rows.map(one) : emptyState());
     const titleKey = meta.app.title_field || (meta.fields[0] && meta.fields[0].key);
     const by = (fn) => meta.fields.find(fn);

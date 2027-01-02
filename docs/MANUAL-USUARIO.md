@@ -248,7 +248,7 @@ mismo CIF no se puede dar de alta dos veces. Si eres super admin y el programa v
 de factura y la fecha, el importe, el concepto, la categoría y el IVA; **📎 factura** indica que lleva la factura adjunta y
 **⚠ sin factura**, que falta.
 
-### Clientes, Vehículos, Líneas y Fibras: tarjetas
+### Clientes, Vehículos, Líneas, Fibras, Recados y Fichas: tarjetas
 
 Estas aplicaciones también se abren como **tarjetas** (pulsa **☰ Lista** si prefieres la tabla):
 
@@ -259,6 +259,10 @@ Estas aplicaciones también se abren como **tarjetas** (pulsa **☰ Lista** si p
 - **Líneas**: el número, quién la tiene, su **extensión**, el operador, la tarifa y el terminal.
 - **Fibras**: dónde está, la **velocidad**, la IP fija, el nombre de la wifi (la contraseña no se enseña), la cuota al
   mes y hasta cuándo dura la **permanencia** (en ámbar o rojo si se acaba o ya terminó).
+- **Recados**: qué hay que hacer, su estado, el cliente, la dirección y el teléfono, quién lo lleva, la **prioridad** y la
+  **fecha límite** (en rojo si ya pasó y en ámbar si está cerca, salvo los hechos o cancelados) y la cita con el cliente.
+- **Fichas**: la **foto**, el nombre y los apellidos, el documento y la edad, el estado (En programa, Voluntario, Baja),
+  la casa y el centro, la fecha de ingreso (y cuántos días hace), el teléfono y cuántos ingresos lleva.
 
 ### Tablero
 

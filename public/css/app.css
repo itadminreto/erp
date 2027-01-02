@@ -2987,6 +2987,12 @@ a.pv-kpi:hover { box-shadow: 0 6px 22px rgba(0, 0, 0, .08); }
 .cd-veh .pv-top > .chip { flex: none; }
 .cd-ext { flex: none; display: flex; flex-direction: column; align-items: center; padding: 4px 10px; border-radius: 10px; background: var(--surface-2); font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .cd-ext small { font-weight: 500; font-size: .68rem; color: var(--muted); }
+.pv-av.cd-photo { background: var(--surface-2); overflow: hidden; }
+.pv-av.cd-photo img { width: 100%; height: 100%; object-fit: cover; }
+.pv-card.cd-closed { opacity: .72; }
+.pv-stat.cd-prio { background: color-mix(in srgb, var(--c, #64748b) 14%, transparent); }
+.pv-stat.cd-prio b { color: color-mix(in srgb, var(--c, #64748b) 80%, var(--text)); }
+.cd-rec .pv-top > .chip, .cd-fic .pv-top > .chip { flex: none; }
 .cd-speed { flex: none; font-size: 1.2rem; font-weight: 700; color: var(--primary); font-variant-numeric: tabular-nums; }
 .cd-lin .pv-name .flag { vertical-align: -1px; margin-right: 4px; }
 :root[data-look="verde"] .cd-lin .pv-name, .cd-lin .pv-name { font-family: inherit; font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; letter-spacing: .01em; }

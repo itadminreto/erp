@@ -167,7 +167,8 @@ function serialize(req, r, full = true) {
     const v = data[f.key];
     if (f.type === 'password') out[f.key] = v ? MASK : '';
     else if (f.type === 'signature') out[f.key] = v && v.img ? (full ? v : { signed: true, at: v.at }) : '';
-    else if (f.type === 'image') out[f.key] = Array.isArray(v) ? (full ? v : { count: v.length }) : [];
+    // en los listados, cuántas y la primera (la foto de la tarjeta, p. ej. en Fichas)
+    else if (f.type === 'image') out[f.key] = Array.isArray(v) ? (full ? v : { count: v.length, ...(v[0] && v[0].id ? { first: v[0].id } : {}) }) : [];
     else if (f.type === 'file') out[f.key] = Array.isArray(v) ? (full ? v : { count: v.length }) : [];
     else out[f.key] = v ?? '';
   }

@@ -553,7 +553,7 @@ test('campo Imagen: varias fotos, se sirven con permisos, se quitan y se borran 
   assert.equal(file.status, 200); assert.equal(file.body.subarray(1, 4).toString(), 'PNG');
   assert.match(file.headers.get('content-security-policy'), /default-src 'none'.*sandbox/, 'los archivos subidos no pueden ejecutar nada');
   const list = await admin.call('GET', `/apps/vehiculos/records?q=FOTO-1`);
-  assert.deepEqual(list.body.rows[0].data.fotos, { count: 2 }, 'el listado no lleva las imágenes');
+  assert.equal(list.body.rows[0].data.fotos.count, 2, 'el listado no lleva las imágenes'); assert.deepEqual(Object.keys(list.body.rows[0].data.fotos).sort(), ['count', 'first'], 'solo cuántas y la primera (su id)');
   // el usuario del otro centro no puede verlas
   const ana = client(); await ana.login('ana@test.com', 'anapass123');
   await admin.call('PUT', `/apps/vehiculos/records/${r.body.id}`, { center_id: ids.c2 });
@@ -5344,4 +5344,21 @@ test('proveedores comunes a todas las empresas: una ficha, documentos de cada em
   const nums = (await db.all('SELECT number FROM records WHERE app_id = ? AND deleted_at IS NULL', app.id)).map((n) => n.number);
   assert.equal(new Set(nums).size, nums.length, 'sin números repetidos');
   assert.equal(S.normName('Talleres García, S.L.'), S.normName('TALLERES GARCIA SL'));
+});
+
+test('listados: la primera imagen de cada registro (foto de la tarjeta), sin enviar las imágenes', async () => {
+  const A = (m, u, b) => admin.call(m, u, b);
+  const app = (await A('POST', '/admin/apps', { key: 'fotos_tarjeta', name: 'Fotos tarjeta', icon: '🖼' })).body;
+  await A('POST', `/admin/apps/${app.id}/fields`, { key: 'nombre', label: 'Nombre', type: 'text' });
+  await A('POST', `/admin/apps/${app.id}/fields`, { key: 'foto', label: 'Foto', type: 'image' });
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const r = await A('POST', '/apps/fotos_tarjeta/records', { data: { nombre: 'Con foto', foto: [{ data: png, name: 'f.png' }] } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  await A('POST', '/apps/fotos_tarjeta/records', { data: { nombre: 'Sin foto' } });
+  const rows = (await A('GET', '/apps/fotos_tarjeta/records')).body.rows;
+  const con = rows.find((x) => x.data.nombre === 'Con foto'), sin = rows.find((x) => x.data.nombre === 'Sin foto');
+  assert.equal(con.data.foto.count, 1); assert.ok(con.data.foto.first, JSON.stringify(con.data.foto)); assert.ok(!con.data.foto.data);
+  assert.ok(!sin.data.foto.first);
+  const img = await A('GET', `/apps/fotos_tarjeta/records/${con.id}/files/${con.data.foto.first}`);
+  assert.equal(img.status, 200); assert.match(img.headers.get('content-type'), /^image\//);
 });
