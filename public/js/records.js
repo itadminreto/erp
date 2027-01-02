@@ -3515,6 +3515,16 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
             if (!rec) { clear(box, h('span.muted', f.options.protect ? 'Se genera al guardar, con su código de 6 cifras' : 'Se genera al guardar')); return; }
             try {
               const q = await api(`/apps/${key}/records/${rec.id}/qr/${f.key}`);
+              if (q.disabled) { // anulado en Seguridad › Enlaces activos: sin página pública
+                clear(box, h('div.stack', { style: { gap: '6px' } },
+                  h('span.chip.danger', '⛔ Anulado: el QR impreso no abre nada'),
+                  q.disabled_at ? h('span.muted.small', `desde el ${fmtDateTime(q.disabled_at)}`) : null,
+                  !dis ? h('button.btn.sm', { type: 'button', onclick: async () => {
+                    if (!(await confirmDlg('¿Activar el código QR con un código nuevo? Habrá que imprimir el QR nuevo (el antiguo sigue sin funcionar). Se aplica al guardar.', { title: '🔄 Activar código QR', ok: 'Activar al guardar' }))) return;
+                    regen = true; input.changed = true; clear(box, h('span.muted', 'Se generará un QR nuevo al guardar'));
+                  } }, '🔄 Activar con un código nuevo') : null));
+                return;
+              }
               clear(box, h('img.qr-img', { src: `/api/apps/${key}/records/${rec.id}/qr/${f.key}?img=1&t=${encodeURIComponent(q.pin || '')}${regen ? '&r=1' : ''}`, alt: `Código QR de ${meta.app.name} Nº ${rec.number}`, width: 120, height: 120 }),
                 h('div.stack', { style: { gap: '6px' } },
                   q.pin ? h('div', h('span.muted.small', 'Código: '), h('strong.qr-pin', q.pin)) : h('span.muted.small', 'Sin código (se ve con solo escanearlo)'),
@@ -4037,7 +4047,7 @@ export async function renderApp(root, key, onCountsChanged, opts = {}) {
     }
     /** Pegatina para el vehículo: QR, matrícula y la próxima revisión (en lugar de la tarjeta de siempre). */
     async function printSticker(f) {
-      const q = await api(`/apps/${key}/records/${rec.id}/qr/${f.key}?plan=1`);
+      const q = await api(`/apps/${key}/records/${rec.id}/qr/${f.key}?plan=1`); // anulado: da error (no hay QR que imprimir)
       const p = q.plan || {};
       const nb = (v) => Number(v).toLocaleString('es-ES', { useGrouping: 'always' });
       const co = q.company || {};

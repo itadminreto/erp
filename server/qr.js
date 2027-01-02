@@ -23,7 +23,7 @@ async function index(recordId, fields, data) {
   for (const f of fields.filter((x) => x.type === 'qr')) {
     const v = data[f.key];
     await run('DELETE FROM qr_tokens WHERE record_id = ? AND field_key = ?', recordId, f.key);
-    if (v && v.token) await run('INSERT INTO qr_tokens (token, record_id, field_key) VALUES (?,?,?) ON DUPLICATE KEY UPDATE record_id = VALUES(record_id), field_key = VALUES(field_key)', v.token, recordId, f.key);
+    if (v && v.token && !v.disabled) await run('INSERT INTO qr_tokens (token, record_id, field_key) VALUES (?,?,?) ON DUPLICATE KEY UPDATE record_id = VALUES(record_id), field_key = VALUES(field_key)', v.token, recordId, f.key);
   }
 }
 
@@ -48,7 +48,7 @@ async function lookup(token) {
   const fields = (await all('SELECT * FROM fields WHERE app_id = ? AND active = 1 ORDER BY sort, id', app.id)).map(require('./fields').parseField);
   const field = fields.find((f) => f.key === t.field_key && f.type === 'qr');
   const data = JSON.parse(rec.data || '{}');
-  if (!field || !data[field.key] || data[field.key].token !== token) return null;
+  if (!field || !data[field.key] || data[field.key].token !== token || data[field.key].disabled) return null; // anulado
   return { rec, app, fields, field, data };
 }
 

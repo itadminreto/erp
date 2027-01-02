@@ -2253,6 +2253,8 @@ router.get('/:appKey/records/:id/qr/:field', wrap(async (req, res) => {
     await run('UPDATE records SET data = ?, search_text = NULL WHERE id = ?', JSON.stringify(data), rec.id);
     await qr.index(rec.id, req.fields, data);
   }
+  // anulado (Seguridad › Enlaces activos): sin página pública hasta que se active con un código nuevo
+  if (v.disabled) { if (req.query.img || req.query.plan) throw httpError(409, 'El código QR está anulado. Ábrelo en la ficha y pulsa «Activar con un código nuevo».'); return res.json({ disabled: true, disabled_at: v.disabled_at || null }); }
   const url = await qr.urlFor(req, v.token);
   if (req.query.img) { res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'private, max-age=300'); return res.send(await qr.png(url)); }
   // para la pegatina: la próxima revisión (si tiene revisiones con «próxima») y el logo de la empresa

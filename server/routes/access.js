@@ -77,21 +77,43 @@ router.delete('/links/share/:code', wrap(async (req, res) => {
   await audit(req, { entity: 'record', action: 'share_revoke', summary: all_ ? `Quitados todos los enlaces de contraseña activos (${r.changes})` : `Quitado el enlace de contraseña ${req.params.code}` });
   res.json({ ok: true, removed: r.changes });
 }));
-/** Anula el código QR de un registro: se genera otro (el impreso deja de funcionar; hay que volver a imprimirlo). */
-router.post('/links/qr/:recordId/:fieldKey/revoke', wrap(async (req, res) => {
+/**
+ * Anula el código QR de un registro: deja de tener página pública (el impreso ya no abre nada) y sale de la lista.
+ * Se vuelve a activar desde la ficha («Activar con un código nuevo»), con otro código que habrá que imprimir.
+ */
+async function revokeQr(req, recordId, fieldKey) {
   const qr = require('../qr');
-  const rec = await get('SELECT * FROM records WHERE id = ? AND deleted_at IS NULL', Number(req.params.recordId) || 0);
+  const rec = await get('SELECT * FROM records WHERE id = ? AND deleted_at IS NULL', Number(recordId) || 0);
   if (!rec) throw httpError(404, 'Registro no encontrado');
   const app = await get('SELECT id, name FROM apps WHERE id = ?', rec.app_id);
   const fields = (await all('SELECT * FROM fields WHERE app_id = ? AND active = 1', rec.app_id)).map(require('../fields').parseField);
-  const f = fields.find((x) => x.key === req.params.fieldKey && x.type === 'qr');
+  const f = fields.find((x) => x.key === fieldKey && x.type === 'qr');
   if (!f) throw httpError(404, 'Campo de código QR no encontrado');
   const data = JSON.parse(rec.data || '{}');
-  data[f.key] = qr.fill(f, data[f.key], true);
+  const cur = data[f.key] && typeof data[f.key] === 'object' ? data[f.key] : {};
+  data[f.key] = { ...cur, disabled: true, disabled_at: new Date().toISOString() };
   await run('UPDATE records SET data = ?, updated_at = UTC_TIMESTAMP(), updated_by = ? WHERE id = ?', JSON.stringify(data), req.user.id, rec.id);
   await qr.index(rec.id, fields, data);
-  await audit(req, { entity: 'record', entityId: rec.id, appId: app.id, companyId: rec.company_id, action: 'qr_revoke', summary: `Código QR anulado y cambiado por otro (${f.label}) en ${app.name} Nº ${rec.number}` });
+  await audit(req, { entity: 'record', entityId: rec.id, appId: app.id, companyId: rec.company_id, action: 'qr_revoke', summary: `Código QR anulado (${f.label}) en ${app.name} Nº ${rec.number}: ya no tiene página pública` });
+}
+router.post('/links/qr/:recordId/:fieldKey/revoke', wrap(async (req, res) => {
+  await revokeQr(req, req.params.recordId, req.params.fieldKey);
   res.json({ ok: true });
+}));
+/** Anula varios a la vez: los indicados ({ items: [{ record_id, field_key }] }) o, con { all: true }, todos. */
+router.post('/links/qr/revoke-all', wrap(async (req, res) => {
+  const b = req.body || {};
+  const items = b.all === true ? await all('SELECT record_id, field_key FROM qr_tokens')
+    : (Array.isArray(b.items) ? b.items : []).slice(0, 10000);
+  let n = 0;
+  for (const it of items) { try { await revokeQr(req, it.record_id, String(it.field_key || '')); n++; } catch { /* ya no existe */ } }
+  res.json({ ok: true, revoked: n });
+}));
+/** Anula todos los códigos de acceso que aún valen. */
+router.delete('/links/codes', wrap(async (req, res) => {
+  const r = await run('UPDATE access_codes SET revoked_at = UTC_TIMESTAMP() WHERE revoked_at IS NULL AND uses < max_uses AND expires_at > UTC_TIMESTAMP()');
+  await audit(req, { entity: 'device', action: 'code_revoke', summary: `Anulados todos los códigos de acceso activos (${r.changes})` });
+  res.json({ ok: true, revoked: r.changes });
 }));
 router.delete('/links/key/:id', wrap(async (req, res) => {
   await apikeys.revoke(req.params.id);

@@ -85,9 +85,12 @@ sin entrar con usuario y contraseña, para quitar los que ya no hagan falta:
   ficha y qué contraseña, quién lo envió, cuántas veces se ha abierto y cuándo caduca). **Quitar** lo anula al
   momento; **Quitar todos** los anula todos.
 - **📱 Códigos QR**: las páginas públicas que se abren al escanear el QR de una ficha (pegatinas de vehículos,
-  partes…), con aviso de las que no piden el código de 6 cifras. **Anular** cambia el código: el QR impreso deja de
-  funcionar y habrá que imprimir el nuevo si se quiere seguir usando.
-- **🔑 Códigos de acceso**: los códigos (y sus enlaces) para dar de alta un dispositivo de confianza que aún valen.
+  partes…), con aviso de las que no piden el código de 6 cifras. **Anular** deja la ficha sin página pública: el QR
+  impreso ya no abre nada y la ficha sale de la lista. **Anular todos** anula todos o, si has buscado, solo los que
+  salen en la búsqueda. Para volver a usarlo, abre la ficha: en el campo del QR pone **⛔ Anulado**; pulsa **🔄 Activar
+  con un código nuevo** y guarda (habrá que imprimir el QR nuevo).
+- **🔑 Códigos de acceso**: los códigos (y sus enlaces) para dar de alta un dispositivo de confianza que aún valen, con
+  **Anular** y **Anular todos** (los dispositivos que ya son de confianza no se tocan).
 - **🧩 Claves de API**: las claves con las que entran otros programas. **Revocar** la deja sin acceso.
 
 Cada fila tiene **Abrir** para ir a la ficha. Todo queda anotado en la auditoría.

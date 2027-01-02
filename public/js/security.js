@@ -100,7 +100,7 @@ export async function renderSecurity(root) {
     [x.protected ? h('span.chip.ok', '🔒 Con código de 6 cifras') : h('span.chip.warn', '🌐 Sin código: lo ve quien lo escanee'),
       x.accepts_input ? h('span.chip', '✍ Recoge datos') : null, x.pending ? h('span.chip.warn', `${x.pending} pendiente${x.pending === 1 ? '' : 's'} de revisar`) : null, h('span.chip.mono', `…${x.token_end}`)],
     [openRec(x), h('button.btn.sm.danger', { onclick: async () => {
-      if (!(await confirmDlg(`¿Anular el código QR de «${x.title || `Nº ${x.number}`}»? El QR impreso deja de funcionar y se crea otro nuevo (habrá que volver a imprimirlo si se quiere seguir usando).`, { title: '📱 Anular código QR', ok: 'Anular' }))) return;
+      if (!(await confirmDlg(`¿Anular el código QR de «${x.title || `Nº ${x.number}`}»? El QR impreso deja de abrir nada. Si hace falta, se vuelve a activar desde la ficha con un código nuevo.`, { title: '📱 Anular código QR', ok: 'Anular' }))) return;
       try { await api(`/admin/access/links/qr/${x.record_id}/${encodeURIComponent(x.field_key)}/revoke`, { method: 'POST', body: {} }); toast('Código anulado: el QR impreso ya no sirve', 'ok'); reloadLinks(); } catch (e) { toastErr(e); }
     } }, 'Anular')]);
   const keyRow = (k) => row(h('span.rl-av.sec-av', { 'aria-hidden': 'true' }, '🧩'), k.name || k.key_id,
@@ -138,6 +138,10 @@ export async function renderSecurity(root) {
       }
       if (x.id === 'codigos') body = [card(null, 'Crea un código y dáselo a la persona: lo escribe en su dispositivo (o abre el enlace) y queda de confianza.', acc.codes.map(codeRow), 'Todavía no hay códigos.')];
       if (x.id === 'retirados') body = [card(null, null, devs.filter((d) => !['pending', 'active'].includes(d.status)).map(devRow), 'No hay ninguno.')];
+      if (x.id === 'l-codes' && acc.codes.filter((c) => c.active).length > 1) actions.push(h('button.btn.sm.danger', { onclick: async () => {
+        if (!(await confirmDlg('¿Anular todos los códigos de acceso que aún valen? Los dispositivos ya de confianza no se tocan.', { title: '🔑 Anular todos', ok: 'Anular todos' }))) return;
+        try { const r = await api('/admin/access/links/codes', { method: 'DELETE' }); toast(`${r.revoked} códigos anulados`, 'ok'); reloadAcc(); } catch (e) { toastErr(e); }
+      } }, 'Anular todos'));
       if (x.id === 'l-codes') body = [card(null, 'Cada código (o su enlace) sirve para dar de alta un dispositivo de confianza hasta que caduca o se gasta. Anula los que ya no hagan falta.', acc.codes.filter((c) => c.active).map(codeRow), 'No hay códigos activos. 👍')];
       if (lk && x.id === 'l-pass') {
         if (lk.shares.length > 1) actions.push(h('button.btn.sm.danger', { onclick: async () => {
@@ -149,14 +153,26 @@ export async function renderSecurity(root) {
       if (lk && x.id === 'l-qr') {
         const q = h('input', { type: 'search', value: qrq, placeholder: 'Buscar por app, nombre o Nº…', 'aria-label': 'Buscar códigos QR', oninput: () => { qrq = q.value; paintList(); } });
         const list = h('div');
+        const shown = () => { const t = qrq.trim().toLowerCase(); return lk.qrs.filter((r) => !t || `${r.app_name} ${r.title} ${r.number} ${r.company_name || ''}`.toLowerCase().includes(t)); };
+        const allBtn = h('button.btn.sm.danger', { onclick: async () => {
+          const rows = shown(); const filtered = rows.length !== lk.qrs.length;
+          if (!rows.length) return;
+          if (!(await confirmDlg(`¿Anular ${filtered ? `los ${rows.length} códigos QR que salen en la búsqueda` : `los ${rows.length} códigos QR`}? Los QR impresos dejarán de abrir nada.`, { title: '📱 Anular todos', ok: `Anular ${rows.length}` }))) return;
+          try {
+            const r = await api('/admin/access/links/qr/revoke-all', { method: 'POST', body: filtered ? { items: rows.map((x) => ({ record_id: x.record_id, field_key: x.field_key })) } : { all: true } });
+            toast(`${r.revoked} código${r.revoked === 1 ? '' : 's'} QR anulado${r.revoked === 1 ? '' : 's'}`, 'ok'); qrq = ''; reloadLinks();
+          } catch (e) { toastErr(e); }
+        } }, 'Anular todos');
+        if (lk.qrs.length > 1) actions.push(allBtn);
         const paintList = () => {
           const t = qrq.trim().toLowerCase();
-          const rows = lk.qrs.filter((r) => !t || `${r.app_name} ${r.title} ${r.number} ${r.company_name || ''}`.toLowerCase().includes(t));
+          const rows = shown();
+          allBtn.textContent = t ? `Anular los ${rows.length} buscados` : 'Anular todos';
           clear(list, rows.length ? h('div.sec-rows', rows.slice(0, 200).map(qrRow), rows.length > 200 ? h('p.muted.small', `… y ${rows.length - 200} más: busca para encontrarlos.`) : null) : h('div.ap-empty', t ? 'Ninguno coincide.' : 'No hay códigos QR.'));
         };
         paintList();
         const open = lk.qrs.filter((r) => !r.protected).length;
-        body = [h('div.card.rl-card', h('p.muted.small', `Cada registro con campo «Código QR» tiene una página pública que se abre al escanearlo${open ? `; ${open} no piden código de 6 cifras` : ''}. «Anular» cambia el código: el impreso deja de funcionar.`), q, list)];
+        body = [h('div.card.rl-card', h('p.muted.small', `Cada registro con campo «Código QR» tiene una página pública que se abre al escanearlo${open ? `; ${open} no piden código de 6 cifras` : ''}. «Anular» la deja sin página pública: el QR impreso deja de abrir nada y la ficha sale de esta lista (se vuelve a activar desde la ficha, con un código nuevo).`), q, list)];
       }
       if (lk && x.id === 'l-keys') body = [card(null, 'Claves con las que otros programas entran en el ERP. Se crean en Ajustes › Sistema › Claves de API.', lk.keys.map(keyRow), 'No hay claves de API activas.')];
       if (['dispositivos', 'codigos'].includes(x.id)) actions.push(h('button.btn.sm.primary', { onclick: () => newCode(reloadAcc) }, '＋ Nuevo código'));

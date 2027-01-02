@@ -5388,8 +5388,22 @@ test('enlaces activos: el super admin ve y quita enlaces de contraseña, anula c
   assert.equal((await anon.call('GET', `/public/qr/${before}`)).status, 200);
   assert.equal((await admin.call('POST', `/admin/access/links/qr/${q.record_id}/${q.field_key}/revoke`, {})).status, 200);
   assert.equal((await anon.call('GET', `/public/qr/${before}`)).status, 404);
-  const after = (await db.get('SELECT token FROM qr_tokens WHERE record_id = ? AND field_key = ?', q.record_id, q.field_key)).token;
-  assert.notEqual(after, before); assert.equal((await anon.call('GET', `/public/qr/${after}`)).status, 200);
+  // anulado: sin página pública, fuera de la lista y la ficha lo dice; guardar la ficha no lo reactiva
+  assert.ok(!(await admin.call('GET', '/admin/access/links')).body.qrs.some((x) => x.record_id === q.record_id), 'sale de la lista');
+  assert.equal((await admin.call('GET', `/apps/enlaces_pw/records/${q.record_id}/qr/${q.field_key}`)).body.disabled, true);
+  assert.equal((await admin.call('GET', `/apps/enlaces_pw/records/${q.record_id}/qr/${q.field_key}?img=1`)).status, 409);
+  await admin.call('PUT', `/apps/enlaces_pw/records/${q.record_id}`, { data: { nombre: 'Wifi 2' } });
+  assert.equal((await anon.call('GET', `/public/qr/${before}`)).status, 404);
+  // se activa desde la ficha con un código nuevo
+  const re = (await admin.call('PUT', `/apps/enlaces_pw/records/${q.record_id}`, { data: { [q.field_key]: { regenerate: true } } })).body;
+  const after = re.data[q.field_key].token;
+  assert.notEqual(after, before); assert.ok(!re.data[q.field_key].disabled); assert.equal((await anon.call('GET', `/public/qr/${after}`)).status, 200);
+  // anular todos (los indicados) y los códigos de acceso
+  assert.equal((await admin.call('POST', '/admin/access/links/qr/revoke-all', { items: [{ record_id: q.record_id, field_key: q.field_key }] })).body.revoked, 1);
+  assert.equal((await anon.call('GET', `/public/qr/${after}`)).status, 404);
+  await admin.call('POST', '/admin/access/codes', { days: 1, uses: 1 }); await admin.call('POST', '/admin/access/codes', { days: 1, uses: 1 });
+  assert.ok((await admin.call('DELETE', '/admin/access/links/codes')).body.revoked >= 2);
+  assert.ok(!(await admin.call('GET', '/admin/access')).body.codes.some((c) => c.active));
   await db.run('DELETE FROM security_blocks');
   // claves de API
   const kr = await admin.call('POST', '/admin/api-keys', { name: 'Prueba enlaces', user_id: (await db.get("SELECT id FROM users WHERE email = 'emp1@test.com'")).id });
